@@ -543,6 +543,20 @@ def make_heap_boundary_elf(path):
         0x2403003e,
         0x0000000c,
         0x00407021,  # t6 = 0x00642000 regardless of A0
+        0x3c050010,  # a1 = explicit stack base 0x00100000
+        0x3c060001,  # a2 = stack size 0x00010000
+        0x2403003c,  # SetupThread
+        0x0000000c,
+        0x00407821,  # t7 = 0x00110000
+        0x3c040056,
+        0x3484aefc,  # a0 = heap base 0x0056aefc, above the stack
+        0x3c050001,  # a1 = explicit heap size 0x00010000
+        0x2403003d,  # SetupHeap
+        0x0000000c,
+        0x00408021,  # s0 = 0x0057aefc
+        0x2403003e,  # EndOfHeap
+        0x0000000c,
+        0x00408821,  # s1 = 0x0057aefc
         0x00000008,  # jr zero
         0x00000000,  # delay-slot nop
     )
@@ -3548,6 +3562,8 @@ def main():
                 "HLE EndOfHeap: id=1 end=0x01ffb000",
                 "HLE SetupHeap: base=0x00640000 end=0x00642000 size=0x00002000",
                 "HLE EndOfHeap: id=1 end=0x00642000",
+                "HLE SetupHeap: base=0x0056aefc end=0x0057aefc size=0x00010000",
+                "HLE EndOfHeap: id=1 end=0x0057aefc",
             ):
                 assert trace_line in with_hle.stdout, (
                     trace_line, with_hle.stdout, with_hle.stderr
@@ -3564,6 +3580,9 @@ def main():
             assert regs[12] == 0x00642000, state # SetupHeap(size) result
             assert regs[13] == 0x00642000, state # EndOfHeap updated
             assert regs[14] == 0x00642000, state # EndOfHeap ignores A0
+            assert regs[15] == 0x00110000, state # explicit stack top
+            assert regs[16] == 0x0057aefc, state # heap above the stack
+            assert regs[17] == 0x0057aefc, state # exact process heap limit
 
         with tempfile.TemporaryDirectory(prefix="ee-native-shared-heap-") as tmp:
             root = Path(tmp)
