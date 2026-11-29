@@ -49,8 +49,11 @@ rem terminal report is always written in full by ee_game_runner.
 if not defined SDBZ_REPORT_SNAPSHOT_MS set "SDBZ_REPORT_SNAPSHOT_MS=1000"
 echo Report snapshot interval: %SDBZ_REPORT_SNAPSHOT_MS% ms
 
-set "SDBZ_WORK=generated\ee"
-set "SESSION_DIR=runtime\probe"
+set "GAME_KEY="
+for /f "usebackq delims=" %%I in (`python "tools_r5900\r5900_layout.py" "PS2_GAME\SLUS_214.42" --claim`) do set "GAME_KEY=%%I"
+if not defined GAME_KEY exit /b 1
+set "SDBZ_WORK=generated\%GAME_KEY%\ee"
+set "SESSION_DIR=runtime\%GAME_KEY%\probe"
 if not exist "%SESSION_DIR%" mkdir "%SESSION_DIR%"
 set "SDBZ_LOG=%SESSION_DIR%\probe.log"
 if not exist "%SDBZ_WORK%\game-translated.dll" (

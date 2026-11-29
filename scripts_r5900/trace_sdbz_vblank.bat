@@ -6,8 +6,11 @@ cd /d "%~dp0.."
 rem Capture only the genuine original-game VBlank polling guest PCs.
 rem This is a read-only cached replay: no 8k-function IR regeneration,
 rem no native DLL relinking, no synthetic cycles, no synthetic VBlank.
-set "SDBZ_WORK=generated\ee"
-set "SESSION_DIR=runtime\vblank"
+set "GAME_KEY="
+for /f "usebackq delims=" %%I in (`python "tools_r5900\r5900_layout.py" "PS2_GAME\SLUS_214.42" --claim`) do set "GAME_KEY=%%I"
+if not defined GAME_KEY exit /b 1
+set "SDBZ_WORK=generated\%GAME_KEY%\ee"
+set "SESSION_DIR=runtime\%GAME_KEY%\vblank"
 if not exist "%SESSION_DIR%" mkdir "%SESSION_DIR%"
 set "SDBZ_TRACE=%SESSION_DIR%\vblank-pcs.csv"
 set "SDBZ_TRACE_REPORT=%SESSION_DIR%\vblank-trace-report.json"

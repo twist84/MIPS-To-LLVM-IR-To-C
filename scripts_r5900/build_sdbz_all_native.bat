@@ -33,7 +33,6 @@ if errorlevel 1 exit /b %errorlevel%
 echo === Generating all SDBZ IR modules, compiling objects, and linking ===
 echo This intentionally does not launch the game runner.
 python tools_r5900\prepare_runtime_cache.py PS2_GAME\SLUS_214.42 ^
-    --work-dir=generated\ee ^
     --build-dir=build ^
     --config=Release ^
     --functions=all ^

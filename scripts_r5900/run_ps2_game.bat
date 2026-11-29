@@ -97,12 +97,10 @@ rem Disable byte-wise image hashing, retain committed event/QWC counters.
 set "SDBZ_GIF_IMAGE_DIGEST=0"
 
 set "SDBZ_VU1_AOT="
-if exist "generated\vu1\static\vu1-objects.cmake" set "SDBZ_VU1_AOT=static"
 rem Compare already-built native inventories without changing other P40 settings.
 if defined SDBZ_P40_VU1_AOT set "SDBZ_VU1_AOT=%SDBZ_P40_VU1_AOT%"
-echo P40 VU1 AOT: "%SDBZ_VU1_AOT%"
 set "SDBZ_VU1_AOT_CAPTURE="
-set "SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\generated\vu1\capture"
+set "SDBZ_VU1_AOT_CAPTURE_MISSES="
 
 set "EE_WEBGPU_SNAPSHOT=1"
 set "EE_WEBGPU_WINDOW=1"
@@ -254,9 +252,6 @@ if defined SDBZ_PAD0_SCRIPT set "CAPTURE_PROFILE=pad-script"
 
 set "DISC_ROOT=%CD%\PS2_GAME"
 if defined SDBZ_DISC_ROOT set "DISC_ROOT=%SDBZ_DISC_ROOT%"
-set "BASE_WORK_DIR=generated\ee"
-set "SESSION_DIR=runtime"
-set "WORK_DIR=%BASE_WORK_DIR%"
 if not defined EMIT_JOBS set "EMIT_JOBS=%NUMBER_OF_PROCESSORS%"
 if not defined EMIT_JOBS set "EMIT_JOBS=8"
 rem Cold builds translate every statically discovered EE function once
@@ -295,6 +290,20 @@ if not exist "%GAME_ELF%" (
 )
 echo Disc folder: "%DISC_ROOT%"
 echo Boot ELF: "%GAME_ELF%"
+set "GAME_KEY="
+if /I "%PS2_GAME_RESOLVE_ONLY%"=="1" (
+    for /f "usebackq delims=" %%I in (`python "tools_r5900\r5900_layout.py" "%GAME_ELF%"`) do set "GAME_KEY=%%I"
+) else (
+    for /f "usebackq delims=" %%I in (`python "tools_r5900\r5900_layout.py" "%GAME_ELF%" --claim`) do set "GAME_KEY=%%I"
+)
+if not defined GAME_KEY exit /b 1
+set "GENERATED_GAME=generated\%GAME_KEY%"
+set "BASE_WORK_DIR=%GENERATED_GAME%\ee"
+set "SESSION_DIR=runtime\%GAME_KEY%"
+set "WORK_DIR=%BASE_WORK_DIR%"
+echo Game identity: %GAME_KEY%
+if not defined SDBZ_VU1_AOT if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "SDBZ_VU1_AOT=static"
+if defined P40_PRESET echo P40 VU1 AOT: "%SDBZ_VU1_AOT%"
 if /I "%PS2_GAME_RESOLVE_ONLY%"=="1" exit /b 0
 
 rem The CMake/LLVM toolchain on Windows uses the Visual Studio x64 SDK.
@@ -375,11 +384,11 @@ if "%EE_WEBGPU_MODE%"=="ON" (
     if errorlevel 1 exit /b 1
 )
 set "VU1_STATIC_MANIFEST="
-if exist "generated\vu1\static\vu1-objects.cmake" set "VU1_STATIC_MANIFEST=%CD%\generated\vu1\static\vu1-objects.cmake"
+if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "VU1_STATIC_MANIFEST=%CD%\%GENERATED_GAME%\vu1\static\vu1-objects.cmake"
 if not defined SDBZ_VU1_AOT if defined VU1_STATIC_MANIFEST set "SDBZ_VU1_AOT=static"
-if not defined SDBZ_VU1_AOT_CAPTURE_MISSES set "SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\generated\vu1\capture"
+if not defined SDBZ_VU1_AOT_CAPTURE_MISSES set "SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\%GENERATED_GAME%\vu1\capture"
 if not exist "%SDBZ_VU1_AOT_CAPTURE_MISSES%" mkdir "%SDBZ_VU1_AOT_CAPTURE_MISSES%"
-if not defined SDBZ_IOP_AOT if exist "generated\iop\aot\modules" set "SDBZ_IOP_AOT=%CD%\generated\iop\aot\modules"
+if not defined SDBZ_IOP_AOT if exist "%GENERATED_GAME%\iop\aot\modules" set "SDBZ_IOP_AOT=%CD%\%GENERATED_GAME%\iop\aot\modules"
 echo === Configuring native host tools ===
 if exist "build\CMakeCache.txt" (
     cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" "-DEE_VU1_AOT_STATIC_MANIFEST=%VU1_STATIC_MANIFEST%" -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
@@ -431,7 +440,7 @@ if not defined CACHE_FLAG if exist "%WORK_DIR%\ir\ee_functions.json" (
 )
 if not defined CACHE_FLAG if /I not "%REQUESTED_SESSION_MODE%"=="matched" (
     if exist "%WORK_DIR%\translation-cache.json" set "HAVE_KNOWN_MANIFEST=1"
-    if exist "runtime\recovery\ee-known-manifests\*.json" set "HAVE_KNOWN_MANIFEST=1"
+    if exist "%SESSION_DIR%\recovery\ee-known-manifests\*.json" set "HAVE_KNOWN_MANIFEST=1"
 )
 if not defined CACHE_FLAG if defined HAVE_KNOWN_MANIFEST if /I not "%REQUESTED_SESSION_MODE%"=="matched" (
     echo === Recovering verified EE inventory in place ===

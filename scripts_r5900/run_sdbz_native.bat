@@ -7,8 +7,11 @@ cd /d "%~dp0.."
 if errorlevel 1 goto :failed
 
 set "ELF=PS2_GAME\SLUS_214.42"
-set "WORK_DIR=generated\ee"
-set "SESSION_DIR=runtime\native"
+set "GAME_KEY="
+for /f "usebackq delims=" %%I in (`python "tools_r5900\r5900_layout.py" "%ELF%" --claim`) do set "GAME_KEY=%%I"
+if not defined GAME_KEY exit /b 1
+set "WORK_DIR=generated\%GAME_KEY%\ee"
+set "SESSION_DIR=runtime\%GAME_KEY%\native"
 rem Parallel LLVM object emission (tools_r5900/run_game.py allows 1..32).
 rem Default to 8 workers; callers can override with set EMIT_JOBS=16.
 rem Auto-expansion usually emits one module at a time, so this mostly

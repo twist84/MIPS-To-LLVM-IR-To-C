@@ -22,8 +22,11 @@ if not exist "%CXX%" (
 
 set "SDBZ_IOP_ROM0=%CD%\build\openps2bios\rom0.bin"
 set "SDBZ_ISO=D:\Games\PS2_ISO\Super Dragon Ball Z (USA).iso"
-set "SDBZ_WORK=generated\ee"
-set "SESSION_DIR=runtime\cdvd"
+set "GAME_KEY="
+for /f "usebackq delims=" %%I in (`python "tools_r5900\r5900_layout.py" "PS2_GAME\SLUS_214.42" --claim`) do set "GAME_KEY=%%I"
+if not defined GAME_KEY exit /b 1
+set "SDBZ_WORK=generated\%GAME_KEY%\ee"
+set "SESSION_DIR=runtime\%GAME_KEY%\cdvd"
 rem OpenPS2BIOS scans the real IOPRP image after the RESET command before
 rem it publishes BOOTEND. The general 256-poll diagnostic is intentionally
 rem short, but cuts off that legitimate firmware work.
