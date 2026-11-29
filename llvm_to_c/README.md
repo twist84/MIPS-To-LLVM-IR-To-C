@@ -237,7 +237,7 @@ python tools_r5900/verify_ir.py 'IR/*.ll' --emit-dir=FRESH_C23 \
 
 This initial object-emission gate keeps generated C and hashes in a separate
 `objects-c23.json` receipt. Native emission rejects that directory. It does
-not yet support the runtime cache, parallel compilation or profiles 4/5;
+not yet support the runtime cache or profiles 4/5;
 native defaults are unchanged. Incremental compilation and append-only
 compilation use an explicitly selected prior generation and a new destination:
 
@@ -253,8 +253,14 @@ counts and its parent receipt digest. Every reused IR/C/object hash is
 checked; normal incremental mode recompiles changed or corrupt entries,
 while append-only refuses them. Converter/compiler, emitter, flags,
 host triple, compiler resource path and selected environment are part
-of the identity. Compiler header contents and runtime ABI/source
-provenance are not yet independently fingerprinted.
+of the identity. The cache also fingerprints the preprocessed standard
+headers and macros, host target data layout and in-tree EE runtime headers.
+The linker checks the runtime header fingerprint and target layout before
+accepting a C23 inventory. This is conservative header provenance, not a
+complete fingerprint of every host SDK or runtime implementation file.
+`--jobs=1..32` selects bounded independent worker processes; manifest order
+is independent of completion order. CI compares serial/parallel object
+bytes and exercises changed compiler headers and ABI mismatch refusal.
 The same original LLVM IR is verified and passed to the converter, and all
 objects are staged before publication.
 

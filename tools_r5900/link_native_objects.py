@@ -532,7 +532,7 @@ def cached_dispatch_objects(output, metadata, functions, cxx,
     return object_paths
 
 
-def load_inputs(metadata_path, object_dir, backend="llvm"):
+def load_inputs(metadata_path, object_dir, backend="llvm", source_root=None):
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     object_manifest_path = object_dir / ("objects-c23.json" if backend == "c23"
                                          else "objects.json")
@@ -545,13 +545,20 @@ def load_inputs(metadata_path, object_dir, backend="llvm"):
     if (object_dir / ("objects.json" if backend == "c23" else "objects-c23.json")).exists():
         raise ValueError("ambiguous object inventory: both backend manifests exist")
     if backend == "c23":
-        from verify_ir import file_digest, llvm
-        if (object_manifest.get("path_format") != "manifest-relative-v1" or
+        from verify_ir import c23_runtime_abi_digest, file_digest, get_target_machine, llvm
+        if source_root is None:
+            source_root = Path(__file__).resolve().parents[1] / "r5900"
+        if (object_manifest.get("cache_schema") != "ee-c23-generation-v2" or
+                object_manifest.get("path_format") != "manifest-relative-v1" or
                 object_manifest.get("target_triple") != llvm.get_default_triple() or
                 object_manifest.get("optimization_level") not in range(4) or
                 not all(re.fullmatch(r"[0-9a-f]{64}", str(object_manifest.get(key, "")))
                         for key in ("converter_sha256", "compiler_sha256"))):
             raise ValueError("invalid or incompatible C23 object manifest")
+        if (object_manifest.get("runtime_abi_sha256") != c23_runtime_abi_digest(source_root) or
+                object_manifest.get("target_data_layout") != str(get_target_machine(
+                    object_manifest["optimization_level"], object_manifest["target_triple"]).target_data)):
+            raise ValueError("C23 runtime ABI or target layout mismatch")
     if (object_manifest.get("optimization_level") == 5 or
             object_manifest.get("native_target") is not None):
         from verify_ir import native_target_identity, ir_pipeline_id
@@ -906,7 +913,7 @@ def link(args):
                 raise ValueError("--pdb requires clang++ (with lld), not GCC")
         validation_started = time.monotonic()
         metadata, object_manifest, functions, objects = load_inputs(
-            args.functions_json.resolve(), args.object_dir.resolve(), args.backend
+            args.functions_json.resolve(), args.object_dir.resolve(), args.backend, source_root
         )
 
         if args.guest_ir_pgo_training and (sys.platform != "win32" or

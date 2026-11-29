@@ -98,6 +98,12 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
     assert "manifest not found" in refuse(sys.executable, linker, metadata, native, failed,
                                          "--backend=c23")
     assert not failed.parent.exists()
+    incompatible = dict(b, runtime_abi_sha256="0" * 64)
+    receipt.write_text(json.dumps(incompatible))
+    assert "runtime ABI" in refuse(sys.executable, linker, metadata, c23, failed,
+                                   "--backend=c23")
+    assert not failed.parent.exists()
+    receipt.write_text(json.dumps(b))
     source = c23 / b["objects"][0]["c_source"]
     source.write_bytes(source.read_bytes() + b"\n/* tampered */\n")
     assert "digest mismatch" in refuse(sys.executable, linker, metadata, c23, failed,

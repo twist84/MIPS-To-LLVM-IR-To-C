@@ -1,6 +1,7 @@
 """Exercise the production EE object emitter using real lowering fixtures."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -43,12 +44,20 @@ with tempfile.TemporaryDirectory(prefix="ee-production-c23-") as temp:
     native, c23 = work / "native", work / "c23"
     options = [f"--llvm-to-c={converter}", f"--clang={clang}"]
     run(*common, f"--emit-dir={native}")
-    run(*common, f"--emit-dir={c23}", *options)
+    run(*common, f"--emit-dir={c23}", *options, "--jobs=2")
     a = json.loads((native / "objects.json").read_text())
     b = json.loads((c23 / "objects-c23.json").read_text())
     assert a["complete"] and b["complete"] and b["backend"] == "c23"
     assert a["object_count"] == b["object_count"] == len(cases)
     assert b["converter_sha256"] == digest(converter)
+    assert b["workers"] == 2 and b["target_data_layout"]
+    assert len(b["runtime_abi_sha256"]) == len(b["compiler_headers_sha256"]) == 64
+    serial = work / "serial"
+    run(*common, f"--emit-dir={serial}", *options)
+    s = json.loads((serial / "objects-c23.json").read_text())
+    assert s["workers"] == 1
+    for x, y in zip(b["objects"], s["objects"], strict=True):
+        assert all(x[key] == y[key] for key in ("ir_sha256", "c_sha256", "sha256", "defined_symbols"))
     for row_a, row_b in zip(a["objects"], b["objects"]):
         for key in ("input", "object", "ir_sha256", "defined_symbols"):
             assert row_a[key] == row_b[key], key
@@ -116,7 +125,7 @@ with tempfile.TemporaryDirectory(prefix="ee-production-c23-") as temp:
     appended = work / "appended"
     append = [sys.executable, emitter, extra, "--emit-opt=2", *options,
               "--incremental", "--append-only"]
-    run(*append, f"--emit-dir={appended}", f"--reuse-c23={c23}")
+    run(*append, f"--emit-dir={appended}", f"--reuse-c23={c23}", "--jobs=3")
     expanded = json.loads((appended / "objects-c23.json").read_text())
     assert expanded["reused_objects"] == len(cases)
     assert expanded["object_count"] == len(cases) + 1
@@ -135,8 +144,30 @@ with tempfile.TemporaryDirectory(prefix="ee-production-c23-") as temp:
     unsupported = work / "unsupported.ll"
     unsupported.write_text("define float @unsupported(float %x) { ret float %x }\n")
     refuse(sys.executable, emitter, unsupported, "--emit-opt=2", *options,
-           "--incremental", "--append-only", f"--reuse-c23={c23}", f"--emit-dir={failed}")
+           "--incremental", "--append-only", f"--reuse-c23={c23}", f"--emit-dir={failed}", "--jobs=2")
     assert not failed.exists()
     assert digest(receipt) == before
+
+    # A compiler header change at an unchanged include path invalidates reuse.
+    headers = work / "headers"
+    headers.mkdir()
+    header = headers / "stdbool.h"
+    header.write_text("#include_next <stdbool.h>\n#define CACHE_PROBE 1\n")
+    original_cpath = os.environ.get("CPATH")
+    os.environ["CPATH"] = str(headers)
+    try:
+        header_first = work / "header-first"
+        run(sys.executable, emitter, copied_ir, "--emit-opt=2",
+            f"--emit-dir={header_first}", *options)
+        header.write_text("#include_next <stdbool.h>\n#define CACHE_PROBE 2\n")
+        assert "identity mismatch" in refuse(
+            sys.executable, emitter, copied_ir, "--emit-opt=2", f"--emit-dir={failed}",
+            *options, "--incremental", f"--reuse-c23={header_first}")
+        assert not failed.exists()
+    finally:
+        if original_cpath is None:
+            os.environ.pop("CPATH", None)
+        else:
+            os.environ["CPATH"] = original_cpath
 print("EE production object emission: 6 modules, 6144 differential cases, atomic refusal PASS")
 print("EE C23 generations: verified reuse, repair, append, identity and failure isolation PASS")

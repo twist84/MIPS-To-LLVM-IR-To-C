@@ -344,6 +344,30 @@ def file_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def c23_runtime_abi_digest(source_root):
+    """Conservatively fingerprint the in-tree runtime ABI/header closure."""
+    source_root = Path(source_root).resolve(strict=True)
+    if not (source_root / "include" / "ee" / "ee_runtime.h").is_file():
+        raise ValueError("C23 runtime ABI headers are unavailable")
+    digest = hashlib.sha256()
+    for directory in ("include", "src/runtime", "src/ee"):
+        for path in sorted((source_root / directory).rglob("*")):
+            if path.is_file() and path.suffix in (".h", ".hpp", ".inl"):
+                digest.update(path.relative_to(source_root).as_posix().encode("utf-8"))
+                digest.update(b"\0")
+                digest.update(bytes.fromhex(file_digest(path)))
+    return digest.hexdigest()
+
+
+def c23_header_digest(compiler, flags):
+    # Match the fixed generated-C include set. Include macro definitions and
+    # expanded header text, not merely the compiler's resource directory.
+    probe = b"#include <stdint.h>\n#include <stdbool.h>\n#include <string.h>\n#include <limits.h>\n#include <stddef.h>\n"
+    preprocessed = subprocess.check_output(
+        [str(compiler), *flags, "-E", "-P", "-dD", "-x", "c", "-"], input=probe)
+    return hashlib.sha256(preprocessed).hexdigest()
+
+
 def c23_cache_rows(directory, identity):
     if (directory / "objects.json").exists():
         raise ValueError("C23 reuse refuses a native or ambiguous inventory")
@@ -405,8 +429,47 @@ def copy_c23_cache_row(filename, row, previous, stage, destination):
         return None
 
 
+def c23_compile_job(args):
+    filename, stage, destination, converter, compiler, flags, previous, row, append_only = args
+    if row is not None:
+        cached = copy_c23_cache_row(filename, row, previous, stage, destination)
+        if cached is not None:
+            return cached, True
+        if append_only:
+            raise ValueError(f"C23 append-only stale or corrupt cached module: {filename}")
+        # A failed staged copy must never stand in for a compiler output.
+        (stage / row["c_source"]).unlink(missing_ok=True)
+        (stage / row["object"]).unlink(missing_ok=True)
+    ir = Path(filename)
+    raw = ir.read_bytes()
+    ir_hash = hashlib.sha256(raw).hexdigest()
+    with llvm.create_context() as context, llvm.parse_assembly(
+            raw.decode("utf-8"), context=context) as module:
+        module.verify()
+        symbols = [fn.name for fn in module.functions if not fn.is_declaration]
+    c_source = stage / "c" / (ir.stem + ".c")
+    obj = stage / (ir.stem + ".o")
+    subprocess.run([str(converter), str(ir), str(c_source)], check=True)
+    subprocess.run([str(compiler), *flags, "-c", str(c_source), "-o", str(obj)],
+                   check=True)
+    if file_digest(ir) != ir_hash:
+        raise ValueError(f"IR changed during compilation: {ir}")
+    if not obj.stat().st_size:
+        raise ValueError(f"empty compiled object: {ir}")
+    return ({
+        "input": relative_input(ir, destination),
+        "object": obj.name,
+        "size_bytes": obj.stat().st_size,
+        "sha256": file_digest(obj),
+        "ir_sha256": ir_hash,
+        "c_source": c_source.relative_to(stage).as_posix(),
+        "c_sha256": file_digest(c_source),
+        "defined_symbols": symbols,
+    }, False)
+
+
 def emit_c23_objects(files, emit_dir, emit_opt, converter, clang,
-                     previous=None, append_only=False):
+                     previous=None, append_only=False, jobs=1):
     """Publish a fresh immutable generation, optionally reusing a prior one."""
     if emit_dir.exists() or emit_dir.is_symlink():
         raise ValueError("C23 requires a fresh output directory")
@@ -424,9 +487,13 @@ def emit_c23_objects(files, emit_dir, emit_opt, converter, clang,
     flags = ["-std=c23", f"--target={target}", f"-O{emit_opt}"]
     if sys.platform != "win32":
         flags.append("-fPIC")
+    source_root = Path(__file__).resolve().parents[1] / "r5900"
     identity = {
         "backend": "c23",
-        "cache_schema": "ee-c23-generation-v1",
+        "cache_schema": "ee-c23-generation-v2",
+        "runtime_abi_sha256": c23_runtime_abi_digest(source_root),
+        "compiler_headers_sha256": c23_header_digest(compiler, flags),
+        "target_data_layout": str(get_target_machine(emit_opt, target).target_data),
         "emitter_sha256": file_digest(__file__),
         "compiler_resource_dir": subprocess.check_output(
             [str(compiler), "-print-resource-dir"], text=True).strip(),
@@ -458,44 +525,22 @@ def emit_c23_objects(files, emit_dir, emit_opt, converter, clang,
         stage = Path(temp) / "objects"
         stage.mkdir()
         (stage / "c").mkdir()
-        entries = []
-        reused = 0
-        for filename in files:
-            if filename in old:
-                cached = copy_c23_cache_row(filename, old[filename], previous, stage, emit_dir)
-                if cached is not None:
-                    entries.append(cached)
-                    reused += 1
-                    continue
-                if append_only:
-                    raise ValueError(f"C23 append-only stale or corrupt cached module: {filename}")
-            ir = Path(filename)
-            raw = ir.read_bytes()
-            ir_hash = hashlib.sha256(raw).hexdigest()
-            with llvm.create_context() as context, llvm.parse_assembly(
-                    raw.decode("utf-8"), context=context) as module:
-                module.verify()
-                symbols = [fn.name for fn in module.functions if not fn.is_declaration]
-            c_source = stage / "c" / (ir.stem + ".c")
-            obj = stage / (ir.stem + ".o")
-            subprocess.run([str(converter), str(ir), str(c_source)], check=True)
-            subprocess.run([str(compiler), *flags, "-c", str(c_source), "-o", str(obj)],
-                           check=True)
-            if file_digest(ir) != ir_hash:
-                raise ValueError(f"IR changed during compilation: {ir}")
-            if not obj.stat().st_size:
-                raise ValueError(f"empty compiled object: {ir}")
-            entries.append({
-                "input": relative_input(ir, emit_dir),
-                "object": obj.name,
-                "size_bytes": obj.stat().st_size,
-                "sha256": file_digest(obj),
-                "ir_sha256": ir_hash,
-                "c_source": c_source.relative_to(stage).as_posix(),
-                "c_sha256": file_digest(c_source),
-                "defined_symbols": symbols,
-            })
-        if (file_digest(converter) != identity["converter_sha256"] or
+        tasks = ((filename, stage, emit_dir, converter, compiler, flags,
+                  previous, old.get(filename), append_only) for filename in files)
+        workers = min(jobs, len(files))
+        # LLVM parsing uses independent process contexts; converter and Clang
+        # each run as separate child processes. Ordered map preserves receipts.
+        if workers == 1:
+            results = list(map(c23_compile_job, tasks))
+        else:
+            with multiprocessing.get_context("spawn").Pool(
+                    processes=workers, maxtasksperchild=64) as pool:
+                results = list(pool.imap(c23_compile_job, tasks, chunksize=1))
+        entries = [row for row, _ in results]
+        reused = sum(hit for _, hit in results)
+        if (c23_runtime_abi_digest(source_root) != identity["runtime_abi_sha256"] or
+                c23_header_digest(compiler, flags) != identity["compiler_headers_sha256"] or
+                file_digest(converter) != identity["converter_sha256"] or
                 file_digest(compiler) != identity["compiler_sha256"] or
                 any(file_digest(Path(filename)) != row["ir_sha256"]
                     for filename, row in zip(files, entries))):
@@ -503,7 +548,7 @@ def emit_c23_objects(files, emit_dir, emit_opt, converter, clang,
         if previous is not None and file_digest(previous / "objects-c23.json") != previous_hash:
             raise ValueError("C23 previous receipt changed during compilation")
         manifest = dict(identity, complete=True, path_format="manifest-relative-v1",
-                        reused_objects=reused,
+                        workers=workers, reused_objects=reused,
                         previous_manifest_sha256=previous_hash,
                         input_module_count=len(entries), object_count=len(entries),
                         object_bytes=sum(row["size_bytes"] for row in entries),
@@ -584,12 +629,12 @@ def main():
 
     if converter is not None:
         if (emit_dir is None or emit_opt not in range(4) or
-                jobs != 1 or not clang or incremental != (previous_c23 is not None)):
+                not clang or incremental != (previous_c23 is not None)):
             raise SystemExit("C23 requires fresh --emit-dir, explicit --clang, "
-                             "O0..O3 and one worker; --incremental requires --reuse-c23")
+                             "O0..O3; --incremental requires --reuse-c23")
         try:
             return emit_c23_objects(files, emit_dir, emit_opt, converter, clang,
-                                    previous_c23, append_only)
+                                    previous_c23, append_only, jobs)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"verify_ir: C23 emission failed: {exc}", file=sys.stderr)
             return 1
