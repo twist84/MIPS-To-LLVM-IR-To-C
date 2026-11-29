@@ -1,5 +1,6 @@
 """Execute production EE IR and its generated C against the same real runtime."""
 from pathlib import Path
+import json
 import subprocess
 import sys
 
@@ -16,6 +17,7 @@ cases = {
     "checked-dadd-delay": "guest_checked_exception_test",
     "cop1-c_eq": "guest_fpu_compare_test",
     "cop1-cvt_w": "guest_fpu_compare_test",
+    "cop1-cvt_s_w": "guest_fpu_compare_test",
     "cop1-add_s": "guest_fpu_compare_test",
     "cop1-mul_s": "guest_fpu_compare_test",
     "cop1-div_s": "guest_fpu_compare_test",
@@ -24,6 +26,18 @@ cases = {
     "mmi-o0": "guest_mmi_transfer_test",
     "mmi-o3": "guest_mmi_transfer_test",
 }
+
+# Execute every successfully translated COP1 module from the expanded
+# inventory. Unsupported additions remain explicit inventory blockers;
+# the original mandatory set and CVT.S.W can never be skipped.
+report = json.loads((inventory / "inventory.json").read_text())
+for name, row in report["fixtures"].items():
+    if name.startswith("cop1-"):
+        if row["converted"]:
+            cases[name] = "guest_fpu_compare_test"
+        else:
+            assert name not in cases, (name, row["first_blocker"])
+            print(f"{name}: not executed: {row['first_blocker']}", flush=True)
 
 def run(*args):
     subprocess.run(args, check=True)

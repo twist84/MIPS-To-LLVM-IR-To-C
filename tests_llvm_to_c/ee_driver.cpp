@@ -168,6 +168,19 @@ int main(int argc, char** argv)
                     cpu.m_fcsr = 0xa5923456u;
                     cpu.m_fpu_acc = 0x12345678u;
                     cpu.m_fpu_acc_overflow = 1u;
+                    if (cop1)
+                    {
+                        // Exercise both condition outcomes and accumulator
+                        // overflow histories independently of the FP inputs.
+                        cpu.m_fcsr = (cpu.m_fcsr & ~0x00800000u) |
+                            ((flags & 1u) != 0u ? 0x00800000u : 0u);
+                        cpu.m_fpu_acc = fp_values[(i + j + flags) % std::size(fp_values)];
+                        cpu.m_fpu_acc_overflow = (flags >> 1u) & 1u;
+                        if (mode == "cop1-cvt_s_w")
+                        {
+                            cpu.m_fpr[1] = static_cast<uint32_t>(values[i]);
+                        }
+                    }
                     cpu.m_pc = scalar ? 0x00120000u : (control || mmi) ? 0x00100000u :
                                cop1 ? 0x00130000u : 0x00150000u;
                     if (scalar && (flags & 1u))

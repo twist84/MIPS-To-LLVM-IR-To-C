@@ -49,7 +49,9 @@ the first architectural integration target is the existing PS2 IOP lifter.
   to supported scalar integer widths. The conversion uses unsigned integer
   arithmetic and truncation toward zero; out-of-domain LLVM poison inputs
   return zero as a deterministic refinement. Floating-point host ABIs and
-  floating-point arithmetic remain unsupported.
+  floating-point arithmetic remain unsupported. Signed and unsigned scalar
+  integer to binary32 conversions use round-to-nearest, ties-to-even with
+  explicit significand rounding and no host floating-point operations.
 - Preserve explicit DLL export annotations on external definitions.
 - Enforce a little-endian integral 64-bit pointer data layout and compatible
   C ABI. Memory operations use scalar storage sizes checked against LLVM.
@@ -152,18 +154,20 @@ arithmetic, MMI and COP1 fixtures using the production R5900 emitter.
 It verifies every module, records opcode/type/GEP/alloca counts and the first
 conversion rejection, and uploads the IR and JSON report. Scalar, control, checked ADD/DADD, COP1 equality, ADD, MUL, DIV, RSQRT
 and matrix-chain fixtures must translate and compile as C, along with both
-MMI inventory modules and CVT.W. All thirteen inventory fixtures are required. A successful audit
-is not a claim that all EE translation works. The EE differential execution
-stage links the thirteen required fixtures against the same production ee_core
-library and real CPU/runtime headers. It compares 13312 input/observation
-cases at native LLVM and C O0/O2 (39936 differential comparisons), including
+MMI inventory modules and CVT.W. The expanded inventory covers all 37
+COP1 fixture modes plus the six original non-COP1 modules. The original
+thirteen and CVT.S.W are mandatory; newly inventoried unsupported modules
+remain explicit blockers. Every converted COP1 module is included in
+differential execution against the same production ee_core library and real
+CPU/runtime headers, with 1024 input/observation cases per module and three
+comparisons per case at native LLVM and C O0/O2, including
 GPR halves, COP0 exception state, COP1 state, counters, trace entries and
 timing observer rejection. The two MMI emitter optimization variants use
 packed signed/unsigned boundary patterns in both source GPR halves, with
 independent checks for logical operations, aliasing and the skipped branch
 path, in addition to complete architectural transcript comparisons.
 This tests synthetic fixtures, not the full EE dispatcher or retail games.
-Next: COP1 floating-point conversions and broader production coverage; validate IOP
+Next: resolve any expanded COP1 inventory blockers and inventory VU0/VU1; validate IOP
 runtime integration and inventory VU1. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.

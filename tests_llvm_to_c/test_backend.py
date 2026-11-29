@@ -513,6 +513,25 @@ define i32 @fp_constant() {
   %r = fptosi float -1.750000e+00 to i32
   ret i32 %r
 }
+define i32 @fp_from_signed(i64 %v) {
+  %f = sitofp i64 %v to float
+  %r = bitcast float %f to i32
+  ret i32 %r
+}
+define i32 @fp_from_unsigned(i64 %v) {
+  %f = uitofp i64 %v to float
+  %r = bitcast float %f to i32
+  ret i32 %r
+}
+define i32 @fp_from_wide(i64 %hi, i64 %lo) {
+  %h = zext i64 %hi to i128
+  %l = zext i64 %lo to i128
+  %s = shl i128 %h, 64
+  %v = or i128 %s, %l
+  %f = uitofp i128 %v to float
+  %r = bitcast float %f to i32
+  ret i32 %r
+}
 """)
     fp_driver.write_text(r"""
 #include <stdint.h>
@@ -520,6 +539,9 @@ uint32_t fp_roundtrip(uint32_t);
 uint32_t fp_convert(uint32_t);
 uint64_t fp_convert64(uint32_t);
 uint32_t fp_constant(void);
+uint32_t fp_from_signed(uint64_t);
+uint32_t fp_from_unsigned(uint64_t);
+uint32_t fp_from_wide(uint64_t, uint64_t);
 int main(void)
 {
     const uint32_t bits[] = {0u, 0x80000000u, 1u, 0x80000001u, 0x3f7fffffu,
@@ -548,6 +570,20 @@ int main(void)
         fp_constant() != UINT32_MAX)
     {
         return 3;
+    }
+    // Independent IEEE binary32 encodings: ties to even, signed minima,
+    // rounding across a power of two and unsigned i128 overflow.
+    if (fp_from_signed(0u) != 0u ||
+        fp_from_signed(16777217u) != 0x4b800000u ||
+        fp_from_signed(16777219u) != 0x4b800002u ||
+        fp_from_signed(UINT64_C(0x8000000000000000)) != 0xdf000000u ||
+        fp_from_signed(UINT64_MAX) != 0xbf800000u ||
+        fp_from_signed(UINT64_C(0x7fffffffffffffff)) != 0x5f000000u ||
+        fp_from_unsigned(UINT64_MAX) != 0x5f800000u ||
+        fp_from_wide(UINT64_C(0x8000000000000000), 0u) != 0x7f000000u ||
+        fp_from_wide(UINT64_MAX, UINT64_MAX) != 0x7f800000u)
+    {
+        return 5;
     }
     const uint32_t patterns[] = {0x7f800000u, 0xff800000u, 0x7fc00001u, 0xffffffffu};
     for (unsigned i = 0; i < sizeof(patterns)/sizeof(patterns[0]); ++i)

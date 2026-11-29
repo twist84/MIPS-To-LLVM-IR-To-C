@@ -19,7 +19,15 @@ cases = [
     ("mmi-o0", "ee_mmi_ir_fixture", ["{ir}", "0"]),
     ("mmi-o3", "ee_mmi_ir_fixture", ["{ir}", "3"]),
 ]
-for mode in ("c_eq", "cvt_w", "add_s", "mul_s", "div_s", "rsqrt_s", "matrix_chain"):
+for mode in (
+    "c_f", "c_eq", "c_lt", "c_le", "cvt_w", "cvt_s_w",
+    "add_s", "sub_s", "mul_s", "div_s", "adda_s", "suba_s", "mula_s",
+    "madd_s", "msub_s", "madda_s", "msuba_s", "sqrt_s", "rsqrt_s",
+    "max_s", "min_s", "abs_s", "neg_s", "matrix_chain",
+    "mfc1", "mtc1", "cfc1", "cfc1_fcr0", "cfc1_alias15", "cfc1_alias16",
+    "ctc1_fcr0", "ctc1", "ctc1_after_branch", "bc1_t_delay", "bc1_fl_annul",
+    "fcr_read_low", "fcr_read_high",
+):
     cases.append((f"cop1-{mode}", "ee_fpu_compare_ir_fixture", ["{ir}", mode]))
 
 summary = Counter()
@@ -58,5 +66,5 @@ report = {"modules": len(cases), "converted": sum(row["converted"] for row in re
 print(json.dumps(report, indent=2))
 for required in ("scalar", "control", "checked-add", "checked-dadd-delay", "cop1-c_eq",
                  "cop1-add_s", "cop1-mul_s", "cop1-div_s", "cop1-rsqrt_s", "cop1-matrix_chain",
-                 "mmi-o0", "mmi-o3", "cop1-cvt_w"):
+                 "mmi-o0", "mmi-o3", "cop1-cvt_w", "cop1-cvt_s_w"):
     assert results[required]["converted"], results[required]["first_blocker"]

@@ -992,6 +992,19 @@ private:
                   << ", &bitcast_source, 16u);\n    }\n";
             return;
         }
+        if (inst.getOpcode() == I::SIToFP || inst.getOpcode() == I::UIToFP)
+        {
+            const auto* source = inst.getOperand(0);
+            if (!inst.getType()->isFloatTy())
+            {
+                reject("only scalar integer to binary32 conversion is supported");
+            }
+            const auto bits = width(source->getType());
+            assign(inst, "llvm_to_c_int_to_f32(" + wide(value(source), bits) +
+                         ", " + std::to_string(bits) + "u, " +
+                         (inst.getOpcode() == I::SIToFP ? "true)" : "false)"));
+            return;
+        }
         if (const auto* cast = llvm::dyn_cast<llvm::FPToSIInst>(&inst))
         {
             const auto* source = cast->getOperand(0);
@@ -1533,6 +1546,30 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             << "        else\n        {\n            count += half;\n        }\n"
             << "    }\n"
             << "    return count;\n"
+            << "}\n\n"
+            << "static inline uint32_t llvm_to_c_int_to_f32(llvm_to_c_u128 value, unsigned bits, bool signed_input)\n"
+            << "{\n"
+            << "    const llvm_to_c_u128 mask = ~(llvm_to_c_u128)0u >> (128u - bits);\n"
+            << "    value &= mask;\n"
+            << "    const bool negative = signed_input && ((value >> (bits - 1u)) != 0u);\n"
+            << "    const llvm_to_c_u128 magnitude = negative ? ((llvm_to_c_u128)0u - value) & mask : value;\n"
+            << "    if (magnitude == 0u)\n    {\n        return 0u;\n    }\n"
+            << "    unsigned power = 127u - llvm_to_c_ctlz(magnitude, 128u);\n"
+            << "    llvm_to_c_u128 significand;\n"
+            << "    if (power <= 23u)\n    {\n        significand = magnitude << (23u - power);\n    }\n"
+            << "    else\n    {\n"
+            << "        const unsigned shift = power - 23u;\n"
+            << "        const llvm_to_c_u128 halfway = (llvm_to_c_u128)1u << (shift - 1u);\n"
+            << "        const llvm_to_c_u128 remainder = magnitude & ((halfway << 1u) - 1u);\n"
+            << "        significand = magnitude >> shift;\n"
+            << "        if (remainder > halfway || (remainder == halfway && (significand & 1u) != 0u))\n"
+            << "        {\n            ++significand;\n        }\n"
+            << "        if (significand == ((llvm_to_c_u128)1u << 24u))\n"
+            << "        {\n            significand >>= 1u;\n            ++power;\n        }\n"
+            << "    }\n"
+            << "    const uint32_t sign = negative ? UINT32_C(0x80000000) : 0u;\n"
+            << "    return power >= 128u ? sign | UINT32_C(0x7f800000) :\n"
+            << "        sign | ((uint32_t)(power + 127u) << 23u) | ((uint32_t)significand & UINT32_C(0x7fffff));\n"
             << "}\n\n"
             << "static inline llvm_to_c_u128 llvm_to_c_ashr128(llvm_to_c_u128 a, llvm_to_c_u128 b, unsigned bits)\n"
             << "{\n"
