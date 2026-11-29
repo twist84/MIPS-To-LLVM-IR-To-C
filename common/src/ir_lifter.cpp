@@ -12,8 +12,15 @@ namespace mips
 namespace
 {
 // Bootstrap IOP AOT context offsets, checked by static_assert in the PS2 IOP runtime.
+// Bytes 0–55 contain seven pointers. The emitter's IR templates encode
+// several offsets directly, and the runtime callbacks use the CPU pointer.
+//  0: GPR array pointer
 constexpr int k_ctx_hi = 8;
 constexpr int k_ctx_lo = 16;
+// 24: RAM pointer
+// 32: CPU pointer
+// 40: memory read callback
+// 48: memory write callback
 constexpr int k_ctx_budget = 56;
 constexpr int k_ctx_executed = 60;
 constexpr int k_ctx_pc = 64;
