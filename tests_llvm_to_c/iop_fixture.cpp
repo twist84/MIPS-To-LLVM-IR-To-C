@@ -92,5 +92,18 @@ int main(int argc, char** argv)
     std::ofstream output(directory / "dispatcher.ll");
     output << dispatcher;
     output.close();
-    return output ? 0 : 4;
+    if (!output)
+    {
+        return 4;
+    }
+    // Multiple descriptors exercise array stride, independent string
+    // relocations and 64-bit hash initializers with the high bit set.
+    std::ofstream table(directory / "table.ll");
+    table << mips::table_module_ir(mips::e_ir_target::iop,
+        {{"synthetic", module.m_base, static_cast<uint32_t>(module.m_text.size()),
+          UINT64_C(0x89abcdef01234567), "guest_entry"},
+         {"region-alias", 0x10014u, 4u, UINT64_C(0xfedcba9876543210), "guest_entry_region_1"}},
+        false);
+    table.close();
+    return table ? 0 : 5;
 }

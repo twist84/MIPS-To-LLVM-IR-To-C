@@ -2,6 +2,8 @@
 
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Intrinsics.h>
@@ -119,7 +121,7 @@ std::string symbol(const llvm::Function& function)
         "typedef", "union", "unsigned", "void", "volatile", "while",
         "uint8_t", "uint16_t", "uint32_t", "uint64_t", "UINT64_C",
         "llvm_to_c_ashr", "memcpy", "uintptr_t", "UINT64_MAX", "UINTPTR_MAX",
-        "size_t", "NULL", "CHAR_BIT"
+        "size_t", "NULL", "CHAR_BIT", "offsetof", "LLVM_TO_C_EXPORT"
     };
     if (name.empty() || !alpha(name.front()) || reserved.contains(name) ||
         name.starts_with("llvm_to_c_"))
@@ -153,11 +155,199 @@ bool overflow_call(const llvm::Instruction& inst)
     return call != nullptr && supported_overflow_intrinsic(call->getCalledFunction());
 }
 
+class c_global_emitter
+{
+public:
+    explicit c_global_emitter(const llvm::Module& module)
+        : m_module(module)
+    {
+        unsigned index = 0u;
+        for (const auto& global : module.globals())
+        {
+            m_names.emplace(&global, "llvm_to_c_global_" + std::to_string(index++));
+        }
+    }
+
+    std::string address(const llvm::GlobalVariable& global) const
+    {
+        return "((void *)&" + m_names.at(&global) + ")";
+    }
+
+    void emit(std::ostringstream& out)
+    {
+        // Declare every private constant before emitting any initializer,
+        // including references to later globals.
+        for (const auto& global : m_module.globals())
+        {
+            if (!global.hasLocalLinkage() || !global.isConstant() ||
+                !global.hasInitializer() || global.isThreadLocal() ||
+                global.isExternallyInitialized() || global.hasSection() ||
+                global.getAddressSpace() != 0u ||
+                global.getDLLStorageClass() != llvm::GlobalValue::DefaultStorageClass)
+            {
+                reject("unsupported global: " + global.getName().str());
+            }
+            (void)type_name(global.getValueType(), out);
+        }
+        for (const auto& global : m_module.globals())
+        {
+            const auto type = type_name(global.getValueType(), out);
+            const auto alignment = global.getAlign();
+            if (alignment && alignment->value() > 64u)
+            {
+                reject("unsupported global alignment");
+            }
+            // Never request an alignment smaller than the C type's natural
+            // alignment. A stronger alignment is safe for private storage.
+            if (alignment)
+            {
+                out << "_Alignas((" << alignment->value() << " > _Alignof("
+                    << type << ")) ? " << alignment->value() << " : _Alignof("
+                    << type << ")) ";
+            }
+            out << "static " << type << " const " << m_names.at(&global) << ";\n";
+        }
+        for (const auto& global : m_module.globals())
+        {
+            const auto type = type_name(global.getValueType(), out);
+            const auto alignment = global.getAlign();
+            if (alignment)
+            {
+                out << "_Alignas((" << alignment->value() << " > _Alignof("
+                    << type << ")) ? " << alignment->value() << " : _Alignof("
+                    << type << ")) ";
+            }
+            out << "static " << type << " const " << m_names.at(&global)
+                << " = " << initializer(global.getInitializer()) << ";\n";
+        }
+        out << "\n";
+    }
+
+private:
+    std::string type_name(llvm::Type* type, std::ostringstream& out)
+    {
+        if (type->isIntegerTy() || type->isPointerTy())
+        {
+            (void)storage_size(type, m_module.getDataLayout());
+            return c_type(type);
+        }
+        if (const auto it = m_types.find(type); it != m_types.end())
+        {
+            return it->second;
+        }
+
+        // By-value LLVM aggregates are acyclic. Opaque pointers are leaves.
+        const auto& layout = m_module.getDataLayout();
+        if (!type->isSized())
+        {
+            reject("unsized global type");
+        }
+        std::string name;
+        if (auto* array = llvm::dyn_cast<llvm::ArrayType>(type))
+        {
+            if (array->getNumElements() == 0u || array->getNumElements() > 1048576u)
+            {
+                reject("unsupported global array length");
+            }
+            const auto element = type_name(array->getElementType(), out);
+            name = "llvm_to_c_type_" + std::to_string(m_types.size());
+            out << "typedef " << element << " " << name << "["
+                << array->getNumElements() << "];\n";
+        }
+        else if (auto* structure = llvm::dyn_cast<llvm::StructType>(type))
+        {
+            if (structure->isPacked() || structure->isOpaque() ||
+                structure->getNumElements() == 0u)
+            {
+                reject("unsupported packed, opaque or empty global structure");
+            }
+            std::string fields;
+            for (unsigned i = 0u; i < structure->getNumElements(); ++i)
+            {
+                fields += "    " + type_name(structure->getElementType(i), out) +
+                          " field_" + std::to_string(i) + ";\n";
+            }
+            name = "llvm_to_c_type_" + std::to_string(m_types.size());
+            out << "typedef struct\n{\n" << fields << "} " << name << ";\n";
+            const auto* offsets = layout.getStructLayout(structure);
+            for (unsigned i = 0u; i < structure->getNumElements(); ++i)
+            {
+                out << "_Static_assert(offsetof(" << name << ", field_" << i
+                    << ") == " << offsets->getElementOffset(i).getFixedValue()
+                    << ", \"LLVM structure offset mismatch\");\n";
+            }
+        }
+        else
+        {
+            reject("unsupported global aggregate type");
+        }
+        out << "_Static_assert(sizeof(" << name << ") == "
+            << layout.getTypeAllocSize(type).getFixedValue()
+            << ", \"LLVM aggregate size mismatch\");\n";
+        m_types.emplace(type, name);
+        return name;
+    }
+
+    std::string initializer(const llvm::Constant* constant) const
+    {
+        const auto* type = constant->getType();
+        if (const auto* integer = llvm::dyn_cast<llvm::ConstantInt>(constant))
+        {
+            return narrow(type, literal(integer->getZExtValue()));
+        }
+        if (llvm::isa<llvm::ConstantPointerNull>(constant))
+        {
+            return "((void *)0)";
+        }
+        if (const auto* global = llvm::dyn_cast<llvm::GlobalVariable>(constant))
+        {
+            return address(*global);
+        }
+        if (const auto* function = llvm::dyn_cast<llvm::Function>(constant))
+        {
+            if (function->isIntrinsic())
+            {
+                reject("intrinsic address is unsupported");
+            }
+            return "((void *)&" + symbol(*function) + ")";
+        }
+        uint64_t count = 0u;
+        if (const auto* array = llvm::dyn_cast<llvm::ArrayType>(type))
+        {
+            count = array->getNumElements();
+        }
+        else if (const auto* structure = llvm::dyn_cast<llvm::StructType>(type))
+        {
+            count = structure->getNumElements();
+        }
+        else
+        {
+            reject("unsupported global initializer");
+        }
+        std::string result = "{";
+        for (uint64_t i = 0u; i < count; ++i)
+        {
+            const auto* element = constant->getAggregateElement(static_cast<unsigned>(i));
+            if (element == nullptr)
+            {
+                reject("unsupported aggregate initializer element");
+            }
+            result += (i == 0u ? "" : ", ") + initializer(element);
+        }
+        return result + "}";
+    }
+
+    const llvm::Module& m_module;
+    std::map<const llvm::GlobalVariable*, std::string> m_names;
+    std::map<const llvm::Type*, std::string> m_types;
+};
+
 class c_function_emitter
 {
 public:
-    c_function_emitter(const llvm::Function& function, std::ostringstream& out)
-        : m_function(function), m_out(out)
+    c_function_emitter(const llvm::Function& function, std::ostringstream& out,
+                       const c_global_emitter& globals)
+        : m_function(function), m_out(out), m_globals(globals)
     {
         unsigned next = 0u;
         for (const auto& arg : function.args())
@@ -184,7 +374,9 @@ public:
             m_function.getCallingConv() != llvm::CallingConv::C ||
             (!m_function.hasExternalLinkage() && !m_function.hasLocalLinkage()) ||
             m_function.hasPersonalityFn() || m_function.hasSection() ||
-            m_function.getDLLStorageClass() != llvm::GlobalValue::DefaultStorageClass ||
+            (m_function.getDLLStorageClass() != llvm::GlobalValue::DefaultStorageClass &&
+             (!m_function.hasDLLExportStorageClass() || m_function.hasLocalLinkage() ||
+              m_function.isDeclaration())) ||
             m_function.getVisibility() != llvm::GlobalValue::DefaultVisibility ||
             m_function.getAttributes().getRetAttrs().hasAttributes())
         {
@@ -200,6 +392,10 @@ public:
             }
             return c_type(type);
         };
+        if (m_function.hasDLLExportStorageClass())
+        {
+            m_out << "LLVM_TO_C_EXPORT ";
+        }
         m_out << (m_function.hasLocalLinkage() ? "static " : "")
               << abi_type(m_function.getReturnType()) << " "
               << symbol(m_function) << "(";
@@ -307,6 +503,18 @@ private:
         {
             (void)is_pointer(operand->getType());
             return "((void *)0)";
+        }
+        if (const auto* global = llvm::dyn_cast<llvm::GlobalVariable>(operand))
+        {
+            return m_globals.address(*global);
+        }
+        if (const auto* function = llvm::dyn_cast<llvm::Function>(operand))
+        {
+            if (function->isIntrinsic())
+            {
+                reject("intrinsic address is unsupported");
+            }
+            return "((void *)&" + symbol(*function) + ")";
         }
         const auto it = m_values.find(operand);
         if (it == m_values.end())
@@ -648,6 +856,7 @@ private:
 
     const llvm::Function& m_function;
     std::ostringstream& m_out;
+    const c_global_emitter& m_globals;
     std::map<const llvm::Value*, std::string> m_values;
     std::map<const llvm::BasicBlock*, std::string> m_blocks;
 };
@@ -664,10 +873,10 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
     }
     try
     {
-        if (!module.global_empty() || !module.alias_empty() ||
+        if (!module.alias_empty() ||
             !module.ifunc_empty() || !module.getModuleInlineAsm().empty())
         {
-            reject("globals, aliases, ifuncs and module assembly are unsupported");
+            reject("aliases, ifuncs and module assembly are unsupported");
         }
         const auto& layout = module.getDataLayout();
         if (!layout.isLittleEndian() || layout.getPointerSizeInBits(0) != 64u ||
@@ -676,9 +885,10 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             reject("only little-endian integral 64-bit pointer layouts are supported");
         }
         std::ostringstream out;
-        out << "#include <stdint.h>\n#include <string.h>\n#include <limits.h>\n\n"
+        out << "#include <stdint.h>\n#include <string.h>\n#include <limits.h>\n#include <stddef.h>\n\n"
             << "#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n"
             << "#error unsupported big-endian C target\n#endif\n"
+            << "#if defined(_WIN32)\n#define LLVM_TO_C_EXPORT __declspec(dllexport)\n#else\n#define LLVM_TO_C_EXPORT __attribute__((visibility(\"default\")))\n#endif\n"
             << "_Static_assert(CHAR_BIT == 8 && sizeof(void *) == 8 && sizeof(uintptr_t) == 8, \"unsupported C target ABI\");\n\n"
             << "static inline uint64_t llvm_to_c_ashr(uint64_t a, uint64_t b, unsigned bits)\n"
             << "{\n"
@@ -699,6 +909,7 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             << "    const uint64_t mag = rem ? mag_a % mag_b : mag_a / mag_b;\n"
             << "    return (rem ? neg_a : (neg_a != neg_b)) ? ((UINT64_C(0) - mag) & mask) : mag;\n"
             << "}\n\n";
+        c_global_emitter globals(module);
         for (const auto& function : module)
         {
             try
@@ -711,7 +922,7 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
                 {
                     continue;
                 }
-                c_function_emitter(function, out).prototype();
+                c_function_emitter(function, out, globals).prototype();
             }
             catch (const std::exception& ex)
             {
@@ -719,13 +930,14 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             }
         }
         out << "\n";
+        globals.emit(out);
         for (const auto& function : module)
         {
             try
             {
                 if (!function.isDeclaration())
                 {
-                    c_function_emitter(function, out).emit();
+                    c_function_emitter(function, out, globals).emit();
                 }
             }
             catch (const std::exception& ex)

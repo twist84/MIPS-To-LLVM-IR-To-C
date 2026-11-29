@@ -225,6 +225,9 @@ with tempfile.TemporaryDirectory() as directory:
         "declare i32 @variadic(i32, ...)\ndefine i32 @f() { %v = call i32 (i32, ...) @variadic(i32 0) ret i32 %v }",
         "define i32 @f(ptr %fn) { %v = call i8 %fn() %r = zext i8 %v to i32 ret i32 %r }",
         "declare i32 @llvm.ctpop.i32(i32)\ndefine i32 @f(i32 %a) { %v = call i32 @llvm.ctpop.i32(i32 %a) ret i32 %v }",
+        "@g = internal global i32 1\ndefine ptr @f() { ret ptr @g }",
+        "@g = private constant <{ i8, i32 }> <{ i8 0, i32 1 }>\ndefine ptr @f() { ret ptr @g }",
+        "@g = private constant i32 poison\ndefine ptr @f() { ret ptr @g }",
         "define i32 @f() { ret i32 poison }",
         "not LLVM IR",
     ):
@@ -271,7 +274,7 @@ with tempfile.TemporaryDirectory() as directory:
     split.mkdir()
     run(IOP_FIXTURE, str(split))
     modules = sorted(split.glob("*.ll"))
-    assert len(modules) == 3
+    assert len(modules) == 4
     split_ref = root / ("split-reference" + suffix)
     run(CLANG, "-O2", *map(str, modules), str(iop_driver), "-o", str(split_ref))
     expected_split = run(str(split_ref)).stdout
@@ -295,4 +298,20 @@ with tempfile.TemporaryDirectory() as directory:
                            if x != y), min(len(expected_split), len(actual)))
             raise AssertionError(f"IOP split {opt}: first mismatch at byte {offset}")
     print(f"IOP split differential: 3072 cases, {len(expected_split)} transcript bytes per backend")
+    # Load both implementations as complete AOT shared libraries and
+    # inspect the actual exported registration ABI and callable entries.
+    if sys.platform.startswith("linux"):
+        table_driver = Path(__file__).with_name("iop_table_driver.c")
+        loader = root / "iop-table-loader"
+        run(CLANG, "-std=c11", "-O2", str(table_driver), "-ldl", "-o", str(loader))
+        native_lib = root / "iop-native.so"
+        run(CLANG, "-shared", "-fPIC", "-O2", *map(str, modules), "-o", str(native_lib))
+        expected_table = run(str(loader), str(native_lib)).stdout
+        assert expected_table
+        for opt in ("-O0", "-O2"):
+            generated_lib = root / "iop-c.so"
+            run(CLANG, "-std=c11", "-shared", "-fPIC", opt, *map(str, sources),
+                "-o", str(generated_lib))
+            assert run(str(loader), str(generated_lib)).stdout == expected_table, opt
+        print("IOP AOT shared-library registration: PASS")
     print("LLVM-to-C foundation: PASS")
