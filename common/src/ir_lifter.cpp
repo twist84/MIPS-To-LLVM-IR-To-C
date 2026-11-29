@@ -12,13 +12,8 @@ namespace mips
 namespace
 {
 // Bootstrap IOP AOT context offsets, checked by static_assert in the PS2 IOP runtime.
-constexpr int k_ctx_gpr = 0;
 constexpr int k_ctx_hi = 8;
 constexpr int k_ctx_lo = 16;
-constexpr int k_ctx_ram = 24;
-constexpr int k_ctx_cpu = 32;
-constexpr int k_ctx_read = 40;
-constexpr int k_ctx_write = 48;
 constexpr int k_ctx_budget = 56;
 constexpr int k_ctx_executed = 60;
 constexpr int k_ctx_pc = 64;
