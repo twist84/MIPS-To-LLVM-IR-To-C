@@ -4,6 +4,7 @@
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
+#include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/raw_ostream.h>
@@ -135,6 +136,23 @@ std::string symbol(const llvm::Function& function)
     return name;
 }
 
+bool supported_overflow_intrinsic(const llvm::Function* function)
+{
+    if (function == nullptr)
+    {
+        return false;
+    }
+    const auto id = function->getIntrinsicID();
+    return id == llvm::Intrinsic::sadd_with_overflow ||
+           id == llvm::Intrinsic::ssub_with_overflow;
+}
+
+bool overflow_call(const llvm::Instruction& inst)
+{
+    const auto* call = llvm::dyn_cast<llvm::CallInst>(&inst);
+    return call != nullptr && supported_overflow_intrinsic(call->getCalledFunction());
+}
+
 class c_function_emitter
 {
 public:
@@ -213,6 +231,24 @@ public:
         {
             for (const auto& inst : block)
             {
+                if (overflow_call(inst))
+                {
+                    // The only aggregate supported here is an intrinsic
+                    // result consumed by extractvalue. No aggregate ABI.
+                    const auto* call = llvm::cast<llvm::CallInst>(&inst);
+                    const auto* type = call->getArgOperand(0)->getType();
+                    (void)width(type);
+                    for (const auto* user : inst.users())
+                    {
+                        if (!llvm::isa<llvm::ExtractValueInst>(user))
+                        {
+                            reject("overflow result must be consumed by extractvalue");
+                        }
+                    }
+                    m_out << "    " << c_type(type) << " " << value(&inst) << "_result;\n"
+                          << "    uint8_t " << value(&inst) << "_overflow;\n";
+                    continue;
+                }
                 if (!inst.getType()->isVoidTy())
                 {
                     m_out << "    " << c_type(inst.getType()) << " "
@@ -362,8 +398,43 @@ private:
             assign(inst, value(alloc) + "_storage");
             return;
         }
+        if (const auto* extract = llvm::dyn_cast<llvm::ExtractValueInst>(&inst))
+        {
+            const auto* producer = llvm::dyn_cast<llvm::Instruction>(extract->getAggregateOperand());
+            if (producer == nullptr || !overflow_call(*producer) ||
+                extract->getNumIndices() != 1u || extract->getIndices()[0] > 1u)
+            {
+                reject("unsupported extractvalue");
+            }
+            assign(inst, value(producer) +
+                         (extract->getIndices()[0] == 0u ? "_result" : "_overflow"));
+            return;
+        }
         if (const auto* call = llvm::dyn_cast<llvm::CallInst>(&inst))
         {
+            if (overflow_call(inst))
+            {
+                if (call->hasOperandBundles() || call->isMustTailCall() ||
+                    call->getCallingConv() != llvm::CallingConv::C)
+                {
+                    reject("unsupported overflow intrinsic call");
+                }
+                const auto* type = call->getArgOperand(0)->getType();
+                const auto sign = literal(uint64_t{1} << (width(type) - 1u));
+                const auto a = wide(value(call->getArgOperand(0)));
+                const auto b = wide(value(call->getArgOperand(1)));
+                const bool add = call->getCalledFunction()->getIntrinsicID() ==
+                                 llvm::Intrinsic::sadd_with_overflow;
+                const auto result = value(call) + "_result";
+                // Perform modulo arithmetic in unsigned C, then test
+                // the sign-bit identities for signed add/sub overflow.
+                m_out << "    " << result << " = "
+                      << narrow(type, a + (add ? " + " : " - ") + b) << ";\n";
+                m_out << "    " << value(call) << "_overflow = (uint8_t)((("
+                      << (add ? "~" : "") << "(" << a << " ^ " << b << ") & ("
+                      << a << " ^ " << wide(result) << ")) & " << sign << ") != 0u);\n";
+                return;
+            }
             const auto* type = call->getFunctionType();
             if (type->isVarArg() || call->getCallingConv() != llvm::CallingConv::C ||
                 call->isMustTailCall() || call->hasOperandBundles() ||
@@ -636,7 +707,7 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
                 // when a particular guest module never calls them. Unused
                 // intrinsic declarations need no C prototype or lowering.
                 if (function.isIntrinsic() && function.isDeclaration() &&
-                    function.use_empty())
+                    (function.use_empty() || supported_overflow_intrinsic(&function)))
                 {
                     continue;
                 }

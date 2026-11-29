@@ -2,8 +2,10 @@
 
 #include <cstdint>
 #include <iostream>
+#include <filesystem>
+#include <fstream>
 
-int main()
+int main(int argc, char** argv)
 {
     // Independent entry points; break terminates through the interpreter exit.
     constexpr uint32_t words[] = {
@@ -38,6 +40,11 @@ int main()
         // 0x10060: fault in delay slot
         0x10000001u, // beq zero, zero, +1
         0x8cc80000u, // lw t0, 0(a2)
+        0x0000000du,
+        // 0x1006c: trapping integer arithmetic
+        0x00854020u, // add t0, a0, a1
+        0x00854822u, // sub t1, a0, a1
+        0x208a0001u, // addi t2, a0, 1
         0x0000000du
     };
     mips::s_ir_module module{"synthetic", 0x10000u, {}};
@@ -48,6 +55,42 @@ int main()
             module.m_text.push_back(static_cast<uint8_t>(word >> shift));
         }
     }
-    std::cout << mips::lift_module_ir(mips::e_ir_target::iop, module, "guest_entry");
-    return 0;
+    if (argc == 1)
+    {
+        std::cout << mips::lift_module_ir(mips::e_ir_target::iop, module, "guest_entry");
+        return 0;
+    }
+    if (argc != 2)
+    {
+        return 1;
+    }
+    const std::filesystem::path directory(argv[1]);
+    // Split the DIV sequence across two regions so a real cross-region
+    // transfer exercises the independently generated dispatcher.
+    std::vector<std::vector<uint32_t>> regions(2);
+    for (uint32_t pc = module.m_base; pc < module.m_base + module.m_text.size(); pc += 4u)
+    {
+        regions[pc < 0x10014u ? 0u : 1u].push_back(pc);
+    }
+    std::vector<std::string> code;
+    std::string dispatcher;
+    if (!mips::lift_regions_ir(mips::e_ir_target::iop, module, regions,
+                              "guest_entry", &code, &dispatcher))
+    {
+        return 2;
+    }
+    for (size_t i = 0; i < code.size(); ++i)
+    {
+        std::ofstream output(directory / ("region_" + std::to_string(i) + ".ll"));
+        output << code[i];
+        output.close();
+        if (!output)
+        {
+            return 3;
+        }
+    }
+    std::ofstream output(directory / "dispatcher.ll");
+    output << dispatcher;
+    output.close();
+    return output ? 0 : 4;
 }

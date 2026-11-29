@@ -20,6 +20,8 @@ the first architectural integration target is the existing PS2 IOP lifter.
 - Direct calls (including forward declarations and external symbols), indirect
   host callbacks with scalar/pointer C ABI, and signed/unsigned division and
   remainder. Signed arithmetic uses unsigned magnitudes to avoid C overflow.
+- Signed add/sub overflow intrinsics with scalar integer results and direct
+  extractvalue consumers; unsigned arithmetic and sign-bit overflow tests.
 - Enforce a little-endian integral 64-bit pointer data layout and compatible
   C ABI. Memory operations use scalar storage sizes checked against LLVM.
 - Refuse unsupported instructions, operands, and ABI constructs. No partial
@@ -28,7 +30,7 @@ the first architectural integration target is the existing PS2 IOP lifter.
 The current contract is defined LLVM execution on compatible C targets.
 Poison/undef/freeze semantics, general aggregate GEP, dynamic allocas,
 volatile/atomic operations, nonzero address spaces, pointer/integer casts,
-variadic and special calling conventions, intrinsics, globals, floating point,
+variadic and special calling conventions, other intrinsics, globals, floating point,
 vector and wide types, and narrow external/indirect ABI are not implemented.
 Indirect calls require compatible host function/data pointer representations.
 The defined-domain contract excludes division by zero and signed division overflow. Scalar i1 memory is not supported. The
@@ -73,19 +75,21 @@ comparisons, arithmetic shifts, narrow conversions, cyclic PHI copies,
 unaligned scalar accesses, pointer round trips and negative GEP offsets.
 A separate fixture uses the real shared IOP lifter to exercise inventory
 and executes it directly through LLVM and generated C at O0/O2. The fixture
-compares 2016 combinations of entry PCs, budgets, operands, RAM/mirror/MMIO
+compares 3072 combinations for each of the monolithic and split-region forms of entry PCs, budgets, operands, RAM/mirror/MMIO
 addresses, and callback success/failure. Its canonical transcript records GPRs,
 HI/LO, exit reason, retirement count, resume/delay state, callback traces,
 RAM hash and modified bytes. A mirrored ABI layout is statically checked;
-this is a standalone synthetic test, not full runtime integration.
+this is a standalone synthetic test, not full runtime integration. Split
+regions and their dispatcher are translated as separate C translation units;
+comparison is against the corresponding split LLVM execution.
 
 Each implementation batch must pass the LLVM to C foundation CI workflow
 before further development. Other runtime workflows are not stage gates for
 this opt-in backend. The converter remains opt-in, so ordinary builds
 do not need the LLVM development SDK.
 
-Next: support overflow intrinsics and extractvalue, split IOP regions and
-registration tables; expand IOP coverage before integrating EE. Inventory
+Next: support IOP registration tables, including global initializers and
+function addresses; expand IOP coverage before integrating EE. Inventory
 real EE, IOP, and VU1 modules. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and GCC/MSVC generated-C validation remain follow-up work.

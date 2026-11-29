@@ -262,5 +262,37 @@ with tempfile.TemporaryDirectory() as directory:
                            if x != y), min(len(expected_iop), len(actual)))
             raise AssertionError(f"IOP {opt}: first transcript mismatch at byte {offset}; "
                                  f"expected {len(expected_iop)} bytes, got {len(actual)}")
-    print(f"IOP differential: 2016 cases, {len(expected_iop)} transcript bytes per backend")
+    print(f"IOP monolithic differential: 3072 cases, {len(expected_iop)} transcript bytes per backend")
+
+    # Translate the actual split-region output, preserving separate TUs
+    # and external dispatcher declarations. Compare split with split,
+    # because region boundaries intentionally return to the scheduler.
+    split = root / "split"
+    split.mkdir()
+    run(IOP_FIXTURE, str(split))
+    modules = sorted(split.glob("*.ll"))
+    assert len(modules) == 3
+    split_ref = root / ("split-reference" + suffix)
+    run(CLANG, "-O2", *map(str, modules), str(iop_driver), "-o", str(split_ref))
+    expected_split = run(str(split_ref)).stdout
+    assert expected_split and expected_split != expected_iop
+    sources = []
+    for module in modules:
+        output = module.with_suffix(".c")
+        run(CONVERTER, str(module), str(output))
+        sources.append(output)
+    for opt in ("-O0", "-O2"):
+        objects = []
+        for source in sources:
+            obj = source.with_suffix(".o")
+            run(CLANG, "-std=c11", opt, "-c", str(source), "-o", str(obj))
+            objects.append(obj)
+        executable = root / ("split-generated" + suffix)
+        run(CLANG, "-std=c11", "-O2", *map(str, objects), str(iop_driver), "-o", str(executable))
+        actual = run(str(executable)).stdout
+        if actual != expected_split:
+            offset = next((i for i, (x, y) in enumerate(zip(expected_split, actual))
+                           if x != y), min(len(expected_split), len(actual)))
+            raise AssertionError(f"IOP split {opt}: first mismatch at byte {offset}")
+    print(f"IOP split differential: 3072 cases, {len(expected_split)} transcript bytes per backend")
     print("LLVM-to-C foundation: PASS")

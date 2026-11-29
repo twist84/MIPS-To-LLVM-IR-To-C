@@ -94,10 +94,11 @@ int main(void)
 {
     static uint8_t ram[2u * 1024u * 1024u];
     const uint32_t starts[] = {0x10000u, 0x10010u, 0x10038u, 0x10050u,
-                               0x10060u, 0x10068u, 0x20000u};
+                               0x10060u, 0x10068u, 0x1006cu, 0x20000u};
     const uint32_t budgets[] = {1u, 2u, 3u, 5u, 10u, 32u};
     const uint32_t values[][2] = {{7u, 3u}, {7u, 7u}, {0x80000000u, 0xffffffffu},
-                                  {0xffffffffu, 0u}, {3u, 0u}, {0xfffffff9u, 3u}};
+                                  {0xffffffffu, 0u}, {3u, 0u}, {0xfffffff9u, 3u},
+                                  {0x7fffffffu, 1u}, {0x7fffffffu, 0xffffffffu}};
     const uint32_t addresses[] = {0x100u, 0x80200100u, 0x1f801000u, 0x101u};
     for (unsigned p = 0; p < sizeof(starts)/sizeof(starts[0]); ++p)
     for (unsigned b = 0; b < sizeof(budgets)/sizeof(budgets[0]); ++b)
@@ -130,6 +131,22 @@ int main(void)
              gpr[9] != 43u || context.pc != 0x30000u))
         {
             return 2;
+        }
+        if (starts[p] == 0x1006cu && budgets[b] == 32u)
+        {
+            if (v == 2u || v == 6u)
+            {
+                if (reason != 1u || context.executed != 0u ||
+                    context.pc != 0x1006cu || gpr[8] != 0x11220008u)
+                {
+                    return 4;
+                }
+            }
+            if (v == 7u && (reason != 1u || context.executed != 1u ||
+                            context.pc != 0x10070u || gpr[8] != 0x7ffffffeu))
+            {
+                return 5;
+            }
         }
         emit_word(reason);
         emit_word(context.executed);
