@@ -7,6 +7,7 @@ and PlayStation 2 recompilers.
 | --- | --- |
 | [r5900](https://github.com/twist84/R5900-LLVM-IR) | R5900 Git submodule with the PS2 recompiler and runtime |
 | [r3000a](https://github.com/twist84/R3000A-LLVM-IR) | R3000A Git submodule with the PlayStation prototype and CLI |
+| [llvm_to_c/](llvm_to_c/) | Optional architecture-independent LLVM IR-to-C foundation |
 | [common/](common/) | Shared LLVM IR lifter, host PCM output, and Win32 window backend |
 | [scripts_r5900/](scripts_r5900/) | PS2 build and launch entry points |
 | [tests_r5900/](tests_r5900/) | PS2 regression and hardware tests |

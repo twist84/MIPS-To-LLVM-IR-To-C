@@ -1,0 +1,417 @@
+#include "llvm_to_c/c_backend.h"
+
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/Instructions.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/Support/raw_ostream.h>
+
+#include <cstdint>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace llvm_to_c
+{
+namespace
+{
+[[noreturn]] void reject(const std::string& message)
+{
+    throw std::runtime_error(message);
+}
+
+unsigned width(const llvm::Type* type)
+{
+    if (!type->isIntegerTy())
+    {
+        reject("only scalar integer values are supported");
+    }
+    const unsigned bits = type->getIntegerBitWidth();
+    if (bits != 1u && bits != 8u && bits != 16u && bits != 32u && bits != 64u)
+    {
+        reject("unsupported integer width: " + std::to_string(bits));
+    }
+    return bits;
+}
+
+std::string c_type(const llvm::Type* type)
+{
+    if (type->isVoidTy())
+    {
+        return "void";
+    }
+    const unsigned bits = width(type);
+    return "uint" + std::to_string(bits == 1u ? 8u : bits) + "_t";
+}
+
+std::string literal(uint64_t value)
+{
+    return "UINT64_C(" + std::to_string(value) + ")";
+}
+
+std::string narrow(const llvm::Type* type, const std::string& value)
+{
+    const unsigned bits = width(type);
+    if (bits == 1u)
+    {
+        return "(uint8_t)((" + value + ") & UINT64_C(1))";
+    }
+    return "(" + c_type(type) + ")(" + value + ")";
+}
+
+std::string wide(const std::string& value)
+{
+    return "((uint64_t)(" + value + "))";
+}
+
+std::string symbol(const llvm::Function& function)
+{
+    // Preserve public ABI names. Reject identifiers that cannot be
+    // represented as ordinary C symbols rather than silently renaming them.
+    const std::string name = function.getName().str();
+    const auto alpha = [](char c)
+    {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    };
+    static const std::set<std::string> reserved = {
+        "auto", "break", "case", "char", "const", "continue", "default",
+        "do", "double", "else", "enum", "extern", "float", "for", "goto",
+        "if", "inline", "int", "long", "register", "restrict", "return",
+        "short", "signed", "sizeof", "static", "struct", "switch",
+        "typedef", "union", "unsigned", "void", "volatile", "while",
+        "uint8_t", "uint16_t", "uint32_t", "uint64_t", "UINT64_C",
+        "llvm_to_c_ashr"
+    };
+    if (name.empty() || !alpha(name.front()) || reserved.contains(name))
+    {
+        reject("unsupported C symbol: " + name);
+    }
+    for (char c : name)
+    {
+        if (!alpha(c) && !(c >= '0' && c <= '9') && c != '_')
+        {
+            reject("unsupported C symbol: " + name);
+        }
+    }
+    return name;
+}
+
+class c_function_emitter
+{
+public:
+    c_function_emitter(const llvm::Function& function, std::ostringstream& out)
+        : m_function(function), m_out(out)
+    {
+        unsigned next = 0u;
+        for (const auto& arg : function.args())
+        {
+            m_values.emplace(&arg, "v" + std::to_string(next++));
+        }
+        unsigned block_id = 0u;
+        for (const auto& block : function)
+        {
+            m_blocks.emplace(&block, "bb" + std::to_string(block_id++));
+            for (const auto& inst : block)
+            {
+                if (!inst.getType()->isVoidTy())
+                {
+                    m_values.emplace(&inst, "v" + std::to_string(next++));
+                }
+            }
+        }
+    }
+
+    void emit()
+    {
+        if (m_function.isDeclaration() || m_function.isVarArg() ||
+            m_function.getCallingConv() != llvm::CallingConv::C ||
+            (!m_function.hasExternalLinkage() && !m_function.hasLocalLinkage()) ||
+            m_function.hasPersonalityFn() || m_function.hasSection() ||
+            m_function.getDLLStorageClass() != llvm::GlobalValue::DefaultStorageClass ||
+            m_function.getVisibility() != llvm::GlobalValue::DefaultVisibility ||
+            m_function.getAttributes().getRetAttrs().hasAttributes())
+        {
+            reject("unsupported function ABI or declaration");
+        }
+        // Narrow public arguments/returns have target-dependent extension ABI.
+        const auto abi_type = [&](const llvm::Type* type)
+        {
+            if (!type->isVoidTy() && !m_function.hasLocalLinkage() &&
+                width(type) < 32u)
+            {
+                reject("narrow public ABI is not supported");
+            }
+            return c_type(type);
+        };
+        m_out << (m_function.hasLocalLinkage() ? "static " : "")
+              << abi_type(m_function.getReturnType()) << " "
+              << symbol(m_function) << "(";
+        bool first = true;
+        for (const auto& arg : m_function.args())
+        {
+            if (m_function.getAttributes().getParamAttrs(arg.getArgNo()).hasAttributes())
+            {
+                reject("unsupported parameter attributes");
+            }
+            m_out << (first ? "" : ", ") << abi_type(arg.getType())
+                  << " " << value(&arg);
+            first = false;
+        }
+        m_out << (first ? "void" : "") << ")\n{\n";
+        for (const auto& block : m_function)
+        {
+            for (const auto& inst : block)
+            {
+                if (!inst.getType()->isVoidTy())
+                {
+                    m_out << "    " << c_type(inst.getType()) << " "
+                          << value(&inst) << ";\n";
+                    if (llvm::isa<llvm::PHINode>(inst))
+                    {
+                        m_out << "    " << c_type(inst.getType()) << " "
+                              << value(&inst) << "_edge;\n";
+                    }
+                }
+            }
+        }
+        // Explicit edges preserve arbitrary CFGs, including irreducible loops.
+        m_out << "    goto " << m_blocks.at(&m_function.getEntryBlock()) << ";\n";
+        for (const auto& block : m_function)
+        {
+            m_out << m_blocks.at(&block) << ":\n";
+            for (const auto& inst : block)
+            {
+                emit_instruction(inst);
+            }
+        }
+        m_out << "}\n\n";
+    }
+
+private:
+    std::string value(const llvm::Value* operand) const
+    {
+        if (const auto* constant = llvm::dyn_cast<llvm::ConstantInt>(operand))
+        {
+            (void)width(constant->getType());
+            return literal(constant->getZExtValue());
+        }
+        const auto it = m_values.find(operand);
+        if (it == m_values.end())
+        {
+            reject("unsupported operand (including undef, poison or constant expression)");
+        }
+        return it->second;
+    }
+
+    void edge(const llvm::BasicBlock* from, const llvm::BasicBlock* to)
+    {
+        // PHIs are parallel edge assignments, not sequential SSA copies.
+        for (const auto& inst : *to)
+        {
+            const auto* phi = llvm::dyn_cast<llvm::PHINode>(&inst);
+            if (phi == nullptr)
+            {
+                break;
+            }
+            m_out << "    " << value(phi) << "_edge = "
+                  << value(phi->getIncomingValueForBlock(from)) << ";\n";
+        }
+        for (const auto& inst : *to)
+        {
+            if (!llvm::isa<llvm::PHINode>(inst))
+            {
+                break;
+            }
+            m_out << "    " << value(&inst) << " = "
+                  << value(&inst) << "_edge;\n";
+        }
+        m_out << "    goto " << m_blocks.at(to) << ";\n";
+    }
+
+    void assign(const llvm::Instruction& inst, const std::string& expression)
+    {
+        m_out << "    " << value(&inst) << " = "
+              << narrow(inst.getType(), expression) << ";\n";
+    }
+
+    void emit_instruction(const llvm::Instruction& inst)
+    {
+        using I = llvm::Instruction;
+        if (llvm::isa<llvm::PHINode>(inst))
+        {
+            return;
+        }
+        if (const auto* ret = llvm::dyn_cast<llvm::ReturnInst>(&inst))
+        {
+            m_out << "    return";
+            if (ret->getReturnValue() != nullptr)
+            {
+                m_out << " " << value(ret->getReturnValue());
+            }
+            m_out << ";\n";
+            return;
+        }
+        if (const auto* branch = llvm::dyn_cast<llvm::BranchInst>(&inst))
+        {
+            if (branch->isUnconditional())
+            {
+                edge(inst.getParent(), branch->getSuccessor(0));
+            }
+            else
+            {
+                m_out << "    if (" << value(branch->getCondition()) << ")\n    {\n";
+                edge(inst.getParent(), branch->getSuccessor(0));
+                m_out << "    }\n    else\n    {\n";
+                edge(inst.getParent(), branch->getSuccessor(1));
+                m_out << "    }\n";
+            }
+            return;
+        }
+        if (const auto* sw = llvm::dyn_cast<llvm::SwitchInst>(&inst))
+        {
+            m_out << "    switch (" << value(sw->getCondition()) << ")\n    {\n";
+            for (const auto& entry : sw->cases())
+            {
+                m_out << "    case " << value(entry.getCaseValue()) << ":\n";
+                edge(inst.getParent(), entry.getCaseSuccessor());
+            }
+            m_out << "    default:\n";
+            edge(inst.getParent(), sw->getDefaultDest());
+            m_out << "    }\n";
+            return;
+        }
+        if (const auto* cmp = llvm::dyn_cast<llvm::ICmpInst>(&inst))
+        {
+            const unsigned bits = width(cmp->getOperand(0)->getType());
+            std::string a = wide(value(cmp->getOperand(0)));
+            std::string b = wide(value(cmp->getOperand(1)));
+            if (cmp->isSigned())
+            {
+                const auto sign = literal(uint64_t{1} << (bits - 1u));
+                a = "(" + a + " ^ " + sign + ")";
+                b = "(" + b + " ^ " + sign + ")";
+            }
+            const char* op = nullptr;
+            switch (cmp->getPredicate())
+            {
+            case llvm::CmpInst::ICMP_EQ: op = "=="; break;
+            case llvm::CmpInst::ICMP_NE: op = "!="; break;
+            case llvm::CmpInst::ICMP_SLT: case llvm::CmpInst::ICMP_ULT: op = "<"; break;
+            case llvm::CmpInst::ICMP_SLE: case llvm::CmpInst::ICMP_ULE: op = "<="; break;
+            case llvm::CmpInst::ICMP_SGT: case llvm::CmpInst::ICMP_UGT: op = ">"; break;
+            case llvm::CmpInst::ICMP_SGE: case llvm::CmpInst::ICMP_UGE: op = ">="; break;
+            default: reject("unsupported comparison");
+            }
+            assign(inst, a + " " + op + " " + b);
+            return;
+        }
+        if (const auto* select = llvm::dyn_cast<llvm::SelectInst>(&inst))
+        {
+            assign(inst, value(select->getCondition()) + " ? " +
+                         value(select->getTrueValue()) + " : " +
+                         value(select->getFalseValue()));
+            return;
+        }
+        if (inst.getOpcode() == I::Trunc || inst.getOpcode() == I::ZExt ||
+            inst.getOpcode() == I::SExt)
+        {
+            const unsigned bits = width(inst.getOperand(0)->getType());
+            std::string a = wide(value(inst.getOperand(0)));
+            if (inst.getOpcode() == I::SExt)
+            {
+                const auto sign = literal(uint64_t{1} << (bits - 1u));
+                a = "(" + a + " ^ " + sign + ") - " + sign;
+            }
+            assign(inst, a);
+            return;
+        }
+        if (const auto* binary = llvm::dyn_cast<llvm::BinaryOperator>(&inst))
+        {
+            const unsigned bits = width(binary->getType());
+            const auto a = wide(value(binary->getOperand(0)));
+            const auto b = wide(value(binary->getOperand(1)));
+            const char* op = nullptr;
+            switch (inst.getOpcode())
+            {
+            case I::Add: op = "+"; break;
+            case I::Sub: op = "-"; break;
+            case I::Mul: op = "*"; break;
+            case I::And: op = "&"; break;
+            case I::Or: op = "|"; break;
+            case I::Xor: op = "^"; break;
+            case I::Shl: op = "<<"; break;
+            case I::LShr: op = ">>"; break;
+            case I::AShr:
+                assign(inst, "llvm_to_c_ashr(" + a + ", " + b + ", " +
+                             std::to_string(bits) + "u)");
+                return;
+            default: reject(std::string("unsupported opcode: ") + inst.getOpcodeName());
+            }
+            // Widen before arithmetic to avoid C's signed integer promotions.
+            // LLVM poison (e.g. oversized shifts or violated nowrap flags)
+            // is outside this milestone's defined-behaviour contract.
+            assign(inst, a + " " + op + " " + b);
+            return;
+        }
+        reject(std::string("unsupported opcode: ") + inst.getOpcodeName());
+    }
+
+    const llvm::Function& m_function;
+    std::ostringstream& m_out;
+    std::map<const llvm::Value*, std::string> m_values;
+    std::map<const llvm::BasicBlock*, std::string> m_blocks;
+};
+}
+
+bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
+{
+    std::string verification;
+    llvm::raw_string_ostream diagnostic(verification);
+    if (llvm::verifyModule(module, &diagnostic))
+    {
+        error = diagnostic.str();
+        return false;
+    }
+    try
+    {
+        if (!module.global_empty() || !module.alias_empty() ||
+            !module.ifunc_empty() || !module.getModuleInlineAsm().empty())
+        {
+            reject("globals, aliases, ifuncs and module assembly are unsupported");
+        }
+        std::ostringstream out;
+        out << "#include <stdint.h>\n\n"
+            << "static inline uint64_t llvm_to_c_ashr(uint64_t a, uint64_t b, unsigned bits)\n"
+            << "{\n"
+            << "    const uint64_t sign = UINT64_C(1) << (bits - 1u);\n"
+            << "    const uint64_t mask = UINT64_MAX >> (64u - bits);\n"
+            << "    if (b == 0u || b >= bits)\n"
+            << "    {\n        return a;\n    }\n"
+            << "    return (a >> b) | ((a & sign) ? (mask ^ (mask >> b)) : UINT64_C(0));\n"
+            << "}\n\n";
+        for (const auto& function : module)
+        {
+            try
+            {
+                c_function_emitter(function, out).emit();
+            }
+            catch (const std::exception& ex)
+            {
+                reject(function.getName().str() + ": " + ex.what());
+            }
+        }
+        output = out.str();
+        error.clear();
+        return true;
+    }
+    catch (const std::exception& ex)
+    {
+        error = ex.what();
+        return false;
+    }
+}
+}

@@ -1,0 +1,44 @@
+name: LLVM to C foundation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'llvm_to_c/**'
+      - 'tests_llvm_to_c/**'
+      - 'common/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/ci_llvm_to_c.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'llvm_to_c/**'
+      - 'tests_llvm_to_c/**'
+      - 'common/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/ci_llvm_to_c.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up CMake 4.5.1
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3
+        with:
+          cmake-version: '4.5.1'
+      - name: Install LLVM SDK
+        run: sudo apt-get update && sudo apt-get install -y llvm-18-dev clang-18 ninja-build
+      - name: Configure standalone backend
+        run: |
+          cmake -S . -B build-llvm-to-c -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=ON \
+            -DLLVM_DIR="$(llvm-config-18 --cmakedir)"
+      - name: Build
+        run: cmake --build build-llvm-to-c --parallel 2
+      - name: Test
+        run: ctest --test-dir build-llvm-to-c --output-on-failure --no-tests=error -R '^llvm_to_c_'
