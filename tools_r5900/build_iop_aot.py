@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Build one ahead-of-time library per IOP IRX module from a runner capture.
 
-1. Capture: run the game once with SDBZ_IOP_AOT_CAPTURE=CAPTURE_DIR. Every
+1. Capture: run the game once with PS2_IOP_AOT_CAPTURE=CAPTURE_DIR. Every
    loaded IRX writes NAME@BASE.bin (relocated, linked .text) and .json.
 2. This script: iop_recomp (C++) translates each module to LLVM IR
    (NAME@BASE.ll + NAME@BASE.table.ll), clang compiles the IR, and lld links
    OUT/modules/IRX_NAME.dll (.so elsewhere) -- one library per module.
    Multiple captured variants of one name receive collision suffixes.
    Modules are built in parallel.
-3. Run the game with SDBZ_IOP_AOT=OUT/modules. The runtime loads every
+3. Run the game with PS2_IOP_AOT=OUT/modules. The runtime loads every
    library in the directory; each module activates only when its bytes in
    IOP RAM match the capture, otherwise it is interpreted.
 
@@ -702,10 +702,12 @@ def compile_split_pilot(args, clang, ir_dir, obj_dir, lib_dir, stem, suffix,
 
 
 def main():
+    from r5900_layout import default_game_directory
     parser = argparse.ArgumentParser()
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
-    parser.add_argument("--capture", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--elf", type=Path, help="Select the game ELF; defaults to PS2_GAME BOOT2")
+    parser.add_argument("--capture", type=Path)
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--opt", default="2", choices=["0", "1", "2", "3"])
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--bootstrap", action="store_true",
@@ -741,6 +743,13 @@ def main():
     parser.add_argument("--region-cache", type=Path,
                         help="Opt-in content-addressed split object cache outside inputs/output")
     args = parser.parse_args()
+    if args.capture is None or args.out is None:
+        try:
+            iop = default_game_directory(args.elf, claim=True) / "iop"
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        args.capture = args.capture or iop / "capture"
+        args.out = args.out or iop / "aot"
     split_mode = args.split_all or bool(args.split_module)
     if args.split_shared_memory_helpers and not split_mode:
         parser.error("--split-shared-memory-helpers requires --split-module or --split-all")

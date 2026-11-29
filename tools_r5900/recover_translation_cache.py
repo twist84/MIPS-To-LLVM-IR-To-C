@@ -29,10 +29,11 @@ import run_known_replays
 import shared_ee_ir as shared_ir
 import cache_backup
 import recovery_metrics as metrics
+from r5900_layout import canonical_ee, default_game_directory, game_runtime_dir, is_default_ee, history_dir as layout_history_dir
 
 
 def history_dir(base_work):
-    return base_work.parent / "ee-known-manifests"
+    return layout_history_dir(base_work)
 
 
 def pointer_path(base_work):
@@ -68,7 +69,7 @@ def check_source_header(elf, work, ir_sources):
             work / "translation-cache.json")
         if snapshot["inputs"]["ELF"] != run_game.sha256_path(elf):
             raise ValueError("source cache ELF differs")
-        if snapshot.get("emit_opt") != 0:
+        if snapshot.get("emit_opt") != 0 and not is_default_ee(work):
             raise ValueError("source cache is not the base EE profile")
         if not shared_ir.matching_sources(snapshot.get("ir_sources"), ir_sources):
             raise ValueError("source cache lowering inputs differ")
@@ -84,8 +85,8 @@ PROFILE_SUFFIXES = ("-O1", "-O2", "-O3", "-IR-O2", "-O2-native")
 PROFILE_DIRS = ("", "O1", "O2", "O3", "IR-O2", "O2-native")
 
 
-def native_profile(root, opt):
-    return root / PROFILE_DIRS[opt]
+def native_profile(root, opt, *, single_cache=False):
+    return root if single_cache or is_default_ee(root) else root / PROFILE_DIRS[opt]
 
 
 def legacy_recovery_directories(base_work):
@@ -274,7 +275,7 @@ def stage_verified_ir(elf, source, work, manifest, ir_sources):
 
 @metrics.measure("cache_promotion")
 def promote_canonical(base_work, work, validate, *, elf=None,
-                      preserved_profiles=(), opt=0):
+                      preserved_profiles=(), opt=0, single_cache=False):
     """Promote a child staging cache, retaining old contents and legacy profiles.
 
     Locks remain in place. The only path that changes with nesting depth is
@@ -311,7 +312,7 @@ def promote_canonical(base_work, work, validate, *, elf=None,
     try:
         if elf is not None:
             meta = work / "ir" / "ee_functions.json"
-            cache = native_profile(work, opt) / "translation-cache.json"
+            cache = native_profile(work, opt, single_cache=single_cache) / "translation-cache.json"
             original = {meta: meta.read_bytes(), cache: cache.read_bytes()}
             metadata = shared_ir.read_json(meta)
             snapshot = shared_ir.read_json(cache)
@@ -383,12 +384,12 @@ def promote_pointer(base_work, work):
 
 
 @metrics.measure("cache_validation")
-def validate_portable_cache(directory, elf, inputs, ir_sources, library_name, opt=0):
+def validate_portable_cache(directory, elf, inputs, ir_sources, library_name, opt=0, *, single_cache=False):
     """Authenticate the relocated guest IR and native objects before publication."""
     from link_native_objects import load_inputs
 
     metadata_path = directory / "ir" / "ee_functions.json"
-    profile = native_profile(directory, opt)
+    profile = native_profile(directory, opt, single_cache=single_cache)
     cache_path = profile / "translation-cache.json"
     if opt and shared_ir.ir_directory(profile) != metadata_path.parent:
         raise ValueError("recovered profile is not attached to staged shared IR")
@@ -487,6 +488,7 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
     """Reconstruct, link only the selected profile, then validate and promote."""
     if opt not in range(6):
         raise ValueError("invalid recovery native profile")
+    single_cache = is_default_ee(base_work)
     options = run_known_replays.recovery_recompiler_options(ir_jobs)
     source_root = run_game.SOURCE_DIR
     recomp = run_game.native_executable(build, "ee_recomp", config)
@@ -512,7 +514,8 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
     metrics.details("known_manifest_metadata_sha256", manifest.get("metadata_sha256"))
 
     def validate(directory):
-        validate_portable_cache(directory, elf, inputs, ir_sources, library_name, opt)
+        validate_portable_cache(directory, elf, inputs, ir_sources, library_name, opt,
+                                single_cache=single_cache)
 
     with ExitStack() as locks:
         # Lock the canonical and legacy source stores and all extant native
@@ -576,9 +579,10 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
             if opt:
                 candidates.append(old / ("legacy" + PROFILE_SUFFIXES[opt - 1]))
                 candidates.extend(old.glob("legacy-recovery-*" + PROFILE_SUFFIXES[opt - 1]))
-        profile = native_profile(work, opt)
-        if opt:
+        profile = native_profile(work, opt, single_cache=single_cache)
+        if opt or single_cache:
             shared_ir.publish(metadata_path, ir_sources, hashes)
+        if profile != work:
             profile.mkdir()
             shared_ir.attach(profile, metadata_path.parent)
         with metrics.stage("native_object_seeding"):
@@ -598,7 +602,7 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
         (work / "ir-comparison.json").write_text(
             json.dumps(comparison, indent=2) + "\n", encoding="utf-8")
         validate(work)
-        preserved_profiles = ([] if full_native_backup else
+        preserved_profiles = ([] if full_native_backup or single_cache else
                               canonical_shared_profiles(base_work, work))
         def validate_promoted(directory):
             validate(directory)
@@ -610,9 +614,24 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
                 shared_ir.publish(metadata, ir_sources, receipt["ir_hashes"])
 
         backup = promote_canonical(base_work, work, validate_promoted, elf=elf,
-                                   preserved_profiles=preserved_profiles, opt=opt)
+                                   preserved_profiles=preserved_profiles, opt=opt,
+                                   single_cache=single_cache)
         if backup is not None:
-            if not full_native_backup:
+            if single_cache:
+                # Keep recovery backups outside the one active generated tree.
+                archive_root = game_runtime_dir(base_work) / "recovery"
+                archive_root.mkdir(parents=True, exist_ok=True)
+                destination = archive_root / backup.name
+                try:
+                    if destination.exists():
+                        raise ValueError(f"recovery archive already exists: {destination}")
+                    backup.rename(destination)
+                except (OSError, ValueError) as error:
+                    print(f"WARNING: recovery succeeded but backup relocation failed: {error}",
+                          flush=True)
+                else:
+                    backup = cache_backup.compress_backup(destination, level=9 if full_native_backup else 1)
+            elif not full_native_backup:
                 try:
                     backup = cache_backup.partition_backup(backup, preserved_profiles)
                 except (OSError, ValueError) as error:
@@ -703,7 +722,7 @@ def main(argv=None):
     parser.add_argument("--config", choices=("Debug", "Release", "RelWithDebInfo",
                                             "MinSizeRel"), default="Release")
     parser.add_argument("--base-work-dir", type=Path,
-                        default=Path("build/ps2-game-hle"))
+                        default=None)
     parser.add_argument("--emit-jobs", type=int, default=8)
     parser.add_argument("--emit-opt", type=int, choices=range(6), default=0,
                         help="recover only this native profile (default O0)")
@@ -740,7 +759,12 @@ def main(argv=None):
             args.print_active or args.check_active_source or args.allow_ir_changes):
         parser.error("--migrate-source-fingerprints cannot be combined with other modes or --allow-ir-changes")
     if args.print_active:
-        print(active_work(args.base_work_dir.resolve()))
+        try:
+            work = (args.base_work_dir.resolve() if args.base_work_dir is not None else
+                    default_game_directory(args.elf) / "ee")
+            print(active_work(work))
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Cache resolution refused: {error}\n")
         return 0
     if args.elf is None:
         parser.error("--elf is required for recovery")
@@ -749,7 +773,8 @@ def main(argv=None):
     try:
         elf = args.elf.resolve(strict=True)
         build = args.build_dir.resolve()
-        base_work = args.base_work_dir.resolve()
+        base_work = canonical_ee(elf, args.base_work_dir,
+                                 claim=not (args.check_active_source or args.benchmark_reconstruct))
         if args.benchmark_reconstruct:
             report = args.timings_report or metrics.default_report(base_work, "ir-benchmark")
             with metrics.report("ir-benchmark", report, cache=str(base_work),

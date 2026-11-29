@@ -359,11 +359,11 @@ def test_replay_pair_is_cpu_only_and_uses_one_library():
             assert "--disc-folder" in command
             report = Path(command[command.index("--report") + 1])
             trace = Path(command[command.index("--trace-instructions") + 1])
-            cross = env.get("SDBZ_PAD0_CROSS_FIRST_POLL")
+            cross = env.get("PS2_PAD0_CROSS_FIRST_POLL")
             if cross:
-                assert cross == "200" and env["SDBZ_PAD0_CROSS_POLL_COUNT"] == "8"
+                assert cross == "200" and env["PS2_PAD0_CROSS_POLL_COUNT"] == "8"
             else:
-                assert "SDBZ_PAD0_CROSS_POLL_COUNT" not in env
+                assert "PS2_PAD0_CROSS_POLL_COUNT" not in env
             report.write_text(json.dumps({"dispatches": 6000000, "final_pc": 0x100008}))
             trace.write_text(
                 "attempt,pc,opcode_word,kind,reference_slot,hle_service\n" +
@@ -374,11 +374,11 @@ def test_replay_pair_is_cpu_only_and_uses_one_library():
             return type("Result", (), {"returncode": 4})()
         with patch.object(known.subprocess, "run", side_effect=fake_run), \
              patch.dict(known.os.environ, {
-                 "SDBZ_PAD0_CROSS_FIRST_POLL": "999",
-                 "SDBZ_PAD0_CROSS_POLL_COUNT": "99",
+                 "PS2_PAD0_CROSS_FIRST_POLL": "999",
+                 "PS2_PAD0_CROSS_POLL_COUNT": "99",
              }):
             result = known.replay_pair(elf, disc, root, "Release", work,
-                                       root / "output", 6000000, 600, 8)
+                                       root / "output", 6000000, 600, 8, branch_pc=0x00109d50)
         assert calls == [None, "200"]
         assert result["results"]["neutral"]["original_branch_0x00109d50"] == 0
         assert result["results"]["cross"]["original_branch_0x00109d50"] == 8
@@ -394,7 +394,7 @@ def test_incomplete_branch_trace_is_not_evidence():
             "# truncated=true range=0x00109d50:0x00109d50\n"
         )
         try:
-            known.trace_branch_count(trace)
+            known.trace_branch_count(trace, 0x00109d50)
         except ValueError as exc:
             assert "truncated" in str(exc)
         else:
@@ -428,10 +428,7 @@ def test_matched_launcher_never_falls_back_to_guest_rebuild():
     matched = launcher.index(
         'rem A paired experiment MUST use the existing guest IR'
     )
-    automatic = launcher.index(
-        'if not defined CACHE_FLAG (\n'
-        '    echo Guest translation cache is not reusable; regenerating IR automatically.'
-    )
+    automatic = launcher.index("rem Cold runs create one selected native cache")
     assert matched < automatic
     section = launcher[matched:automatic]
     assert "call :confirm_guest_cache_rebuild" not in launcher

@@ -32,14 +32,12 @@ if errorlevel 1 exit /b %errorlevel%
 
 echo === Generating all SDBZ IR modules, compiling objects, and linking ===
 echo This intentionally does not launch the game runner.
-python tools_r5900\run_game.py PS2_GAME\SLUS_214.42 ^
-    --work-dir=build\sdbz-all-native ^
+python tools_r5900\prepare_runtime_cache.py PS2_GAME\SLUS_214.42 ^
     --build-dir=build ^
     --config=Release ^
     --functions=all ^
     --emit-jobs=8 ^
-    --emit-opt=0 ^
-    --link-only
+    --emit-opt=0
 if errorlevel 1 exit /b %errorlevel%
 
 call "%~dp0probe_sdbz_all_native.bat"

@@ -5,10 +5,10 @@ ee_recomp -> LLVM IR -> host objects -> link_native_objects -> ee_game_runner.
 No BIOS, IOP, GS, DMA or general MMIO emulation is implied.
 
 Examples:
-  python tools_r5900/run_game.py SLUS_214.42 --build-dir build --trace
-  python tools_r5900/run_game.py SLUS_214.42 --hle-startup --auto-expand=16 --trace
-  python tools_r5900/run_game.py SLUS_214.42 --extra-functions=0x17f018,0x17edc8
-  python tools_r5900/run_game.py SLUS_214.42 --functions=all --work-dir=build/sdbz
+  python tools_r5900/run_game.py GAME.ELF --build-dir build --trace
+  python tools_r5900/run_game.py GAME.ELF --hle-startup --auto-expand=16 --trace
+  python tools_r5900/run_game.py GAME.ELF --extra-functions=0x17f018,0x17edc8
+  python tools_r5900/run_game.py GAME.ELF --functions=all
 """
 import argparse
 import functools
@@ -29,7 +29,7 @@ import time
 _tools_path = str(Path(__file__).resolve().parent)
 if _tools_path not in sys.path:
     sys.path.insert(0, _tools_path)
-from r5900_layout import SOURCE_DIR, tools_dir
+from r5900_layout import SOURCE_DIR, tools_dir, canonical_ee, is_default_ee, game_runtime_dir, history_dir
 import shared_ee_ir as shared_ir
 import recovery_metrics as metrics
 
@@ -94,7 +94,7 @@ def translation_inputs(elf, recomp, source_root):
     inputs = shared_ir.fingerprint_sources(paths, binary_keys={"ELF", "ee_recomp"})
     # Certificate mode changes only the linked host library. Never reuse
     # a DLL from the opposite mode as if it contained the requested table.
-    mode = b"1" if os.environ.get("SDBZ_NATIVE_ALU_CERTIFICATES") == "1" else b"0"
+    mode = b"1" if os.environ.get("PS2_NATIVE_ALU_CERTIFICATES") == "1" else b"0"
     inputs["native_alu_certificate_mode"] = hashlib.sha256(mode).hexdigest()
     return inputs
 
@@ -495,7 +495,7 @@ def archive_known_function_manifest(path, snapshot):
         owner = shared_ir.ir_directory(owner).parent
     if owner.name.startswith("recovery-"):
         owner = owner.parent
-    folder = owner.parent / "ee-known-manifests"
+    folder = history_dir(owner)
     folder.mkdir(parents=True, exist_ok=True)
     destination = folder / (
         f"ee-{inputs['ELF'][:12]}-{len(hashes):06d}-{digest[:16]}.json"
@@ -1111,7 +1111,14 @@ def batch_append_functions(recomp, elf, work, metadata_path, addresses,
 
     # Only guest-proven first entries are mandatory. Later speculative
     # table siblings may be rejected, but must never block the first.
-    output_dir = work / "extra" / ("batch_" + f"{targets[0]:08x}")
+    canonical = any(is_default_ee(path) for path in (work, *work.parents))
+    if canonical:
+        # Keep temporary and rejected lifts out of the single active IR store.
+        stage = game_runtime_dir(work) / "staging"
+        stage.mkdir(parents=True, exist_ok=True)
+        output_dir = Path(tempfile.mkdtemp(prefix="ee-append-", dir=stage))
+    else:
+        output_dir = work / "extra" / ("batch_" + f"{targets[0]:08x}")
     command = [
         recomp, elf, output_dir,
         "--functions=" + ",".join(f"0x{pc:08x}" for pc in targets),
@@ -1250,6 +1257,12 @@ def batch_append_functions(recomp, elf, work, metadata_path, addresses,
         hashes = dict(shared_state["ir_hashes"])
         hashes.update({path.name: sha256_path(path) for path in committed})
         shared_ir.publish(metadata_path, shared_state["ir_sources"], hashes)
+
+    if canonical:
+        try:
+            shutil.rmtree(output_dir)
+        except OSError as error:
+            print(f"Warning: temporary lift retained at {output_dir}: {error}", file=sys.stderr)
 
     print(f"auto-expand: appended {len(pending)} function(s) in one "
           f"discovery and metadata transaction", flush=True)
@@ -1488,7 +1501,8 @@ def main(argv=None):
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--config", default="Release", choices=("Debug", "Release", "RelWithDebInfo", "MinSizeRel"),
                         help="CMake configuration for multi-config generators (default: Release)")
-    parser.add_argument("--work-dir", type=Path, default=Path("build/game-run"))
+    parser.add_argument("--work-dir", type=Path, default=None,
+                        help="One active generated EE cache; use an explicit directory for experiments")
     parser.add_argument(
         "--functions", default="entry",
         help="'entry' (default), a positive function cap, or 'all'",
@@ -1676,7 +1690,7 @@ def main(argv=None):
         ]
         elf = args.elf.resolve(strict=True)
         build = args.build_dir.resolve()
-        work = args.work_dir.resolve()
+        work = canonical_ee(elf, args.work_dir)
         acquired_lock = shared_ir.ir_lock(work)
         acquired_lock.__enter__()
         lock = acquired_lock

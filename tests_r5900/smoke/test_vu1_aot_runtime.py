@@ -115,6 +115,18 @@ def main():
                                      capture_output=True, text=True)
             assert refused.returncode != 0
             assert "VU1 target changed" in refused.stderr, refused.stderr
+        static = root / "static-only"
+        for opt in ("0", "3"):
+            subprocess.run([sys.executable, str(builder), "--build-dir", str(recomp.parent),
+                            "--capture", str(capture), "--out", str(static),
+                            "--static-only", "--opt", opt, "--jobs", "2"], check=True)
+            receipt = json.loads((static / "vu1-static-receipt.json").read_text())
+            assert len(receipt["programs"]) == 3 and len(receipt["interpreter_only"]) == 1
+            assert len(list((static / "ir").glob("*.ll"))) == 4
+            assert (static / "vu1-objects.cmake").is_file()
+            assert not (static / "individual").exists() and not (static / "combined").exists()
+            assert not list(static.glob("*.dll")) and not list(static.glob("*.so"))
+            assert f"-O{opt}" in receipt["compiler_flags"]
         packaged = root / "packaged"
         subprocess.run([sys.executable, str(builder), "--build-dir", str(recomp.parent),
                         "--capture", str(capture), "--out", str(packaged),
