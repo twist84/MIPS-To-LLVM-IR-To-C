@@ -1,4 +1,5 @@
 #include "ee_runtime.h"
+#include "ee_memory.h"
 
 #include <array>
 #include <cstdint>
@@ -36,10 +37,112 @@ bool observe(void* user, uint32_t pc, uint32_t opcode, uint32_t kind,
     return !observer.m_reject || observer.m_count != 1u;
 }
 
+struct s_vu0_event
+{
+    uint32_t m_kind, m_mode, m_value, m_pc;
+};
+
+struct s_vu0_observer
+{
+    std::array<s_vu0_event, 16> m_events{};
+    size_t m_count = 0;
+    bool m_sync_fail = false;
+    bool m_control_fail = false;
+};
+
+uint32_t vu0_event(void* user, uint32_t kind, uint32_t mode,
+                   uint32_t value, uint32_t pc)
+{
+    auto& observer = *static_cast<s_vu0_observer*>(user);
+    if (observer.m_count >= observer.m_events.size())
+    {
+        std::abort();
+    }
+    observer.m_events[observer.m_count++] = {kind, mode, value, pc};
+    return static_cast<uint32_t>((kind == 0u ? observer.m_sync_fail : observer.m_control_fail) ?
+        ee::e_ee_vu0_sync_result::FAILED : ee::e_ee_vu0_sync_result::COMPLETE);
+}
+
+uint32_t vu0_sync(void* user, ee::s_ee_cpu_state*, ee::s_ee_vu0_state*,
+                  uint32_t mode, uint32_t pc)
+{
+    return vu0_event(user, 0u, mode, 0u, pc);
+}
+
+uint32_t vu0_control(void* user, ee::s_ee_cpu_state*, ee::s_ee_vu0_state*,
+                     uint32_t index, uint32_t value, uint32_t pc)
+{
+    return vu0_event(user, 1u, index, value, pc);
+}
+
 void word(uint64_t value)
 {
     // Emit each architectural value explicitly: no padding or host pointers.
     std::printf("%016llx ", static_cast<unsigned long long>(value));
+}
+
+void snapshot_vu0(const ee::s_ee_vu0_state& vu, ee::ee_memory& memory,
+                  const s_vu0_observer& observer)
+{
+    for (const auto value : vu.m_vi)
+    {
+        word(value);
+    }
+    for (const auto reg : {vu.m_acc, vu.m_q, vu.m_p})
+    {
+        word(reg.m_lo); word(reg.m_hi);
+    }
+    word(vu.m_mac_flags); word(vu.m_clip_flags); word(vu.m_status_flags);
+    word(vu.m_vpu_status); word(vu.m_fbrst); word(vu.m_cmsar1);
+    word(vu.m_tpc); word(vu.m_micro_pc); word(vu.m_cycle); word(vu.m_ee_cycle);
+    word(vu.m_running); word(vu.m_e_bit); word(vu.m_m_bit);
+    for (const auto& entry : vu.m_ialu)
+    {
+        word(entry.m_register_mask); word(entry.m_latency); word(entry.m_start_cycle);
+    }
+    word(vu.m_ialu_read_pos); word(vu.m_ialu_write_pos); word(vu.m_ialu_count);
+    word(vu.m_branch); word(vu.m_branch_pc); word(vu.m_delay_branch_pc);
+    word(vu.m_take_delay_branch); word(vu.m_vi_backup_cycles);
+    word(vu.m_vi_backup_register); word(vu.m_vi_backup_old_value);
+    word(vu.m_vf_memory_ready_cycle);
+    for (const auto& entry : vu.m_vf_memory_issues)
+    {
+        word(entry.m_ready_cycle); word(entry.m_register); word(entry.m_lane_mask);
+    }
+    word(vu.m_vf_memory_issue_index); word(vu.m_acc_overflow_mask);
+    word(vu.m_q_ready_cycle); word(vu.m_q_pending_bits); word(vu.m_q_pending);
+    word(vu.m_q_pending_flags);
+    for (const auto& entry : vu.m_clip_issues)
+    {
+        word(entry.m_ready_cycle); word(entry.m_value);
+    }
+    for (const auto& entry : vu.m_upper_fmac_issues)
+    {
+        word(entry.m_ready_cycle); word(entry.m_register);
+        word(entry.m_lane_mask); word(entry.m_mac); word(entry.m_product_sticky);
+    }
+    // Include both full memory fingerprints and every byte of the bounded
+    // EE RAM allocation. The fixture does not run VU0 microcode.
+    const auto fingerprint = [](const auto& bytes)
+    {
+        uint64_t hash = 14695981039346656037ull;
+        for (const auto byte : bytes)
+        {
+            hash = (hash ^ byte) * 1099511628211ull;
+        }
+        return hash;
+    };
+    word(fingerprint(vu.m_data_memory)); word(fingerprint(vu.m_micro_memory));
+    for (uint32_t address = 0u; address < 0x200u; address += 8u)
+    {
+        word(memory.read64(address));
+    }
+    word(observer.m_count);
+    for (size_t index = 0; index < observer.m_count; ++index)
+    {
+        const auto& event = observer.m_events[index];
+        word(event.m_kind); word(event.m_mode); word(event.m_value); word(event.m_pc);
+    }
 }
 
 void snapshot(const ee::s_ee_cpu_state& cpu, const ee::s_ee_runtime& rt,
@@ -103,7 +206,8 @@ int main(int argc, char** argv)
     const bool checked_dadd = mode == "checked-dadd-delay";
     const bool cop1 = mode.starts_with("cop1-");
     const bool mmi = mode == "mmi-o0" || mode == "mmi-o3";
-    if (!scalar && !control && !checked_add && !checked_dadd && !cop1 && !mmi)
+    const bool vu0 = mode.starts_with("vu0-");
+    if (!scalar && !control && !checked_add && !checked_dadd && !cop1 && !mmi && !vu0)
     {
         return 2;
     }
@@ -133,6 +237,9 @@ int main(int argc, char** argv)
                     ee::s_ee_cpu_state cpu{};
                     ee::s_ee_runtime runtime{};
                     s_observer observer{};
+                    ee::s_ee_vu0_state vu{};
+                    s_vu0_observer vu_observer{};
+                    ee::ee_memory memory(vu0 ? 0x200u : 0u);
                     std::array<ee::s_ee_instruction_trace_entry, 64> trace{};
                     for (unsigned reg = 1; reg < 32u; ++reg)
                     {
@@ -181,8 +288,56 @@ int main(int argc, char** argv)
                             cpu.m_fpr[1] = static_cast<uint32_t>(values[i]);
                         }
                     }
+                    if (vu0)
+                    {
+                        const auto pack = [](uint32_t lo, uint32_t hi)
+                        {
+                            return uint64_t{lo} | (uint64_t{hi} << 32u);
+                        };
+                        cpu.m_gpr[8] = {lhs_lo, lhs_hi};
+                        cpu.m_gpr[9].m_lo = (flags & 1u) != 0u ? 0x104u : 0x100u;
+                        cpu.m_gpr[31].m_lo = 0x00140000u;
+                        cpu.m_vu0[0] = {0u, 0x3f80000000000000ull};
+                        for (unsigned reg = 1u; reg < 32u; ++reg)
+                        {
+                            cpu.m_vu0[reg] = {
+                                pack(fp_values[(i + reg - 1u) % 8u], fp_values[(j + reg) % 8u]),
+                                pack(fp_values[(i + j + reg) % 8u], fp_values[(i + flags + reg) % 8u])
+                            };
+                            vu.m_vi[reg] = (0x1234u + reg + static_cast<uint32_t>(i * 17u)) & 0xffffu;
+                        }
+                        vu.m_acc = {pack(fp_values[i], fp_values[j]),
+                                    pack(fp_values[(i + flags) % 8u], fp_values[(j + flags) % 8u])};
+                        vu.m_q.m_lo = 0x3f800000u;
+                        vu.m_p.m_lo = 0x40000000u;
+                        vu.m_mac_flags = 0x1234u;
+                        vu.m_status_flags = 0x30u;
+                        vu.m_clip_flags = 0x345678u;
+                        vu.m_vpu_status = (flags & 1u) != 0u ? 0x100u : 0u;
+                        vu.m_acc_overflow_mask = flags;
+                        vu.m_cycle = 16u;
+                        vu.m_ee_cycle = 16u;
+                        vu_observer.m_sync_fail = (flags & 2u) != 0u && (j & 1u) == 0u;
+                        vu_observer.m_control_fail = (flags & 2u) != 0u && (j & 1u) != 0u;
+                        runtime.m_user = &memory;
+                        runtime.m_vu0_state = &vu;
+                        runtime.m_vu0_user = &vu_observer;
+                        runtime.m_vu0_sync = vu0_sync;
+                        runtime.m_vu0_control_user = &vu_observer;
+                        runtime.m_vu0_control = vu0_control;
+                        if ((flags & 2u) == 0u)
+                        {
+                            memory.set_ram_range(0u, 0x200u);
+                        }
+                        for (uint32_t address = 0u; address < 0x200u; address += 8u)
+                        {
+                            memory.write64(address, 0x0123456789abcdefull ^ (uint64_t{address} << 32u));
+                        }
+                        memory.write64(0x100u, rhs_lo);
+                        memory.write64(0x108u, rhs_hi);
+                    }
                     cpu.m_pc = scalar ? 0x00120000u : (control || mmi) ? 0x00100000u :
-                               cop1 ? 0x00130000u : 0x00150000u;
+                               (cop1 || vu0) ? 0x00130000u : 0x00150000u;
                     if (scalar && (flags & 1u))
                     {
                         cpu.m_pc += 22u * 4u;
@@ -260,6 +415,23 @@ int main(int argc, char** argv)
                         {
                             return 9;
                         }
+                    }
+                    if (vu0)
+                    {
+                        if (runtime.m_guest_instruction_attempts == 0u)
+                        {
+                            return 10;
+                        }
+                        // Independent success-path check: the aligned LQC2
+                        // to VF6 consumes both halves of the real RAM value.
+                        if (mode == "vu0-lqc2_vf6" && (flags & 1u) == 0u &&
+                            observation != 3u &&
+                            (result != 3u || cpu.m_vu0[6].m_lo != rhs_lo ||
+                             cpu.m_vu0[6].m_hi != rhs_hi))
+                        {
+                            return 11;
+                        }
+                        snapshot_vu0(vu, memory, vu_observer);
                     }
                     snapshot(cpu, runtime, observer, result);
                 }

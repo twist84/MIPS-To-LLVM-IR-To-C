@@ -28,12 +28,16 @@ cases = {
 }
 
 # All established EE/COP1 modules are mandatory, including the expanded
-# 37 COP1 modes. VU inventory has a distinct execution contract.
+# 37 COP1 modes. VU0 uses the same EE entry ABI; VU1 has a separate gate.
 report = json.loads((inventory / "inventory.json").read_text())
 for name, row in report["fixtures"].items():
     if name.startswith("cop1-"):
         assert row["converted"], (name, row["first_blocker"])
         cases[name] = "guest_fpu_compare_test"
+    elif name.startswith("vu0-"):
+        assert row["converted"], (name, row["first_blocker"])
+        cases[name] = "guest_vu0_transfer_test"
+assert len(cases) == 93
 
 def run(*args):
     subprocess.run(args, check=True)
@@ -48,10 +52,11 @@ for name, symbol in cases.items():
             flags = ["-std=c23"] if label == "c" else ["-Wno-override-module"]
             run(clang, *flags, opt, "-c", str(source), "-o", str(obj))
             run("c++", "-std=c++23", "-O2", "-I", str(include),
-                "-I", str(include / "ee"), f"-DLLVM_TO_C_GUEST={symbol}",
+                "-I", str(include / "ee"), "-I", str(root / "r5900" / "src" / "runtime"),
+                f"-DLLVM_TO_C_GUEST={symbol}",
                 str(driver), str(obj), str(runtime), "-pthread", "-ldl",
                 "-o", str(executable))
-            actual = subprocess.check_output([str(executable), name])
+            actual = subprocess.check_output([str(executable), name], timeout=60)
             rows = actual.splitlines()
             assert len(rows) == 1024, (name, label, opt, len(rows))
             if expected is None:
@@ -62,4 +67,5 @@ for name, symbol in cases.items():
                     zip(expected[first].split(), rows[first].split())) if a != b]
                 raise AssertionError(f"{name} {label} {opt}: case {first}, fields {fields[:8]}")
             print(f"{name} {label} {opt}: 1024 cases PASS", flush=True)
-print(f"EE differential execution: {len(cases) * 1024} cases, {len(cases) * 3072} comparisons PASS")
+print("EE differential execution: 44032 cases, 132096 comparisons PASS")
+print("VU0 differential execution: 51200 cases, 153600 comparisons PASS")
