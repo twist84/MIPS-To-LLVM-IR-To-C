@@ -20,12 +20,12 @@ if not exist "%CXX%" (
     exit /b 1
 )
 
-set "SDBZ_IOP_ROM0=%CD%\build\openps2bios\rom0.bin"
-set "SDBZ_ISO=D:\Games\PS2_ISO\Super Dragon Ball Z (USA).iso"
+set "PS2_IOP_ROM0=%CD%\build\openps2bios\rom0.bin"
+set "PS2_ISO=D:\Games\PS2_ISO\Super Dragon Ball Z (USA).iso"
 set "GAME_KEY="
 for /f "usebackq delims=" %%I in (`python "tools_r5900\r5900_layout.py" "PS2_GAME\SLUS_214.42" --claim`) do set "GAME_KEY=%%I"
 if not defined GAME_KEY exit /b 1
-set "SDBZ_WORK=generated\%GAME_KEY%\ee"
+set "PS2_WORK=generated\%GAME_KEY%\ee"
 set "SESSION_DIR=runtime\%GAME_KEY%\cdvd"
 rem OpenPS2BIOS scans the real IOPRP image after the RESET command before
 rem it publishes BOOTEND. The general 256-poll diagnostic is intentionally
@@ -33,12 +33,12 @@ rem short, but cuts off that legitimate firmware work.
 if not defined SIF_POLL_LIMIT set "SIF_POLL_LIMIT=2048"
 echo IOP SMFLAG poll diagnostic limit: %SIF_POLL_LIMIT%
 set "TRACE_FLAG="
-if "%SDBZ_TRACE%"=="1" (
+if "%PS2_TRACE%"=="1" (
     set "TRACE_FLAG=--trace"
     echo Native EE syscall/thread trace enabled.
 )
 if not exist "%SESSION_DIR%" mkdir "%SESSION_DIR%"
-python tools_r5900\prepare_runtime_cache.py PS2_GAME\SLUS_214.42 --work-dir "%SDBZ_WORK%" --emit-opt=0 --emit-jobs=8
+python tools_r5900\prepare_runtime_cache.py PS2_GAME\SLUS_214.42 --work-dir "%PS2_WORK%" --emit-opt=0 --emit-jobs=8
 if errorlevel 1 exit /b 1
 
 del /q "%SESSION_DIR%\run.log" 2>nul
@@ -55,7 +55,7 @@ set "RECOMPILE_FLAG=--no-recompile"
 set "PASS_KIND=cached expansion"
 echo ==== %PASS_KIND% pass %1 ==== >> "%SESSION_DIR%\run.log"
 python tools_r5900\run_game.py PS2_GAME\SLUS_214.42 ^
-    --work-dir="%SDBZ_WORK%" ^
+    --work-dir="%PS2_WORK%" ^
     --report="%SESSION_DIR%\first-boot.json" ^
     --build-dir=build ^
     --config=Release ^
@@ -69,7 +69,7 @@ python tools_r5900\run_game.py PS2_GAME\SLUS_214.42 ^
     --timeout-seconds=120 ^
     --auto-expand=128 %TRACE_FLAG% ^
     %RECOMPILE_FLAG% ^
-    --disc-image="%SDBZ_ISO%" >> "%SESSION_DIR%\run.log" 2>&1
+    --disc-image="%PS2_ISO%" >> "%SESSION_DIR%\run.log" 2>&1
 set "RUN_RESULT=%errorlevel%"
 exit /b 0
 

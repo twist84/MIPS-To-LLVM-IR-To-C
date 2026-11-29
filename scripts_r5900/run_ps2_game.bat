@@ -47,64 +47,64 @@ exit /b %ERRORLEVEL%
 
 :p40_apply
 set "PS2_P40_UPDATED="
-if /I "%P40_PRESET%"=="--p40-listen" set "SDBZ_P40_LISTEN=1"
+if /I "%P40_PRESET%"=="--p40-listen" set "PS2_P40_LISTEN=1"
 if not defined REQUESTED_SESSION_MODE set "REQUESTED_SESSION_MODE=full"
 if not defined REQUESTED_PAD_PROFILE set "REQUESTED_PAD_PROFILE=neutral"
-set "SDBZ_EE_OPT=5"
-set "SDBZ_SKIP_HEADLESS_EXPANSION=1"
-set "SDBZ_SPEED_PERCENT=0"
+set "PS2_EE_OPT=5"
+set "PS2_SKIP_HEADLESS_EXPANSION=1"
+set "PS2_SPEED_PERCENT=0"
 rem Opt-in real-time listening; default P40 remains uncapped and device-free.
-if "%SDBZ_P40_LISTEN%"=="1" (
-    set "SDBZ_SPEED_PERCENT=100"
-    if not defined SDBZ_HOST_AUDIO set "SDBZ_HOST_AUDIO=1"
+if "%PS2_P40_LISTEN%"=="1" (
+    set "PS2_SPEED_PERCENT=100"
+    if not defined PS2_HOST_AUDIO set "PS2_HOST_AUDIO=1"
 )
-if not defined SDBZ_HOST_AUDIO set "SDBZ_HOST_AUDIO=0"
+if not defined PS2_HOST_AUDIO set "PS2_HOST_AUDIO=0"
 
 set "MAX_DISPATCHES=40000000"
 set "MAX_EXPANSION_DISPATCHES=40000000"
 set "MAX_REPLAY_DISPATCHES=40000000"
 rem Optional short diagnostic budget; normal P40 remains 40 million.
-if defined SDBZ_P40_MAX_DISPATCHES set "MAX_DISPATCHES=%SDBZ_P40_MAX_DISPATCHES%"
-if defined SDBZ_P40_MAX_DISPATCHES set "MAX_EXPANSION_DISPATCHES=%SDBZ_P40_MAX_DISPATCHES%"
-if defined SDBZ_P40_MAX_DISPATCHES set "MAX_REPLAY_DISPATCHES=%SDBZ_P40_MAX_DISPATCHES%"
+if defined PS2_P40_MAX_DISPATCHES set "MAX_DISPATCHES=%PS2_P40_MAX_DISPATCHES%"
+if defined PS2_P40_MAX_DISPATCHES set "MAX_EXPANSION_DISPATCHES=%PS2_P40_MAX_DISPATCHES%"
+if defined PS2_P40_MAX_DISPATCHES set "MAX_REPLAY_DISPATCHES=%PS2_P40_MAX_DISPATCHES%"
 set "BOOT_TIMEOUT_SECONDS=600"
 
 rem Lean gameplay defaults; explicit caller overrides retain diagnostics.
 rem F6/F7/F8 remain available for on-demand main-thread/GPU/PC profiles.
 rem Set collectors to 1 before launching to restore whole-session diagnostics.
-if not defined SDBZ_RUNTIME_PROFILE set "SDBZ_RUNTIME_PROFILE=0"
-if not defined SDBZ_REPORT_HOTSPOTS set "SDBZ_REPORT_HOTSPOTS=0"
-if not defined SDBZ_REPORT_BOUNDARY_TIMING set "SDBZ_REPORT_BOUNDARY_TIMING=0"
-if not defined SDBZ_VU1_NATIVE_OVERLAP_PROFILE set "SDBZ_VU1_NATIVE_OVERLAP_PROFILE=0"
-echo P40 diagnostics: runtime=%SDBZ_RUNTIME_PROFILE% hotspots=%SDBZ_REPORT_HOTSPOTS% boundary=%SDBZ_REPORT_BOUNDARY_TIMING% overlap=%SDBZ_VU1_NATIVE_OVERLAP_PROFILE%
-set "SDBZ_TRACE_BUFFERED=1"
-set "SDBZ_REPORT_SNAPSHOT_MS=2000"
+if not defined PS2_RUNTIME_PROFILE set "PS2_RUNTIME_PROFILE=0"
+if not defined PS2_REPORT_HOTSPOTS set "PS2_REPORT_HOTSPOTS=0"
+if not defined PS2_REPORT_BOUNDARY_TIMING set "PS2_REPORT_BOUNDARY_TIMING=0"
+if not defined PS2_VU1_NATIVE_OVERLAP_PROFILE set "PS2_VU1_NATIVE_OVERLAP_PROFILE=0"
+echo P40 diagnostics: runtime=%PS2_RUNTIME_PROFILE% hotspots=%PS2_REPORT_HOTSPOTS% boundary=%PS2_REPORT_BOUNDARY_TIMING% overlap=%PS2_VU1_NATIVE_OVERLAP_PROFILE%
+set "PS2_TRACE_BUFFERED=1"
+set "PS2_REPORT_SNAPSHOT_MS=2000"
 rem Progress text only; retain exact dispatch counters and periodic snapshots.
-set "SDBZ_REPORT_PROGRESS_EVERY=8192"
-set "SDBZ_DISPATCH_TRACE_EVERY=1024"
+set "PS2_REPORT_PROGRESS_EVERY=8192"
+set "PS2_DISPATCH_TRACE_EVERY=1024"
 rem Host polling gate; every observed guest field advance is still serviced.
-set "SDBZ_WINDOW_PUMP_STRIDE=64"
+set "PS2_WINDOW_PUMP_STRIDE=64"
 
-set "SDBZ_EE_DIRECT_DISPATCH=1"
-set "SDBZ_VU1_ASYNC=1"
-set "SDBZ_GS_ASYNC=1"
+set "PS2_EE_DIRECT_DISPATCH=1"
+set "PS2_VU1_ASYNC=1"
+set "PS2_GS_ASYNC=1"
 rem Diagnostic controls: preserve the P40 workload while isolating host workers.
-if "%SDBZ_P40_SYNC_VU1%"=="1" set "SDBZ_VU1_ASYNC=0"
-if "%SDBZ_P40_SYNC_GS%"=="1" set "SDBZ_GS_ASYNC=0"
+if "%PS2_P40_SYNC_VU1%"=="1" set "PS2_VU1_ASYNC=0"
+if "%PS2_P40_SYNC_GS%"=="1" set "PS2_GS_ASYNC=0"
 rem Retail-validated experimental mode; regular runner defaults remain unchanged.
-set "SDBZ_GS_GPU_VRAM=1"
+set "PS2_GS_GPU_VRAM=1"
 rem Disable byte-wise image hashing, retain committed event/QWC counters.
-set "SDBZ_GIF_IMAGE_DIGEST=0"
+set "PS2_GIF_IMAGE_DIGEST=0"
 
-set "SDBZ_VU1_AOT="
+set "PS2_VU1_AOT="
 rem Compare already-built native inventories without changing other P40 settings.
-if defined SDBZ_P40_VU1_AOT set "SDBZ_VU1_AOT=%SDBZ_P40_VU1_AOT%"
-set "SDBZ_VU1_AOT_CAPTURE="
-set "SDBZ_VU1_AOT_CAPTURE_MISSES="
+if defined PS2_P40_VU1_AOT set "PS2_VU1_AOT=%PS2_P40_VU1_AOT%"
+set "PS2_VU1_AOT_CAPTURE="
+set "PS2_VU1_AOT_CAPTURE_MISSES="
 
 set "EE_WEBGPU_SNAPSHOT=1"
 set "EE_WEBGPU_WINDOW=1"
-echo P40 preset: speed=%SDBZ_SPEED_PERCENT% audio=%SDBZ_HOST_AUDIO% opt=%SDBZ_EE_OPT% dispatches=%MAX_DISPATCHES%
+echo P40 preset: speed=%PS2_SPEED_PERCENT% audio=%PS2_HOST_AUDIO% opt=%PS2_EE_OPT% dispatches=%MAX_DISPATCHES%
 goto :validate_launcher_options
 
 :parse_launcher_options
@@ -184,12 +184,12 @@ if defined P40_PRESET if /I not "%REQUESTED_SESSION_MODE%"=="full" (
     exit /b 2
 )
 rem All optimisation levels use one active generated EE cache.
-if not defined SDBZ_EE_OPT set "SDBZ_EE_OPT=0"
-if not "%SDBZ_EE_OPT%"=="0" if not "%SDBZ_EE_OPT%"=="1" if not "%SDBZ_EE_OPT%"=="2" if not "%SDBZ_EE_OPT%"=="3" if not "%SDBZ_EE_OPT%"=="4" if not "%SDBZ_EE_OPT%"=="5" (
-    echo ERROR: SDBZ_EE_OPT must be 0..5 ^(4=O2 IR + O2 backend, 5=host-native O2 backend^).
+if not defined PS2_EE_OPT set "PS2_EE_OPT=0"
+if not "%PS2_EE_OPT%"=="0" if not "%PS2_EE_OPT%"=="1" if not "%PS2_EE_OPT%"=="2" if not "%PS2_EE_OPT%"=="3" if not "%PS2_EE_OPT%"=="4" if not "%PS2_EE_OPT%"=="5" (
+    echo ERROR: PS2_EE_OPT must be 0..5 ^(4=O2 IR + O2 backend, 5=host-native O2 backend^).
     exit /b 2
 )
-if not "%SDBZ_EE_OPT%"=="0" if /I not "%REQUESTED_SESSION_MODE%"=="full" if /I not "%REQUESTED_SESSION_MODE%"=="recover" (
+if not "%PS2_EE_OPT%"=="0" if /I not "%REQUESTED_SESSION_MODE%"=="full" if /I not "%REQUESTED_SESSION_MODE%"=="recover" (
     echo ERROR: Optimized EE cache experiments require --full or --recover-cache.
     exit /b 2
 )
@@ -234,24 +234,24 @@ if defined LIVE_RELINK_ARG if defined CACHE_MISS_ARGS (
     exit /b 2
 )
 if /I "%REQUESTED_PAD_PROFILE%"=="cross" (
-    set "SDBZ_PAD0_SCRIPT="
-    set "SDBZ_PAD0_CROSS_FIRST_POLL=200"
-    set "SDBZ_PAD0_CROSS_POLL_COUNT=8"
+    set "PS2_PAD0_SCRIPT="
+    set "PS2_PAD0_CROSS_FIRST_POLL=200"
+    set "PS2_PAD0_CROSS_POLL_COUNT=8"
 )
 if /I "%REQUESTED_PAD_PROFILE%"=="neutral" (
-    set "SDBZ_PAD0_SCRIPT="
-    set "SDBZ_PAD0_CROSS_FIRST_POLL="
-    set "SDBZ_PAD0_CROSS_POLL_COUNT="
+    set "PS2_PAD0_SCRIPT="
+    set "PS2_PAD0_CROSS_FIRST_POLL="
+    set "PS2_PAD0_CROSS_POLL_COUNT="
 )
-if /I "%REQUESTED_SESSION_MODE%"=="matched" set "SDBZ_PAD0_SCRIPT="
+if /I "%REQUESTED_SESSION_MODE%"=="matched" set "PS2_PAD0_SCRIPT="
 set "CAPTURE_PROFILE=neutral"
-if defined SDBZ_PAD0_CROSS_FIRST_POLL set "CAPTURE_PROFILE=pad-custom"
-if defined SDBZ_PAD0_CROSS_POLL_COUNT set "CAPTURE_PROFILE=pad-custom"
-if "%SDBZ_PAD0_CROSS_FIRST_POLL%"=="200" if "%SDBZ_PAD0_CROSS_POLL_COUNT%"=="8" set "CAPTURE_PROFILE=cross"
-if defined SDBZ_PAD0_SCRIPT set "CAPTURE_PROFILE=pad-script"
+if defined PS2_PAD0_CROSS_FIRST_POLL set "CAPTURE_PROFILE=pad-custom"
+if defined PS2_PAD0_CROSS_POLL_COUNT set "CAPTURE_PROFILE=pad-custom"
+if "%PS2_PAD0_CROSS_FIRST_POLL%"=="200" if "%PS2_PAD0_CROSS_POLL_COUNT%"=="8" set "CAPTURE_PROFILE=cross"
+if defined PS2_PAD0_SCRIPT set "CAPTURE_PROFILE=pad-script"
 
 set "DISC_ROOT=%CD%\PS2_GAME"
-if defined SDBZ_DISC_ROOT set "DISC_ROOT=%SDBZ_DISC_ROOT%"
+if defined PS2_DISC_ROOT set "DISC_ROOT=%PS2_DISC_ROOT%"
 if not defined EMIT_JOBS set "EMIT_JOBS=%NUMBER_OF_PROCESSORS%"
 if not defined EMIT_JOBS set "EMIT_JOBS=8"
 rem Cold builds translate every statically discovered EE function once
@@ -260,10 +260,10 @@ rem guest for a ~3 s compile and relink at each cache miss. Live cache-miss
 rem expansion still covers PCs that static discovery missed.
 rem PRECOMPILE_ALL=0 restores the entry-only cold start.
 if not defined PRECOMPILE_ALL set "PRECOMPILE_ALL=1"
-rem Pure guest poll loops (e.g. the SDBZ VSync wait) run one real iteration
+rem Pure guest poll loops run one real iteration
 rem per native slice; the runner charges the remaining budgeted iterations.
-rem Guest-visible results are identical. SDBZ_IDLE_SKIP=0 disables it.
-if not defined SDBZ_IDLE_SKIP set "SDBZ_IDLE_SKIP=1"
+rem Guest-visible results are identical. PS2_IDLE_SKIP=0 disables it.
+if not defined PS2_IDLE_SKIP set "PS2_IDLE_SKIP=1"
 if not defined SIF_POLL_LIMIT set "SIF_POLL_LIMIT=2048"
 rem Bound each native auto-expansion session; both limits are configurable.
 rem EXPANSION_PASSES: 1..64, number of bounded passes (default 8).
@@ -271,7 +271,7 @@ rem EXPANSION_PER_PASS: 1..1024, newly emitted functions per pass (default 128).
 rem Stop early at genuine guest blockers; never fabricate completion.
 if not defined EXPANSION_PASSES set "EXPANSION_PASSES=8"
 if not defined EXPANSION_PER_PASS set "EXPANSION_PER_PASS=128"
-if not defined SDBZ_REPORT_SNAPSHOT_MS set "SDBZ_REPORT_SNAPSHOT_MS=2000"
+if not defined PS2_REPORT_SNAPSHOT_MS set "PS2_REPORT_SNAPSHOT_MS=2000"
 
 where python >nul 2>nul
 if errorlevel 1 (
@@ -302,12 +302,12 @@ set "BASE_WORK_DIR=%GENERATED_GAME%\ee"
 set "SESSION_DIR=runtime\%GAME_KEY%"
 set "WORK_DIR=%BASE_WORK_DIR%"
 echo Game identity: %GAME_KEY%
-if not defined SDBZ_VU1_AOT if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "SDBZ_VU1_AOT=static"
-if defined P40_PRESET echo P40 VU1 AOT: "%SDBZ_VU1_AOT%"
+if not defined PS2_VU1_AOT if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "PS2_VU1_AOT=static"
+if defined P40_PRESET echo P40 VU1 AOT: "%PS2_VU1_AOT%"
 if /I "%PS2_GAME_RESOLVE_ONLY%"=="1" exit /b 0
 
 rem Mount the shared slot 1 card unless explicitly overridden.
-if not defined SDBZ_MEMCARD if exist "runtime\memcards\slot1.ps2" set "SDBZ_MEMCARD=%CD%\runtime\memcards\slot1.ps2"
+if not defined PS2_MEMCARD if exist "runtime\memcards\slot1.ps2" set "PS2_MEMCARD=%CD%\runtime\memcards\slot1.ps2"
 
 rem The CMake/LLVM toolchain on Windows uses the Visual Studio x64 SDK.
 if defined VCToolsInstallDir goto :toolchain_ready
@@ -388,10 +388,10 @@ if "%EE_WEBGPU_MODE%"=="ON" (
 )
 set "VU1_STATIC_MANIFEST="
 if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "VU1_STATIC_MANIFEST=%CD%\%GENERATED_GAME%\vu1\static\vu1-objects.cmake"
-if not defined SDBZ_VU1_AOT if defined VU1_STATIC_MANIFEST set "SDBZ_VU1_AOT=static"
-if not defined SDBZ_VU1_AOT_CAPTURE_MISSES set "SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\%GENERATED_GAME%\vu1\capture"
-if not exist "%SDBZ_VU1_AOT_CAPTURE_MISSES%" mkdir "%SDBZ_VU1_AOT_CAPTURE_MISSES%"
-if not defined SDBZ_IOP_AOT if exist "%GENERATED_GAME%\iop\aot\modules" set "SDBZ_IOP_AOT=%CD%\%GENERATED_GAME%\iop\aot\modules"
+if not defined PS2_VU1_AOT if defined VU1_STATIC_MANIFEST set "PS2_VU1_AOT=static"
+if not defined PS2_VU1_AOT_CAPTURE_MISSES set "PS2_VU1_AOT_CAPTURE_MISSES=%CD%\%GENERATED_GAME%\vu1\capture"
+if not exist "%PS2_VU1_AOT_CAPTURE_MISSES%" mkdir "%PS2_VU1_AOT_CAPTURE_MISSES%"
+if not defined PS2_IOP_AOT if exist "%GENERATED_GAME%\iop\aot\modules" set "PS2_IOP_AOT=%CD%\%GENERATED_GAME%\iop\aot\modules"
 echo === Configuring native host tools ===
 if exist "build\CMakeCache.txt" (
     cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" "-DEE_VU1_AOT_STATIC_MANIFEST=%VU1_STATIC_MANIFEST%" -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
@@ -403,7 +403,7 @@ if errorlevel 1 exit /b 1
 echo === Building native EE runner and recompiler ===
 cmake --build build --config Release --parallel 8 --target ee_recomp ee_game_runner vu1_recomp
 if errorlevel 1 exit /b 1
-if defined SDBZ_IOP_AOT_CAPTURE (
+if defined PS2_IOP_AOT_CAPTURE (
     cmake --build build --config Release --parallel 8 --target iop_recomp
     if errorlevel 1 exit /b 1
 )
@@ -421,7 +421,7 @@ if /I "%REQUESTED_SESSION_MODE%"=="recover" (
     python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
         --build-dir build --config Release ^
         --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
-        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% %ACCEPT_NEW_IR% %FULL_NATIVE_BACKUP%
+        --emit-opt=%PS2_EE_OPT% --emit-jobs=%EMIT_JOBS% %ACCEPT_NEW_IR% %FULL_NATIVE_BACKUP%
     exit /b
 )
 if defined OVERWRITE_IR if exist "%WORK_DIR%\ir\ee_functions.json" (
@@ -429,7 +429,7 @@ if defined OVERWRITE_IR if exist "%WORK_DIR%\ir\ee_functions.json" (
     python tools_r5900\refresh_known_ir.py --elf "%GAME_ELF%" ^
         --build-dir build --config Release ^
         --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
-        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS%
+        --emit-opt=%PS2_EE_OPT% --emit-jobs=%EMIT_JOBS%
     if errorlevel 1 exit /b 1
     set "CACHE_FLAG=--no-recompile"
 )
@@ -438,7 +438,7 @@ if not defined CACHE_FLAG if exist "%WORK_DIR%\ir\ee_functions.json" (
     echo === Validating shared EE IR and active native output ===
     python tools_r5900\prepare_runtime_cache.py "%GAME_ELF%" ^
         --build-dir build --config Release --work-dir "%WORK_DIR%" ^
-        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% --existing-only
+        --emit-opt=%PS2_EE_OPT% --emit-jobs=%EMIT_JOBS% --existing-only
     if not errorlevel 1 set "CACHE_FLAG=--no-recompile"
 )
 if not defined CACHE_FLAG if /I not "%REQUESTED_SESSION_MODE%"=="matched" (
@@ -450,7 +450,7 @@ if not defined CACHE_FLAG if defined HAVE_KNOWN_MANIFEST if /I not "%REQUESTED_S
     python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
         --build-dir build --config Release ^
         --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
-        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS%
+        --emit-opt=%PS2_EE_OPT% --emit-jobs=%EMIT_JOBS%
     if errorlevel 1 exit /b 1
     set "CACHE_FLAG=--no-recompile"
 )
@@ -490,14 +490,14 @@ if not defined CACHE_FLAG (
 if not defined CACHE_FLAG (
     python tools_r5900\prepare_runtime_cache.py "%GAME_ELF%" ^
         --build-dir build --config Release --work-dir "%WORK_DIR%" ^
-        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% --functions=%COLD_FUNCTIONS%
+        --emit-opt=%PS2_EE_OPT% --emit-jobs=%EMIT_JOBS% --functions=%COLD_FUNCTIONS%
     if errorlevel 1 exit /b 1
     set "CACHE_FLAG=--no-recompile"
 )
 set "DIRECT_REPLAY_ARG="
-if "%SDBZ_SKIP_HEADLESS_EXPANSION%"=="1" (
+if "%PS2_SKIP_HEADLESS_EXPANSION%"=="1" (
     if /I not "%REQUESTED_SESSION_MODE%"=="full" (
-        echo ERROR: SDBZ_SKIP_HEADLESS_EXPANSION requires --full.
+        echo ERROR: PS2_SKIP_HEADLESS_EXPANSION requires --full.
         exit /b 1
     )
     if defined CACHE_MISS_ARGS (
@@ -511,12 +511,12 @@ if "%SDBZ_SKIP_HEADLESS_EXPANSION%"=="1" (
     set "DIRECT_REPLAY_ARG=--skip-headless-expansion"
 )
 if /I "%EE_WEBGPU_SNAPSHOT%"=="1" set "EE_WEBGPU_RUN_ARG=--gs-webgpu-snapshot=%SESSION_DIR%\gs-webgpu.ppm"
-if "%SDBZ_EE_OPT%"=="4" (
+if "%PS2_EE_OPT%"=="4" (
     echo EE native object optimization: O2 IR pipeline + O2 backend
-) else if "%SDBZ_EE_OPT%"=="5" (
+) else if "%PS2_EE_OPT%"=="5" (
     echo EE native object optimization: host-native O2 backend + selective VU0 FMAC IR passes
 ) else (
-    echo EE native object optimization: O%SDBZ_EE_OPT%
+    echo EE native object optimization: O%PS2_EE_OPT%
 )
 
 echo === Starting extracted-disc HLE boot session ===
@@ -543,10 +543,10 @@ if defined SESSION_ARGS (
 rem Full replays have millions of dispatch boundaries. Retain every
 rem actual dispatch and the complete JSON diagnostic summaries while
 rem sampling *only* ordinary verbose stdout lines. Set
-rem SDBZ_DISPATCH_TRACE_EVERY=1 for the historical full text trace.
+rem PS2_DISPATCH_TRACE_EVERY=1 for the historical full text trace.
 rem The environment is host-only and never fingerprints guest LLVM IR.
-if not defined SDBZ_DISPATCH_TRACE_EVERY set "SDBZ_DISPATCH_TRACE_EVERY=1024"
-if /I "%REPORT_NAME%"=="first-boot.json" echo Verbose dispatch trace: first 64, each %SDBZ_DISPATCH_TRACE_EVERY%, and exceptional transitions
+if not defined PS2_DISPATCH_TRACE_EVERY set "PS2_DISPATCH_TRACE_EVERY=1024"
+if /I "%REPORT_NAME%"=="first-boot.json" echo Verbose dispatch trace: first 64, each %PS2_DISPATCH_TRACE_EVERY%, and exceptional transitions
 rem Quick probes retain their short limits. Full retail diagnostics use
 rem the observed 6M dispatch / 600s budget unless explicitly overridden.
 if not defined MAX_DISPATCHES set "MAX_DISPATCHES=%DEFAULT_MAX_DISPATCHES%"
@@ -569,7 +569,7 @@ echo Expansion budget: %EXPANSION_PASSES% passes, %EXPANSION_PER_PASS% new funct
 echo Dispatch budgets: %MAX_EXPANSION_DISPATCHES% per expansion pass, %MAX_REPLAY_DISPATCHES% final replay; timeout: %BOOT_TIMEOUT_SECONDS% seconds
 echo Report: "%SESSION_DIR%\%REPORT_NAME%"
 echo Controller profile: %CAPTURE_PROFILE%
-if defined SDBZ_PAD0_CROSS_FIRST_POLL echo Injected Cross: first poll %SDBZ_PAD0_CROSS_FIRST_POLL%, count %SDBZ_PAD0_CROSS_POLL_COUNT%
+if defined PS2_PAD0_CROSS_FIRST_POLL echo Injected Cross: first poll %PS2_PAD0_CROSS_FIRST_POLL%, count %PS2_PAD0_CROSS_POLL_COUNT%
 if /I "%EE_WEBGPU_SNAPSHOT%"=="1" echo Native WebGPU raster: "%SESSION_DIR%\gs-webgpu.ppm"
 if /I "%EE_WEBGPU_WINDOW%"=="1" echo Native WebGPU presentation: raylib Win32 window in final replay
 rem Clear only presentation outputs before a full replay, so that a
@@ -589,9 +589,9 @@ if not defined LIVE_RELINK_ARG if not defined CACHE_MISS_ARGS echo Live cache mi
 rem Optional guest memory traces. These are host-only and never repair
 rem invalid pointers or alter emulated guest instructions.
 set "GUEST_TRACE_ARGS="
-if defined SDBZ_WATCH_WORD set "GUEST_TRACE_ARGS=%GUEST_TRACE_ARGS% --watch-word=%SDBZ_WATCH_WORD%"
-if defined SDBZ_TRACE_STORE set "GUEST_TRACE_ARGS=%GUEST_TRACE_ARGS% --trace-store=%SDBZ_TRACE_STORE%"
-if defined SDBZ_TRACE_V0 set "GUEST_TRACE_ARGS=%GUEST_TRACE_ARGS% --trace-v0=%SDBZ_TRACE_V0%"
+if defined PS2_WATCH_WORD set "GUEST_TRACE_ARGS=%GUEST_TRACE_ARGS% --watch-word=%PS2_WATCH_WORD%"
+if defined PS2_TRACE_STORE set "GUEST_TRACE_ARGS=%GUEST_TRACE_ARGS% --trace-store=%PS2_TRACE_STORE%"
+if defined PS2_TRACE_V0 set "GUEST_TRACE_ARGS=%GUEST_TRACE_ARGS% --trace-v0=%PS2_TRACE_V0%"
 
 rem Display live LLVM IR file count and percentage in both quick and full
 rem sessions; the orchestrator keeps in-place updates out of boot logs.
@@ -610,7 +610,7 @@ python tools_r5900\run_boot_session.py "%GAME_ELF%" ^
     --hle-startup ^
     --kseg-ram ^
     --emit-jobs=%EMIT_JOBS% ^
-    --emit-opt=%SDBZ_EE_OPT% ^
+    --emit-opt=%PS2_EE_OPT% ^
     --max-dispatches=%MAX_DISPATCHES% ^
     --max-expansion-dispatches=%MAX_EXPANSION_DISPATCHES% ^
     --max-replay-dispatches=%MAX_REPLAY_DISPATCHES% ^
@@ -622,9 +622,9 @@ set "EXIT_CODE=%ERRORLEVEL%"
 rem First-run GUI AOT bootstrap: the interpreter has now captured linked IRX.
 rem Build only after the runner exits (no loaded DLLs to replace). Preserve
 rem the session result even if optional AOT compilation fails.
-if defined SDBZ_IOP_AOT_BUILD_OUT if defined SDBZ_IOP_AOT_CAPTURE (
+if defined PS2_IOP_AOT_BUILD_OUT if defined PS2_IOP_AOT_CAPTURE (
     echo === Building captured IOP IRX module libraries ===
-    python tools_r5900\build_iop_aot.py --build-dir build --capture "%SDBZ_IOP_AOT_CAPTURE%" --out "%SDBZ_IOP_AOT_BUILD_OUT%" --bootstrap
+    python tools_r5900\build_iop_aot.py --build-dir build --capture "%PS2_IOP_AOT_CAPTURE%" --out "%PS2_IOP_AOT_BUILD_OUT%" --bootstrap
     if errorlevel 1 (
         echo WARNING: IOP AOT build failed; captures retained for retry.
     ) else (
@@ -644,7 +644,7 @@ exit /b %EXIT_CODE%
 rem Match the files formerly selected by the manual PowerShell command.
 rem Never include guest .ll/.o files in these small diagnostic archives.
 rem Distinct neutral/Cross names prevent overwriting experiment evidence.
-powershell -NoProfile -Command "$files = @(Get-ChildItem -LiteralPath '%SESSION_DIR%' -File | Where-Object { $_.Name -in @('boot.log','expansion.log','first-boot.json','replay-provenance.json','first-boot.json.pc-profile.csv','iop-disc-catalog.json','gs-display.ppm','gs-webgpu.ppm','gs-upload.ppm') }); if (Test-Path -LiteralPath '%WORK_DIR%\translation-cache.json') { $files += Get-Item -LiteralPath '%WORK_DIR%\translation-cache.json' }; if ($files.Count -gt 0) { $archive = '%SESSION_DIR%\sdbz-graphics-pr148-%CAPTURE_PROFILE%-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.zip'; Compress-Archive -LiteralPath $files.FullName -DestinationPath $archive -ErrorAction Stop; Write-Output ('Diagnostic archive: ' + $archive) } else { Write-Output 'No diagnostic files to archive.' }"
+powershell -NoProfile -Command "$files = @(Get-ChildItem -LiteralPath '%SESSION_DIR%' -File | Where-Object { $_.Name -in @('boot.log','expansion.log','first-boot.json','replay-provenance.json','first-boot.json.pc-profile.csv','iop-disc-catalog.json','gs-display.ppm','gs-webgpu.ppm','gs-upload.ppm') }); if (Test-Path -LiteralPath '%WORK_DIR%\translation-cache.json') { $files += Get-Item -LiteralPath '%WORK_DIR%\translation-cache.json' }; if ($files.Count -gt 0) { $archive = '%SESSION_DIR%\ps2-%GAME_KEY%-%CAPTURE_PROFILE%-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.zip'; Compress-Archive -LiteralPath $files.FullName -DestinationPath $archive -ErrorAction Stop; Write-Output ('Diagnostic archive: ' + $archive) } else { Write-Output 'No diagnostic files to archive.' }"
 if errorlevel 1 (
     echo WARNING: Diagnostic archive failed; original logs remain in "%SESSION_DIR%".
     exit /b 1
