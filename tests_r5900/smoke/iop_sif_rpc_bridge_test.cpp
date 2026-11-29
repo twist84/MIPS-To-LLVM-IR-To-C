@@ -236,6 +236,9 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
         return false;
     }
 
+    // Restore the valid BIND before reusing this packet for server 0x501.
+    memory.write32(k_packet + 12u, bind[3]);
+
     if (!kernel.cpu().write32(k_handler, 0x03e00008u) ||
         !kernel.cpu().write32(k_stack + 24u, k_queue))
     {
