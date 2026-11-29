@@ -72,16 +72,21 @@ with Clang and through generated C at O0/O2; it checks wraparound, signed
 comparisons, arithmetic shifts, narrow conversions, cyclic PHI copies,
 unaligned scalar accesses, pointer round trips and negative GEP offsets.
 A separate fixture uses the real shared IOP lifter to exercise inventory
-and compile its generated C at O0/O2; guest state comparison is the next gate.
+and executes it directly through LLVM and generated C at O0/O2. The fixture
+compares 2016 combinations of entry PCs, budgets, operands, RAM/mirror/MMIO
+addresses, and callback success/failure. Its canonical transcript records GPRs,
+HI/LO, exit reason, retirement count, resume/delay state, callback traces,
+RAM hash and modified bytes. A mirrored ABI layout is statically checked;
+this is a standalone synthetic test, not full runtime integration.
 
 Each implementation batch must pass the LLVM to C foundation CI workflow
 before further development. Other runtime workflows are not stage gates for
 this opt-in backend. The converter remains opt-in, so ordinary builds
 do not need the LLVM development SDK.
 
-Next: inventory real EE, IOP, and VU1 modules. Validate the IOP CPU state,
-callbacks, PC, and budget
-against the LLVM-native route before integrating EE. Evaluate JuliaHubOSS
+Next: support overflow intrinsics and extractvalue, split IOP regions and
+registration tables; expand IOP coverage before integrating EE. Inventory
+real EE, IOP, and VU1 modules. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and GCC/MSVC generated-C validation remain follow-up work.
 No game-specific semantics belong in this backend.

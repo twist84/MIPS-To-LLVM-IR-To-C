@@ -244,6 +244,23 @@ with tempfile.TemporaryDirectory() as directory:
     print("IOP inventory:", inventory)
     iop_c = root / "iop.c"
     run(CONVERTER, str(iop), str(iop_c))
+    iop_driver = Path(__file__).with_name("iop_driver.c")
+    iop_ref = root / ("iop-reference" + suffix)
+    run(CLANG, "-O2", str(iop), str(iop_driver), "-o", str(iop_ref))
+    expected_iop = run(str(iop_ref)).stdout
+    assert expected_iop
     for opt in ("-O0", "-O2"):
-        run(CLANG, "-std=c11", opt, "-c", str(iop_c), "-o", str(root / "iop.o"))
+        executable = root / ("iop-generated" + suffix)
+        # Optimize the test harness separately; compare the two guest code
+        # optimization levels without timing a 2 MiB RAM hash at O0.
+        obj = root / "iop.o"
+        run(CLANG, "-std=c11", opt, "-c", str(iop_c), "-o", str(obj))
+        run(CLANG, "-std=c11", "-O2", str(obj), str(iop_driver), "-o", str(executable))
+        actual = run(str(executable)).stdout
+        if actual != expected_iop:
+            offset = next((i for i, (x, y) in enumerate(zip(expected_iop, actual))
+                           if x != y), min(len(expected_iop), len(actual)))
+            raise AssertionError(f"IOP {opt}: first transcript mismatch at byte {offset}; "
+                                 f"expected {len(expected_iop)} bytes, got {len(actual)}")
+    print(f"IOP differential: 2016 cases, {len(expected_iop)} transcript bytes per backend")
     print("LLVM-to-C foundation: PASS")
