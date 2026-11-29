@@ -75,7 +75,7 @@ jobs:
           cmake --build build-ee-inventory --parallel 2 --target \
             ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_checked_ir_fixture \
             ee_mmi_ir_fixture ee_fpu_compare_ir_fixture \
-            ee_vu0_transfer_ir_fixture ee_vu1_ir_fixture ee_vu1_aot_fixture vu1_recomp
+            ee_vu0_transfer_ir_fixture ee_vu1_ir_fixture ee_vu1_aot_fixture vu1_recomp ee_recomp
       - name: Inventory real EE lowering output
         run: |
           python3 tests_llvm_to_c/audit_ee_ir.py build-llvm-to-c/llvm_to_c/llvm_to_c \
@@ -91,6 +91,11 @@ jobs:
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_ee_build.py \
             build-ee-inventory/llvm-to-c-inventory build-ee-inventory/r5900/libee_core.a \
             build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
+      - name: Test EE production C23 linker and dispatch
+        run: |
+          build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_ee_link.py \
+            build-ee-inventory/r5900/ee_recomp build-llvm-to-c/llvm_to_c/llvm_to_c \
+            "$(command -v clang-22)"
       - name: Test generated VU1 C against native LLVM and interpreter
         run: |
           python3 tests_llvm_to_c/test_vu1_execution.py \

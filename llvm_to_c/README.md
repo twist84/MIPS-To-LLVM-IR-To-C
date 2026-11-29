@@ -237,10 +237,25 @@ python tools_r5900/verify_ir.py 'IR/*.ll' --emit-dir=FRESH_C23 \
 
 This initial object-emission gate keeps generated C and hashes in a separate
 `objects-c23.json` receipt. Native emission rejects that directory. It does
-not yet support the production linker, runtime cache, incremental/append-only
+not yet support the runtime cache, incremental/append-only
 emission, parallel compilation or profiles 4/5; native defaults are unchanged.
 The same original LLVM IR is verified and passed to the converter, and all
 objects are staged before publication.
+
+The production linker also accepts the explicit C23 inventory on Linux:
+
+```sh
+python tools_r5900/link_native_objects.py IR/ee_functions.json FRESH_C23 \
+  FRESH_LINK/game.so --backend=c23
+```
+
+A new output directory is required for transactional C23 linking. The
+linker verifies the original IR, generated C and object digests and
+preserves the existing registration and dispatcher. Native link remains
+the default, and cross-backend output replacement is refused. Runtime
+cache reuse, Windows linking and ALU certificate integration are deferred.
+CI uses the actual EE ELF recompiler, object emitter and linker, loads
+the generated library, and exercises registration and bounded dispatch.
 
 Next: integrate EE build and runtime dispatch; validate IOP runtime
 integration. Evaluate JuliaHubOSS

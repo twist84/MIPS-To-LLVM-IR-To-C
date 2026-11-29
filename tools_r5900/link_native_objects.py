@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -531,13 +532,26 @@ def cached_dispatch_objects(output, metadata, functions, cxx,
     return object_paths
 
 
-def load_inputs(metadata_path, object_dir):
+def load_inputs(metadata_path, object_dir, backend="llvm"):
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    object_manifest_path = object_dir / "objects.json"
+    object_manifest_path = object_dir / ("objects-c23.json" if backend == "c23"
+                                         else "objects.json")
     if not object_manifest_path.is_file():
         raise ValueError(f"object manifest not found: {object_manifest_path}")
 
     object_manifest = json.loads(object_manifest_path.read_text(encoding="utf-8"))
+    if object_manifest.get("backend", "llvm") != backend:
+        raise ValueError("object manifest backend mismatch")
+    if (object_dir / ("objects.json" if backend == "c23" else "objects-c23.json")).exists():
+        raise ValueError("ambiguous object inventory: both backend manifests exist")
+    if backend == "c23":
+        from verify_ir import file_digest, llvm
+        if (object_manifest.get("path_format") != "manifest-relative-v1" or
+                object_manifest.get("target_triple") != llvm.get_default_triple() or
+                object_manifest.get("optimization_level") not in range(4) or
+                not all(re.fullmatch(r"[0-9a-f]{64}", str(object_manifest.get(key, "")))
+                        for key in ("converter_sha256", "compiler_sha256"))):
+            raise ValueError("invalid or incompatible C23 object manifest")
     if (object_manifest.get("optimization_level") == 5 or
             object_manifest.get("native_target") is not None):
         from verify_ir import native_target_identity, ir_pipeline_id
@@ -557,6 +571,10 @@ def load_inputs(metadata_path, object_dir):
     if not isinstance(objects, list) or len(objects) != len(functions):
         raise ValueError("object count does not match function metadata")
 
+    if backend == "c23" and (
+            object_manifest.get("input_module_count") != len(objects) or
+            object_manifest.get("object_count") != len(objects)):
+        raise ValueError("incomplete C23 object inventory")
     object_by_input = {}
     for item in objects:
         input_name = Path(item["input"]).name
@@ -584,6 +602,17 @@ def load_inputs(metadata_path, object_dir):
         if symbol not in item.get("defined_symbols", []):
             raise ValueError(f"object {item['object']} does not define {symbol}")
 
+        if backend == "c23":
+            ir = (object_dir / item["input"]).resolve()
+            metadata_ir = Path(function["ir_path"]).resolve()
+            stem = Path(ir_name).stem
+            if (ir != metadata_ir or item["object"] != stem + ".o" or
+                    item.get("c_source") != "c/" + stem + ".c"):
+                raise ValueError(f"C23 object provenance mismatch: {ir_name}")
+            source = object_dir / item["c_source"]
+            if (file_digest(ir) != item.get("ir_sha256") or
+                    file_digest(source) != item.get("c_sha256")):
+                raise ValueError(f"C23 IR or generated C digest mismatch: {ir_name}")
         object_path = object_dir / item["object"]
         if not object_path.is_file():
             raise ValueError(f"object file missing: {object_path}")
@@ -785,7 +814,9 @@ def cached_runtime_objects(output, sources, source_root, cxx,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("functions_json", type=Path, help="ee_functions.json from ee_recomp")
-    parser.add_argument("object_dir", type=Path, help="directory containing .o files and objects.json")
+    parser.add_argument("object_dir", type=Path, help="directory containing guest objects and backend manifest")
+    parser.add_argument("--backend", choices=("llvm", "c23"), default="llvm",
+                        help="explicit C23 link requires a fresh output directory")
     parser.add_argument("output", type=Path, help="output shared library path")
     parser.add_argument("--cache-base", type=Path,
                         help="Stable output pathname used only for dispatcher/runtime object caches")
@@ -819,7 +850,44 @@ def main():
     parser.add_argument("--guest-thinlto-jobs", type=int,
                         help="link isolated guest LLVM ThinLTO objects with bounded LLD jobs")
     args = parser.parse_args()
+    if args.backend == "llvm":
+        receipt = args.output.with_suffix(args.output.suffix + ".link.json")
+        if receipt.is_file():
+            try:
+                if json.loads(receipt.read_text(encoding="utf-8")).get("backend") == "c23":
+                    raise ValueError("native link refuses to replace a C23 library")
+            except (OSError, ValueError) as exc:
+                print(f"link_native_objects: ERROR: {exc}", file=sys.stderr)
+                return 1
+        return link(args)
 
+    # C23 linking is intentionally isolated until runtime-cache integration.
+    # Publish the shared library, receipt and host glue as one directory.
+    try:
+        if (sys.platform != "linux" or args.cache_base or args.pdb or
+                args.record_link_identity or os.environ.get("PS2_NATIVE_ALU_CERTIFICATES") == "1"):
+            raise ValueError("C23 link currently requires Linux and isolated fresh output")
+        destination = args.output.absolute().parent
+        if destination.exists() or destination.is_symlink():
+            raise ValueError("C23 link requires a fresh output directory")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".ee-c23-link-", dir=destination.parent) as temp:
+            stage = Path(temp) / "link"
+            stage.mkdir()
+            args.output = stage / args.output.name
+            result = link(args)
+            if result != 0:
+                return result
+            if destination.exists() or destination.is_symlink():
+                raise ValueError("C23 link destination appeared during compilation")
+            stage.rename(destination)
+        return 0
+    except (OSError, ValueError) as exc:
+        print(f"link_native_objects: ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+def link(args):
     source_root = args.source_root.resolve()
     try:
         # Prefer an explicitly supplied CXX. Otherwise discover Windows
@@ -838,7 +906,7 @@ def main():
                 raise ValueError("--pdb requires clang++ (with lld), not GCC")
         validation_started = time.monotonic()
         metadata, object_manifest, functions, objects = load_inputs(
-            args.functions_json.resolve(), args.object_dir.resolve()
+            args.functions_json.resolve(), args.object_dir.resolve(), args.backend
         )
 
         if args.guest_ir_pgo_training and (sys.platform != "win32" or
@@ -1023,6 +1091,7 @@ def main():
         linked_data = args.output.read_bytes()
         link_manifest = {
             "complete": True,
+            "backend": args.backend,
             "target_triple": object_manifest["target_triple"],
             "function_count": len(functions),
             "object_count": len(objects),
@@ -1050,6 +1119,9 @@ def main():
             link_manifest["experimental_guest_link_order"] = requested
         if map_path is not None:
             link_manifest["guest_link_map_sha256"] = hashlib.sha256(map_path.read_bytes()).hexdigest()
+        if args.backend == "c23":
+            link_manifest["object_manifest_sha256"] = hashlib.sha256(
+                (args.object_dir / "objects-c23.json").read_bytes()).hexdigest()
         if args.record_link_identity:
             try:
                 link_manifest["toolchain_identity"] = link_toolchain_identity(
