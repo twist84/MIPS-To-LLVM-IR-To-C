@@ -30,14 +30,48 @@ for mode in (
 ):
     cases.append((f"cop1-{mode}", "ee_fpu_compare_ir_fixture", ["{ir}", mode]))
 
+# The completed scalar/MMI/COP1 inventory is a permanent regression
+# gate. Newly inventoried vector units are reported separately until
+# native execution and interpreter parity have been established.
+required = tuple(name for name, _, _ in cases)
+
+for mode in (
+    "ir_vitof", "ir_vftoi", "ir_vclip", "ir_vabs", "ir_vmove_mask",
+    "ir_vmr32_alias", "ir_vmul_x", "ir_vmul_empty", "ir_vmul", "ir_vadd",
+    "ir_vmula_madd", "ir_vdiv_wait", "ir_vsqrt_wait",
+    "bc2_f_delay", "bc2_t_delay", "bc2_fl_annul", "bc2_tl_delay",
+    "qmfc2", "qmtc2", "cfc2", "ctc2", "qmfc2_vf0", "qmtc2_vf0",
+    "cfc2_r", "ctc2_r", "ctc2_fbrst", "ctc2_cmsar1",
+    "qmfc2_i", "qmtc2_i", "cfc2_i", "ctc2_i",
+    "qmfc2_delay", "qmtc2_delay", "cfc2_delay", "ctc2_delay",
+    "qmfc2_i_delay", "qmtc2_i_delay", "cfc2_i_delay", "ctc2_i_delay",
+    "qmtc2_after_addiu", "ctc2_after_addiu", "cfc2_then_addiu",
+    "lqc2_vf6", "sqc2_vf6", "lqc2_vf0", "sqc2_vf0",
+    "lqc2_vf6_delay", "sqc2_vf6_delay", "lqc2_vf0_delay", "sqc2_vf0_delay",
+):
+    cases.append((f"vu0-{mode}", "ee_vu0_transfer_ir_fixture", ["{ir}", mode]))
+
+for mode in (
+    "integer", "normal", "wrap", "stores", "branches", "direct-branches",
+    "branch-wrap", "acc", "acc-branches", "conversions", "flags", "q", "random",
+):
+    cases.append((f"vu1-{mode}", "ee_vu1_ir_fixture", ["{ir}", mode]))
+
 summary = Counter()
 results = {}
 for name, executable, arguments in cases:
     ir = output / f"{name}.ll"
     c = ir.with_suffix(".c")
-    subprocess.run([str(fixtures / executable),
-                    *[arg.format(ir=ir) for arg in arguments]], check=True)
+    emitted = subprocess.run([str(fixtures / executable),
+                              *[arg.format(ir=ir) for arg in arguments]],
+                             check=True, capture_output=True, text=True)
     assert ir.is_file() and ir.stat().st_size
+    if name.startswith("vu1-"):
+        # Existing production fixture runs the interpreter with identical
+        # microcode before publishing IR. Preserve every state/data word.
+        words = [int(word) for word in emitted.stdout.split()]
+        assert len(words) == 5 + 16 + 128 + 6 + 4 + 1 + 16384, (name, len(words))
+        ir.with_suffix(".interpreter.txt").write_text(emitted.stdout, encoding="utf-8")
     # Inventory mode verifies each entire module before conversion.
     rows = subprocess.check_output([str(converter), "--inventory", str(ir)], text=True)
     counts = {key: int(count) for key, count in
@@ -60,11 +94,21 @@ for name, executable, arguments in cases:
 assert summary["modules"] == len(cases)
 assert summary["gep.source.struct"] > 0 and summary["opcode.getelementptr"] > 0
 assert any(key.startswith("result.v") and key != "result.void" for key in results["mmi-o0"]["counts"])
+groups = {}
+for group, names in (
+    ("ee", required),
+    ("vu0", tuple(name for name in results if name.startswith("vu0-"))),
+    ("vu1", tuple(name for name in results if name.startswith("vu1-"))),
+):
+    groups[group] = {
+        "modules": len(names),
+        "converted": sum(results[name]["converted"] for name in names),
+        "blockers": {name: results[name]["first_blocker"] for name in names
+                     if not results[name]["converted"]},
+    }
 report = {"modules": len(cases), "converted": sum(row["converted"] for row in results.values()),
-          "aggregate_counts": dict(sorted(summary.items())), "fixtures": results}
+          "groups": groups, "aggregate_counts": dict(sorted(summary.items())), "fixtures": results}
 (output / "inventory.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report, indent=2))
-for required in ("scalar", "control", "checked-add", "checked-dadd-delay", "cop1-c_eq",
-                 "cop1-add_s", "cop1-mul_s", "cop1-div_s", "cop1-rsqrt_s", "cop1-matrix_chain",
-                 "mmi-o0", "mmi-o3", "cop1-cvt_w", "cop1-cvt_s_w"):
-    assert results[required]["converted"], results[required]["first_blocker"]
+for name in required:
+    assert results[name]["converted"], (name, results[name]["first_blocker"])

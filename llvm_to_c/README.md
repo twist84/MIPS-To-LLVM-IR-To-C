@@ -155,9 +155,8 @@ It verifies every module, records opcode/type/GEP/alloca counts and the first
 conversion rejection, and uploads the IR and JSON report. Scalar, control, checked ADD/DADD, COP1 equality, ADD, MUL, DIV, RSQRT
 and matrix-chain fixtures must translate and compile as C, along with both
 MMI inventory modules and CVT.W. The expanded inventory covers all 37
-COP1 fixture modes plus the six original non-COP1 modules. The original
-thirteen and CVT.S.W are mandatory; newly inventoried unsupported modules
-remain explicit blockers. Every converted COP1 module is included in
+COP1 fixture modes plus the six original non-COP1 modules. All 43 established EE modules are mandatory.
+Every COP1 module is included in
 differential execution against the same production ee_core library and real
 CPU/runtime headers, with 1024 input/observation cases per module and three
 comparisons per case at native LLVM and C O0/O2, including
@@ -167,8 +166,19 @@ packed signed/unsigned boundary patterns in both source GPR halves, with
 independent checks for logical operations, aliasing and the skipped branch
 path, in addition to complete architectural transcript comparisons.
 This tests synthetic fixtures, not the full EE dispatcher or retail games.
-Next: resolve any expanded COP1 inventory blockers and inventory VU0/VU1; validate IOP
-runtime integration and inventory VU1. Evaluate JuliaHubOSS
+The vector-unit inventory adds 50 VU0 macro, transfer, branch, and
+quadword-memory fixtures and 13 VU1 microprogram fixtures. The latter
+cover integer execution, memory wrap, stores, direct/indirect branches,
+accumulator operations, conversions, flags, Q and random-register state.
+The existing VU1 fixture emits a canonical interpreter transcript including
+all 16 KiB of data memory, which is retained beside its IR. Separate EE,
+VU0 and VU1 coverage and first-blocker maps are recorded in inventory.json.
+New VU modules are verified and conversion/compilation is attempted;
+execution parity is not established by this inventory. The existing 43 EE
+modules remain mandatory and are never skipped.
+Next: lower measured VU blockers and validate VU0/VU1 execution against
+native LLVM and the existing interpreter where applicable; validate IOP
+runtime integration. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
 MSVC's native C frontend is not a baseline requirement; clang-cl or Clang

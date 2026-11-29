@@ -74,7 +74,8 @@ jobs:
             -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=OFF
           cmake --build build-ee-inventory --parallel 2 --target \
             ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_checked_ir_fixture \
-            ee_mmi_ir_fixture ee_fpu_compare_ir_fixture
+            ee_mmi_ir_fixture ee_fpu_compare_ir_fixture \
+            ee_vu0_transfer_ir_fixture ee_vu1_ir_fixture
       - name: Inventory real EE lowering output
         run: |
           python3 tests_llvm_to_c/audit_ee_ir.py build-llvm-to-c/llvm_to_c/llvm_to_c \

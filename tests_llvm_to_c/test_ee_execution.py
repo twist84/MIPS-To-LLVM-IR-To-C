@@ -27,17 +27,13 @@ cases = {
     "mmi-o3": "guest_mmi_transfer_test",
 }
 
-# Execute every successfully translated COP1 module from the expanded
-# inventory. Unsupported additions remain explicit inventory blockers;
-# the original mandatory set and CVT.S.W can never be skipped.
+# All established EE/COP1 modules are mandatory, including the expanded
+# 37 COP1 modes. VU inventory has a distinct execution contract.
 report = json.loads((inventory / "inventory.json").read_text())
 for name, row in report["fixtures"].items():
     if name.startswith("cop1-"):
-        if row["converted"]:
-            cases[name] = "guest_fpu_compare_test"
-        else:
-            assert name not in cases, (name, row["first_blocker"])
-            print(f"{name}: not executed: {row['first_blocker']}", flush=True)
+        assert row["converted"], (name, row["first_blocker"])
+        cases[name] = "guest_fpu_compare_test"
 
 def run(*args):
     subprocess.run(args, check=True)
