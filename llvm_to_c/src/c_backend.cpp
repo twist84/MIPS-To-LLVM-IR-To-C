@@ -632,6 +632,14 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
         {
             try
             {
+                // The shared IOP lifter declares overflow intrinsics even
+                // when a particular guest module never calls them. Unused
+                // intrinsic declarations need no C prototype or lowering.
+                if (function.isIntrinsic() && function.isDeclaration() &&
+                    function.use_empty())
+                {
+                    continue;
+                }
                 c_function_emitter(function, out).prototype();
             }
             catch (const std::exception& ex)

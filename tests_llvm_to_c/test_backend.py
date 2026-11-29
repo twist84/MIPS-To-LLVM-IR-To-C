@@ -7,6 +7,8 @@ import tempfile
 CONVERTER, CLANG, IOP_FIXTURE = sys.argv[1:]
 
 IR = """
+declare {i32, i1} @llvm.sadd.with.overflow.i32(i32, i32)
+declare {i32, i1} @llvm.ssub.with.overflow.i32(i32, i32)
 define i32 @guest_scalar(i32 %a, i32 %b) {
 entry:
   %shift = and i32 %b, 31
@@ -184,7 +186,12 @@ int main(void)
 
 
 def run(*args):
-    return subprocess.run(args, check=True, capture_output=True)
+    result = subprocess.run(args, capture_output=True)
+    if result.returncode != 0:
+        print(result.stdout.decode(errors="replace"), file=sys.stderr)
+        print(result.stderr.decode(errors="replace"), file=sys.stderr)
+        result.check_returncode()
+    return result
 
 
 with tempfile.TemporaryDirectory() as directory:
