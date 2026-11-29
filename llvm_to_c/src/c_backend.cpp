@@ -52,7 +52,7 @@ bool is_pointer(const llvm::Type* type)
     return true;
 }
 
-uint64_t storage_size(const llvm::Type* type, const llvm::DataLayout& layout)
+uint64_t storage_size(llvm::Type* type, const llvm::DataLayout& layout)
 {
     const uint64_t expected = is_pointer(type) ? 8u : width(type) / 8u;
     if (expected == 0u || layout.getTypeStoreSize(type).getFixedValue() != expected ||
