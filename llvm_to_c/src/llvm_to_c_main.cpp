@@ -1,12 +1,15 @@
 #include "llvm_to_c/c_backend.h"
 
 #include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/IRReader/IRReader.h>
 #include <llvm/Support/SourceMgr.h>
+#include <llvm/Support/raw_ostream.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>

@@ -50,7 +50,7 @@ entry:
 }
 """
 
-DRIVER = """
+DRIVER = r"""
 #include <stdint.h>
 #include <inttypes.h>
 #include <stdio.h>
