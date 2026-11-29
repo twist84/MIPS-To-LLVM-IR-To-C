@@ -9,4 +9,7 @@ CXX=${CXX:-g++}
 mkdir -p build/recompiled
 $CXX -std=c++23 -O1 $INC -o build/ee_smoke_test tests/smoke/smoke_test.cpp tests/smoke/native_smoke.cpp $SRCS
 $CXX -std=c++23 -O1 $INC -o build/ee_recomp r5900/src/tools/ee_recomp_main.cpp r5900/src/ee/ee_recomp.cpp $SRCS
-$CXX -std=c++23 -O1 -Wall -Wextra $INC -o build/ee_decoder_test tests/decoder/decoder_test.cpp r5900/src/ee/decoder.cpp r5900/src/ee/function_analyzer.cpp r5900/src/ee/recompiled_functions.cpp r5900/src/lift/instruction_lifter.cpp
+$CXX -std=c++23 -O1 -Wall -Wextra $INC -o build/ee_decoder_test \
+    tests/decoder/decoder_test.cpp r5900/src/ee/decoder.cpp \
+    r5900/src/ee/function_analyzer.cpp r5900/src/ee/recompiled_functions.cpp \
+    r5900/src/elf/elf_loader.cpp r5900/src/lift/instruction_lifter.cpp
