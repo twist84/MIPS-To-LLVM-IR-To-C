@@ -17,6 +17,9 @@ the first architectural integration target is the existing PS2 IOP lifter.
 - Opaque address-space-zero data pointers, fixed entry-block scalar allocas,
   scalar loads/stores using memcpy, single-index scalar GEP with signed
   indices, pointer equality, select, and PHI.
+- Direct calls (including forward declarations and external symbols), indirect
+  host callbacks with scalar/pointer C ABI, and signed/unsigned division and
+  remainder. Signed arithmetic uses unsigned magnitudes to avoid C overflow.
 - Enforce a little-endian integral 64-bit pointer data layout and compatible
   C ABI. Memory operations use scalar storage sizes checked against LLVM.
 - Refuse unsupported instructions, operands, and ABI constructs. No partial
@@ -25,8 +28,10 @@ the first architectural integration target is the existing PS2 IOP lifter.
 The current contract is defined LLVM execution on compatible C targets.
 Poison/undef/freeze semantics, general aggregate GEP, dynamic allocas,
 volatile/atomic operations, nonzero address spaces, pointer/integer casts,
-calls, intrinsics, globals, floating point, vector and wide types, and narrow
-external ABI are not implemented. Scalar i1 memory is not supported. The
+variadic and special calling conventions, intrinsics, globals, floating point,
+vector and wide types, and narrow external/indirect ABI are not implemented.
+Indirect calls require compatible host function/data pointer representations.
+The defined-domain contract excludes division by zero and signed division overflow. Scalar i1 memory is not supported. The
 initial pointer representation targets conventional flat 64-bit little-endian
 host ABIs, not arbitrary LLVM targets. Do not use this backend for retail
 execution yet. LLVM flags can constrain the defined domain; this initial
@@ -67,14 +72,15 @@ with Clang and through generated C at O0/O2; it checks wraparound, signed
 comparisons, arithmetic shifts, narrow conversions, cyclic PHI copies,
 unaligned scalar accesses, pointer round trips and negative GEP offsets.
 A separate fixture uses the real shared IOP lifter to exercise inventory
-and confirm the backend refuses incomplete IOP conversion.
+and compile its generated C at O0/O2; guest state comparison is the next gate.
 
-Each implementation batch must pass all applicable CI checks before further
-development or merging. The converter remains opt-in, so ordinary builds
+Each implementation batch must pass the LLVM to C foundation CI workflow
+before further development. Other runtime workflows are not stage gates for
+this opt-in backend. The converter remains opt-in, so ordinary builds
 do not need the LLVM development SDK.
 
-Next: inventory real EE, IOP, and VU1 modules, implement direct/indirect calls
-and guarded division. Validate the IOP CPU state, callbacks, PC, and budget
+Next: inventory real EE, IOP, and VU1 modules. Validate the IOP CPU state,
+callbacks, PC, and budget
 against the LLVM-native route before integrating EE. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and GCC/MSVC generated-C validation remain follow-up work.

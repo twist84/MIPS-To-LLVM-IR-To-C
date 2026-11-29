@@ -120,7 +120,8 @@ std::string symbol(const llvm::Function& function)
         "llvm_to_c_ashr", "memcpy", "uintptr_t", "UINT64_MAX", "UINTPTR_MAX",
         "size_t", "NULL", "CHAR_BIT"
     };
-    if (name.empty() || !alpha(name.front()) || reserved.contains(name))
+    if (name.empty() || !alpha(name.front()) || reserved.contains(name) ||
+        name.starts_with("llvm_to_c_"))
     {
         reject("unsupported C symbol: " + name);
     }
@@ -143,7 +144,7 @@ public:
         unsigned next = 0u;
         for (const auto& arg : function.args())
         {
-            m_values.emplace(&arg, "v" + std::to_string(next++));
+            m_values.emplace(&arg, "llvm_to_c_v" + std::to_string(next++));
         }
         unsigned block_id = 0u;
         for (const auto& block : function)
@@ -153,15 +154,15 @@ public:
             {
                 if (!inst.getType()->isVoidTy())
                 {
-                    m_values.emplace(&inst, "v" + std::to_string(next++));
+                    m_values.emplace(&inst, "llvm_to_c_v" + std::to_string(next++));
                 }
             }
         }
     }
 
-    void emit()
+    void signature()
     {
-        if (m_function.isDeclaration() || m_function.isVarArg() ||
+        if (m_function.isIntrinsic() || m_function.isVarArg() ||
             m_function.getCallingConv() != llvm::CallingConv::C ||
             (!m_function.hasExternalLinkage() && !m_function.hasLocalLinkage()) ||
             m_function.hasPersonalityFn() || m_function.hasSection() ||
@@ -169,7 +170,7 @@ public:
             m_function.getVisibility() != llvm::GlobalValue::DefaultVisibility ||
             m_function.getAttributes().getRetAttrs().hasAttributes())
         {
-            reject("unsupported function ABI or declaration");
+            reject("unsupported function ABI or intrinsic declaration");
         }
         // Narrow public arguments/returns have target-dependent extension ABI.
         const auto abi_type = [&](const llvm::Type* type)
@@ -195,7 +196,19 @@ public:
                   << " " << value(&arg);
             first = false;
         }
-        m_out << (first ? "void" : "") << ")\n{\n";
+        m_out << (first ? "void" : "") << ")";
+    }
+
+    void prototype()
+    {
+        signature();
+        m_out << ";\n";
+    }
+
+    void emit()
+    {
+        signature();
+        m_out << "\n{\n";
         for (const auto& block : m_function)
         {
             for (const auto& inst : block)
@@ -349,6 +362,77 @@ private:
             assign(inst, value(alloc) + "_storage");
             return;
         }
+        if (const auto* call = llvm::dyn_cast<llvm::CallInst>(&inst))
+        {
+            const auto* type = call->getFunctionType();
+            if (type->isVarArg() || call->getCallingConv() != llvm::CallingConv::C ||
+                call->isMustTailCall() || call->hasOperandBundles() ||
+                call->getAttributes().getRetAttrs().hasAttributes())
+            {
+                reject("unsupported call ABI");
+            }
+            const auto* callee = call->getCalledFunction();
+            std::string expression;
+            if (callee != nullptr)
+            {
+                if (callee->isIntrinsic() || callee->getFunctionType() != type)
+                {
+                    reject("unsupported intrinsic or mismatched call signature");
+                }
+                expression = symbol(*callee);
+            }
+            else
+            {
+                if (!is_pointer(call->getCalledOperand()->getType()))
+                {
+                    reject("unsupported indirect callee");
+                }
+                // This is the host C callback ABI, not a guest address.
+                // Only conventional flat hosts with compatible object/function
+                // pointer representations are supported.
+                const auto callback_type = [](const llvm::Type* t)
+                {
+                    if (!t->isVoidTy() && !is_pointer(t) && width(t) < 32u)
+                    {
+                        reject("narrow indirect-call ABI is unsupported");
+                    }
+                    return c_type(t);
+                };
+                expression = "((" + callback_type(type->getReturnType()) + " (*)(";
+                bool first = true;
+                for (const auto* param : type->params())
+                {
+                    expression += (first ? "" : ", ") + callback_type(param);
+                    first = false;
+                }
+                expression += first ? "void))" : "))";
+                expression += value(call->getCalledOperand()) + ")";
+            }
+            expression += "(";
+            for (unsigned i = 0u; i < call->arg_size(); ++i)
+            {
+                if (call->getAttributes().getParamAttrs(i).hasAttributes())
+                {
+                    reject("unsupported call parameter attributes");
+                }
+                if (i != 0u)
+                {
+                    expression += ", ";
+                }
+                const auto* arg = call->getArgOperand(i);
+                expression += narrow(arg->getType(), value(arg));
+            }
+            expression += ")";
+            if (inst.getType()->isVoidTy())
+            {
+                m_out << "    " << expression << ";\n";
+            }
+            else
+            {
+                assign(inst, expression);
+            }
+            return;
+        }
         const auto& layout = m_function.getParent()->getDataLayout();
         if (const auto* load = llvm::dyn_cast<llvm::LoadInst>(&inst))
         {
@@ -468,6 +552,14 @@ private:
             case I::Xor: op = "^"; break;
             case I::Shl: op = "<<"; break;
             case I::LShr: op = ">>"; break;
+            case I::UDiv: op = "/"; break;
+            case I::URem: op = "%"; break;
+            case I::SDiv:
+            case I::SRem:
+                assign(inst, "llvm_to_c_signed_divrem(" + a + ", " + b + ", " +
+                             std::to_string(bits) + "u, " +
+                             (inst.getOpcode() == I::SRem ? "1u)" : "0u)"));
+                return;
             case I::AShr:
                 assign(inst, "llvm_to_c_ashr(" + a + ", " + b + ", " +
                              std::to_string(bits) + "u)");
@@ -524,12 +616,38 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             << "    if (b == 0u || b >= bits)\n"
             << "    {\n        return a;\n    }\n"
             << "    return (a >> b) | ((a & sign) ? (mask ^ (mask >> b)) : UINT64_C(0));\n"
+            << "}\n\n"
+            << "static inline uint64_t llvm_to_c_signed_divrem(uint64_t a, uint64_t b, unsigned bits, unsigned rem)\n"
+            << "{\n"
+            << "    const uint64_t sign = UINT64_C(1) << (bits - 1u);\n"
+            << "    const uint64_t mask = UINT64_MAX >> (64u - bits);\n"
+            << "    const unsigned neg_a = (a & sign) != 0u;\n"
+            << "    const unsigned neg_b = (b & sign) != 0u;\n"
+            << "    const uint64_t mag_a = neg_a ? ((UINT64_C(0) - a) & mask) : a;\n"
+            << "    const uint64_t mag_b = neg_b ? ((UINT64_C(0) - b) & mask) : b;\n"
+            << "    const uint64_t mag = rem ? mag_a % mag_b : mag_a / mag_b;\n"
+            << "    return (rem ? neg_a : (neg_a != neg_b)) ? ((UINT64_C(0) - mag) & mask) : mag;\n"
             << "}\n\n";
         for (const auto& function : module)
         {
             try
             {
-                c_function_emitter(function, out).emit();
+                c_function_emitter(function, out).prototype();
+            }
+            catch (const std::exception& ex)
+            {
+                reject(function.getName().str() + ": " + ex.what());
+            }
+        }
+        out << "\n";
+        for (const auto& function : module)
+        {
+            try
+            {
+                if (!function.isDeclaration())
+                {
+                    c_function_emitter(function, out).emit();
+                }
             }
             catch (const std::exception& ex)
             {

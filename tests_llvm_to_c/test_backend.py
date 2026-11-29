@@ -85,6 +85,42 @@ join:
   %result = add i32 %mix, %byte32
   ret i32 %result
 }
+declare i32 @host_callback(ptr, i32)
+define i32 @guest_calls(ptr %context, ptr %fn, i32 %input) {
+entry:
+  %narrow = trunc i32 %input to i8
+  %internal = call i8 @narrow_helper(i8 %narrow)
+  %a = zext i8 %internal to i32
+  %b = call i32 @host_callback(ptr %context, i32 %a)
+  %r = call i32 %fn(ptr %context, i32 %b)
+  ret i32 %r
+}
+define internal i8 @narrow_helper(i8 %input) {
+entry:
+  %r = add i8 %input, 17
+  ret i8 %r
+}
+define i64 @guest_division(i64 %a, i64 %b, ptr %out) {
+entry:
+  %zero = icmp eq i64 %b, 0
+  %min = icmp eq i64 %a, -9223372036854775808
+  %minus_one = icmp eq i64 %b, -1
+  %overflow = and i1 %min, %minus_one
+  %invalid = or i1 %zero, %overflow
+  br i1 %invalid, label %guard, label %normal
+guard:
+  store i64 %a, ptr %out, align 1
+  ret i64 0
+normal:
+  %q = sdiv i64 %a, %b
+  %r = srem i64 %a, %b
+  %uq = udiv i64 %a, %b
+  %ur = urem i64 %a, %b
+  %mix = xor i64 %q, %uq
+  %rmix = xor i64 %r, %ur
+  store i64 %rmix, ptr %out, align 1
+  ret i64 %mix
+}
 """
 
 DRIVER = r"""
@@ -95,6 +131,24 @@ uint32_t guest_scalar(uint32_t, uint32_t);
 uint32_t guest_loop(uint32_t, uint32_t, uint32_t);
 uint64_t guest_wide(uint64_t, uint64_t);
 uint32_t guest_memory(void *, uint32_t, uint32_t);
+typedef uint32_t (*callback)(void *, uint32_t);
+uint32_t guest_calls(void *, callback, uint32_t);
+uint64_t guest_division(uint64_t, uint64_t, void *);
+
+uint32_t host_callback(void *context, uint32_t input)
+{
+    uint32_t *state = context;
+    *state += input;
+    return *state;
+}
+
+static uint32_t indirect_callback(void *context, uint32_t input)
+{
+    uint32_t *state = context;
+    *state ^= input + 3u;
+    return *state;
+}
+
 int main(void)
 {
     const uint32_t a[] = {0, 1, 31, 32, 65535, 0x80000000u, 0xffffffffu};
@@ -111,6 +165,18 @@ int main(void)
             for (unsigned k = 0; k < sizeof(buffer); ++k)
                 printf("%02x", (unsigned)buffer[k]);
             puts("");
+            uint32_t state = a[j];
+            uint32_t calls = guest_calls(&state, indirect_callback, a[i]);
+            printf("%08" PRIx32 " %08" PRIx32 "\n", calls, state);
+        }
+    const uint64_t divs[] = {0, 1, 2, 7, UINT64_MAX, UINT64_MAX - 1,
+                            UINT64_C(0x8000000000000000), UINT64_C(0x7fffffffffffffff)};
+    for (unsigned i = 0; i < sizeof(divs)/sizeof(divs[0]); ++i)
+        for (unsigned j = 0; j < sizeof(divs)/sizeof(divs[0]); ++j)
+        {
+            uint64_t rem = 0;
+            uint64_t quot = guest_division(divs[i], divs[j], &rem);
+            printf("%016" PRIx64 " %016" PRIx64 "\n", quot, rem);
         }
     return 0;
 }
@@ -149,7 +215,9 @@ with tempfile.TemporaryDirectory() as directory:
         "define ptr @f(i32 %n) { %v = alloca i32, i32 %n ret ptr %v }",
         "define ptr @f(ptr %p) { %v = getelementptr { i32, i32 }, ptr %p, i32 0, i32 1 ret ptr %v }",
         'target datalayout = "E-p:64:64"\ndefine i32 @f() { ret i32 0 }',
-        "define i32 @f(i32 %a) { %v = udiv i32 %a, 3 ret i32 %v }",
+        "declare i32 @variadic(i32, ...)\ndefine i32 @f() { %v = call i32 (i32, ...) @variadic(i32 0) ret i32 %v }",
+        "define i32 @f(ptr %fn) { %v = call i8 %fn() %r = zext i8 %v to i32 ret i32 %r }",
+        "declare i32 @llvm.ctpop.i32(i32)\ndefine i32 @f(i32 %a) { %v = call i32 @llvm.ctpop.i32(i32 %a) ret i32 %v }",
         "define i32 @f() { ret i32 poison }",
         "not LLVM IR",
     ):
@@ -167,6 +235,8 @@ with tempfile.TemporaryDirectory() as directory:
                 "opcode.switch", "call.indirect", "opcode.sdiv"):
         assert int(inventory[key]) > 0, key
     print("IOP inventory:", inventory)
-    result = subprocess.run([CONVERTER, str(iop), str(source)], capture_output=True)
-    assert result.returncode != 0 and source.read_bytes() == first
+    iop_c = root / "iop.c"
+    run(CONVERTER, str(iop), str(iop_c))
+    for opt in ("-O0", "-O2"):
+        run(CLANG, "-std=c11", opt, "-c", str(iop_c), "-o", str(root / "iop.o"))
     print("LLVM-to-C foundation: PASS")
