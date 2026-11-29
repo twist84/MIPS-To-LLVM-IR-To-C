@@ -6,9 +6,11 @@ cd /d "%~dp0.."
 rem Capture only the genuine original-game VBlank polling guest PCs.
 rem This is a read-only cached replay: no 8k-function IR regeneration,
 rem no native DLL relinking, no synthetic cycles, no synthetic VBlank.
-set "SDBZ_WORK=build\sdbz-all-native"
-set "SDBZ_TRACE=%SDBZ_WORK%\vblank-pcs.csv"
-set "SDBZ_TRACE_REPORT=%SDBZ_WORK%\vblank-trace-report.json"
+set "SDBZ_WORK=generated\ee"
+set "SESSION_DIR=runtime\vblank"
+if not exist "%SESSION_DIR%" mkdir "%SESSION_DIR%"
+set "SDBZ_TRACE=%SESSION_DIR%\vblank-pcs.csv"
+set "SDBZ_TRACE_REPORT=%SESSION_DIR%\vblank-trace-report.json"
 if not defined SDBZ_ISO set "SDBZ_ISO=D:\Games\PS2_ISO\Super Dragon Ball Z (USA).iso"
 if not defined SDBZ_IOP_ROM0 set "SDBZ_IOP_ROM0=%CD%\build\openps2bios\rom0.bin"
 if not defined SDBZ_REPORT_SNAPSHOT_MS set "SDBZ_REPORT_SNAPSHOT_MS=2000"
@@ -35,7 +37,9 @@ if not exist "%SDBZ_WORK%\translation-cache.json" (
 )
 
 echo === Authentic US SDBZ native VBlank instruction-PC trace ===
-echo === Using validated 8046-module cache if current fingerprints match ===
+echo === Using the active generated cache if current fingerprints match ===
+for /f "delims=" %%I in ('python -c "import json; print(json.load(open(r\"%SDBZ_WORK%\translation-cache.json\"))[\"emit_opt\"])"') do set "ACTIVE_OPT=%%I"
+if not defined ACTIVE_OPT exit /b 1
 echo Expected guest stop: 0x00175210, LOOP_BUDGET(5); not a frame.
 echo Output: %SDBZ_TRACE%
 echo Report: %SDBZ_TRACE_REPORT%
@@ -44,6 +48,7 @@ python tools_r5900\run_game.py PS2_GAME\SLUS_214.42 ^
     --build-dir=build ^
     --config=Release ^
     --no-recompile ^
+    --emit-opt=%ACTIVE_OPT% ^
     --max-dispatches=100000 ^
     --loop-budget=1000000 ^
     --sif-poll-limit=2048 ^

@@ -1488,7 +1488,8 @@ def main(argv=None):
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--config", default="Release", choices=("Debug", "Release", "RelWithDebInfo", "MinSizeRel"),
                         help="CMake configuration for multi-config generators (default: Release)")
-    parser.add_argument("--work-dir", type=Path, default=EE_DIR)
+    parser.add_argument("--work-dir", type=Path, default=EE_DIR,
+                        help="One active generated EE cache; use an explicit directory for experiments")
     parser.add_argument(
         "--functions", default="entry",
         help="'entry' (default), a positive function cap, or 'all'",

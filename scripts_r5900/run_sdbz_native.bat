@@ -7,7 +7,8 @@ cd /d "%~dp0.."
 if errorlevel 1 goto :failed
 
 set "ELF=PS2_GAME\SLUS_214.42"
-set "WORK_DIR=build\sdbz"
+set "WORK_DIR=generated\ee"
+set "SESSION_DIR=runtime\native"
 rem Parallel LLVM object emission (tools_r5900/run_game.py allows 1..32).
 rem Default to 8 workers; callers can override with set EMIT_JOBS=16.
 rem Auto-expansion usually emits one module at a time, so this mostly
@@ -59,6 +60,7 @@ if not exist "%ELF%" (
     goto :failed
 )
 if not exist "%WORK_DIR%" mkdir "%WORK_DIR%"
+if not exist "%SESSION_DIR%" mkdir "%SESSION_DIR%"
 if errorlevel 1 goto :failed
 
 echo === Updating repository ===
@@ -97,7 +99,7 @@ if not defined SDBZ_IOP_DISCOVERY set "SDBZ_IOP_DISCOVERY=1"
 if "%SDBZ_IOP_DISCOVERY%"=="1" (
     echo === Discovering static IOP IRX path candidates from the US ELF ===
     python tools_r5900\analyze_iop_module_paths.py "%ELF%" ^
-        --json "%WORK_DIR%\iop-module-paths.json"
+        --json "%SESSION_DIR%\iop-module-paths.json"
     if errorlevel 1 goto :failed
 )
 
@@ -157,44 +159,11 @@ if not defined CXX (
     )
 )
 
-rem Reuse the exact previously translated guest DLL when its provenance
-rem is still valid. --link-only validates its complete input fingerprint
-rem without launching the game or recompiling any guest code.
-set "REUSE_FLAG="
-if exist "%WORK_DIR%\translation-cache.json" (
-    python tools_r5900\run_game.py "%ELF%" ^
-        --build-dir build ^
-        --config Release ^
-        --work-dir "%WORK_DIR%" ^
-        --emit-opt=0 ^
-        --no-recompile ^
-        --link-only >nul 2>&1
-    if not errorlevel 1 set "REUSE_FLAG=--no-recompile"
-)
-
-if not defined REUSE_FLAG (
-    if exist "%WORK_DIR%\translation-cache.json" (
-        rem Runtime or linker changes do not require rediscovering the ELF or
-        rem retranslating the already reached guest functions. Repair the
-        rem host DLL from the verified IR/object set when the guest generator
-        rem and ELF are unchanged.
-        echo === Checking preserved guest IR for a host-only relink ===
-        python tools_r5900\run_game.py "%ELF%" ^
-            --build-dir build ^
-            --config Release ^
-            --work-dir "%WORK_DIR%" ^
-            --emit-opt=0 ^
-            --emit-jobs=%EMIT_JOBS% ^
-            --relink-existing ^
-            --link-only >nul 2>&1
-        if not errorlevel 1 set "REUSE_FLAG=--no-recompile"
-    )
-)
-if defined REUSE_FLAG (
-    echo === Reusing validated guest translation cache ===
-) else (
-    echo === First translation or changed guest generator: full guest translation ===
-)
+python tools_r5900\prepare_runtime_cache.py "%ELF%" ^
+    --build-dir build --config Release --work-dir "%WORK_DIR%" ^
+    --emit-opt=0 --emit-jobs=%EMIT_JOBS%
+if errorlevel 1 exit /b 1
+set "REUSE_FLAG=--no-recompile"
 
 rem Temporary SDBZ-specific default diagnostics for the reproducible
 rem LOOP_BUDGET at 0x0018e194. The watchpoint identified the
@@ -226,14 +195,15 @@ rem Two bounded passes of 128 new functions each are allowed; when the
 rem first pass hits its limit, resume using the exact verified DLL/cache.
 rem Trace only the final replay so a long boot doesn't make a 50 MB log.
 echo === Running resumable local ELF expansion ===
-echo Trace: "%WORK_DIR%\boot.log"
-echo Expansion details: "%WORK_DIR%\expansion.log"
-echo Report: "%WORK_DIR%\first-boot.json"
+echo Trace: "%SESSION_DIR%\boot.log"
+echo Expansion details: "%SESSION_DIR%\expansion.log"
+echo Report: "%SESSION_DIR%\first-boot.json"
 
 python tools_r5900\run_boot_session.py "%ELF%" ^
     --build-dir build ^
     --config Release ^
     --work-dir "%WORK_DIR%" ^
+    --session-dir "%SESSION_DIR%" ^
     --expansion-passes=2 ^
     --expansion-per-pass=128 ^
     --hle-startup ^
@@ -244,12 +214,12 @@ python tools_r5900\run_boot_session.py "%ELF%" ^
     --loop-budget=1000000 ^
     --sif-poll-limit=%SIF_POLL_LIMIT% ^
     --timeout-seconds=120 ^
-    --report "%WORK_DIR%\first-boot.json" %REUSE_FLAG% %GUEST_TRACE_FLAGS% %IOP_IRX_FLAGS%
+    --report "%SESSION_DIR%\first-boot.json" %REUSE_FLAG% %GUEST_TRACE_FLAGS% %IOP_IRX_FLAGS%
 
 set "EXIT_CODE=%ERRORLEVEL%"
 echo.
 echo Run completed with exit code %EXIT_CODE%.
-echo Review "%WORK_DIR%\boot.log" and "%WORK_DIR%\first-boot.json".
+echo Review "%SESSION_DIR%\boot.log" and "%SESSION_DIR%\first-boot.json".
 goto :done
 
 :failed

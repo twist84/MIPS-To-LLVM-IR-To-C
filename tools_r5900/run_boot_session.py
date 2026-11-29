@@ -395,7 +395,9 @@ def main(argv=None):
         except (OSError, ValueError, KeyError) as exc:
             print(f"EE discovery evidence unavailable: {exc}", file=sys.stderr, flush=True)
     report = args.report.resolve()
-    session_dir = args.session_dir.resolve() if args.session_dir is not None else work
+    from r5900_layout import is_default_ee, RUNTIME_DIR
+    session_dir = (args.session_dir.resolve() if args.session_dir is not None else
+                   RUNTIME_DIR if is_default_ee(work) else work)
     catalog_path = session_dir / ("quick-probe-iop-disc-catalog.json" if args.quick_probe
                            else "iop-disc-catalog.json")
     boot_log = session_dir / ("quick-probe.log" if args.quick_probe else "boot.log")

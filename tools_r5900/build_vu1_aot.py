@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from r5900_layout import VU1_DIR
 
 
 def instrument_mul_corrections(ir):
@@ -235,6 +236,88 @@ def build_package_set(args, clang, recomp, captures, out, suffix):
     return 0
 
 
+def build_static(args, clang, recomp, captures, out):
+    """Publish only the static inventory, keeping one IR and object per program."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    receipt_name = "vu1-static-receipt.json"
+    if out.exists() and (out.is_symlink() or
+                         (any(out.iterdir()) and not (out / receipt_name).is_file())):
+        raise ValueError("refusing to replace a directory not owned by the static VU1 builder")
+    ext = ".obj" if os.name == "nt" else ".o"
+    flags = [f"-O{args.opt}", "-Wno-override-module"]
+    if args.march == "native":
+        flags.append("-march=native")
+    if os.name != "nt":
+        flags.append("-fPIC")
+    with tempfile.TemporaryDirectory(prefix=".vu1-static-", dir=out.parent) as temp:
+        stage = Path(temp) / "static"
+        stage.mkdir()
+        ir_dir = stage / "ir"
+        ir_dir.mkdir()
+        def build_one(item):
+            index, capture = item
+            capture_hash = digest(capture)
+            start = int(capture.stem.split("-", 1)[0], 16)
+            ir = ir_dir / f"program_{index}.ll"
+            result = subprocess.run(
+                [str(recomp.resolve()), str(capture.resolve()), hex(start), str(ir)],
+                capture_output=True, text=True)
+            if result.returncode == 3:
+                ir.unlink(missing_ok=True)
+                return None
+            result.check_returncode()
+            if digest(capture) != capture_hash:
+                raise ValueError(f"capture changed: {capture.name}")
+            source = ir.read_text(encoding="utf-8")
+            if args.profile_mul_corrections:
+                source = instrument_mul_corrections(source)
+            return (index, capture.name, capture_hash, start, source)
+        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+            lifted = list(pool.map(build_one, enumerate(captures)))
+        # Reindex supported captures densely so the static table has no holes.
+        for path in ir_dir.glob("*.ll"):
+            path.unlink()
+        supported = [row for row in lifted if row is not None]
+        if not supported:
+            raise ValueError("no supported VU1 captures")
+        def emit_one(item):
+            index, (_, capture, capture_hash, start, source) = item
+            ir = ir_dir / f"program_{index}.ll"
+            ir.write_text(package_program(source, index, args.profile_mul_corrections),
+                          encoding="utf-8")
+            obj = stage / f"program_{index}{ext}"
+            subprocess.run([clang, *flags, "-c", str(ir), "-o", str(obj)], check=True)
+            return {"capture": capture, "capture_sha256": capture_hash, "entry_pc": start,
+                    "ir_sha256": digest(ir), "object": obj.name, "object_sha256": digest(obj)}
+        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+            inventory = list(pool.map(emit_one, enumerate(supported)))
+        table = ir_dir / "table.ll"
+        table.write_text(table_ir(len(inventory), args.profile_mul_corrections, False), encoding="utf-8")
+        subprocess.run([clang, *flags, "-c", str(table), "-o", str(stage / ("table" + ext))], check=True)
+        names = ["table" + ext, *[row["object"] for row in inventory]]
+        (stage / "vu1-objects.cmake").write_text(
+            "set(EE_VU1_AOT_OBJECTS\n" +
+            "\n".join('    "${CMAKE_CURRENT_LIST_DIR}/' + name + '"' for name in names) +
+            "\n)\n", encoding="utf-8")
+        (stage / receipt_name).write_text(json.dumps({
+            "compiler": subprocess.check_output([clang, "--version"], text=True),
+            "compiler_flags": flags, "recompiler_sha256": digest(recomp),
+            "programs": inventory, "table_sha256": digest(stage / ("table" + ext)),
+            "interpreter_only": [capture.name for capture, row in zip(captures, lifted) if row is None],
+        }, indent=2) + "\n", encoding="utf-8")
+        previous = Path(temp) / "previous"
+        if out.exists():
+            out.rename(previous)
+        try:
+            stage.rename(out)
+        except BaseException:
+            if previous.exists():
+                previous.rename(out)
+            raise
+    print(f"VU1 static AOT: {len(inventory)}/{len(captures)} captures compiled in {out}")
+    return 0
+
+
 def matching_captures(capture_dir, baseline, suffix, march):
     target = (baseline / "vu1-build-target.txt").read_text(encoding="utf-8").strip()
     if target != march:
@@ -252,8 +335,9 @@ def matching_captures(capture_dir, baseline, suffix, march):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
-    parser.add_argument("--capture", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--capture", type=Path, default=VU1_DIR / "capture")
+    parser.add_argument("--out", type=Path, help="Explicit output for experimental packaging")
+    parser.add_argument("--static-only", action="store_true", help="Build only the static inventory")
     parser.add_argument("--opt", choices=("0", "1", "2", "3"), default="3")
     parser.add_argument("--march", choices=("generic", "native"), default="generic",
                         help="native tunes for this host only; use a separate output directory")
@@ -277,6 +361,13 @@ def main():
             clang = str(candidate)
     if clang is None or not recomp.is_file():
         parser.error("clang and the built vu1_recomp executable are required")
+    if args.out is None:
+        if args.package_set or args.match_inventory:
+            parser.error("comparison modes require explicit --out")
+        args.out = VU1_DIR / "static"
+        args.static_only = True
+    if args.static_only and args.package_set:
+        parser.error("--static-only and --package-set are mutually exclusive")
     out = args.out.resolve()
     if args.match_inventory is not None:
         baseline = args.match_inventory.resolve()
@@ -293,6 +384,11 @@ def main():
         parser.error("no captured VU1 programs")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
+    if args.static_only:
+        try:
+            return build_static(args, clang, recomp, captures, out)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            parser.error(str(error))
     if args.package_set:
         if args.match_inventory is None:
             parser.error("--package-set requires --match-inventory")

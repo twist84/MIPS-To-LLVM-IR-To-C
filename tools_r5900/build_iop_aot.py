@@ -702,10 +702,11 @@ def compile_split_pilot(args, clang, ir_dir, obj_dir, lib_dir, stem, suffix,
 
 
 def main():
+    from r5900_layout import IOP_DIR
     parser = argparse.ArgumentParser()
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
-    parser.add_argument("--capture", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--capture", type=Path, default=IOP_DIR / "capture")
+    parser.add_argument("--out", type=Path, default=IOP_DIR / "aot")
     parser.add_argument("--opt", default="2", choices=["0", "1", "2", "3"])
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--bootstrap", action="store_true",

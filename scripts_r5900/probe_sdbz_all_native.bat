@@ -49,8 +49,10 @@ rem terminal report is always written in full by ee_game_runner.
 if not defined SDBZ_REPORT_SNAPSHOT_MS set "SDBZ_REPORT_SNAPSHOT_MS=1000"
 echo Report snapshot interval: %SDBZ_REPORT_SNAPSHOT_MS% ms
 
-set "SDBZ_WORK=build\sdbz-all-native"
-set "SDBZ_LOG=%SDBZ_WORK%\probe.log"
+set "SDBZ_WORK=generated\ee"
+set "SESSION_DIR=runtime\probe"
+if not exist "%SESSION_DIR%" mkdir "%SESSION_DIR%"
+set "SDBZ_LOG=%SESSION_DIR%\probe.log"
 if not exist "%SDBZ_WORK%\game-translated.dll" (
     echo ERROR: Native SDBZ DLL is missing. Run scripts_r5900\build_sdbz_all_native.bat first.
     exit /b 1
@@ -59,6 +61,9 @@ if not exist "%SDBZ_WORK%\translation-cache.json" (
     echo ERROR: Translation cache is missing. Run scripts_r5900\build_sdbz_all_native.bat first.
     exit /b 1
 )
+
+python tools_r5900\prepare_runtime_cache.py PS2_GAME\SLUS_214.42 --work-dir "%SDBZ_WORK%" --emit-opt=0 --existing-only
+if errorlevel 1 exit /b !ERRORLEVEL!
 
 rem --functions=all covers discovered functions, not every possible indirect
 rem guest entry. A DISPATCH(3), status=0 at an executable ELF address means
@@ -70,7 +75,7 @@ set "PROBE_RESULT=1"
 > "%SDBZ_LOG%" echo === All-native SDBZ coverage probe ===
 
 for /l %%P in (1,1,%SDBZ_PROBE_PASSES%) do (
-    set "PASS_LOG=%SDBZ_WORK%\probe-pass-%%P.log"
+    set "PASS_LOG=%SESSION_DIR%\probe-pass-%%P.log"
     echo === Coverage pass %%P/%SDBZ_PROBE_PASSES% ===
     python tools_r5900\run_game.py PS2_GAME\SLUS_214.42 ^
         --work-dir=%SDBZ_WORK% ^
@@ -85,7 +90,7 @@ for /l %%P in (1,1,%SDBZ_PROBE_PASSES%) do (
         --loop-budget=1000000 ^
         --sif-poll-limit=2048 ^
         --timeout-seconds=120 ^
-        --report=%SDBZ_WORK%\first-boot.json ^
+        --report=%SESSION_DIR%\first-boot.json ^
         --hle-startup ^
         --kseg-ram ^
         --disc-image="%SDBZ_ISO%" > "!PASS_LOG!" 2>&1
