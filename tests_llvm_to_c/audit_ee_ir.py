@@ -5,7 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-converter, fixtures, output = map(Path, sys.argv[1:])
+converter, fixtures, output = map(Path, sys.argv[1:4])
+clang = sys.argv[4]
 output.mkdir(parents=True, exist_ok=False)
 converter = converter.resolve()
 fixtures = fixtures.resolve()
@@ -39,6 +40,7 @@ for name, executable, arguments in cases:
                             capture_output=True, text=True)
     if result.returncode == 0:
         assert c.is_file() and c.stat().st_size
+        subprocess.run([clang, "-std=c11", "-O2", "-c", str(c), "-o", str(c.with_suffix(".o"))], check=True)
     else:
         assert result.returncode == 1 and result.stderr and not c.exists(), result
     results[name] = {
@@ -48,6 +50,8 @@ for name, executable, arguments in cases:
     }
     print(name, "converted" if result.returncode == 0 else results[name]["first_blocker"])
 assert summary["modules"] == len(cases)
+for required in ("scalar", "control"):
+    assert results[required]["converted"], results[required]["first_blocker"]
 assert summary["gep.source.struct"] > 0 and summary["opcode.getelementptr"] > 0
 assert any(key.startswith("result.v") and key != "result.void" for key in results["mmi-o0"]["counts"])
 report = {"modules": len(cases), "converted": sum(row["converted"] for row in results.values()),

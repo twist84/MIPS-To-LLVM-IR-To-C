@@ -88,6 +88,22 @@ join:
   ret i32 %result
 }
 declare i32 @host_callback(ptr, i32)
+declare i8 @host_read8(i32)
+declare void @host_write16(ptr, i16)
+declare float @unused_fp(float)
+define i32 @guest_aggregate(ptr %buffer, i32 %index, i32 %input) {
+entry:
+  %field = getelementptr {i8, [3 x i32], i64}, ptr %buffer, i32 0, i32 1, i32 %index
+  store i32 %input, ptr %field, align 1
+  %last = getelementptr {i8, [3 x i32], i64}, ptr %buffer, i32 0, i32 2
+  %word = load i64, ptr %last, align 1
+  %byte = call i8 @host_read8(i32 %input)
+  %small = trunc i64 %word to i16
+  call void @host_write16(ptr %buffer, i16 %small)
+  %v = zext i8 %byte to i32
+  %r = xor i32 %v, %input
+  ret i32 %r
+}
 define i32 @guest_calls(ptr %context, ptr %fn, i32 %input) {
 entry:
   %narrow = trunc i32 %input to i8
@@ -136,6 +152,17 @@ uint32_t guest_memory(void *, uint32_t, uint32_t);
 typedef uint32_t (*callback)(void *, uint32_t);
 uint32_t guest_calls(void *, callback, uint32_t);
 uint64_t guest_division(uint64_t, uint64_t, void *);
+uint32_t guest_aggregate(void *, uint32_t, uint32_t);
+uint8_t host_read8(uint32_t v)
+{
+    return (uint8_t)(v ^ 0xa5u);
+}
+void host_write16(void *p, uint16_t v)
+{
+    unsigned char *bytes = p;
+    bytes[0] = (unsigned char)v;
+    bytes[1] = (unsigned char)(v >> 8);
+}
 
 uint32_t host_callback(void *context, uint32_t input)
 {
@@ -166,6 +193,16 @@ int main(void)
             printf("%08" PRIx32 " ", result);
             for (unsigned k = 0; k < sizeof(buffer); ++k)
                 printf("%02x", (unsigned)buffer[k]);
+            puts("");
+            unsigned char aggregate[24] = {0};
+            aggregate[16] = 0x78;
+            aggregate[17] = 0x56;
+            uint32_t agg = guest_aggregate(aggregate, j % 3u, a[i]);
+            printf("%08" PRIx32 " ", agg);
+            for (unsigned k = 0; k < sizeof(aggregate); ++k)
+            {
+                printf("%02x", (unsigned)aggregate[k]);
+            }
             puts("");
             uint32_t state = a[j];
             uint32_t calls = guest_calls(&state, indirect_callback, a[i]);
@@ -220,7 +257,7 @@ with tempfile.TemporaryDirectory() as directory:
         "define i32 @f(ptr %p) { %v = load atomic i32, ptr %p seq_cst, align 4 ret i32 %v }",
         "define i32 @f(ptr addrspace(1) %p) { %v = load i32, ptr addrspace(1) %p ret i32 %v }",
         "define ptr @f(i32 %n) { %v = alloca i32, i32 %n ret ptr %v }",
-        "define ptr @f(ptr %p) { %v = getelementptr { i32, i32 }, ptr %p, i32 0, i32 1 ret ptr %v }",
+        "define ptr @f(ptr %p) { %v = getelementptr <{ i8, i32 }>, ptr %p, i32 0, i32 1 ret ptr %v }",
         'target datalayout = "E-p:64:64"\ndefine i32 @f() { ret i32 0 }',
         "declare i32 @variadic(i32, ...)\ndefine i32 @f() { %v = call i32 (i32, ...) @variadic(i32 0) ret i32 %v }",
         "define i32 @f(ptr %fn) { %v = call i8 %fn() %r = zext i8 %v to i32 ret i32 %r }",

@@ -66,6 +66,34 @@ uint64_t storage_size(llvm::Type* type, const llvm::DataLayout& layout)
     return expected;
 }
 
+uint64_t gep_stride(llvm::Type* type, const llvm::DataLayout& layout)
+{
+    if (auto* array = llvm::dyn_cast<llvm::ArrayType>(type))
+    {
+        (void)gep_stride(array->getElementType(), layout);
+    }
+    else if (auto* structure = llvm::dyn_cast<llvm::StructType>(type))
+    {
+        if (structure->isOpaque() || structure->isPacked())
+        {
+            reject("unsupported packed or opaque GEP structure");
+        }
+        for (auto* member : structure->elements())
+        {
+            (void)gep_stride(member, layout);
+        }
+    }
+    else
+    {
+        return storage_size(type, layout);
+    }
+    if (!type->isSized() || layout.getTypeAllocSize(type).isScalable())
+    {
+        reject("unsupported GEP storage layout");
+    }
+    return layout.getTypeAllocSize(type).getFixedValue();
+}
+
 std::string c_type(const llvm::Type* type)
 {
     if (is_pointer(type))
@@ -382,13 +410,15 @@ public:
         {
             reject("unsupported function ABI or intrinsic declaration");
         }
-        // Narrow public arguments/returns have target-dependent extension ABI.
+        // Direct C calls use the low bits of narrow integer arguments and
+        // returns on the supported x64 ABI. Keep public i1 and explicit
+        // extension attributes unsupported; indirect narrow ABI is separate.
         const auto abi_type = [&](const llvm::Type* type)
         {
             if (!type->isVoidTy() && !m_function.hasLocalLinkage() &&
-                !is_pointer(type) && width(type) < 32u)
+                !is_pointer(type) && width(type) == 1u)
             {
-                reject("narrow public ABI is not supported");
+                reject("public i1 ABI is not supported");
             }
             return c_type(type);
         };
@@ -745,18 +775,50 @@ private:
         }
         if (const auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(&inst))
         {
-            if (!is_pointer(gep->getType()) || gep->getNumIndices() != 1u)
+            if (!is_pointer(gep->getType()))
             {
-                reject("only single-index scalar GEP is supported");
+                reject("unsupported GEP result");
             }
-            const auto scale = storage_size(gep->getSourceElementType(), layout);
-            const auto* index = gep->getOperand(1);
-            const auto sign = literal(uint64_t{1} << (width(index->getType()) - 1u));
-            const auto offset = "((" + wide(value(index)) + " ^ " + sign + ") - " + sign + ")";
-            // Use pointer-width modular arithmetic, including negative
-            // indices, without C's out-of-bounds pointer arithmetic UB.
-            assign(inst, "(uintptr_t)" + value(gep->getPointerOperand()) +
-                         " + (uintptr_t)(" + offset + " * " + literal(scale) + ")");
+            auto* current = gep->getSourceElementType();
+            std::string expression = "(uintptr_t)" + value(gep->getPointerOperand());
+            (void)gep_stride(current, layout);
+            bool first = true;
+            for (const auto& use : gep->indices())
+            {
+                const auto* index = use.get();
+                if (!first)
+                {
+                    if (auto* structure = llvm::dyn_cast<llvm::StructType>(current))
+                    {
+                        const auto* field = llvm::dyn_cast<llvm::ConstantInt>(index);
+                        if (field == nullptr || field->getZExtValue() >= structure->getNumElements())
+                        {
+                            reject("invalid GEP structure field");
+                        }
+                        const auto member = static_cast<unsigned>(field->getZExtValue());
+                        const auto offset = layout.getStructLayout(structure)->getElementOffset(member);
+                        expression += " + (uintptr_t)" + literal(offset.getFixedValue());
+                        current = structure->getElementType(member);
+                        continue;
+                    }
+                    if (auto* array = llvm::dyn_cast<llvm::ArrayType>(current))
+                    {
+                        current = array->getElementType();
+                    }
+                    else
+                    {
+                        reject("unsupported nested GEP type");
+                    }
+                }
+                first = false;
+                const auto scale = gep_stride(current, layout);
+                const auto sign = literal(uint64_t{1} << (width(index->getType()) - 1u));
+                const auto offset = "((" + wide(value(index)) + " ^ " + sign + ") - " + sign + ")";
+                expression += " + (uintptr_t)(" + offset + " * " + literal(scale) + ")";
+            }
+            // LLVM DataLayout owns the offsets, including aggregate padding.
+            // Pointer-width arithmetic preserves negative indices.
+            assign(inst, expression);
             return;
         }
         if (const auto* cmp = llvm::dyn_cast<llvm::ICmpInst>(&inst))
@@ -914,10 +976,9 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
         {
             try
             {
-                // The shared IOP lifter declares overflow intrinsics even
-                // when a particular guest module never calls them. Unused
-                // intrinsic declarations need no C prototype or lowering.
-                if (function.isIntrinsic() && function.isDeclaration() &&
+                // Production modules declare a superset of runtime helpers.
+                // An unused declaration has no observable execution or ABI.
+                if (function.isDeclaration() &&
                     (function.use_empty() || supported_overflow_intrinsic(&function)))
                 {
                     continue;

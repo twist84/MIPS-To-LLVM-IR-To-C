@@ -15,8 +15,9 @@ the first architectural integration target is the existing PS2 IOP lifter.
   overflow and arithmetic-shift implementation dependencies.
 - PHI assignments use per-edge staging to preserve parallel copies.
 - Opaque address-space-zero data pointers, fixed entry-block scalar allocas,
-  scalar loads/stores using memcpy, single-index scalar GEP with signed
-  indices, pointer equality, select, and PHI.
+  scalar loads/stores using memcpy, scalar and nested unpacked struct/array
+  GEP using LLVM DataLayout offsets and signed indices, pointer equality,
+  select, and PHI.
 - Direct calls (including forward declarations and external symbols), indirect
   host callbacks with scalar/pointer C ABI, and signed/unsigned division and
   remainder. Signed arithmetic uses unsigned magnitudes to avoid C overflow.
@@ -32,11 +33,13 @@ the first architectural integration target is the existing PS2 IOP lifter.
   translation is published on semantic rejection.
 
 The current contract is defined LLVM execution on compatible C targets.
-Poison/undef/freeze semantics, general aggregate GEP, dynamic allocas,
+Poison/undef/freeze semantics, packed/vector GEP, dynamic allocas,
 volatile/atomic operations, nonzero address spaces, pointer/integer casts,
 variadic and special calling conventions, other intrinsics, mutable/external globals, general constant expressions,
 floating point,
-vector and wide types, and narrow external/indirect ABI are not implemented.
+vector and wide types, and public i1 and narrow indirect ABI are not implemented. Direct i8/i16
+calls use the conventional x64 low-bit C ABI; explicit extension attributes
+remain unsupported.
 Indirect calls require compatible host function/data pointer representations.
 The defined-domain contract excludes division by zero and signed division overflow. Scalar i1 memory is not supported. The
 initial pointer representation targets conventional flat 64-bit little-endian
@@ -116,7 +119,8 @@ memcpy instead of the freestanding LLVM DLL linker options.
 The EE inventory CI stage builds existing scalar, control-flow, checked
 arithmetic, MMI and COP1 fixtures using the production R5900 emitter.
 It verifies every module, records opcode/type/GEP/alloca counts and the first
-conversion rejection, and uploads the IR and JSON report. A successful audit
+conversion rejection, and uploads the IR and JSON report. Scalar and control
+fixtures must now translate and compile as C; remaining fixtures are inventoried. A successful audit
 is not a claim that EE translation works. Next: lower the reported EE scalar
 ABI and memory operations; validate IOP runtime integration and inventory VU1. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
