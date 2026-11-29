@@ -96,8 +96,24 @@ before further development. Other runtime workflows are not stage gates for
 this opt-in backend. The converter remains opt-in, so ordinary builds
 do not need the LLVM development SDK.
 
-Next: expand IOP coverage and integrate optional C object emission into the
-existing IOP AOT build tooling before integrating EE. Inventory
+## IOP AOT tool integration
+
+Use the existing capture pipeline with an explicitly selected converter:
+
+```sh
+python tools_r5900/build_iop_aot.py --build-dir build --capture CAPTURE \\
+  --out FRESH_OUTPUT --llvm-to-c /path/to/llvm_to_c --clang clang-22 --opt 2
+```
+
+The default is still direct LLVM compilation. Both monolithic and ordinary
+split builds use the same IR, filenames and registration ABI; C is retained
+in `FRESH_OUTPUT/c/`. C output is staged and only published after all
+libraries link. Existing output, bootstrap, region-cache reuse and experimental
+compact-router/helper/chain rewrites are intentionally rejected for this
+backend until independently validated. C DLLs use the normal host CRT for
+memcpy instead of the freestanding LLVM DLL linker options.
+
+Next: validate IOP runtime integration and inventory EE IR. Inventory
 real EE, IOP, and VU1 modules. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and GCC/MSVC generated-C validation remain follow-up work.

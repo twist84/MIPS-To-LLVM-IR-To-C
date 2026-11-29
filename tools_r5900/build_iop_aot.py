@@ -573,6 +573,32 @@ def split_compile_schedule(sources_by_stem):
                   key=lambda job: (-job[1].stat().st_size, job[0], job[1].name))
 
 
+def compile_iop_object(args, clang, source, obj):
+    """Compile the same IR via the selected backend; never silently fall back."""
+    converter = getattr(args, "llvm_to_c", None)
+    command = [clang, f"-O{args.opt}", "-c", "-Wno-override-module"]
+    if args.region_cache is not None:
+        command += ["--no-default-config"]
+    if converter is not None:
+        generated = obj.parent.parent / "c" / (source.stem + ".c")
+        generated.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([str(converter), str(source), str(generated)], check=True)
+        command += ["-std=c11"]
+        if os.name != "nt":
+            command += ["-fPIC"]
+        source = generated
+    subprocess.run([*command, str(source), "-o", str(obj)], check=True)
+
+
+def link_iop_library(args, clang, library, objects):
+    command = [clang, "-shared", "-fuse-ld=lld", "-o", str(library), *map(str, objects)]
+    if os.name == "nt" and getattr(args, "llvm_to_c", None) is None:
+        command += ["-nostdlib", "-Wl,/noentry", "-Wl,/timestamp:0"]
+    # Generated C may call memcpy even at O0: use the normal host C runtime
+    # when linking it rather than the existing freestanding LLVM DLL path.
+    subprocess.run(command, check=True)
+
+
 def compile_split_modules(args, clang, ir_dir, obj_dir, lib_dir, stems, suffix,
                           provenance_by_stem):
     sources_by_stem = {}
@@ -590,10 +616,7 @@ def compile_split_modules(args, clang, ir_dir, obj_dir, lib_dir, stems, suffix,
     started = time.monotonic()
 
     def compile_object(source, obj):
-        command = [clang, f"-O{args.opt}", "-c", "-Wno-override-module"]
-        if args.region_cache is not None:
-            command += ["--no-default-config"]
-        subprocess.run([*command, str(source), "-o", str(obj)], check=True)
+        compile_iop_object(args, clang, source, obj)
 
     def compile_one(stem, source):
         obj = obj_dir / (source.stem + ".o")
@@ -633,12 +656,8 @@ def compile_split_modules(args, clang, ir_dir, obj_dir, lib_dir, stems, suffix,
         observations = [row[1] for row in rows]
         hits = sum(int(row["cached"]) for row in observations)
         library = lib_dir / f"{stem}{suffix}"
-        command = [clang, "-shared", "-fuse-ld=lld", "-o", str(library),
-                   *map(str, objects)]
-        if os.name == "nt":
-            command += ["-nostdlib", "-Wl,/noentry", "-Wl,/timestamp:0"]
         link_started = time.monotonic()
-        subprocess.run(command, check=True)
+        link_iop_library(args, clang, library, objects)
         linked = time.monotonic()
         object_bytes = sum(obj.stat().st_size for obj in objects)
         library_bytes = library.stat().st_size
@@ -709,6 +728,9 @@ def main():
     parser.add_argument("--capture", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--opt", default="2", choices=["0", "1", "2", "3"])
+    parser.add_argument("--llvm-to-c", type=Path,
+                        help="Opt-in: path to llvm_to_c executable; retain generated C")
+    parser.add_argument("--clang", help="Explicit Clang executable (default: existing PATH lookup)")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--bootstrap", action="store_true",
                         help="Build missing libraries without clearing existing output files")
@@ -751,6 +773,19 @@ def main():
         args.capture = args.capture or iop / "capture"
         args.out = args.out or iop / "aot"
     split_mode = args.split_all or bool(args.split_module)
+    if args.llvm_to_c is not None:
+        args.llvm_to_c = args.llvm_to_c.resolve()
+        if not args.llvm_to_c.is_file():
+            parser.error("--llvm-to-c executable does not exist")
+        if args.bootstrap or args.region_cache is not None:
+            parser.error("--llvm-to-c requires a fresh output; bootstrap and region cache are not supported")
+        if args.out.exists():
+            parser.error("--llvm-to-c requires a fresh output directory")
+        if args.split_compact_router or args.split_shared_memory_helpers or args.split_chain_pilot is not None:
+            parser.error("--llvm-to-c does not yet support experimental router/helper/chain transformations")
+        for protected in (args.capture.resolve(), args.build_dir.resolve()):
+            if args.out.resolve().is_relative_to(protected) or protected.is_relative_to(args.out.resolve()):
+                parser.error("--llvm-to-c output must be separate from capture and build directories")
     if args.split_shared_memory_helpers and not split_mode:
         parser.error("--split-shared-memory-helpers requires --split-module or --split-all")
     if args.split_chain_pilot is not None and (
@@ -804,6 +839,20 @@ def main():
                     source.replace(destination / source.name)
         print(f"build_iop_aot: libraries published to {args.out / 'modules'}")
         return 0
+    if args.llvm_to_c is not None:
+        # Publish the complete alternate inventory only after successful
+        # translation and linking; retain no partial library on rejection.
+        destination = args.out.resolve()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="iop-c-aot-", dir=destination.parent) as temporary:
+            staged = Path(temporary) / "output"
+            result = build(args, staged)
+            if result == 0:
+                if destination.exists():
+                    raise ValueError("C backend destination appeared during build")
+                staged.rename(destination)
+                print(f"build_iop_aot: C libraries published to {destination / 'modules'}")
+            return result
     return build(args, args.out)
 
 
@@ -812,8 +861,8 @@ def build(args, out):
     recomp = args.build_dir / f"iop_recomp{exe}"
     if not recomp.is_file():
         recomp = args.build_dir / "Release" / f"iop_recomp{exe}"
-    clang = shutil.which("clang")
-    if clang is None and os.name == "nt":
+    clang = shutil.which(getattr(args, "clang", None) or "clang")
+    if clang is None and os.name == "nt" and not getattr(args, "clang", None):
         candidate = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM" / "bin" / "clang.exe"
         if candidate.is_file():
             clang = str(candidate)
@@ -830,6 +879,8 @@ def build(args, out):
         for stale in folder.iterdir():
             if stale.is_file():
                 stale.unlink()
+    if getattr(args, "llvm_to_c", None) is not None:
+        print("build_iop_aot: LLVM-to-C backend")
     started = time.monotonic()
     # The C++ lifter names its output from the capture stem and exports
     # the descriptor from metadata. Stage canonical names for both.
@@ -918,14 +969,10 @@ def build(args, out):
         objects = []
         for source in (ir_dir / f"{stem}.ll", ir_dir / f"{stem}.table.ll"):
             obj = obj_dir / (source.name[:-len(".ll")] + ".o")
-            subprocess.run([clang, f"-O{args.opt}", "-c", "-Wno-override-module",
-                            str(source), "-o", str(obj)], check=True)
+            compile_iop_object(args, clang, source, obj)
             objects.append(str(obj))
         library = lib_dir / f"{stem}{suffix}"
-        command = [clang, "-shared", "-fuse-ld=lld", "-o", str(library), *objects]
-        if os.name == "nt":
-            command += ["-nostdlib", "-Wl,/noentry", "-Wl,/timestamp:0"]
-        subprocess.run(command, check=True)
+        link_iop_library(args, clang, library, objects)
         return library
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
