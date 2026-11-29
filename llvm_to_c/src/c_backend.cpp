@@ -69,7 +69,8 @@ const llvm::FixedVectorType* vector_type(const llvm::Type* type)
     const auto lanes = vector->getNumElements();
     if ((bits != 1u && bits != 8u && bits != 16u && bits != 32u && bits != 64u) ||
         (lanes != 2u && lanes != 4u && lanes != 8u && lanes != 16u) ||
-        (lanes * bits > 128u && !(lanes == 4u && bits == 64u)))
+        (lanes * bits > 128u && !(lanes == 4u && bits == 64u) &&
+         !(lanes == 8u && bits == 32u && vector->getElementType()->isIntegerTy())))
     {
         reject("unsupported vector shape");
     }
@@ -82,16 +83,18 @@ uint64_t storage_size(llvm::Type* type, const llvm::DataLayout& layout)
     {
         const auto* vector = vector_type(type);
         const auto bits = vector->getElementType()->isFloatTy() ? 32u : width(vector->getElementType());
-        if (bits * vector->getNumElements() != 128u ||
-            layout.getTypeStoreSize(type).getFixedValue() != 16u ||
-            layout.getTypeAllocSize(type).getFixedValue() != 16u)
+        const uint64_t total_bits = bits * vector->getNumElements();
+        const uint64_t bytes = total_bits / 8u;
+        if ((total_bits != 128u && total_bits != 256u) ||
+            layout.getTypeStoreSize(type).getFixedValue() != bytes ||
+            layout.getTypeAllocSize(type).getFixedValue() != bytes)
         {
             reject("unsupported vector memory layout");
         }
-        return 16u;
+        return bytes;
     }
     const uint64_t expected = is_pointer(type) ? 8u :
-        type->isFloatTy() ? 4u : width(type) / 8u;
+        type->isFloatTy() ? 4u : type->isIntegerTy(1) ? 1u : width(type) / 8u;
     if (expected == 0u || layout.getTypeStoreSize(type).getFixedValue() != expected ||
         layout.getTypeAllocSize(type).getFixedValue() != expected)
     {
@@ -1330,6 +1333,16 @@ private:
             }
             (void)is_pointer(load->getPointerOperand()->getType());
             (void)storage_size(load->getType(), layout);
+            if (load->getType()->isIntegerTy(1))
+            {
+                // LLVM i1 occupies one byte in memory. Do not copy a
+                // noncanonical byte directly into a C bool object.
+                m_out << "    {\n        uint8_t loaded_bits;\n"
+                      << "        memcpy(&loaded_bits, " << value(load->getPointerOperand())
+                      << ", 1u);\n        " << value(load)
+                      << " = (loaded_bits & 1u) != 0u;\n    }\n";
+                return;
+            }
             m_out << "    memcpy(&" << value(load) << ", "
                   << value(load->getPointerOperand()) << ", sizeof("
                   << value(load) << "));\n";
@@ -1344,6 +1357,15 @@ private:
             const auto* stored = store->getValueOperand();
             (void)is_pointer(store->getPointerOperand()->getType());
             (void)storage_size(stored->getType(), layout);
+            if (stored->getType()->isIntegerTy(1))
+            {
+                m_out << "    {\n        const uint8_t stored_bits = "
+                      << m_types.convert(stored->getType(), value(stored))
+                      << " ? 1u : 0u;\n        memcpy("
+                      << value(store->getPointerOperand())
+                      << ", &stored_bits, 1u);\n    }\n";
+                return;
+            }
             // A typed temporary also handles constants; memcpy avoids C
             // aliasing and alignment assumptions for arbitrary LLVM storage.
             m_out << "    {\n        " << m_types.name(stored->getType())

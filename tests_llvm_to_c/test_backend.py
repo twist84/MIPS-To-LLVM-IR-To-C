@@ -666,6 +666,79 @@ int main(void)
             assert actual == expected_vu, (implementation, opt)
     print("VU-shaped vector differential: 256 cases, 768 comparisons PASS")
 
+    # LLVM i1 memory and 256-bit history initialization must not rely
+    # on C bool object representations or host vector extensions.
+    history_ir = root / "history.ll"
+    history_c = root / "history.c"
+    history_driver = root / "history_driver.c"
+    history_ir.write_text("""
+target datalayout = "e-p:64:64-i64:64-v256:256"
+define i32 @history(ptr %out, i32 %input) {
+  %flag = alloca i1, align 1
+  %ring = alloca [8 x i32], align 4
+  %bit = trunc i32 %input to i1
+  store i1 %bit, ptr %flag, align 1
+  %seed = insertelement <8 x i32> poison, i32 %input, i32 0
+  %splat = shufflevector <8 x i32> %seed, <8 x i32> poison, <8 x i32> zeroinitializer
+  store <8 x i32> %splat, ptr %ring, align 4
+  %slot = getelementptr [8 x i32], ptr %ring, i32 0, i32 7
+  store i32 123, ptr %slot, align 4
+  %read = load <8 x i32>, ptr %ring, align 4
+  store <8 x i32> %read, ptr %out, align 1
+  %last = load i1, ptr %flag, align 1
+  %result = zext i1 %last to i32
+  ret i32 %result
+}
+define i32 @flag_byte(ptr %p) {
+  %value = load i1, ptr %p, align 1
+  %result = zext i1 %value to i32
+  store i1 %value, ptr %p, align 1
+  ret i32 %result
+}
+""")
+    history_driver.write_text(r"""
+#include <stdint.h>
+#include <string.h>
+uint32_t history(void *, uint32_t);
+uint32_t flag_byte(void *);
+int main(void)
+{
+    for (uint32_t i = 0; i < 256u; ++i)
+    {
+        uint8_t storage[33] = {0};
+        uint32_t words[8];
+        const uint32_t input = i * 0x1020305u;
+        if (history(storage + 1, input) != (input & 1u) || storage[0] != 0)
+        {
+            return 1;
+        }
+        memcpy(words, storage + 1, sizeof(words));
+        for (unsigned lane = 0; lane < 8; ++lane)
+        {
+            if (words[lane] != (lane == 7u ? 123u : input))
+            {
+                return 2;
+            }
+        }
+        // Use canonical inputs for cross-backend comparisons: unused
+        // padding bits of a sub-byte LLVM store need not be preserved.
+        uint8_t flag = (uint8_t)(i & 1u);
+        if (flag_byte(&flag) != (i & 1u) || (flag & 1u) != (i & 1u))
+        {
+            return 3;
+        }
+    }
+    return 0;
+}
+""")
+    run(CONVERTER, str(history_ir), str(history_c))
+    for opt in ("-O0", "-O2"):
+        for implementation in (history_ir, history_c):
+            executable = root / ("history-test" + suffix)
+            run(CLANG, "-std=c23", opt, str(implementation), str(history_driver), "-o", str(executable))
+            run(str(executable))
+    print("Boolean memory and 256-bit history boundary cases PASS")
+
     # Inventory the actual existing IOP lifter, not a hand-written proxy.
     iop = root / "iop.ll"
     iop.write_bytes(run(IOP_FIXTURE).stdout)

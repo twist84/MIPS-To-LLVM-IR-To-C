@@ -43,13 +43,17 @@ the first architectural integration target is the existing PS2 IOP lifter.
   Also supports lane comparisons, boolean mask SSA, lane-wise selects,
   integer vector casts, shuffles and signed/unsigned saturating add/sub.
   Narrower SSA vectors are supported for 2/4/8/16 lanes up to 128 bits;
-  only full 128-bit vectors support memory transfers and bitcasts.
+  full 128-bit vectors support memory transfers and ordinary bitcasts;
+  supported 256-bit integer vectors also support memory transfers when
+  LLVM store and allocation sizes match their lane storage.
   No public vector ABI or packed boolean mask memory representation.
   VU-shaped SSA additionally supports four binary32 lanes (raw bits),
-  four i64 lanes, scalar i4 with masked writes, mask/i4 bitcasts,
+  four i64 lanes, eight i32 lanes, scalar i4 with masked writes, mask/i4 bitcasts,
   vector integer/float conversions, abs, ctlz and OR reduction.
   Fixed aggregate allocas use LLVM layout in aligned byte storage;
-  aggregate loads and stores remain unsupported.
+  aggregate loads and stores remain unsupported. Scalar i1 memory uses
+  explicit byte loads/stores and low-bit normalization rather than
+  copying arbitrary bytes into C bool objects.
 - Scalar IEEE binary32 SSA bit patterns, float/i32 bitcasts, and fptosi
   to supported scalar integer widths. The conversion uses unsigned integer
   arithmetic and truncation toward zero; out-of-domain LLVM poison inputs
@@ -179,9 +183,8 @@ The existing VU1 fixture emits a canonical interpreter transcript including
 all 16 KiB of data memory, which is retained beside its IR. Separate EE,
 VU0 and VU1 coverage and first-blocker maps are recorded in inventory.json.
 New VU modules are verified and conversion/compilation is attempted;
-execution parity is not established by this inventory. The existing 43 EE
-modules and 33 previously converted VU0 modules remain mandatory for
-translation; the EE execution gate is unchanged.
+execution parity is not established by this inventory. All 106 EE/VU0/VU1 modules are mandatory for translation and compilation;
+the existing 43-module EE execution gate is unchanged.
 Next: lower measured VU blockers and validate VU0/VU1 execution against
 native LLVM and the existing interpreter where applicable; validate IOP
 runtime integration. Evaluate JuliaHubOSS
