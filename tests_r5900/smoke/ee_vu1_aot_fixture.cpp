@@ -205,6 +205,10 @@ bool same(const s_outcome& a, const s_outcome& b)
 }
 } // namespace
 
+#if defined(LLVM_TO_C_VU1_STATIC_TEST)
+extern "C" const ee::s_vu1_aot_table* ee_vu1_aot_static_table_v1();
+#endif
+
 int main(int argc, char** argv)
 {
     if (argc != 3)
@@ -251,8 +255,19 @@ int main(int argc, char** argv)
         }
         return files == 4u ? 0 : 1;
     }
-    if (std::strcmp(argv[1], "run") != 0 ||
-        backend.open_directory(argv[2], &error) != 3u || !error.empty())
+    const auto open = [&](ee::c_ee_vu1_aot& target)
+    {
+#if defined(LLVM_TO_C_VU1_STATIC_TEST)
+        if (std::strcmp(argv[1], "run-static") == 0)
+        {
+            return target.register_table(ee_vu1_aot_static_table_v1(), &error) &&
+                target.program_count() == 3u;
+        }
+#endif
+        return std::strcmp(argv[1], "run") == 0 &&
+            target.open_directory(argv[2], &error) == 3u;
+    };
+    if (!open(backend) || !error.empty())
     {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
@@ -374,7 +389,7 @@ int main(int argc, char** argv)
     // owned by the persistent worker, not the main thread's TLS binding.
     auto owned = std::make_unique<ee::c_ee_vu1_aot>();
     error.clear();
-    if (owned->open_directory(argv[2], &error) != 3u || !error.empty())
+    if (!open(*owned) || !error.empty())
     {
         return 1;
     }

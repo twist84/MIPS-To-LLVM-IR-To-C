@@ -84,7 +84,7 @@ require zeroext; returns from a compatible C bool callback are supported.
 Narrow unsigned zeroext ABI attributes are supported; other ABI attributes
 remain rejected.
 Indirect calls require compatible host function/data pointer representations.
-The defined-domain contract excludes division by zero and signed division overflow. Scalar i1 memory is not supported. The
+The defined-domain contract excludes division by zero and signed division overflow. Scalar i1 memory uses explicit byte normalization. The
 initial pointer representation targets conventional flat 64-bit little-endian
 host ABIs, not arbitrary LLVM targets. Do not use this backend for retail
 execution yet. LLVM flags can constrain the defined domain; this initial
@@ -205,8 +205,29 @@ count, PC, flags and all data bytes. The generated code runs in separate
 processes with execution and compilation timeouts; no llvmlite is required.
 These are directed microprogram fixtures, not retail capture coverage
 or a test of VU1 AOT packaging, callbacks or the full dispatcher.
-Next: integrate EE/VU1 build and runtime dispatch; validate IOP
-runtime integration. Evaluate JuliaHubOSS
+## VU1 static AOT integration
+
+Opt-in static guest program compilation uses the real capture/lift/package
+pipeline and retains both packaged IR and generated C:
+
+```sh
+python tools_r5900/build_vu1_aot.py --build-dir build --capture CAPTURE \\
+  --out FRESH_OUTPUT --static-only --llvm-to-c /path/to/llvm_to_c --clang clang-22
+```
+
+The static table is still compiled from the existing LLVM registration
+module (address-only metadata, not guest execution). The receipt records
+backend, converter digest, IR/C/object hashes and compiler flags.
+The native default is unchanged; separate fresh C output is mandatory
+and native static builds refuse to replace a C inventory. Unsupported
+lifter captures retain their explicit interpreter-only classification;
+a converter/compiler failure aborts the entire staged publication.
+Profiling, dynamic packaging, cache reuse and Windows validation remain
+follow-up work. Linux CI builds the production capture fixture and links
+both native and generated-C static tables to the real runtime fixture,
+which checks exact-code dispatch, rollback, EFU, PATH1 and worker parity.
+Next: integrate EE build and runtime dispatch; validate IOP runtime
+integration. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
 MSVC's native C frontend is not a baseline requirement; clang-cl or Clang
