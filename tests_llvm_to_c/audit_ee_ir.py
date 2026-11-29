@@ -40,7 +40,7 @@ for name, executable, arguments in cases:
                             capture_output=True, text=True)
     if result.returncode == 0:
         assert c.is_file() and c.stat().st_size
-        subprocess.run([clang, "-std=c11", "-O2", "-c", str(c), "-o", str(c.with_suffix(".o"))], check=True)
+        subprocess.run([clang, "-std=c23", "-O2", "-c", str(c), "-o", str(c.with_suffix(".o"))], check=True)
     else:
         assert result.returncode == 1 and result.stderr and not c.exists(), result
     results[name] = {

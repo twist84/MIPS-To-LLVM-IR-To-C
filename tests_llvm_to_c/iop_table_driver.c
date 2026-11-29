@@ -13,9 +13,9 @@ struct s_module
     uint64_t hash;
     t_entry entry;
 };
-_Static_assert(sizeof(struct s_module) == 32, "descriptor stride");
-_Static_assert(offsetof(struct s_module, hash) == 16, "hash offset");
-_Static_assert(offsetof(struct s_module, entry) == 24, "entry offset");
+static_assert(sizeof(struct s_module) == 32, "descriptor stride");
+static_assert(offsetof(struct s_module, hash) == 16, "hash offset");
+static_assert(offsetof(struct s_module, entry) == 24, "entry offset");
 
 struct s_context
 {
@@ -26,7 +26,7 @@ struct s_context
     int (*write)(void *, uint32_t, uint32_t, uint32_t);
     uint32_t budget, executed, pc, next_pc, in_delay, branch_pc;
 };
-_Static_assert(sizeof(struct s_context) == 80, "context ABI");
+static_assert(sizeof(struct s_context) == 80, "context ABI");
 
 int main(int argc, char **argv)
 {

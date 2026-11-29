@@ -586,7 +586,7 @@ def compile_iop_object(args, clang, source, obj):
             subprocess.run([str(converter), str(source), str(generated)], check=True)
         except subprocess.CalledProcessError as error:
             raise ValueError(f"C conversion failed for {source.name} (exit {error.returncode})") from error
-        command += ["-std=c11"]
+        command += ["-std=c23"]
         if os.name != "nt":
             command += ["-fPIC"]
         source = generated

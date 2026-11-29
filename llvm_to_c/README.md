@@ -8,7 +8,7 @@ the first architectural integration target is the existing PS2 IOP lifter.
 
 - Read LLVM textual IR and bitcode through LLVM's parser and verifier.
 - Inventory definitions, declarations, globals, opcodes, and call categories.
-- Emit deterministic C11 for a strict scalar subset: i1/i8/i16/i32/i64,
+- Emit deterministic C23 for a strict scalar subset: i1/i8/i16/i32/i64,
   integer add/sub/mul, bitwise operations, shifts, integer comparisons,
   truncation/extension, select, branches, switches, PHIs and returns.
 - Use unsigned representations and explicit narrowing to avoid C signed
@@ -39,8 +39,11 @@ variadic and special calling conventions, other intrinsics, mutable/external glo
 floating point,
 vector and wide types, and public i1 function definitions/declarations are
 not implemented. Direct and indirect i8/i16 calls use the conventional x64
-low-bit C ABI; indirect i1 arguments and results use C _Bool. Explicit
-extension attributes remain unsupported.
+low-bit C ABI. LLVM i1 SSA values use native C23 bool, with explicit
+low-bit masking for modulo-2 arithmetic and truncation. Indirect i1 arguments
+require zeroext; returns from a compatible C bool callback are supported.
+Narrow unsigned zeroext ABI attributes are supported; other ABI attributes
+remain rejected.
 Indirect calls require compatible host function/data pointer representations.
 The defined-domain contract excludes division by zero and signed division overflow. Scalar i1 memory is not supported. The
 initial pointer representation targets conventional flat 64-bit little-endian
@@ -61,6 +64,7 @@ cmake --build build-llvm-to-c --config Release
 ctest --test-dir build-llvm-to-c -C Release --output-on-failure
 ```
 
+Generated C requires C23 (Clang 22.x is the validated compiler).
 The differential tests require Clang 22.x and Python. Set
 MIPS_LLVM_TO_C_TESTS=OFF only for standalone builds without test tools.
 CI always enables and runs the tests.
@@ -125,5 +129,9 @@ fixtures must now translate and compile as C; remaining fixtures are inventoried
 is not a claim that EE translation works. Next: lower the reported EE scalar
 ABI and memory operations; validate IOP runtime integration and inventory VU1. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
-Windows SDK/ABI and GCC/MSVC generated-C validation remain follow-up work.
+Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
+MSVC's native C frontend is not a baseline requirement; clang-cl or Clang
+is the intended Windows C23 compiler. The _BitInt(128) probe evaluates
+representation, arithmetic and memory round trips separately from the
+converter; by-value wide integer ABI and full i128 lowering remain unvalidated.
 No game-specific semantics belong in this backend.

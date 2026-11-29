@@ -15,20 +15,20 @@ struct s_context
     int (*write)(void *, uint32_t, uint32_t, uint32_t);
     uint32_t budget, executed, pc, next_pc, in_delay, branch_pc;
 };
-_Static_assert(offsetof(struct s_context, gpr) == 0, "gpr ABI");
-_Static_assert(offsetof(struct s_context, hi) == 8, "hi ABI");
-_Static_assert(offsetof(struct s_context, lo) == 16, "lo ABI");
-_Static_assert(offsetof(struct s_context, ram) == 24, "RAM ABI");
-_Static_assert(offsetof(struct s_context, cpu) == 32, "CPU ABI");
-_Static_assert(offsetof(struct s_context, read) == 40, "read ABI");
-_Static_assert(offsetof(struct s_context, write) == 48, "write ABI");
-_Static_assert(offsetof(struct s_context, budget) == 56, "budget ABI");
-_Static_assert(offsetof(struct s_context, executed) == 60, "executed ABI");
-_Static_assert(offsetof(struct s_context, pc) == 64, "PC ABI");
-_Static_assert(offsetof(struct s_context, next_pc) == 68, "next PC ABI");
-_Static_assert(offsetof(struct s_context, in_delay) == 72, "delay ABI");
-_Static_assert(offsetof(struct s_context, branch_pc) == 76, "branch ABI");
-_Static_assert(sizeof(struct s_context) == 80, "context size");
+static_assert(offsetof(struct s_context, gpr) == 0, "gpr ABI");
+static_assert(offsetof(struct s_context, hi) == 8, "hi ABI");
+static_assert(offsetof(struct s_context, lo) == 16, "lo ABI");
+static_assert(offsetof(struct s_context, ram) == 24, "RAM ABI");
+static_assert(offsetof(struct s_context, cpu) == 32, "CPU ABI");
+static_assert(offsetof(struct s_context, read) == 40, "read ABI");
+static_assert(offsetof(struct s_context, write) == 48, "write ABI");
+static_assert(offsetof(struct s_context, budget) == 56, "budget ABI");
+static_assert(offsetof(struct s_context, executed) == 60, "executed ABI");
+static_assert(offsetof(struct s_context, pc) == 64, "PC ABI");
+static_assert(offsetof(struct s_context, next_pc) == 68, "next PC ABI");
+static_assert(offsetof(struct s_context, in_delay) == 72, "delay ABI");
+static_assert(offsetof(struct s_context, branch_pc) == 76, "branch ABI");
+static_assert(sizeof(struct s_context) == 80, "context size");
 
 uint32_t guest_entry(void *, uint32_t);
 

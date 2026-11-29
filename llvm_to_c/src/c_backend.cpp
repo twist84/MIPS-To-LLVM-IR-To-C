@@ -1,5 +1,6 @@
 #include "llvm_to_c/c_backend.h"
 
+#include <llvm/IR/Attributes.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -105,7 +106,7 @@ std::string c_type(const llvm::Type* type)
         return "void";
     }
     const unsigned bits = width(type);
-    return "uint" + std::to_string(bits == 1u ? 8u : bits) + "_t";
+    return bits == 1u ? "bool" : "uint" + std::to_string(bits) + "_t";
 }
 
 std::string literal(uint64_t value)
@@ -122,7 +123,7 @@ std::string narrow(const llvm::Type* type, const std::string& value)
     const unsigned bits = width(type);
     if (bits == 1u)
     {
-        return "(uint8_t)((" + value + ") & UINT64_C(1))";
+        return "(((" + value + ") & UINT64_C(1)) != 0u)";
     }
     return "(" + c_type(type) + ")(" + value + ")";
 }
@@ -149,7 +150,9 @@ std::string symbol(const llvm::Function& function)
         "typedef", "union", "unsigned", "void", "volatile", "while",
         "uint8_t", "uint16_t", "uint32_t", "uint64_t", "UINT64_C",
         "llvm_to_c_ashr", "memcpy", "uintptr_t", "UINT64_MAX", "UINTPTR_MAX",
-        "size_t", "NULL", "CHAR_BIT", "offsetof", "LLVM_TO_C_EXPORT"
+        "size_t", "NULL", "CHAR_BIT", "offsetof", "LLVM_TO_C_EXPORT",
+        "bool", "true", "false", "alignas", "alignof", "static_assert",
+        "constexpr", "nullptr", "typeof", "typeof_unqual", "thread_local"
     };
     if (name.empty() || !alpha(name.front()) || reserved.contains(name) ||
         name.starts_with("llvm_to_c_"))
@@ -229,8 +232,8 @@ public:
             // alignment. A stronger alignment is safe for private storage.
             if (alignment)
             {
-                out << "_Alignas((" << alignment->value() << " > _Alignof("
-                    << type << ")) ? " << alignment->value() << " : _Alignof("
+                out << "alignas((" << alignment->value() << " > alignof("
+                    << type << ")) ? " << alignment->value() << " : alignof("
                     << type << ")) ";
             }
             out << "static " << type << " const " << m_names.at(&global) << ";\n";
@@ -241,8 +244,8 @@ public:
             const auto alignment = global.getAlign();
             if (alignment)
             {
-                out << "_Alignas((" << alignment->value() << " > _Alignof("
-                    << type << ")) ? " << alignment->value() << " : _Alignof("
+                out << "alignas((" << alignment->value() << " > alignof("
+                    << type << ")) ? " << alignment->value() << " : alignof("
                     << type << ")) ";
             }
             out << "static " << type << " const " << m_names.at(&global)
@@ -300,7 +303,7 @@ private:
             const auto* offsets = layout.getStructLayout(structure);
             for (unsigned i = 0u; i < structure->getNumElements(); ++i)
             {
-                out << "_Static_assert(offsetof(" << name << ", field_" << i
+                out << "static_assert(offsetof(" << name << ", field_" << i
                     << ") == " << offsets->getElementOffset(i).getFixedValue()
                     << ", \"LLVM structure offset mismatch\");\n";
             }
@@ -309,7 +312,7 @@ private:
         {
             reject("unsupported global aggregate type");
         }
-        out << "_Static_assert(sizeof(" << name << ") == "
+        out << "static_assert(sizeof(" << name << ") == "
             << layout.getTypeAllocSize(type).getFixedValue()
             << ", \"LLVM aggregate size mismatch\");\n";
         m_types.emplace(type, name);
@@ -325,7 +328,7 @@ private:
         }
         if (llvm::isa<llvm::ConstantPointerNull>(constant))
         {
-            return "((void *)0)";
+            return "((void *)nullptr)";
         }
         if (const auto* global = llvm::dyn_cast<llvm::GlobalVariable>(constant))
         {
@@ -370,6 +373,15 @@ private:
     std::map<const llvm::Type*, std::string> m_types;
 };
 
+bool supported_abi_attributes(llvm::AttributeSet attrs, const llvm::Type* type)
+{
+    // On the supported x64 ABI, C unsigned narrow arguments use zero
+    // extension. Preserve that contract, but reject other ABI attributes.
+    return !attrs.hasAttributes() ||
+        (type->isIntegerTy() && width(type) < 32u &&
+         attrs.getNumAttributes() == 1u && attrs.hasAttribute(llvm::Attribute::ZExt));
+}
+
 class c_function_emitter
 {
 public:
@@ -406,13 +418,13 @@ public:
              (!m_function.hasDLLExportStorageClass() || m_function.hasLocalLinkage() ||
               m_function.isDeclaration())) ||
             m_function.getVisibility() != llvm::GlobalValue::DefaultVisibility ||
-            m_function.getAttributes().getRetAttrs().hasAttributes())
+            !supported_abi_attributes(m_function.getAttributes().getRetAttrs(), m_function.getReturnType()))
         {
             reject("unsupported function ABI or intrinsic declaration");
         }
         // Direct C calls use the low bits of narrow integer arguments and
-        // returns on the supported x64 ABI. Keep public i1 and explicit
-        // extension attributes unsupported; indirect narrow ABI is separate.
+        // returns on the supported x64 ABI. Keep unvalidated public i1 definitions/declarations unsupported;
+        // indirect boolean calls have a separate boundary contract.
         const auto abi_type = [&](const llvm::Type* type)
         {
             if (!type->isVoidTy() && !m_function.hasLocalLinkage() &&
@@ -432,7 +444,7 @@ public:
         bool first = true;
         for (const auto& arg : m_function.args())
         {
-            if (m_function.getAttributes().getParamAttrs(arg.getArgNo()).hasAttributes())
+            if (!supported_abi_attributes(m_function.getAttributes().getParamAttrs(arg.getArgNo()), arg.getType()))
             {
                 reject("unsupported parameter attributes");
             }
@@ -472,7 +484,7 @@ public:
                         }
                     }
                     m_out << "    " << c_type(type) << " " << value(&inst) << "_result;\n"
-                          << "    uint8_t " << value(&inst) << "_overflow;\n";
+                          << "    bool " << value(&inst) << "_overflow;\n";
                     continue;
                 }
                 if (!inst.getType()->isVoidTy())
@@ -496,7 +508,7 @@ public:
                         {
                             reject("unsupported alloca size or alignment");
                         }
-                        m_out << "    _Alignas(" << alloc->getAlign().value()
+                        m_out << "    alignas(" << alloc->getAlign().value()
                               << ") unsigned char " << value(alloc) << "_storage["
                               << bytes << "];\n";
                     }
@@ -526,13 +538,17 @@ private:
     {
         if (const auto* constant = llvm::dyn_cast<llvm::ConstantInt>(operand))
         {
-            (void)width(constant->getType());
+            const auto bits = width(constant->getType());
+            if (bits == 1u)
+            {
+                return constant->isZero() ? "false" : "true";
+            }
             return literal(constant->getZExtValue());
         }
         if (llvm::isa<llvm::ConstantPointerNull>(operand))
         {
             (void)is_pointer(operand->getType());
-            return "((void *)0)";
+            return "((void *)nullptr)";
         }
         if (const auto* global = llvm::dyn_cast<llvm::GlobalVariable>(operand))
         {
@@ -668,7 +684,7 @@ private:
                 // the sign-bit identities for signed add/sub overflow.
                 m_out << "    " << result << " = "
                       << narrow(type, a + (add ? " + " : " - ") + b) << ";\n";
-                m_out << "    " << value(call) << "_overflow = (uint8_t)((("
+                m_out << "    " << value(call) << "_overflow = ((("
                       << (add ? "~" : "") << "(" << a << " ^ " << b << ") & ("
                       << a << " ^ " << wide(result) << ")) & " << sign << ") != 0u);\n";
                 return;
@@ -676,7 +692,7 @@ private:
             const auto* type = call->getFunctionType();
             if (type->isVarArg() || call->getCallingConv() != llvm::CallingConv::C ||
                 call->isMustTailCall() || call->hasOperandBundles() ||
-                call->getAttributes().getRetAttrs().hasAttributes())
+                !supported_abi_attributes(call->getAttributes().getRetAttrs(), call->getType()))
             {
                 reject("unsupported call ABI");
             }
@@ -701,12 +717,6 @@ private:
                 // pointer representations are supported.
                 const auto callback_type = [](const llvm::Type* t)
                 {
-                    if (t->isIntegerTy(1))
-                    {
-                        return std::string("_Bool");
-                    }
-                    // LLVM's integer ABI carries the low bits on conventional
-                    // x64 hosts. i1 specifically corresponds to C _Bool.
                     return c_type(t);
                 };
                 expression = "((" + callback_type(type->getReturnType()) + " (*)(";
@@ -722,15 +732,24 @@ private:
             expression += "(";
             for (unsigned i = 0u; i < call->arg_size(); ++i)
             {
-                if (call->getAttributes().getParamAttrs(i).hasAttributes())
+                const auto* arg = call->getArgOperand(i);
+                const auto attrs = call->getAttributes().getParamAttrs(i);
+                if (!supported_abi_attributes(attrs, arg->getType()))
                 {
                     reject("unsupported call parameter attributes");
+                }
+                // A bare LLVM i1 argument may leave upper bits of its
+                // ABI byte unspecified. A C bool callee requires a
+                // canonical byte. Require the explicit boundary contract.
+                if (callee == nullptr && arg->getType()->isIntegerTy(1) &&
+                    !attrs.hasAttribute(llvm::Attribute::ZExt))
+                {
+                    reject("indirect bool argument requires zeroext");
                 }
                 if (i != 0u)
                 {
                     expression += ", ";
                 }
-                const auto* arg = call->getArgOperand(i);
                 expression += narrow(arg->getType(), value(arg));
             }
             expression += ")";
@@ -949,11 +968,12 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             reject("only little-endian integral 64-bit pointer layouts are supported");
         }
         std::ostringstream out;
-        out << "#include <stdint.h>\n#include <string.h>\n#include <limits.h>\n#include <stddef.h>\n\n"
+        out << "#include <stdint.h>\n#include <stdbool.h>\n#include <string.h>\n#include <limits.h>\n#include <stddef.h>\n\n"
+            << "#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L\n#error generated code requires C23\n#endif\n"
             << "#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n"
             << "#error unsupported big-endian C target\n#endif\n"
             << "#if defined(_WIN32)\n#define LLVM_TO_C_EXPORT __declspec(dllexport)\n#else\n#define LLVM_TO_C_EXPORT __attribute__((visibility(\"default\")))\n#endif\n"
-            << "_Static_assert(CHAR_BIT == 8 && sizeof(void *) == 8 && sizeof(uintptr_t) == 8, \"unsupported C target ABI\");\n\n"
+            << "static_assert(CHAR_BIT == 8 && sizeof(bool) == 1 && sizeof(void *) == 8 && sizeof(uintptr_t) == 8, \"unsupported C target ABI\");\n\n"
             << "static inline uint64_t llvm_to_c_ashr(uint64_t a, uint64_t b, unsigned bits)\n"
             << "{\n"
             << "    const uint64_t sign = UINT64_C(1) << (bits - 1u);\n"

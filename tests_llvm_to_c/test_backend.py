@@ -92,7 +92,7 @@ define i32 @guest_bool_callback(ptr %fn, ptr %state, i32 %v) {
 entry:
   %small = trunc i32 %v to i16
   %flag = trunc i32 %v to i1
-  %ok = call i1 %fn(ptr %state, i16 %small, i1 %flag)
+  %ok = call i1 %fn(ptr %state, i16 zeroext %small, i1 zeroext %flag)
   %r = zext i1 %ok to i32
   ret i32 %r
 }
@@ -151,6 +151,7 @@ normal:
 
 DRIVER = r"""
 #include <stdint.h>
+#include <stdbool.h>
 #include <inttypes.h>
 #include <stdio.h>
 uint32_t guest_scalar(uint32_t, uint32_t);
@@ -162,7 +163,7 @@ uint32_t guest_calls(void *, callback, uint32_t);
 uint64_t guest_division(uint64_t, uint64_t, void *);
 uint32_t guest_aggregate(void *, uint32_t, uint32_t);
 uint32_t guest_bool_callback(void *, void *, uint32_t);
-static _Bool bool_callback(void *state, uint16_t value, _Bool flag)
+static bool bool_callback(void *state, uint16_t value, bool flag)
 {
     uint32_t *word = state;
     *word ^= (uint32_t)value | ((uint32_t)flag << 16);
@@ -258,16 +259,24 @@ with tempfile.TemporaryDirectory() as directory:
     driver.write_text(DRIVER, encoding="utf-8")
     run(CONVERTER, str(ir), str(source))
     first = source.read_bytes()
+    assert b"bool llvm_to_c_v" in first and b"_Bool" not in first
+    assert b"static_assert(" in first and b"alignas(" in first
     run(CONVERTER, str(ir), str(source))
     assert source.read_bytes() == first
     suffix = ".exe" if sys.platform == "win32" else ""
     reference = root / ("reference" + suffix)
-    run(CLANG, "-O2", str(ir), str(driver), "-o", str(reference))
+    run(CLANG, "-std=c23", "-O2", str(ir), str(driver), "-o", str(reference))
     expected = run(str(reference)).stdout
     for opt in ("-O0", "-O2"):
         generated = root / ("generated" + suffix)
-        run(CLANG, "-std=c11", opt, str(source), str(driver), "-o", str(generated))
-        assert run(str(generated)).stdout == expected, opt
+        run(CLANG, "-std=c23", opt, str(source), str(driver), "-o", str(generated))
+        actual = run(str(generated)).stdout
+        if actual != expected:
+            want, got = expected.splitlines(), actual.splitlines()
+            line = next((i for i, (x, y) in enumerate(zip(want, got)) if x != y),
+                        min(len(want), len(got)))
+            raise AssertionError(f"{opt}: line {line + 1}; "
+                                 f"expected {want[line:line+1]}, got {got[line:line+1]}")
 
     # Reject unsupported instructions and malformed IR without replacing output.
     for unsupported in (
@@ -279,6 +288,8 @@ with tempfile.TemporaryDirectory() as directory:
         'target datalayout = "E-p:64:64"\ndefine i32 @f() { ret i32 0 }',
         "declare i32 @variadic(i32, ...)\ndefine i32 @f() { %v = call i32 (i32, ...) @variadic(i32 0) ret i32 %v }",
         "define i32 @f(ptr %fn) { %v = call i8 %fn(i32 0) [ \"unsupported\"() ] %r = zext i8 %v to i32 ret i32 %r }",
+        "define void @f(ptr %fn, i1 %b) { call void %fn(i1 %b) ret void }",
+        "define void @f(ptr %fn, i32 %a) { %b = trunc i32 %a to i1 call void %fn(i1 %b) ret void }",
         "declare i32 @llvm.ctpop.i32(i32)\ndefine i32 @f(i32 %a) { %v = call i32 @llvm.ctpop.i32(i32 %a) ret i32 %v }",
         "@g = internal global i32 1\ndefine ptr @f() { ret ptr @g }",
         "@g = private constant <{ i8, i32 }> <{ i8 0, i32 1 }>\ndefine ptr @f() { ret ptr @g }",
@@ -304,7 +315,7 @@ with tempfile.TemporaryDirectory() as directory:
     run(CONVERTER, str(iop), str(iop_c))
     iop_driver = Path(__file__).with_name("iop_driver.c")
     iop_ref = root / ("iop-reference" + suffix)
-    run(CLANG, "-O2", str(iop), str(iop_driver), "-o", str(iop_ref))
+    run(CLANG, "-std=c23", "-O2", str(iop), str(iop_driver), "-o", str(iop_ref))
     expected_iop = run(str(iop_ref)).stdout
     assert expected_iop
     for opt in ("-O0", "-O2"):
@@ -312,8 +323,8 @@ with tempfile.TemporaryDirectory() as directory:
         # Optimize the test harness separately; compare the two guest code
         # optimization levels without timing a 2 MiB RAM hash at O0.
         obj = root / "iop.o"
-        run(CLANG, "-std=c11", opt, "-c", str(iop_c), "-o", str(obj))
-        run(CLANG, "-std=c11", "-O2", str(obj), str(iop_driver), "-o", str(executable))
+        run(CLANG, "-std=c23", opt, "-c", str(iop_c), "-o", str(obj))
+        run(CLANG, "-std=c23", "-O2", str(obj), str(iop_driver), "-o", str(executable))
         actual = run(str(executable)).stdout
         if actual != expected_iop:
             offset = next((i for i, (x, y) in enumerate(zip(expected_iop, actual))
@@ -331,7 +342,7 @@ with tempfile.TemporaryDirectory() as directory:
     modules = sorted(split.glob("*.ll"))
     assert len(modules) == 4
     split_ref = root / ("split-reference" + suffix)
-    run(CLANG, "-O2", *map(str, modules), str(iop_driver), "-o", str(split_ref))
+    run(CLANG, "-std=c23", "-O2", *map(str, modules), str(iop_driver), "-o", str(split_ref))
     expected_split = run(str(split_ref)).stdout
     assert expected_split and expected_split != expected_iop
     sources = []
@@ -343,10 +354,10 @@ with tempfile.TemporaryDirectory() as directory:
         objects = []
         for source in sources:
             obj = source.with_suffix(".o")
-            run(CLANG, "-std=c11", opt, "-c", str(source), "-o", str(obj))
+            run(CLANG, "-std=c23", opt, "-c", str(source), "-o", str(obj))
             objects.append(obj)
         executable = root / ("split-generated" + suffix)
-        run(CLANG, "-std=c11", "-O2", *map(str, objects), str(iop_driver), "-o", str(executable))
+        run(CLANG, "-std=c23", "-O2", *map(str, objects), str(iop_driver), "-o", str(executable))
         actual = run(str(executable)).stdout
         if actual != expected_split:
             offset = next((i for i, (x, y) in enumerate(zip(expected_split, actual))
@@ -358,15 +369,22 @@ with tempfile.TemporaryDirectory() as directory:
     if sys.platform.startswith("linux"):
         table_driver = Path(__file__).with_name("iop_table_driver.c")
         loader = root / "iop-table-loader"
-        run(CLANG, "-std=c11", "-O2", str(table_driver), "-ldl", "-o", str(loader))
+        run(CLANG, "-std=c23", "-O2", str(table_driver), "-ldl", "-o", str(loader))
         native_lib = root / "iop-native.so"
         run(CLANG, "-shared", "-fPIC", "-O2", *map(str, modules), "-o", str(native_lib))
         expected_table = run(str(loader), str(native_lib)).stdout
         assert expected_table
         for opt in ("-O0", "-O2"):
             generated_lib = root / "iop-c.so"
-            run(CLANG, "-std=c11", "-shared", "-fPIC", opt, *map(str, sources),
+            run(CLANG, "-std=c23", "-shared", "-fPIC", opt, *map(str, sources),
                 "-o", str(generated_lib))
             assert run(str(loader), str(generated_lib)).stdout == expected_table, opt
         print("IOP AOT shared-library registration: PASS")
+    # Evaluate C23 wide integers independently of backend support.
+    probe_dir = Path(__file__).parent
+    for opt in ("-O0", "-O2"):
+        probe = root / ("bitint-probe" + suffix)
+        run(CLANG, "-std=c23", opt, str(probe_dir / "bitint_probe.c"),
+            str(probe_dir / "bitint_probe.ll"), "-o", str(probe))
+        print(opt, run(str(probe)).stdout.decode().strip())
     print("LLVM-to-C foundation: PASS")
