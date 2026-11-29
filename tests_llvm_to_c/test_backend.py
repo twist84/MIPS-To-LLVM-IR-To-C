@@ -404,6 +404,69 @@ entry:
             run(str(executable))
     print("Scalar ctlz: every bit position and defined zero case PASS")
 
+    # Exercise the production 128-bit lane shapes, bitcasts and signed
+    # min/max using an unaligned host buffer and an independent native baseline.
+    vector_ir = root / "vector.ll"
+    vector_c = root / "vector.c"
+    vector_driver = root / "vector_driver.c"
+    vector_ir.write_text("""
+declare <4 x i32> @llvm.smax.v4i32(<4 x i32>, <4 x i32>)
+declare <8 x i16> @llvm.smin.v8i16(<8 x i16>, <8 x i16>)
+define i64 @vector_test(ptr %p, i32 %index, i64 %input) {
+entry:
+  %v = load <2 x i64>, ptr %p, align 1
+  %i = and i32 %index, 1
+  %insert = insertelement <2 x i64> %v, i64 %input, i32 %i
+  %bytes = bitcast <2 x i64> %insert to <16 x i8>
+  %mixed = xor <16 x i8> %bytes, <i8 1, i8 2, i8 3, i8 4, i8 5, i8 6, i8 7, i8 8, i8 9, i8 10, i8 11, i8 12, i8 13, i8 14, i8 15, i8 16>
+  %words = bitcast <16 x i8> %mixed to <4 x i32>
+  %max = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %words, <4 x i32> <i32 -1, i32 0, i32 -2147483648, i32 2147483647>)
+  %halves = bitcast <4 x i32> %max to <8 x i16>
+  %min = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %halves, <8 x i16> zeroinitializer)
+  %wide = bitcast <8 x i16> %min to i128
+  %result = bitcast i128 %wide to <2 x i64>
+  store <2 x i64> %result, ptr %p, align 1
+  %ret = extractelement <2 x i64> %result, i32 %i
+  ret i64 %ret
+}
+""")
+    vector_driver.write_text(r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <inttypes.h>
+uint64_t vector_test(void *, uint32_t, uint64_t);
+int main(void)
+{
+    for (unsigned i = 0; i < 256; ++i)
+    {
+        unsigned char b[17];
+        for (unsigned j = 0; j < sizeof(b); ++j)
+        {
+            b[j] = (unsigned char)(i * 17u + j * 29u);
+        }
+        uint64_t result = vector_test(b + 1, i, UINT64_C(0x8000ffff7fff0001) ^ (UINT64_C(0x0101010101010101) * i));
+        printf("%016" PRIx64 " ", result);
+        for (unsigned j = 0; j < sizeof(b); ++j)
+        {
+            printf("%02x", (unsigned)b[j]);
+        }
+        puts("");
+    }
+    return 0;
+}
+""")
+    run(CONVERTER, str(vector_ir), str(vector_c))
+    expected_vector = None
+    for opt in ("-O0", "-O2"):
+        for implementation in (vector_ir, vector_c):
+            executable = root / ("vector-test" + suffix)
+            run(CLANG, "-std=c23", opt, str(implementation), str(vector_driver), "-o", str(executable))
+            actual = run(str(executable)).stdout
+            if expected_vector is None:
+                expected_vector = actual
+            assert actual == expected_vector, (implementation, opt)
+    print("Vector differential: 256 cases, 768 comparisons PASS")
+
     # Inventory the actual existing IOP lifter, not a hand-written proxy.
     iop = root / "iop.ll"
     iop.write_bytes(run(IOP_FIXTURE).stdout)

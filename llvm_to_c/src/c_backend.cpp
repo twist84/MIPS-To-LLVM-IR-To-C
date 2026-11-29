@@ -57,8 +57,34 @@ bool is_pointer(const llvm::Type* type)
     return true;
 }
 
+const llvm::FixedVectorType* vector_type(const llvm::Type* type)
+{
+    const auto* vector = llvm::dyn_cast<llvm::FixedVectorType>(type);
+    if (vector == nullptr || !vector->getElementType()->isIntegerTy())
+    {
+        reject("unsupported vector type");
+    }
+    const auto bits = width(vector->getElementType());
+    if ((bits != 8u && bits != 16u && bits != 32u && bits != 64u) ||
+        vector->getNumElements() != 128u / bits)
+    {
+        reject("unsupported vector shape");
+    }
+    return vector;
+}
+
 uint64_t storage_size(llvm::Type* type, const llvm::DataLayout& layout)
 {
+    if (type->isVectorTy())
+    {
+        (void)vector_type(type);
+        if (layout.getTypeStoreSize(type).getFixedValue() != 16u ||
+            layout.getTypeAllocSize(type).getFixedValue() != 16u)
+        {
+            reject("unsupported vector memory layout");
+        }
+        return 16u;
+    }
     const uint64_t expected = is_pointer(type) ? 8u : width(type) / 8u;
     if (expected == 0u || layout.getTypeStoreSize(type).getFixedValue() != expected ||
         layout.getTypeAllocSize(type).getFixedValue() != expected)
@@ -218,9 +244,28 @@ bool supported_integer_intrinsic(const llvm::Function* function)
            function->getReturnType()->isIntegerTy();
 }
 
+bool supported_vector_intrinsic(const llvm::Function* function)
+{
+    if (function == nullptr || !function->getReturnType()->isVectorTy())
+    {
+        return false;
+    }
+    switch (function->getIntrinsicID())
+    {
+    case llvm::Intrinsic::smax:
+    case llvm::Intrinsic::smin:
+    case llvm::Intrinsic::umax:
+    case llvm::Intrinsic::umin:
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool supported_intrinsic(const llvm::Function* function)
 {
-    return supported_overflow_intrinsic(function) || supported_integer_intrinsic(function);
+    return supported_overflow_intrinsic(function) || supported_integer_intrinsic(function) ||
+           supported_vector_intrinsic(function);
 }
 
 bool overflow_call(const llvm::Instruction& inst)
@@ -423,12 +468,18 @@ class c_ssa_types
 public:
     void declare(const llvm::Type* type, std::ostringstream& out)
     {
-        if (!type->isAggregateType() || m_names.contains(type))
+        if ((!type->isAggregateType() && !type->isVectorTy()) || m_names.contains(type))
         {
             return;
         }
         std::string fields;
-        if (const auto* structure = llvm::dyn_cast<llvm::StructType>(type))
+        if (type->isVectorTy())
+        {
+            const auto* vector = vector_type(type);
+            fields = "    " + name(vector->getElementType()) + " elements[" +
+                     std::to_string(vector->getNumElements()) + "];\n";
+        }
+        else if (const auto* structure = llvm::dyn_cast<llvm::StructType>(type))
         {
             if (structure->isOpaque() || structure->isPacked() ||
                 structure->getNumElements() == 0u)
@@ -456,12 +507,17 @@ public:
         }
         const auto alias = "llvm_to_c_ssa_" + std::to_string(m_names.size());
         out << "typedef struct\n{\n" << fields << "} " << alias << ";\n";
+        if (type->isVectorTy())
+        {
+            out << "static_assert(sizeof(" << alias
+                << ") == 16, \"LLVM vector size mismatch\");\n";
+        }
         m_names.emplace(type, alias);
     }
 
     std::string name(const llvm::Type* type) const
     {
-        if (!type->isAggregateType())
+        if (!type->isAggregateType() && !type->isVectorTy())
         {
             return c_type(type);
         }
@@ -470,7 +526,8 @@ public:
 
     std::string convert(const llvm::Type* type, const std::string& expression) const
     {
-        return type->isAggregateType() ? "(" + expression + ")" : narrow(type, expression);
+        return (type->isAggregateType() || type->isVectorTy()) ?
+            "(" + expression + ")" : narrow(type, expression);
     }
 
     static std::string member(const llvm::Type* type, llvm::ArrayRef<unsigned> indices)
@@ -551,14 +608,14 @@ public:
         // indirect boolean calls have a separate boundary contract.
         const auto abi_type = [&](const llvm::Type* type)
         {
-            if (type->isAggregateType())
+            if (type->isAggregateType() || type->isVectorTy())
             {
                 // Both caller and callee must be generated in this TU.
                 // Never expose the value representation as a host ABI.
                 if (!m_function.hasLocalLinkage() || m_function.isDeclaration() ||
                     m_function.hasAddressTaken())
                 {
-                    reject("external or address-taken aggregate ABI is unsupported");
+                    reject("external or address-taken aggregate/vector ABI is unsupported");
                 }
                 return m_types.name(type);
             }
@@ -697,7 +754,8 @@ private:
             return "((void *)&" + symbol(*function) + ")";
         }
         if (const auto* constant = llvm::dyn_cast<llvm::Constant>(operand);
-            constant != nullptr && constant->getType()->isAggregateType())
+            constant != nullptr && (constant->getType()->isAggregateType() ||
+                                    constant->getType()->isVectorTy()))
         {
             if (llvm::isa<llvm::UndefValue>(constant) || llvm::isa<llvm::PoisonValue>(constant))
             {
@@ -705,10 +763,13 @@ private:
             }
             const auto* type = constant->getType();
             const auto* array = llvm::dyn_cast<llvm::ArrayType>(type);
-            const auto count = array != nullptr ? array->getNumElements() :
+            const auto* vector = type->isVectorTy() ? vector_type(type) : nullptr;
+            const auto count = vector != nullptr ? vector->getNumElements() :
+                array != nullptr ? array->getNumElements() :
                 llvm::cast<llvm::StructType>(type)->getNumElements();
+            const bool wrapped = array != nullptr || vector != nullptr;
             std::string result = "((" + m_types.name(type) + "){" +
-                                 (array != nullptr ? "{" : "");
+                                 (wrapped ? "{" : "");
             for (uint64_t i = 0u; i < count; ++i)
             {
                 const auto* element = constant->getAggregateElement(static_cast<unsigned>(i));
@@ -716,9 +777,12 @@ private:
                 {
                     reject("unsupported aggregate constant element");
                 }
-                result += (i == 0u ? "" : ", ") + value(element);
+                const bool unspecified_lane = vector != nullptr &&
+                    (llvm::isa<llvm::UndefValue>(element) || llvm::isa<llvm::PoisonValue>(element));
+                result += (i == 0u ? "" : ", ") +
+                          (unspecified_lane ? "0" : value(element));
             }
-            return result + (array != nullptr ? "}})" : "})");
+            return result + (wrapped ? "}})" : "})");
         }
         const auto it = m_values.find(operand);
         if (it == m_values.end())
@@ -810,6 +874,55 @@ private:
             assign(inst, value(alloc) + "_storage");
             return;
         }
+        if (const auto* extract = llvm::dyn_cast<llvm::ExtractElementInst>(&inst))
+        {
+            const auto* source = extract->getVectorOperand();
+            const auto* vector = vector_type(source->getType());
+            const auto* index = extract->getIndexOperand();
+            (void)width(index->getType());
+            // Out-of-range indices are poison in LLVM; avoid C out-of-bounds
+            // accesses by choosing a deterministic lane on those inputs.
+            assign(inst, "(" + value(source) + ").elements[(" +
+                         wide(value(index), width(index->getType())) + ") % " +
+                         std::to_string(vector->getNumElements()) + "u]");
+            return;
+        }
+        if (const auto* insert = llvm::dyn_cast<llvm::InsertElementInst>(&inst))
+        {
+            const auto* vector = vector_type(inst.getType());
+            const auto* source = insert->getOperand(0);
+            const auto* index = insert->getOperand(2);
+            const auto* element = insert->getOperand(1);
+            const bool seed = llvm::isa<llvm::UndefValue>(source) ||
+                              llvm::isa<llvm::PoisonValue>(source);
+            assign(inst, seed ? "(" + m_types.name(inst.getType()) + "){0}" : value(source));
+            m_out << "    " << value(&inst) << ".elements[("
+                  << wide(value(index), width(index->getType())) << ") % "
+                  << vector->getNumElements() << "u] = "
+                  << narrow(element->getType(), value(element)) << ";\n";
+            return;
+        }
+        if (const auto* cast = llvm::dyn_cast<llvm::BitCastInst>(&inst))
+        {
+            const auto* source = cast->getOperand(0);
+            if ((!source->getType()->isVectorTy() && !inst.getType()->isVectorTy()) ||
+                (!source->getType()->isVectorTy() && !source->getType()->isIntegerTy(128)) ||
+                (!inst.getType()->isVectorTy() && !inst.getType()->isIntegerTy(128)))
+            {
+                reject("unsupported bitcast");
+            }
+            const auto& layout = m_function.getParent()->getDataLayout();
+            if (storage_size(source->getType(), layout) != 16u ||
+                storage_size(inst.getType(), layout) != 16u)
+            {
+                reject("unsupported vector bitcast layout");
+            }
+            m_out << "    {\n        " << m_types.name(source->getType())
+                  << " bitcast_source = " << m_types.convert(source->getType(), value(source))
+                  << ";\n        memcpy(&" << value(&inst)
+                  << ", &bitcast_source, 16u);\n    }\n";
+            return;
+        }
         if (const auto* extract = llvm::dyn_cast<llvm::ExtractValueInst>(&inst))
         {
             const auto* producer = llvm::dyn_cast<llvm::Instruction>(extract->getAggregateOperand());
@@ -869,6 +982,33 @@ private:
                 m_out << "    " << value(call) << "_overflow = ((("
                       << (add ? "~" : "") << "(" << a << " ^ " << b << ") & ("
                       << a << " ^ " << wide(result, bits) << ")) & " << sign << ") != 0u);\n";
+                return;
+            }
+            if (supported_vector_intrinsic(call->getCalledFunction()))
+            {
+                const auto* vector = vector_type(call->getType());
+                if (call->hasOperandBundles() || call->isMustTailCall() ||
+                    call->getCallingConv() != llvm::CallingConv::C ||
+                    call->arg_size() != 2u)
+                {
+                    reject("unsupported vector intrinsic call");
+                }
+                const auto id = call->getCalledFunction()->getIntrinsicID();
+                const bool signed_compare = id == llvm::Intrinsic::smax || id == llvm::Intrinsic::smin;
+                const bool maximum = id == llvm::Intrinsic::smax || id == llvm::Intrinsic::umax;
+                const unsigned bits = width(vector->getElementType());
+                const auto lhs = "(" + value(call->getArgOperand(0)) + ").elements[llvm_to_c_lane]";
+                const auto rhs = "(" + value(call->getArgOperand(1)) + ").elements[llvm_to_c_lane]";
+                const auto key = [&](const std::string& operand)
+                {
+                    return signed_compare ? "(" + wide(operand) + " ^ " + sign_bit(bits) + ")" :
+                        wide(operand);
+                };
+                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                      << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                      << value(&inst) << ".elements[llvm_to_c_lane] = "
+                      << key(lhs) << (maximum ? " > " : " < ") << key(rhs)
+                      << " ? " << lhs << " : " << rhs << ";\n    }\n";
                 return;
             }
             if (supported_integer_intrinsic(call->getCalledFunction()))
@@ -992,8 +1132,8 @@ private:
             (void)storage_size(stored->getType(), layout);
             // A typed temporary also handles constants; memcpy avoids C
             // aliasing and alignment assumptions for arbitrary LLVM storage.
-            m_out << "    {\n        " << c_type(stored->getType())
-                  << " stored_value = " << narrow(stored->getType(), value(stored))
+            m_out << "    {\n        " << m_types.name(stored->getType())
+                  << " stored_value = " << m_types.convert(stored->getType(), value(stored))
                   << ";\n        memcpy(" << value(store->getPointerOperand())
                   << ", &stored_value, sizeof(stored_value));\n    }\n";
             return;
@@ -1107,6 +1247,38 @@ private:
         }
         if (const auto* binary = llvm::dyn_cast<llvm::BinaryOperator>(&inst))
         {
+            if (binary->getType()->isVectorTy())
+            {
+                const auto* vector = vector_type(binary->getType());
+                const auto* element = vector->getElementType();
+                const unsigned bits = width(element);
+                const auto a = wide("(" + value(binary->getOperand(0)) +
+                                    ").elements[llvm_to_c_lane]");
+                const auto b = wide("(" + value(binary->getOperand(1)) +
+                                    ").elements[llvm_to_c_lane]");
+                std::string expression;
+                switch (inst.getOpcode())
+                {
+                case I::Add: expression = a + " + " + b; break;
+                case I::Sub: expression = a + " - " + b; break;
+                case I::Mul: expression = a + " * " + b; break;
+                case I::And: expression = a + " & " + b; break;
+                case I::Or: expression = a + " | " + b; break;
+                case I::Xor: expression = a + " ^ " + b; break;
+                case I::Shl: expression = a + " << " + b; break;
+                case I::LShr: expression = a + " >> " + b; break;
+                case I::AShr:
+                    expression = "llvm_to_c_ashr(" + a + ", " + b + ", " +
+                                 std::to_string(bits) + "u)";
+                    break;
+                default: reject("unsupported vector binary opcode");
+                }
+                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                      << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                      << value(&inst) << ".elements[llvm_to_c_lane] = "
+                      << narrow(element, expression) << ";\n    }\n";
+                return;
+            }
             const unsigned bits = width(binary->getType());
             const auto a = wide(value(binary->getOperand(0)), bits);
             const auto b = wide(value(binary->getOperand(1)), bits);

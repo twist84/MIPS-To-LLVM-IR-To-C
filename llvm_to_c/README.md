@@ -35,6 +35,12 @@ the first architectural integration target is the existing PS2 IOP lifter.
 - Scalar llvm.ctlz for all supported integer widths, with defined zero
   returning the width. Zero with the poison flag set is outside the
   defined-result contract; the C helper deterministically returns the width.
+- Fixed 128-bit integer vectors (16x8, 8x16, 4x32, 2x64), represented
+  as assignable C23 structs. Supports lane constants, insertion/extraction,
+  bitcasts among these vectors and i128, memory transfers, integer binary
+  operations and signed/unsigned min/max intrinsics. Out-of-range lane
+  indices and unspecified constructor lanes are refined deterministically.
+  No public vector ABI, vector comparisons, shuffles or saturating intrinsics yet.
 - Preserve explicit DLL export annotations on external definitions.
 - Enforce a little-endian integral 64-bit pointer data layout and compatible
   C ABI. Memory operations use scalar storage sizes checked against LLVM.
@@ -46,7 +52,7 @@ Poison/undef/freeze semantics, packed/vector GEP, dynamic allocas,
 volatile/atomic operations, nonzero address spaces, pointer/integer casts,
 variadic and special calling conventions, other intrinsics, mutable/external globals, general constant expressions,
 floating point,
-vector types, other integer widths, aggregate memory transfers, external or
+other vector shapes and operations, other integer widths, aggregate memory transfers, external or
 address-taken aggregate ABI, by-value i128 function/callback ABI,
 and public i1 function definitions/declarations are
 not implemented. Direct and indirect i8/i16 calls use the conventional x64
@@ -136,7 +142,8 @@ The EE inventory CI stage builds existing scalar, control-flow, checked
 arithmetic, MMI and COP1 fixtures using the production R5900 emitter.
 It verifies every module, records opcode/type/GEP/alloca counts and the first
 conversion rejection, and uploads the IR and JSON report. Scalar, control, checked ADD/DADD, COP1 equality, ADD, MUL, DIV, RSQRT
-and matrix-chain fixtures must now translate and compile as C; remaining fixtures are inventoried. A successful audit
+and matrix-chain fixtures must translate and compile as C, along with both
+MMI inventory modules; remaining fixtures are inventoried. A successful audit
 is not a claim that all EE translation works. The EE differential execution
 stage links the ten required fixtures against the same production ee_core
 library and real CPU/runtime headers. It compares 10240 input/observation
