@@ -15,6 +15,11 @@ cases = {
     "checked-add": "guest_checked_exception_test",
     "checked-dadd-delay": "guest_checked_exception_test",
     "cop1-c_eq": "guest_fpu_compare_test",
+    "cop1-add_s": "guest_fpu_compare_test",
+    "cop1-mul_s": "guest_fpu_compare_test",
+    "cop1-div_s": "guest_fpu_compare_test",
+    "cop1-rsqrt_s": "guest_fpu_compare_test",
+    "cop1-matrix_chain": "guest_fpu_compare_test",
 }
 
 def run(*args):
@@ -44,4 +49,4 @@ for name, symbol in cases.items():
                     zip(expected[first].split(), rows[first].split())) if a != b]
                 raise AssertionError(f"{name} {label} {opt}: case {first}, fields {fields[:8]}")
             print(f"{name} {label} {opt}: 1024 cases PASS", flush=True)
-print("EE differential execution: 5120 cases, 15360 comparisons PASS")
+print(f"EE differential execution: {len(cases) * 1024} cases, {len(cases) * 3072} comparisons PASS")

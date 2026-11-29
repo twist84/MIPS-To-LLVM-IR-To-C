@@ -56,5 +56,6 @@ report = {"modules": len(cases), "converted": sum(row["converted"] for row in re
           "aggregate_counts": dict(sorted(summary.items())), "fixtures": results}
 (output / "inventory.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report, indent=2))
-for required in ("scalar", "control", "checked-add", "checked-dadd-delay", "cop1-c_eq"):
+for required in ("scalar", "control", "checked-add", "checked-dadd-delay", "cop1-c_eq",
+                 "cop1-add_s", "cop1-mul_s", "cop1-div_s", "cop1-rsqrt_s", "cop1-matrix_chain"):
     assert results[required]["converted"], results[required]["first_blocker"]

@@ -212,6 +212,17 @@ bool supported_overflow_intrinsic(const llvm::Function* function)
            id == llvm::Intrinsic::ssub_with_overflow;
 }
 
+bool supported_integer_intrinsic(const llvm::Function* function)
+{
+    return function != nullptr && function->getIntrinsicID() == llvm::Intrinsic::ctlz &&
+           function->getReturnType()->isIntegerTy();
+}
+
+bool supported_intrinsic(const llvm::Function* function)
+{
+    return supported_overflow_intrinsic(function) || supported_integer_intrinsic(function);
+}
+
 bool overflow_call(const llvm::Instruction& inst)
 {
     const auto* call = llvm::dyn_cast<llvm::CallInst>(&inst);
@@ -860,6 +871,24 @@ private:
                       << a << " ^ " << wide(result, bits) << ")) & " << sign << ") != 0u);\n";
                 return;
             }
+            if (supported_integer_intrinsic(call->getCalledFunction()))
+            {
+                const auto* type = call->getType();
+                if (call->hasOperandBundles() || call->isMustTailCall() ||
+                    call->getCallingConv() != llvm::CallingConv::C ||
+                    call->arg_size() != 2u || call->getArgOperand(0)->getType() != type ||
+                    !llvm::isa<llvm::ConstantInt>(call->getArgOperand(1)))
+                {
+                    reject("unsupported ctlz intrinsic call");
+                }
+                const auto bits = width(type);
+                // The second operand is the zero-is-poison flag. Returning the
+                // width for zero is exact when false and a refinement when
+                // true; no C undefined behaviour is introduced on that input.
+                assign(inst, "llvm_to_c_ctlz(" + wide(value(call->getArgOperand(0)), bits) +
+                             ", " + std::to_string(bits) + "u)");
+                return;
+            }
             const auto* type = call->getFunctionType();
             if (type->isVarArg() || call->getCallingConv() != llvm::CallingConv::C ||
                 call->isMustTailCall() || call->hasOperandBundles() ||
@@ -1155,6 +1184,18 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             << "static_assert(CHAR_BIT == 8 && sizeof(bool) == 1 && sizeof(void *) == 8 && sizeof(uintptr_t) == 8, \"unsupported C target ABI\");\n\n"
             << "typedef unsigned _BitInt(128) llvm_to_c_u128;\n"
             << "static_assert(sizeof(llvm_to_c_u128) == 16, \"unsupported i128 storage\");\n\n"
+            << "static inline unsigned llvm_to_c_ctlz(llvm_to_c_u128 value, unsigned bits)\n"
+            << "{\n"
+            << "    if (value == 0u)\n    {\n        return bits;\n    }\n"
+            << "    unsigned count = 0u;\n"
+            << "    for (unsigned half = bits / 2u; half != 0u; half /= 2u)\n"
+            << "    {\n"
+            << "        const llvm_to_c_u128 upper = value >> half;\n"
+            << "        if (upper != 0u)\n        {\n            value = upper;\n        }\n"
+            << "        else\n        {\n            count += half;\n        }\n"
+            << "    }\n"
+            << "    return count;\n"
+            << "}\n\n"
             << "static inline llvm_to_c_u128 llvm_to_c_ashr128(llvm_to_c_u128 a, llvm_to_c_u128 b, unsigned bits)\n"
             << "{\n"
             << "    if (b == 0u || b >= bits) return a;\n"
@@ -1197,7 +1238,7 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
         for (const auto& function : module)
         {
             if (function.isDeclaration() &&
-                (function.use_empty() || supported_overflow_intrinsic(&function)))
+                (function.use_empty() || supported_intrinsic(&function)))
             {
                 continue;
             }
@@ -1226,7 +1267,7 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
                 // Production modules declare a superset of runtime helpers.
                 // An unused declaration has no observable execution or ABI.
                 if (function.isDeclaration() &&
-                    (function.use_empty() || supported_overflow_intrinsic(&function)))
+                    (function.use_empty() || supported_intrinsic(&function)))
                 {
                     continue;
                 }

@@ -32,6 +32,9 @@ the first architectural integration target is the existing PS2 IOP lifter.
   Poison/undef constructor seeds are refined to zero in untouched fields;
   arbitrary poison/undef operands and freeze remain unsupported.
   SSA representations are not memory layouts or external ABI types.
+- Scalar llvm.ctlz for all supported integer widths, with defined zero
+  returning the width. Zero with the poison flag set is outside the
+  defined-result contract; the C helper deterministically returns the width.
 - Preserve explicit DLL export annotations on external definitions.
 - Enforce a little-endian integral 64-bit pointer data layout and compatible
   C ABI. Memory operations use scalar storage sizes checked against LLVM.
@@ -132,11 +135,11 @@ memcpy instead of the freestanding LLVM DLL linker options.
 The EE inventory CI stage builds existing scalar, control-flow, checked
 arithmetic, MMI and COP1 fixtures using the production R5900 emitter.
 It verifies every module, records opcode/type/GEP/alloca counts and the first
-conversion rejection, and uploads the IR and JSON report. Scalar, control, checked ADD/DADD and COP1 equality
-fixtures must now translate and compile as C; remaining fixtures are inventoried. A successful audit
+conversion rejection, and uploads the IR and JSON report. Scalar, control, checked ADD/DADD, COP1 equality, ADD, MUL, DIV, RSQRT
+and matrix-chain fixtures must now translate and compile as C; remaining fixtures are inventoried. A successful audit
 is not a claim that all EE translation works. The EE differential execution
-stage links the five supported fixtures against the same production ee_core
-library and real CPU/runtime headers. It compares 5120 input/observation
+stage links the ten required fixtures against the same production ee_core
+library and real CPU/runtime headers. It compares 10240 input/observation
 cases at native LLVM and C O0/O2, including GPR halves, COP0 exception
 state, COP1 state, counters, trace entries and timing observer rejection.
 This tests synthetic fixtures, not the full EE dispatcher or retail games.

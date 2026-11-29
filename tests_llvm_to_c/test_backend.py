@@ -357,6 +357,53 @@ with tempfile.TemporaryDirectory() as directory:
         assert result.returncode != 0 and result.stderr, unsupported
         assert source.read_bytes() == first
 
+    # Exhaust every bit position and both zero contracts for all supported
+    # scalar widths. Keep i128 internal to avoid a public wide integer ABI.
+    ctlz_ir = root / "ctlz.ll"
+    ctlz_c = root / "ctlz.c"
+    ctlz_driver = root / "ctlz_driver.c"
+    declarations = []
+    definitions = []
+    prototypes = []
+    checks = []
+    for bits in (1, 8, 16, 32, 64, 128):
+        declarations.append(f"declare i{bits} @llvm.ctlz.i{bits}(i{bits}, i1 immarg)")
+        for poison in ("false", "true"):
+            name = f"count_{bits}_{poison}"
+            definitions.append(f"""define i32 @{name}(i32 %position, i32 %zero) {{
+entry:
+  %shift = and i32 %position, {bits - 1}
+  %is_zero = icmp ne i32 %zero, 0
+  %amount = {"trunc" if bits < 32 else "zext"} i32 %shift to i{bits}
+  %bit = shl i{bits} 1, %amount
+  %input = select i1 %is_zero, i{bits} 0, i{bits} %bit
+  %count = call i{bits} @llvm.ctlz.i{bits}(i{bits} %input, i1 {poison})
+  %result = {"zext" if bits < 32 else "trunc"} i{bits} %count to i32
+  ret i32 %result
+}}""" if bits != 32 else f"""define i32 @{name}(i32 %position, i32 %zero) {{
+entry:
+  %shift = and i32 %position, 31
+  %is_zero = icmp ne i32 %zero, 0
+  %bit = shl i32 1, %shift
+  %input = select i1 %is_zero, i32 0, i32 %bit
+  %count = call i32 @llvm.ctlz.i32(i32 %input, i1 {poison})
+  ret i32 %count
+}}""")
+            prototypes.append(f"unsigned {name}(unsigned, unsigned);")
+            checks.append(f"for (unsigned p = 0; p < {bits}; ++p) "
+                          f"if ({name}(p, 0) != {bits} - 1 - p) return 1;")
+            if poison == "false":
+                checks.append(f"if ({name}(0, 1) != {bits}) return 2;")
+    ctlz_ir.write_text("\n".join(declarations + definitions))
+    ctlz_driver.write_text("\n".join(prototypes + ["int main(void) {"] + checks + ["return 0; }"]))
+    run(CONVERTER, str(ctlz_ir), str(ctlz_c))
+    for opt in ("-O0", "-O2"):
+        for implementation in (ctlz_ir, ctlz_c):
+            executable = root / ("ctlz-test" + suffix)
+            run(CLANG, "-std=c23", opt, str(implementation), str(ctlz_driver), "-o", str(executable))
+            run(str(executable))
+    print("Scalar ctlz: every bit position and defined zero case PASS")
+
     # Inventory the actual existing IOP lifter, not a hand-written proxy.
     iop = root / "iop.ll"
     iop.write_bytes(run(IOP_FIXTURE).stdout)

@@ -101,7 +101,7 @@ int main(int argc, char** argv)
     const bool control = mode == "control";
     const bool checked_add = mode == "checked-add";
     const bool checked_dadd = mode == "checked-dadd-delay";
-    const bool cop1 = mode == "cop1-c_eq";
+    const bool cop1 = mode.starts_with("cop1-");
     if (!scalar && !control && !checked_add && !checked_dadd && !cop1)
     {
         return 2;
@@ -185,7 +185,7 @@ int main(int argc, char** argv)
                     {
                         return 4;
                     }
-                    if (cop1 && (result != 3u || cpu.m_pc != 0x00130004u))
+                    if (mode == "cop1-c_eq" && (result != 3u || cpu.m_pc != 0x00130004u))
                     {
                         return 5;
                     }
@@ -202,6 +202,10 @@ int main(int argc, char** argv)
                         {
                             return 7;
                         }
+                    }
+                    if (cop1 && runtime.m_guest_instruction_attempts == 0u)
+                    {
+                        return 8;
                     }
                     snapshot(cpu, runtime, observer, result);
                 }
