@@ -24,7 +24,7 @@ def pcsx2_crc(data):
 def game_identity(elf):
     elf = Path(elf)
     data = elf.read_bytes()
-    name = re.sub(r"[^A-Z0-9._-]", "_", elf.name.upper()).strip(".")[:120]
+    name = re.sub(r"[^A-Z0-9._-]", "_", elf.name.upper()).strip(".")[:120].rstrip(".")
     if not name:
         name = "ELF"
     if re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", name.split(".")[0]):

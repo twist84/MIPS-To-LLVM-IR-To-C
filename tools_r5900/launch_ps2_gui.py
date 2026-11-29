@@ -1410,7 +1410,7 @@ class Launcher(ttk.Frame):
         disc = Path(self.disc.get()).expanduser().resolve()
         if not (disc / "SYSTEM.CNF").is_file():
             raise ValueError("Choose the extracted disc folder containing SYSTEM.CNF.")
-        game = game_directory(resolve_boot_elf(disc), claim=True)
+        game = game_directory(resolve_boot_elf(disc))
         runtime = {key: self.fields[key].get() for key in RUNTIME_SETTINGS}
         canonical_paths = {
             "iop_aot": game / "iop" / "aot" / "modules",

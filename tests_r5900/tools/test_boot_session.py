@@ -584,7 +584,40 @@ def test_replay_provenance():
         assert str(source) not in json.dumps(replay)
 
 
+def test_pcsx2_elf_output_identity():
+    import r5900_layout as layout
+    # Full words are interpreted little-endian; incomplete tails do not count.
+    assert layout.pcsx2_crc(bytes.fromhex("0102030405060708aabbcc")) == 0x0C040404
+    assert layout.pcsx2_crc(b"abc") == 0
+    assert layout.pcsx2_crc(bytes.fromhex("7856341278563412")) == 0
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        elf = root / "SLUS_214.42"
+        original = bytes.fromhex("78563412aabbcc")
+        elf.write_bytes(original)
+        with patch.object(layout, "GENERATED_DIR", root / "generated"), \
+             patch.object(layout, "RUNTIME_DIR", root / "runtime"):
+            game = layout.game_directory(elf, claim=True)
+            assert game.name == "SLUS_214.42_12345678"
+            assert layout.canonical_ee(elf) == game / "ee"
+            assert layout.is_default_ee(game / "ee")
+            assert layout.game_runtime_dir(game / "ee") == root / "runtime" / game.name
+            assert layout.game_directory(elf, claim=True) == game
+            elf.write_bytes(original[:-1] + b"X")
+            # The tail change deliberately leaves the PCSX2 checksum intact.
+            try:
+                layout.game_directory(elf, claim=True)
+            except ValueError as error:
+                assert "collision" in str(error)
+            else:
+                raise AssertionError("different ELF accepted under the same checksum")
+            elf.write_bytes(bytes.fromhex("79563412aabbcc"))
+            other = layout.game_directory(elf, claim=True)
+            assert other.name == "SLUS_214.42_12345679" and other != game
+
+
 def main():
+    test_pcsx2_elf_output_identity()
     test_replay_provenance()
     # Independent phase limits, legacy fallback, and quick probe routing.
     for limits in (

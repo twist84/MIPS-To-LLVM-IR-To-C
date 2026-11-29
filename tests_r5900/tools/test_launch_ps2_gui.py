@@ -204,6 +204,7 @@ def test_game_tab_command_and_environment():
         (disc / "SYSTEM.CNF").write_text(
             r"BOOT2 = cdrom0:\\SLUS_214.42;1" + "\n", encoding="ascii"
         )
+        (disc / "SLUS_214.42").write_bytes(b"synthetic ELF fixture")
         vars = {
             "disc": c_fake_variable(str(disc)),
             "mode": c_fake_variable("Full replay"),
@@ -692,7 +693,7 @@ def test_batch_route():
     assert '%SESSION_ARGS% %CACHE_MISS_ARGS% %LIVE_RELINK_ARG%' in batch
     assert 'if /I "%~1"=="--live-full-relink" (' in batch
     assert 'set "LIVE_RELINK_ARG=--live-full-relink"' in batch
-    assert 'if not defined CACHE_FLAG if not "%PRECOMPILE_ALL%"=="0"' in batch
+    assert 'if "%PRECOMPILE_ALL%"=="0" set "COLD_FUNCTIONS=entry"' in batch
     assert 'if not defined EMIT_JOBS set "EMIT_JOBS=%NUMBER_OF_PROCESSORS%"' in batch
     # Matched and recovery modes have no auto-expansion to resume.
     assert 'ERROR: --replay-after-expand has no meaning during cache recovery.' in batch

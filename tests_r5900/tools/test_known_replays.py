@@ -428,10 +428,7 @@ def test_matched_launcher_never_falls_back_to_guest_rebuild():
     matched = launcher.index(
         'rem A paired experiment MUST use the existing guest IR'
     )
-    automatic = launcher.index(
-        'if not defined CACHE_FLAG (\n'
-        '    echo Guest translation cache is not reusable; regenerating IR automatically.'
-    )
+    automatic = launcher.index("rem Cold runs create one selected native cache")
     assert matched < automatic
     section = launcher[matched:automatic]
     assert "call :confirm_guest_cache_rebuild" not in launcher
