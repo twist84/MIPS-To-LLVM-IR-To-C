@@ -399,6 +399,11 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
 
 bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
 {
+    const auto fail_stage = [](int line) -> bool
+    {
+        std::fprintf(stderr, "Guest IOP SIFRPC lifecycle failed at line %d\n", line);
+        return false;
+    };
     // A registered guest IOP server cannot satisfy a bind before
     // sceSifInitRpc/SetRpcQueue/RegisterRpc have run. An EE RPC call
     // may only complete after the actual R3000 handler returns.
@@ -433,7 +438,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         memory, kernel.cpu(), dmac, &commands, &rpc);
     if (!sectors.valid() || !commands.install())
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     kernel.bind_syscall(
         [&](iop::c_kernel& active, uint32_t service)
@@ -452,7 +457,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             !kernel.cpu().read32(entry + 8u, &syscall_instruction) ||
             syscall_instruction != 0x0000000cu)
         {
-            return false;
+            return fail_stage(__LINE__);
         }
         if (ordinal == 14u)
         {
@@ -463,9 +468,9 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             loop_stub = entry;
         }
     }
-    // Both newly supported SIFCMD send variants must be backed by
-    // executable import stubs; #13 remains unimplemented.
-    for (uint16_t ordinal : {12u, 28u})
+    // All supported SIFCMD send variants, including legacy iSifSendCmd
+    // (#13), must be backed by executable import stubs.
+    for (uint16_t ordinal : {12u, 13u, 28u})
     {
         uint32_t entry = 0u;
         uint32_t opcode = 0u;
@@ -473,13 +478,8 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             !kernel.cpu().read32(entry + 8u, &opcode) ||
             opcode != 0x0000000cu)
         {
-            return false;
+            return fail_stage(__LINE__);
         }
-    }
-    uint32_t unimplemented = 0u;
-    if (kernel.lookup_library("sifcmd", 13u, &unimplemented))
-    {
-        return false;
     }
 
     iop::c_sif_rpc_bridge::s_request preview{};
@@ -494,7 +494,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         !preview.m_missing_bind_server ||
         rejection != iop::e_rpc_rejection::none)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // R3000 JAL -> exported #14 -> syscall -> original caller.
@@ -507,19 +507,19 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         !kernel.cpu().write32(
             k_init_rpc_entry + 8u, 0x0000000du))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     const uint32_t init_id = kernel.create_thread(
         k_init_rpc_entry, 0u, 1u, 0x400u);
     if (init_id == 0u || !kernel.start_thread(init_id))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     const iop::s_kernel_run_result initialized = kernel.run(64u);
     if (initialized.m_stop != iop::e_kernel_stop::breakpoint ||
         initialized.m_guest_pc != k_init_rpc_entry + 8u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     // Actual guest callback increments the incoming argument word and
     // returns its buffer pointer in v0 to the SIFCMD finish trampoline.
@@ -541,7 +541,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         if (!kernel.cpu().write32(
                 k_function + i * 4u, handler[i]))
         {
-            return false;
+            return fail_stage(__LINE__);
         }
     }
     if (!kernel.cpu().write32(
@@ -550,13 +550,13 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         !kernel.cpu().write32(k_loop + 4u, 0u) ||
         !kernel.cpu().write32(k_loop + 8u, 0x0000000du))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     const uint32_t loop_id = kernel.create_thread(
         k_loop, 0u, 1u, 0x400u, k_queue);
     if (loop_id == 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     kernel.cpu().state().m_gpr[4] = k_queue;
@@ -565,11 +565,11 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             kernel, iop::c_sifcmd_bridge::k_service_base + 19u) ||
         kernel.cpu().state().m_gpr[2] != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     if (!kernel.cpu().write32(k_stack + 24u, k_queue))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     kernel.cpu().state().m_gpr[4] = k_descriptor;
     kernel.cpu().state().m_gpr[5] = k_server;
@@ -582,7 +582,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         !commands.has_guest_rpc_server(k_server) ||
         !kernel.start_thread(loop_id))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     const iop::s_kernel_run_result idle = kernel.run(128u);
@@ -593,7 +593,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         loop_thread->m_status != iop::e_thread_status::blocked ||
         rpc.pending_replies() != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // EE establishes the receive buffer using an actual SIF1
@@ -606,7 +606,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
                iop::c_sifcmd_bridge::k_command_buffer, 24u);
     if (!sif1.set_dma(k_list, 1u, &dma_id))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     dmac.acknowledge(6u);
     packet(memory, k_packet, bind);
@@ -615,7 +615,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
     if (!sif1.set_dma(k_list, 1u, &dma_id) ||
         rpc.pending_replies() != 1u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     const ee::s_ee_u128 armed{0x184u, 0u};
     if (!ee::c_ee_dmac::mmio_write(
@@ -628,7 +628,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         memory.read32(k_receive + 32u) !=
             iop::c_sif_rpc_bridge::k_bind_cid)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // A real 4-byte payload and 56-byte RPC call. Merely committing
@@ -653,7 +653,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         rpc.pending_replies() != 0u ||
         (dmac.status() & (1u << 5u)) != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // Runner-equivalent bounded turns: an EE WaitSema may have no
@@ -666,7 +666,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         memory.read32(k_result) != 0xcafebabeu ||
         (dmac.status() & (1u << 5u)) != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     iop::s_kernel_run_result finished = first;
     for (uint32_t turn = 0u;
@@ -674,13 +674,13 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
     {
         if (!kernel.has_guest_work())
         {
-            return false;
+            return fail_stage(__LINE__);
         }
         finished = kernel.run(128u, 64u);
         if (finished.m_stop != iop::e_kernel_stop::budget_exhausted &&
             finished.m_stop != iop::e_kernel_stop::idle)
         {
-            return false;
+            return fail_stage(__LINE__);
         }
         (void)rpc.pump();
     }
@@ -700,7 +700,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         memory.read32(k_receive + 32u) !=
             iop::c_sif_rpc_bridge::k_call_cid)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // No outstanding requests may remain after executing the handler.
@@ -709,7 +709,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             kernel, iop::c_sifcmd_bridge::k_service_base + 24u) ||
         kernel.cpu().state().m_gpr[2] != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     kernel.cpu().state().m_gpr[4] = k_queue;
     if (!commands.handle_syscall(
@@ -717,7 +717,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         kernel.cpu().state().m_gpr[2] != 0u ||
         commands.has_guest_rpc_server(k_server))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     return true;
 }
@@ -1112,7 +1112,7 @@ bool test_guest_sifcmd_send(const std::filesystem::path& disc_root)
     {
         return fail_at(__LINE__);
     }
-    for (uint32_t ordinal : {12u, 28u})
+    for (uint32_t ordinal : {12u, 13u, 28u})
     {
         const uint32_t guest_program = k_program + ordinal * 0x40u;
         uint32_t stub = 0u;
