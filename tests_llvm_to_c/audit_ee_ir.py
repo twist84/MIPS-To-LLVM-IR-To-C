@@ -58,5 +58,5 @@ report = {"modules": len(cases), "converted": sum(row["converted"] for row in re
 print(json.dumps(report, indent=2))
 for required in ("scalar", "control", "checked-add", "checked-dadd-delay", "cop1-c_eq",
                  "cop1-add_s", "cop1-mul_s", "cop1-div_s", "cop1-rsqrt_s", "cop1-matrix_chain",
-                 "mmi-o0", "mmi-o3"):
+                 "mmi-o0", "mmi-o3", "cop1-cvt_w"):
     assert results[required]["converted"], results[required]["first_blocker"]

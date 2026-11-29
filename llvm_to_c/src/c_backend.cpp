@@ -88,7 +88,8 @@ uint64_t storage_size(llvm::Type* type, const llvm::DataLayout& layout)
         }
         return 16u;
     }
-    const uint64_t expected = is_pointer(type) ? 8u : width(type) / 8u;
+    const uint64_t expected = is_pointer(type) ? 8u :
+        type->isFloatTy() ? 4u : width(type) / 8u;
     if (expected == 0u || layout.getTypeStoreSize(type).getFixedValue() != expected ||
         layout.getTypeAllocSize(type).getFixedValue() != expected)
     {
@@ -135,6 +136,12 @@ std::string c_type(const llvm::Type* type)
     {
         return "void";
     }
+    // Binary32 SSA is represented by its exact IEEE bit pattern, not
+    // host floating point. No floating-point host ABI is implied.
+    if (type->isFloatTy())
+    {
+        return "uint32_t";
+    }
     const unsigned bits = width(type);
     if (bits == 128u)
     {
@@ -179,6 +186,10 @@ std::string narrow(const llvm::Type* type, const std::string& value)
     if (is_pointer(type))
     {
         return "(void *)(" + value + ")";
+    }
+    if (type->isFloatTy())
+    {
+        return "(uint32_t)(" + value + ")";
     }
     const unsigned bits = width(type);
     if (bits == 1u)
@@ -619,6 +630,10 @@ public:
         // indirect boolean calls have a separate boundary contract.
         const auto abi_type = [&](const llvm::Type* type)
         {
+            if (type->isFloatingPointTy())
+            {
+                reject("floating-point function ABI is unsupported");
+            }
             if (type->isAggregateType() || type->isVectorTy())
             {
                 // Both caller and callee must be generated in this TU.
@@ -746,6 +761,14 @@ private:
         if (const auto* constant = llvm::dyn_cast<llvm::ConstantInt>(operand))
         {
             return integer_literal(*constant);
+        }
+        if (const auto* constant = llvm::dyn_cast<llvm::ConstantFP>(operand))
+        {
+            if (!constant->getType()->isFloatTy())
+            {
+                reject("unsupported floating-point constant");
+            }
+            return literal(constant->getValueAPF().bitcastToAPInt().getZExtValue());
         }
         if (llvm::isa<llvm::ConstantPointerNull>(operand))
         {
@@ -944,6 +967,13 @@ private:
         if (const auto* cast = llvm::dyn_cast<llvm::BitCastInst>(&inst))
         {
             const auto* source = cast->getOperand(0);
+            if ((source->getType()->isFloatTy() && inst.getType()->isIntegerTy(32)) ||
+                (source->getType()->isIntegerTy(32) && inst.getType()->isFloatTy()))
+            {
+                // Both values have the same exact integer representation.
+                assign(inst, value(source));
+                return;
+            }
             if ((!source->getType()->isVectorTy() && !inst.getType()->isVectorTy()) ||
                 (!source->getType()->isVectorTy() && !source->getType()->isIntegerTy(128)) ||
                 (!inst.getType()->isVectorTy() && !inst.getType()->isIntegerTy(128)))
@@ -960,6 +990,18 @@ private:
                   << " bitcast_source = " << m_types.convert(source->getType(), value(source))
                   << ";\n        memcpy(&" << value(&inst)
                   << ", &bitcast_source, 16u);\n    }\n";
+            return;
+        }
+        if (const auto* cast = llvm::dyn_cast<llvm::FPToSIInst>(&inst))
+        {
+            const auto* source = cast->getOperand(0);
+            if (!source->getType()->isFloatTy())
+            {
+                reject("only scalar binary32 fptosi is supported");
+            }
+            const auto bits = width(inst.getType());
+            assign(inst, "llvm_to_c_f32_to_si(" + narrow(source->getType(), value(source)) +
+                         ", " + std::to_string(bits) + "u)");
             return;
         }
         if (const auto* extract = llvm::dyn_cast<llvm::ExtractValueInst>(&inst))
@@ -1104,6 +1146,10 @@ private:
                 // pointer representations are supported.
                 const auto callback_type = [](const llvm::Type* t)
                 {
+                    if (t->isFloatingPointTy())
+                    {
+                        reject("floating-point callback ABI is unsupported");
+                    }
                     if (t->isIntegerTy(128))
                     {
                         reject("by-value i128 callback ABI is unsupported");
@@ -1452,6 +1498,18 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             << "static_assert(CHAR_BIT == 8 && sizeof(bool) == 1 && sizeof(void *) == 8 && sizeof(uintptr_t) == 8, \"unsupported C target ABI\");\n\n"
             << "typedef unsigned _BitInt(128) llvm_to_c_u128;\n"
             << "static_assert(sizeof(llvm_to_c_u128) == 16, \"unsupported i128 storage\");\n\n"
+            << "static inline llvm_to_c_u128 llvm_to_c_f32_to_si(uint32_t value, unsigned bits)\n"
+            << "{\n"
+            << "    const unsigned exponent = (value >> 23u) & 255u;\n"
+            << "    if (exponent < 127u || exponent == 255u)\n    {\n        return 0u;\n    }\n"
+            << "    const unsigned power = exponent - 127u;\n"
+            << "    const bool negative = (value >> 31u) != 0u;\n"
+            << "    const llvm_to_c_u128 significand = (value & UINT32_C(0x7fffff)) | UINT32_C(0x800000);\n"
+            << "    const llvm_to_c_u128 magnitude = power >= 23u ? significand << (power - 23u) : significand >> (23u - power);\n"
+            << "    const llvm_to_c_u128 limit = (llvm_to_c_u128)1u << (bits - 1u);\n"
+            << "    if (magnitude > limit || (!negative && magnitude == limit))\n    {\n        return 0u;\n    }\n"
+            << "    return negative ? (llvm_to_c_u128)0u - magnitude : magnitude;\n"
+            << "}\n\n"
             << "static inline uint64_t llvm_to_c_saturate(uint64_t a, uint64_t b, unsigned bits, bool subtract, bool signed_sat)\n"
             << "{\n"
             << "    const uint64_t mask = UINT64_MAX >> (64u - bits);\n"

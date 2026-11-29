@@ -15,6 +15,7 @@ cases = {
     "checked-add": "guest_checked_exception_test",
     "checked-dadd-delay": "guest_checked_exception_test",
     "cop1-c_eq": "guest_fpu_compare_test",
+    "cop1-cvt_w": "guest_fpu_compare_test",
     "cop1-add_s": "guest_fpu_compare_test",
     "cop1-mul_s": "guest_fpu_compare_test",
     "cop1-div_s": "guest_fpu_compare_test",

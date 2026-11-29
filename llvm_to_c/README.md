@@ -45,6 +45,11 @@ the first architectural integration target is the existing PS2 IOP lifter.
   Narrower SSA vectors are supported for 2/4/8/16 lanes up to 128 bits;
   only full 128-bit vectors support memory transfers and bitcasts.
   No public vector ABI or packed boolean mask memory representation.
+- Scalar IEEE binary32 SSA bit patterns, float/i32 bitcasts, and fptosi
+  to supported scalar integer widths. The conversion uses unsigned integer
+  arithmetic and truncation toward zero; out-of-domain LLVM poison inputs
+  return zero as a deterministic refinement. Floating-point host ABIs and
+  floating-point arithmetic remain unsupported.
 - Preserve explicit DLL export annotations on external definitions.
 - Enforce a little-endian integral 64-bit pointer data layout and compatible
   C ABI. Memory operations use scalar storage sizes checked against LLVM.
@@ -55,7 +60,7 @@ The current contract is defined LLVM execution on compatible C targets.
 Poison/undef/freeze semantics, packed/vector GEP, dynamic allocas,
 volatile/atomic operations, nonzero address spaces, pointer/integer casts,
 variadic and special calling conventions, other intrinsics, mutable/external globals, general constant expressions,
-floating point,
+general floating-point arithmetic and conversions,
 other vector shapes and operations, other integer widths, aggregate memory transfers, external or
 address-taken aggregate ABI, by-value i128 function/callback ABI,
 and public i1 function definitions/declarations are
@@ -147,11 +152,11 @@ arithmetic, MMI and COP1 fixtures using the production R5900 emitter.
 It verifies every module, records opcode/type/GEP/alloca counts and the first
 conversion rejection, and uploads the IR and JSON report. Scalar, control, checked ADD/DADD, COP1 equality, ADD, MUL, DIV, RSQRT
 and matrix-chain fixtures must translate and compile as C, along with both
-MMI inventory modules; remaining fixtures are inventoried. A successful audit
+MMI inventory modules and CVT.W. All thirteen inventory fixtures are required. A successful audit
 is not a claim that all EE translation works. The EE differential execution
-stage links the twelve required fixtures against the same production ee_core
-library and real CPU/runtime headers. It compares 12288 input/observation
-cases at native LLVM and C O0/O2 (36864 differential comparisons), including
+stage links the thirteen required fixtures against the same production ee_core
+library and real CPU/runtime headers. It compares 13312 input/observation
+cases at native LLVM and C O0/O2 (39936 differential comparisons), including
 GPR halves, COP0 exception state, COP1 state, counters, trace entries and
 timing observer rejection. The two MMI emitter optimization variants use
 packed signed/unsigned boundary patterns in both source GPR halves, with

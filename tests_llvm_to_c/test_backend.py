@@ -345,6 +345,9 @@ with tempfile.TemporaryDirectory() as directory:
         "@g = private constant i32 poison\ndefine ptr @f() { ret ptr @g }",
         "define i128 @f(i128 %a) { ret i128 %a }",
         "define i32 @f() { ret i32 poison }",
+        "define float @f(float %a) { ret float %a }",
+        "define i32 @f(ptr %p, i32 %a) { %v = bitcast i32 %a to float %r = call i32 %p(float %v) ret i32 %r }",
+        "define i32 @f(i32 %a) { %v = bitcast i32 %a to float %r = fadd float %v, %v %b = bitcast float %r to i32 ret i32 %b }",
         "define i32 @f(ptr %p) { %v = load <4 x i1>, ptr %p %b = extractelement <4 x i1> %v, i32 0 %r = zext i1 %b to i32 ret i32 %r }",
         "define i32 @f(ptr %p) { %v = load <2 x i32>, ptr %p %r = extractelement <2 x i32> %v, i32 0 ret i32 %r }",
         "define {i32, i1} @f() { ret {i32, i1} zeroinitializer }",
@@ -483,6 +486,87 @@ int main(void)
                 expected_vector = actual
             assert actual == expected_vector, (implementation, opt)
     print("Vector differential: 256 cases, 768 comparisons PASS")
+
+    # Binary32 conversions use raw bit patterns. Compare only LLVM-defined
+    # fptosi inputs, including signed minima and the largest positive
+    # binary32 value below the signed i32 upper bound.
+    fp_ir = root / "fp.ll"
+    fp_c = root / "fp.c"
+    fp_driver = root / "fp_driver.c"
+    fp_ir.write_text("""
+define i32 @fp_roundtrip(i32 %bits) {
+  %f = bitcast i32 %bits to float
+  %r = bitcast float %f to i32
+  ret i32 %r
+}
+define i32 @fp_convert(i32 %bits) {
+  %f = bitcast i32 %bits to float
+  %r = fptosi float %f to i32
+  ret i32 %r
+}
+define i64 @fp_convert64(i32 %bits) {
+  %f = bitcast i32 %bits to float
+  %r = fptosi float %f to i64
+  ret i64 %r
+}
+define i32 @fp_constant() {
+  %r = fptosi float -1.750000e+00 to i32
+  ret i32 %r
+}
+""")
+    fp_driver.write_text(r"""
+#include <stdint.h>
+uint32_t fp_roundtrip(uint32_t);
+uint32_t fp_convert(uint32_t);
+uint64_t fp_convert64(uint32_t);
+uint32_t fp_constant(void);
+int main(void)
+{
+    const uint32_t bits[] = {0u, 0x80000000u, 1u, 0x80000001u, 0x3f7fffffu,
+        0xbf7fffffu, 0x3f800000u, 0xbfe00000u, 0x40200000u, 0xc0200000u,
+        0x4effffffu, 0xcf000000u};
+    const uint32_t expected[] = {0u, 0u, 0u, 0u, 0u, 0u, 1u, UINT32_MAX,
+        2u, UINT32_MAX - 1u, 0x7fffff80u, 0x80000000u};
+    for (unsigned i = 0; i < sizeof(bits)/sizeof(bits[0]); ++i)
+    {
+        if (fp_roundtrip(bits[i]) != bits[i] || fp_convert(bits[i]) != expected[i])
+        {
+            return 1;
+        }
+        uint64_t want = expected[i];
+        if ((expected[i] & 0x80000000u) != 0u)
+        {
+            want |= UINT64_C(0xffffffff00000000);
+        }
+        if (fp_convert64(bits[i]) != want)
+        {
+            return 2;
+        }
+    }
+    if (fp_convert64(0xdf000000u) != UINT64_C(0x8000000000000000) ||
+        fp_convert64(0x5effffffu) != UINT64_C(0x7fffff8000000000) ||
+        fp_constant() != UINT32_MAX)
+    {
+        return 3;
+    }
+    const uint32_t patterns[] = {0x7f800000u, 0xff800000u, 0x7fc00001u, 0xffffffffu};
+    for (unsigned i = 0; i < sizeof(patterns)/sizeof(patterns[0]); ++i)
+    {
+        if (fp_roundtrip(patterns[i]) != patterns[i])
+        {
+            return 4;
+        }
+    }
+    return 0;
+}
+""")
+    run(CONVERTER, str(fp_ir), str(fp_c))
+    for opt in ("-O0", "-O2"):
+        for implementation in (fp_ir, fp_c):
+            executable = root / ("fp-test" + suffix)
+            run(CLANG, "-std=c23", opt, str(implementation), str(fp_driver), "-o", str(executable))
+            run(str(executable))
+    print("Binary32 bitcast and defined fptosi boundary cases PASS")
 
     # Inventory the actual existing IOP lifter, not a hand-written proxy.
     iop = root / "iop.ll"
