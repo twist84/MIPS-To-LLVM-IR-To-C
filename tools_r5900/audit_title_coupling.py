@@ -16,7 +16,7 @@ SOURCE_SUFFIXES = {".py", ".bat", ".cmd", ".sh", ".c", ".cc", ".cpp", ".h",
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true",
-                        help="Fail if executable source/tooling still uses the old settings")
+                        help="Fail if executable source/tooling still uses the old settings, including the parent README")
     args = parser.parse_args()
     result = subprocess.run(
         ["git", "grep", "--recurse-submodules", "-I", "-n", "-i", "-E",
@@ -30,7 +30,9 @@ def main():
     for line in result.stdout.splitlines():
         path, _, body = line.partition(":")
         source = Path(path)
-        if (source.suffix.lower() in SOURCE_SUFFIXES or source.name == "CMakeLists.txt") and OLD_SETTING.search(body):
+        active_reference = (source.suffix.lower() in SOURCE_SUFFIXES or
+                            source.name == "CMakeLists.txt" or path == "README.md")
+        if active_reference and OLD_SETTING.search(body):
             obsolete.append(line)
         count += 1
         if not args.check:
