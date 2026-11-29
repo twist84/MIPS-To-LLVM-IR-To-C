@@ -14,13 +14,21 @@ the first architectural integration target is the existing PS2 IOP lifter.
 - Use unsigned representations and explicit narrowing to avoid C signed
   overflow and arithmetic-shift implementation dependencies.
 - PHI assignments use per-edge staging to preserve parallel copies.
+- Opaque address-space-zero data pointers, fixed entry-block scalar allocas,
+  scalar loads/stores using memcpy, single-index scalar GEP with signed
+  indices, pointer equality, select, and PHI.
+- Enforce a little-endian integral 64-bit pointer data layout and compatible
+  C ABI. Memory operations use scalar storage sizes checked against LLVM.
 - Refuse unsupported instructions, operands, and ABI constructs. No partial
   translation is published on semantic rejection.
 
 The current contract is defined LLVM execution on compatible C targets.
-Poison/undef/freeze semantics, pointer and memory semantics, calls,
-intrinsics, globals, floating point, vector and wide types, and narrow
-external ABI are not implemented. Do not use this backend for retail
+Poison/undef/freeze semantics, general aggregate GEP, dynamic allocas,
+volatile/atomic operations, nonzero address spaces, pointer/integer casts,
+calls, intrinsics, globals, floating point, vector and wide types, and narrow
+external ABI are not implemented. Scalar i1 memory is not supported. The
+initial pointer representation targets conventional flat 64-bit little-endian
+host ABIs, not arbitrary LLVM targets. Do not use this backend for retail
 execution yet. LLVM flags can constrain the defined domain; this initial
 backend does not diagnose poison produced dynamically on out-of-domain
 inputs. Input must not depend on ignored target-specific function attributes.
@@ -54,12 +62,16 @@ For large generated inventories, pass bounded batches and aggregate counts.
 
 The standalone differential test compiles identical synthetic IR directly
 with Clang and through generated C at O0/O2; it checks wraparound, signed
-comparisons, arithmetic shifts, narrow conversions, and cyclic PHI copies.
+comparisons, arithmetic shifts, narrow conversions, cyclic PHI copies,
+unaligned scalar accesses, pointer round trips and negative GEP offsets.
 A separate fixture uses the real shared IOP lifter to exercise inventory
 and confirm the backend refuses incomplete IOP conversion.
 
-Next: inventory real EE, IOP, and VU1 modules, implement opaque pointers,
-alloca/load/store/GEP (including unaligned accesses), direct/indirect calls
+Each implementation batch must pass all applicable CI checks before further
+development or merging. The converter remains opt-in, so ordinary builds
+do not need the LLVM development SDK.
+
+Next: inventory real EE, IOP, and VU1 modules, implement direct/indirect calls
 and guarded division. Validate the IOP CPU state, callbacks, PC, and budget
 against the LLVM-native route before integrating EE. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.

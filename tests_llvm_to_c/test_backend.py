@@ -48,6 +48,43 @@ entry:
   %r = select i1 %c, i64 %m, i64 %s
   ret i64 %r
 }
+define i32 @guest_memory(ptr %buffer, i32 %input, i32 %index) {
+entry:
+  %slot = alloca ptr, align 8
+  %scratch = alloca i32, i32 3, align 16
+  %unaligned = getelementptr i8, ptr %buffer, i64 1
+  store ptr %unaligned, ptr %slot
+  %p = load ptr, ptr %slot
+  store i32 %input, ptr %p, align 1
+  %last = getelementptr i32, ptr %scratch, i64 2
+  store i32 305419896, ptr %last
+  %middle = getelementptr i32, ptr %last, i32 -1
+  store i32 %input, ptr %middle
+  %v = load i32, ptr %middle
+  %last_v = load i32, ptr %last
+  %use_null = icmp eq i32 %index, 0
+  %choice = select i1 %use_null, ptr null, ptr %p
+  %is_null = icmp eq ptr %choice, null
+  br i1 %is_null, label %zero, label %nonzero
+zero:
+  br label %join
+nonzero:
+  %shift = and i32 %index, 3
+  %other = getelementptr i8, ptr %buffer, i32 %shift
+  br label %join
+join:
+  %result_ptr = phi ptr [ %p, %zero ], [ %other, %nonzero ]
+  %byte = load i8, ptr %result_ptr, align 1
+  %byte32 = zext i8 %byte to i32
+  %half = trunc i32 %v to i16
+  store i16 %half, ptr %buffer, align 1
+  %half_read = load i16, ptr %buffer, align 1
+  %wide_half = zext i16 %half_read to i32
+  %sum = xor i32 %v, %last_v
+  %mix = xor i32 %sum, %wide_half
+  %result = add i32 %mix, %byte32
+  ret i32 %result
+}
 """
 
 DRIVER = r"""
@@ -57,6 +94,7 @@ DRIVER = r"""
 uint32_t guest_scalar(uint32_t, uint32_t);
 uint32_t guest_loop(uint32_t, uint32_t, uint32_t);
 uint64_t guest_wide(uint64_t, uint64_t);
+uint32_t guest_memory(void *, uint32_t, uint32_t);
 int main(void)
 {
     const uint32_t a[] = {0, 1, 31, 32, 65535, 0x80000000u, 0xffffffffu};
@@ -67,6 +105,12 @@ int main(void)
             printf("%08" PRIx32 "\n", guest_loop(a[i], a[j], j));
             printf("%016" PRIx64 "\n",
                 guest_wide(((uint64_t)a[i] << 32) | a[j], a[j]));
+            unsigned char buffer[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+            uint32_t result = guest_memory(buffer, a[i], a[j]);
+            printf("%08" PRIx32 " ", result);
+            for (unsigned k = 0; k < sizeof(buffer); ++k)
+                printf("%02x", (unsigned)buffer[k]);
+            puts("");
         }
     return 0;
 }
@@ -99,7 +143,12 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Reject unsupported instructions and malformed IR without replacing output.
     for unsupported in (
-        "define i32 @f(ptr %p) { %v = load i32, ptr %p ret i32 %v }",
+        "define i32 @f(ptr %p) { %v = load volatile i32, ptr %p ret i32 %v }",
+        "define i32 @f(ptr %p) { %v = load atomic i32, ptr %p seq_cst, align 4 ret i32 %v }",
+        "define i32 @f(ptr addrspace(1) %p) { %v = load i32, ptr addrspace(1) %p ret i32 %v }",
+        "define ptr @f(i32 %n) { %v = alloca i32, i32 %n ret ptr %v }",
+        "define ptr @f(ptr %p) { %v = getelementptr { i32, i32 }, ptr %p, i32 0, i32 1 ret ptr %v }",
+        'target datalayout = "E-p:64:64"\ndefine i32 @f() { ret i32 0 }',
         "define i32 @f(i32 %a) { %v = udiv i32 %a, 3 ret i32 %v }",
         "define i32 @f() { ret i32 poison }",
         "not LLVM IR",

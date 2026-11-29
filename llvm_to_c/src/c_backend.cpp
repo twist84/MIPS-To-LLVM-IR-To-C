@@ -1,6 +1,7 @@
 #include "llvm_to_c/c_backend.h"
 
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DataLayout.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
@@ -38,8 +39,36 @@ unsigned width(const llvm::Type* type)
     return bits;
 }
 
+bool is_pointer(const llvm::Type* type)
+{
+    if (!type->isPointerTy())
+    {
+        return false;
+    }
+    if (type->getPointerAddressSpace() != 0u)
+    {
+        reject("nonzero pointer address space is unsupported");
+    }
+    return true;
+}
+
+uint64_t storage_size(const llvm::Type* type, const llvm::DataLayout& layout)
+{
+    const uint64_t expected = is_pointer(type) ? 8u : width(type) / 8u;
+    if (expected == 0u || layout.getTypeStoreSize(type).getFixedValue() != expected ||
+        layout.getTypeAllocSize(type).getFixedValue() != expected)
+    {
+        reject("unsupported scalar memory layout");
+    }
+    return expected;
+}
+
 std::string c_type(const llvm::Type* type)
 {
+    if (is_pointer(type))
+    {
+        return "void *";
+    }
     if (type->isVoidTy())
     {
         return "void";
@@ -55,6 +84,10 @@ std::string literal(uint64_t value)
 
 std::string narrow(const llvm::Type* type, const std::string& value)
 {
+    if (is_pointer(type))
+    {
+        return "(void *)(" + value + ")";
+    }
     const unsigned bits = width(type);
     if (bits == 1u)
     {
@@ -84,7 +117,8 @@ std::string symbol(const llvm::Function& function)
         "short", "signed", "sizeof", "static", "struct", "switch",
         "typedef", "union", "unsigned", "void", "volatile", "while",
         "uint8_t", "uint16_t", "uint32_t", "uint64_t", "UINT64_C",
-        "llvm_to_c_ashr"
+        "llvm_to_c_ashr", "memcpy", "uintptr_t", "UINT64_MAX", "UINTPTR_MAX",
+        "size_t", "NULL", "CHAR_BIT"
     };
     if (name.empty() || !alpha(name.front()) || reserved.contains(name))
     {
@@ -141,7 +175,7 @@ public:
         const auto abi_type = [&](const llvm::Type* type)
         {
             if (!type->isVoidTy() && !m_function.hasLocalLinkage() &&
-                width(type) < 32u)
+                !is_pointer(type) && width(type) < 32u)
             {
                 reject("narrow public ABI is not supported");
             }
@@ -170,6 +204,27 @@ public:
                 {
                     m_out << "    " << c_type(inst.getType()) << " "
                           << value(&inst) << ";\n";
+                    if (const auto* alloc = llvm::dyn_cast<llvm::AllocaInst>(&inst))
+                    {
+                        const auto* count = llvm::dyn_cast<llvm::ConstantInt>(alloc->getArraySize());
+                        if (alloc->getParent() != &m_function.getEntryBlock() ||
+                            count == nullptr || count->getValue().getActiveBits() > 20u ||
+                            alloc->getAddressSpace() != 0u || alloc->isUsedWithInAlloca() ||
+                            alloc->isSwiftError())
+                        {
+                            reject("only fixed-size entry-block scalar allocas are supported");
+                        }
+                        const auto size = storage_size(alloc->getAllocatedType(),
+                            m_function.getParent()->getDataLayout());
+                        const uint64_t bytes = size * count->getZExtValue();
+                        if (bytes == 0u || bytes > 1048576u || alloc->getAlign().value() > 64u)
+                        {
+                            reject("unsupported alloca size or alignment");
+                        }
+                        m_out << "    _Alignas(" << alloc->getAlign().value()
+                              << ") unsigned char " << value(alloc) << "_storage["
+                              << bytes << "];\n";
+                    }
                     if (llvm::isa<llvm::PHINode>(inst))
                     {
                         m_out << "    " << c_type(inst.getType()) << " "
@@ -198,6 +253,11 @@ private:
         {
             (void)width(constant->getType());
             return literal(constant->getZExtValue());
+        }
+        if (llvm::isa<llvm::ConstantPointerNull>(operand))
+        {
+            (void)is_pointer(operand->getType());
+            return "((void *)0)";
         }
         const auto it = m_values.find(operand);
         if (it == m_values.end())
@@ -284,8 +344,71 @@ private:
             m_out << "    }\n";
             return;
         }
+        if (const auto* alloc = llvm::dyn_cast<llvm::AllocaInst>(&inst))
+        {
+            assign(inst, value(alloc) + "_storage");
+            return;
+        }
+        const auto& layout = m_function.getParent()->getDataLayout();
+        if (const auto* load = llvm::dyn_cast<llvm::LoadInst>(&inst))
+        {
+            if (load->isAtomic() || load->isVolatile())
+            {
+                reject("atomic or volatile load is unsupported");
+            }
+            (void)is_pointer(load->getPointerOperand()->getType());
+            (void)storage_size(load->getType(), layout);
+            m_out << "    memcpy(&" << value(load) << ", "
+                  << value(load->getPointerOperand()) << ", sizeof("
+                  << value(load) << "));\n";
+            return;
+        }
+        if (const auto* store = llvm::dyn_cast<llvm::StoreInst>(&inst))
+        {
+            if (store->isAtomic() || store->isVolatile())
+            {
+                reject("atomic or volatile store is unsupported");
+            }
+            const auto* stored = store->getValueOperand();
+            (void)is_pointer(store->getPointerOperand()->getType());
+            (void)storage_size(stored->getType(), layout);
+            // A typed temporary also handles constants; memcpy avoids C
+            // aliasing and alignment assumptions for arbitrary LLVM storage.
+            m_out << "    {\n        " << c_type(stored->getType())
+                  << " stored_value = " << narrow(stored->getType(), value(stored))
+                  << ";\n        memcpy(" << value(store->getPointerOperand())
+                  << ", &stored_value, sizeof(stored_value));\n    }\n";
+            return;
+        }
+        if (const auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(&inst))
+        {
+            if (!is_pointer(gep->getType()) || gep->getNumIndices() != 1u)
+            {
+                reject("only single-index scalar GEP is supported");
+            }
+            const auto scale = storage_size(gep->getSourceElementType(), layout);
+            const auto* index = gep->getOperand(1);
+            const auto sign = literal(uint64_t{1} << (width(index->getType()) - 1u));
+            const auto offset = "((" + wide(value(index)) + " ^ " + sign + ") - " + sign + ")";
+            // Use pointer-width modular arithmetic, including negative
+            // indices, without C's out-of-bounds pointer arithmetic UB.
+            assign(inst, "(uintptr_t)" + value(gep->getPointerOperand()) +
+                         " + (uintptr_t)(" + offset + " * " + literal(scale) + ")");
+            return;
+        }
         if (const auto* cmp = llvm::dyn_cast<llvm::ICmpInst>(&inst))
         {
+            if (is_pointer(cmp->getOperand(0)->getType()))
+            {
+                if (!cmp->isEquality())
+                {
+                    reject("ordered pointer comparison is unsupported");
+                }
+                assign(inst, "(uintptr_t)" + value(cmp->getOperand(0)) +
+                    (cmp->getPredicate() == llvm::CmpInst::ICMP_EQ ? " == " : " != ") +
+                    "(uintptr_t)" + value(cmp->getOperand(1)));
+                return;
+            }
             const unsigned bits = width(cmp->getOperand(0)->getType());
             std::string a = wide(value(cmp->getOperand(0)));
             std::string b = wide(value(cmp->getOperand(1)));
@@ -383,8 +506,17 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
         {
             reject("globals, aliases, ifuncs and module assembly are unsupported");
         }
+        const auto& layout = module.getDataLayout();
+        if (!layout.isLittleEndian() || layout.getPointerSizeInBits(0) != 64u ||
+            layout.getIndexSizeInBits(0) != 64u || layout.isNonIntegralAddressSpace(0))
+        {
+            reject("only little-endian integral 64-bit pointer layouts are supported");
+        }
         std::ostringstream out;
-        out << "#include <stdint.h>\n\n"
+        out << "#include <stdint.h>\n#include <string.h>\n#include <limits.h>\n\n"
+            << "#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n"
+            << "#error unsupported big-endian C target\n#endif\n"
+            << "_Static_assert(CHAR_BIT == 8 && sizeof(void *) == 8 && sizeof(uintptr_t) == 8, \"unsupported C target ABI\");\n\n"
             << "static inline uint64_t llvm_to_c_ashr(uint64_t a, uint64_t b, unsigned bits)\n"
             << "{\n"
             << "    const uint64_t sign = UINT64_C(1) << (bits - 1u);\n"
