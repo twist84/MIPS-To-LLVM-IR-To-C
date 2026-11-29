@@ -110,5 +110,10 @@ report = {"modules": len(cases), "converted": sum(row["converted"] for row in re
           "groups": groups, "aggregate_counts": dict(sorted(summary.items())), "fixtures": results}
 (output / "inventory.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report, indent=2))
-for name in required:
+# Preserve the 33 VU0 conversions measured at the initial inventory gate.
+# Remaining VU0/VU1 modules are discovery targets, not silently skipped tests.
+vu0_required = tuple(name for name in results if name.startswith("vu0-")
+                     and not name.startswith(("vu0-ir_", "vu0-lqc2_")))
+assert len(vu0_required) == 33
+for name in (*required, *vu0_required):
     assert results[name]["converted"], (name, results[name]["first_blocker"])

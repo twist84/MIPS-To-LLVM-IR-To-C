@@ -37,7 +37,7 @@ unsigned width(const llvm::Type* type)
         reject("only scalar integer values are supported");
     }
     const unsigned bits = type->getIntegerBitWidth();
-    if (bits != 1u && bits != 8u && bits != 16u && bits != 32u && bits != 64u && bits != 128u)
+    if (bits != 1u && bits != 4u && bits != 8u && bits != 16u && bits != 32u && bits != 64u && bits != 128u)
     {
         reject("unsupported integer width: " + std::to_string(bits));
     }
@@ -60,15 +60,16 @@ bool is_pointer(const llvm::Type* type)
 const llvm::FixedVectorType* vector_type(const llvm::Type* type)
 {
     const auto* vector = llvm::dyn_cast<llvm::FixedVectorType>(type);
-    if (vector == nullptr || !vector->getElementType()->isIntegerTy())
+    if (vector == nullptr || (!vector->getElementType()->isIntegerTy() &&
+                              !vector->getElementType()->isFloatTy()))
     {
         reject("unsupported vector type");
     }
-    const auto bits = width(vector->getElementType());
+    const auto bits = vector->getElementType()->isFloatTy() ? 32u : width(vector->getElementType());
     const auto lanes = vector->getNumElements();
     if ((bits != 1u && bits != 8u && bits != 16u && bits != 32u && bits != 64u) ||
         (lanes != 2u && lanes != 4u && lanes != 8u && lanes != 16u) ||
-        lanes * bits > 128u)
+        (lanes * bits > 128u && !(lanes == 4u && bits == 64u)))
     {
         reject("unsupported vector shape");
     }
@@ -80,7 +81,8 @@ uint64_t storage_size(llvm::Type* type, const llvm::DataLayout& layout)
     if (type->isVectorTy())
     {
         const auto* vector = vector_type(type);
-        if (width(vector->getElementType()) * vector->getNumElements() != 128u ||
+        const auto bits = vector->getElementType()->isFloatTy() ? 32u : width(vector->getElementType());
+        if (bits * vector->getNumElements() != 128u ||
             layout.getTypeStoreSize(type).getFixedValue() != 16u ||
             layout.getTypeAllocSize(type).getFixedValue() != 16u)
         {
@@ -147,7 +149,8 @@ std::string c_type(const llvm::Type* type)
     {
         return "llvm_to_c_u128";
     }
-    return bits == 1u ? "bool" : "uint" + std::to_string(bits) + "_t";
+    return bits == 1u ? "bool" : bits == 4u ? "uint8_t" :
+        "uint" + std::to_string(bits) + "_t";
 }
 
 std::string literal(uint64_t value)
@@ -195,6 +198,10 @@ std::string narrow(const llvm::Type* type, const std::string& value)
     if (bits == 1u)
     {
         return "(((" + value + ") & UINT64_C(1)) != 0u)";
+    }
+    if (bits == 4u)
+    {
+        return "(uint8_t)((" + value + ") & UINT64_C(15))";
     }
     return "(" + c_type(type) + ")(" + value + ")";
 }
@@ -254,7 +261,9 @@ bool supported_overflow_intrinsic(const llvm::Function* function)
 
 bool supported_integer_intrinsic(const llvm::Function* function)
 {
-    return function != nullptr && function->getIntrinsicID() == llvm::Intrinsic::ctlz &&
+    return function != nullptr &&
+           (function->getIntrinsicID() == llvm::Intrinsic::ctlz ||
+            function->getIntrinsicID() == llvm::Intrinsic::vector_reduce_or) &&
            function->getReturnType()->isIntegerTy();
 }
 
@@ -274,6 +283,8 @@ bool supported_vector_intrinsic(const llvm::Function* function)
     case llvm::Intrinsic::ssub_sat:
     case llvm::Intrinsic::uadd_sat:
     case llvm::Intrinsic::usub_sat:
+    case llvm::Intrinsic::abs:
+    case llvm::Intrinsic::ctlz:
         return true;
     default:
         return false;
@@ -528,7 +539,7 @@ public:
         if (type->isVectorTy())
         {
             const auto* vector = vector_type(type);
-            const auto bits = width(vector->getElementType());
+            const auto bits = vector->getElementType()->isFloatTy() ? 32u : width(vector->getElementType());
             // i1 masks use one C bool per lane, never LLVM packed storage.
             const auto bytes = vector->getNumElements() * (bits == 1u ? 1u : bits / 8u);
             out << "static_assert(sizeof(" << alias << ") == " << bytes
@@ -646,9 +657,9 @@ public:
                 return m_types.name(type);
             }
             if (!type->isVoidTy() && !m_function.hasLocalLinkage() &&
-                !is_pointer(type) && width(type) == 1u)
+                !is_pointer(type) && (width(type) == 1u || width(type) == 4u))
             {
-                reject("public i1 ABI is not supported");
+                reject("public i1/i4 ABI is not supported");
             }
             if (type->isIntegerTy(128))
             {
@@ -721,9 +732,9 @@ public:
                             alloc->getAddressSpace() != 0u || alloc->isUsedWithInAlloca() ||
                             alloc->isSwiftError())
                         {
-                            reject("only fixed-size entry-block scalar allocas are supported");
+                            reject("only fixed-size entry-block allocas are supported");
                         }
-                        const auto size = storage_size(alloc->getAllocatedType(),
+                        const auto size = gep_stride(alloc->getAllocatedType(),
                             m_function.getParent()->getDataLayout());
                         const uint64_t bytes = size * count->getZExtValue();
                         if (bytes == 0u || bytes > 1048576u || alloc->getAlign().value() > 64u)
@@ -974,6 +985,31 @@ private:
                 assign(inst, value(source));
                 return;
             }
+            const auto* src_mask = llvm::dyn_cast<llvm::FixedVectorType>(source->getType());
+            const auto* dst_mask = llvm::dyn_cast<llvm::FixedVectorType>(inst.getType());
+            if (src_mask != nullptr && src_mask->getElementType()->isIntegerTy(1) &&
+                inst.getType()->isIntegerTy(src_mask->getNumElements()))
+            {
+                std::string expression = "UINT64_C(0)";
+                for (unsigned lane = 0u; lane < src_mask->getNumElements(); ++lane)
+                {
+                    expression += " | ((uint64_t)(" + value(source) + ").elements[" +
+                        std::to_string(lane) + "] << " + std::to_string(lane) + "u)";
+                }
+                assign(inst, expression);
+                return;
+            }
+            if (dst_mask != nullptr && dst_mask->getElementType()->isIntegerTy(1) &&
+                source->getType()->isIntegerTy(dst_mask->getNumElements()))
+            {
+                for (unsigned lane = 0u; lane < dst_mask->getNumElements(); ++lane)
+                {
+                    m_out << "    " << value(&inst) << ".elements[" << lane
+                          << "] = ((" << wide(value(source)) << " >> " << lane
+                          << "u) & 1u) != 0u;\n";
+                }
+                return;
+            }
             if ((!source->getType()->isVectorTy() && !inst.getType()->isVectorTy()) ||
                 (!source->getType()->isVectorTy() && !source->getType()->isIntegerTy(128)) ||
                 (!inst.getType()->isVectorTy() && !inst.getType()->isIntegerTy(128)))
@@ -995,6 +1031,23 @@ private:
         if (inst.getOpcode() == I::SIToFP || inst.getOpcode() == I::UIToFP)
         {
             const auto* source = inst.getOperand(0);
+            if (inst.getType()->isVectorTy())
+            {
+                const auto* dest = vector_type(inst.getType());
+                const auto* input = vector_type(source->getType());
+                if (!dest->getElementType()->isFloatTy())
+                {
+                    reject("unsupported vector floating conversion");
+                }
+                const auto bits = width(input->getElementType());
+                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                      << dest->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                      << value(&inst) << ".elements[llvm_to_c_lane] = llvm_to_c_int_to_f32("
+                      << wide("(" + value(source) + ").elements[llvm_to_c_lane]", bits)
+                      << ", " << bits << "u, "
+                      << (inst.getOpcode() == I::SIToFP ? "true" : "false") << ");\n    }\n";
+                return;
+            }
             if (!inst.getType()->isFloatTy())
             {
                 reject("only scalar integer to binary32 conversion is supported");
@@ -1008,6 +1061,22 @@ private:
         if (const auto* cast = llvm::dyn_cast<llvm::FPToSIInst>(&inst))
         {
             const auto* source = cast->getOperand(0);
+            if (inst.getType()->isVectorTy())
+            {
+                const auto* dest = vector_type(inst.getType());
+                const auto* input = vector_type(source->getType());
+                if (!input->getElementType()->isFloatTy())
+                {
+                    reject("unsupported vector fptosi");
+                }
+                const auto expression = "llvm_to_c_f32_to_si((" + value(source) +
+                    ").elements[llvm_to_c_lane], " + std::to_string(width(dest->getElementType())) + "u)";
+                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                      << dest->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                      << value(&inst) << ".elements[llvm_to_c_lane] = "
+                      << narrow(dest->getElementType(), expression) << ";\n    }\n";
+                return;
+            }
             if (!source->getType()->isFloatTy())
             {
                 reject("only scalar binary32 fptosi is supported");
@@ -1088,6 +1157,24 @@ private:
                     reject("unsupported vector intrinsic call");
                 }
                 const auto id = call->getCalledFunction()->getIntrinsicID();
+                if (id == llvm::Intrinsic::abs || id == llvm::Intrinsic::ctlz)
+                {
+                    const auto bits = width(vector->getElementType());
+                    if (!llvm::isa<llvm::ConstantInt>(call->getArgOperand(1)))
+                    {
+                        reject("unsupported vector intrinsic flag");
+                    }
+                    const auto lane = wide("(" + value(call->getArgOperand(0)) +
+                                           ").elements[llvm_to_c_lane]");
+                    const auto expression = id == llvm::Intrinsic::ctlz ?
+                        "llvm_to_c_ctlz(" + lane + ", " + std::to_string(bits) + "u)" :
+                        "(" + lane + " & " + sign_bit(bits) + ") != 0u ? UINT64_C(0) - " + lane + " : " + lane;
+                    m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                          << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                          << value(&inst) << ".elements[llvm_to_c_lane] = "
+                          << narrow(vector->getElementType(), expression) << ";\n    }\n";
+                    return;
+                }
                 const bool signed_compare = id == llvm::Intrinsic::smax || id == llvm::Intrinsic::smin;
                 const bool maximum = id == llvm::Intrinsic::smax || id == llvm::Intrinsic::umax;
                 const unsigned bits = width(vector->getElementType());
@@ -1115,6 +1202,23 @@ private:
             }
             if (supported_integer_intrinsic(call->getCalledFunction()))
             {
+                if (call->getCalledFunction()->getIntrinsicID() == llvm::Intrinsic::vector_reduce_or)
+                {
+                    if (call->hasOperandBundles() || call->isMustTailCall() ||
+                        call->getCallingConv() != llvm::CallingConv::C || call->arg_size() != 1u)
+                    {
+                        reject("unsupported vector reduction call");
+                    }
+                    const auto* vector = vector_type(call->getArgOperand(0)->getType());
+                    std::string expression = "UINT64_C(0)";
+                    for (unsigned lane = 0u; lane < vector->getNumElements(); ++lane)
+                    {
+                        expression += " | (" + value(call->getArgOperand(0)) +
+                            ").elements[" + std::to_string(lane) + "]";
+                    }
+                    assign(inst, expression);
+                    return;
+                }
                 const auto* type = call->getType();
                 if (call->hasOperandBundles() || call->isMustTailCall() ||
                     call->getCallingConv() != llvm::CallingConv::C ||
@@ -1162,6 +1266,10 @@ private:
                     if (t->isFloatingPointTy())
                     {
                         reject("floating-point callback ABI is unsupported");
+                    }
+                    if (t->isIntegerTy(4))
+                    {
+                        reject("i4 callback ABI is unsupported");
                     }
                     if (t->isIntegerTy(128))
                     {
@@ -1275,6 +1383,10 @@ private:
                     if (auto* array = llvm::dyn_cast<llvm::ArrayType>(current))
                     {
                         current = array->getElementType();
+                    }
+                    else if (current->isVectorTy())
+                    {
+                        current = vector_type(current)->getElementType();
                     }
                     else
                     {

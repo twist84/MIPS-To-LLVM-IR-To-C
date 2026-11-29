@@ -45,6 +45,11 @@ the first architectural integration target is the existing PS2 IOP lifter.
   Narrower SSA vectors are supported for 2/4/8/16 lanes up to 128 bits;
   only full 128-bit vectors support memory transfers and bitcasts.
   No public vector ABI or packed boolean mask memory representation.
+  VU-shaped SSA additionally supports four binary32 lanes (raw bits),
+  four i64 lanes, scalar i4 with masked writes, mask/i4 bitcasts,
+  vector integer/float conversions, abs, ctlz and OR reduction.
+  Fixed aggregate allocas use LLVM layout in aligned byte storage;
+  aggregate loads and stores remain unsupported.
 - Scalar IEEE binary32 SSA bit patterns, float/i32 bitcasts, and fptosi
   to supported scalar integer widths. The conversion uses unsigned integer
   arithmetic and truncation toward zero; out-of-domain LLVM poison inputs
@@ -59,7 +64,7 @@ the first architectural integration target is the existing PS2 IOP lifter.
   translation is published on semantic rejection.
 
 The current contract is defined LLVM execution on compatible C targets.
-Poison/undef/freeze semantics, packed/vector GEP, dynamic allocas,
+Poison/undef/freeze semantics, packed GEP, unsupported vector GEP layouts, dynamic allocas,
 volatile/atomic operations, nonzero address spaces, pointer/integer casts,
 variadic and special calling conventions, other intrinsics, mutable/external globals, general constant expressions,
 general floating-point arithmetic and conversions,
@@ -175,7 +180,8 @@ all 16 KiB of data memory, which is retained beside its IR. Separate EE,
 VU0 and VU1 coverage and first-blocker maps are recorded in inventory.json.
 New VU modules are verified and conversion/compilation is attempted;
 execution parity is not established by this inventory. The existing 43 EE
-modules remain mandatory and are never skipped.
+modules and 33 previously converted VU0 modules remain mandatory for
+translation; the EE execution gate is unchanged.
 Next: lower measured VU blockers and validate VU0/VU1 execution against
 native LLVM and the existing interpreter where applicable; validate IOP
 runtime integration. Evaluate JuliaHubOSS

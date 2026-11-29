@@ -604,6 +604,68 @@ int main(void)
             run(str(executable))
     print("Binary32 bitcast and defined fptosi boundary cases PASS")
 
+    # VU-shaped generic LLVM operations, including the packed i4 mask,
+    # 256-bit intermediate, binary32 vector cast and reduction.
+    vu_ir = root / "vu_types.ll"
+    vu_c = root / "vu_types.c"
+    vu_driver = root / "vu_types_driver.c"
+    vu_ir.write_text("""
+declare <4 x i32> @llvm.abs.v4i32(<4 x i32>, i1 immarg)
+declare <4 x i32> @llvm.ctlz.v4i32(<4 x i32>, i1 immarg)
+declare i32 @llvm.vector.reduce.or.v4i32(<4 x i32>)
+define i32 @vu_types(ptr %p) {
+  %v = load <4 x i32>, ptr %p, align 1
+  %f = sitofp <4 x i32> %v to <4 x float>
+  %r = bitcast <4 x float> %f to <4 x i32>
+  %wide = zext <4 x i32> %v to <4 x i64>
+  %sum = add <4 x i64> %wide, %wide
+  %small = trunc <4 x i64> %sum to <4 x i32>
+  %abs = call <4 x i32> @llvm.abs.v4i32(<4 x i32> %small, i1 false)
+  %clz = call <4 x i32> @llvm.ctlz.v4i32(<4 x i32> %abs, i1 false)
+  %cmp = icmp slt <4 x i32> %v, zeroinitializer
+  %mask = bitcast <4 x i1> %cmp to i4
+  %toggle = xor i4 %mask, -1
+  %unpack = bitcast i4 %toggle to <4 x i1>
+  %result = select <4 x i1> %unpack, <4 x i32> %r, <4 x i32> %clz
+  store <4 x i32> %result, ptr %p, align 1
+  %reduce = call i32 @llvm.vector.reduce.or.v4i32(<4 x i32> %result)
+  ret i32 %reduce
+}
+""")
+    vu_driver.write_text(r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <inttypes.h>
+uint32_t vu_types(void *);
+int main(void)
+{
+    for (uint32_t i = 0; i < 256u; ++i)
+    {
+        uint32_t values[4] = {i * 16777217u, 0x80000000u ^ (i * 17u),
+                              i * 0x1234567u, 0xffffffffu - i};
+        uint32_t result = vu_types(values);
+        printf("%08" PRIx32, result);
+        for (unsigned lane = 0; lane < 4u; ++lane)
+        {
+            printf(" %08" PRIx32, values[lane]);
+        }
+        puts("");
+    }
+    return 0;
+}
+""")
+    run(CONVERTER, str(vu_ir), str(vu_c))
+    expected_vu = None
+    for opt in ("-O0", "-O2"):
+        for implementation in (vu_ir, vu_c):
+            executable = root / ("vu-types-test" + suffix)
+            run(CLANG, "-std=c23", opt, str(implementation), str(vu_driver), "-o", str(executable))
+            actual = run(str(executable)).stdout
+            if expected_vu is None:
+                expected_vu = actual
+            assert actual == expected_vu, (implementation, opt)
+    print("VU-shaped vector differential: 256 cases, 768 comparisons PASS")
+
     # Inventory the actual existing IOP lifter, not a hand-written proxy.
     iop = root / "iop.ll"
     iop.write_bytes(run(IOP_FIXTURE).stdout)
