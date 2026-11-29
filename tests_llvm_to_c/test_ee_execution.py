@@ -20,6 +20,8 @@ cases = {
     "cop1-div_s": "guest_fpu_compare_test",
     "cop1-rsqrt_s": "guest_fpu_compare_test",
     "cop1-matrix_chain": "guest_fpu_compare_test",
+    "mmi-o0": "guest_mmi_transfer_test",
+    "mmi-o3": "guest_mmi_transfer_test",
 }
 
 def run(*args):

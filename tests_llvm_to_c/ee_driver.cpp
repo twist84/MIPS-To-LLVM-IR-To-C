@@ -102,7 +102,8 @@ int main(int argc, char** argv)
     const bool checked_add = mode == "checked-add";
     const bool checked_dadd = mode == "checked-dadd-delay";
     const bool cop1 = mode.starts_with("cop1-");
-    if (!scalar && !control && !checked_add && !checked_dadd && !cop1)
+    const bool mmi = mode == "mmi-o0" || mode == "mmi-o3";
+    if (!scalar && !control && !checked_add && !checked_dadd && !cop1 && !mmi)
     {
         return 2;
     }
@@ -114,6 +115,13 @@ int main(int argc, char** argv)
         0u, 0x80000000u, 0x3f800000u, 0xbf800000u,
         1u, 0x7f800000u, 0x7fc00001u, 0xffffffffu
     };
+    constexpr uint64_t packed_values[] = {
+        0x0000000000000000ull, 0xffffffffffffffffull,
+        0x7fffffff80000000ull, 0x800000007fffffffull,
+        0x7fff8000ffff0001ull, 0x807fff0100fe7e81ull,
+        0x0123456789abcdefull, 0xfedcba9876543210ull
+    };
+    static_assert(std::size(packed_values) == std::size(values));
     for (size_t i = 0; i < std::size(values); ++i)
     {
         for (size_t j = 0; j < std::size(values); ++j)
@@ -136,6 +144,17 @@ int main(int argc, char** argv)
                     cpu.m_gpr[8].m_lo = values[i];
                     cpu.m_gpr[10].m_lo = values[j];
                     cpu.m_gpr[31].m_lo = 0x00300000u;
+                    // Vary both halves of both packed inputs independently
+                    // across the existing operand and flag combinations.
+                    const uint64_t lhs_lo = packed_values[i];
+                    const uint64_t lhs_hi = packed_values[(j + flags) % std::size(packed_values)];
+                    const uint64_t rhs_lo = packed_values[j];
+                    const uint64_t rhs_hi = packed_values[(i + 3u * flags + 1u) % std::size(packed_values)];
+                    if (mmi)
+                    {
+                        cpu.m_gpr[8] = {lhs_lo, lhs_hi};
+                        cpu.m_gpr[9] = {rhs_lo, rhs_hi};
+                    }
                     cpu.m_hi = 0xdeadbeefdeadbeefull;
                     cpu.m_lo = 0xa5a5a5a5a5a5a5a5ull;
                     cpu.m_hi1 = 0x1122334455667788ull;
@@ -149,7 +168,7 @@ int main(int argc, char** argv)
                     cpu.m_fcsr = 0xa5923456u;
                     cpu.m_fpu_acc = 0x12345678u;
                     cpu.m_fpu_acc_overflow = 1u;
-                    cpu.m_pc = scalar ? 0x00120000u : control ? 0x00100000u :
+                    cpu.m_pc = scalar ? 0x00120000u : (control || mmi) ? 0x00100000u :
                                cop1 ? 0x00130000u : 0x00150000u;
                     if (scalar && (flags & 1u))
                     {
@@ -206,6 +225,28 @@ int main(int argc, char** argv)
                     if (cop1 && runtime.m_guest_instruction_attempts == 0u)
                     {
                         return 8;
+                    }
+                    if (mmi && observation != 3u)
+                    {
+                        // Independently anchor the fixture's execution and
+                        // source/destination aliasing. Do not reproduce the
+                        // MMI emitter in the C backend.
+                        const auto matches = [&](unsigned reg, uint64_t lo, uint64_t hi)
+                        {
+                            return cpu.m_gpr[reg].m_lo == lo && cpu.m_gpr[reg].m_hi == hi;
+                        };
+                        if (runtime.m_guest_instruction_attempts == 0u ||
+                            cpu.m_gpr[4].m_lo != 0x1234u ||
+                            cpu.m_gpr[14].m_lo != 0x5678u ||
+                            !matches(7u, lhs_lo & rhs_lo, lhs_hi & rhs_hi) ||
+                            !matches(10u, lhs_lo ^ rhs_lo, lhs_hi ^ rhs_hi) ||
+                            !matches(11u, lhs_lo | rhs_lo, lhs_hi | rhs_hi) ||
+                            !matches(12u, ~(lhs_lo | rhs_lo), ~(lhs_hi | rhs_hi)) ||
+                            !matches(8u, lhs_lo & rhs_lo, lhs_hi & rhs_hi) ||
+                            !matches(13u, (lhs_lo & rhs_lo) ^ rhs_lo, (lhs_hi & rhs_hi) ^ rhs_hi))
+                        {
+                            return 9;
+                        }
                     }
                     snapshot(cpu, runtime, observer, result);
                 }

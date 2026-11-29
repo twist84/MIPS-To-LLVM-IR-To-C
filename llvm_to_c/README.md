@@ -145,10 +145,14 @@ conversion rejection, and uploads the IR and JSON report. Scalar, control, check
 and matrix-chain fixtures must translate and compile as C, along with both
 MMI inventory modules; remaining fixtures are inventoried. A successful audit
 is not a claim that all EE translation works. The EE differential execution
-stage links the ten required fixtures against the same production ee_core
-library and real CPU/runtime headers. It compares 10240 input/observation
-cases at native LLVM and C O0/O2, including GPR halves, COP0 exception
-state, COP1 state, counters, trace entries and timing observer rejection.
+stage links the twelve required fixtures against the same production ee_core
+library and real CPU/runtime headers. It compares 12288 input/observation
+cases at native LLVM and C O0/O2 (36864 differential comparisons), including
+GPR halves, COP0 exception state, COP1 state, counters, trace entries and
+timing observer rejection. The two MMI emitter optimization variants use
+packed signed/unsigned boundary patterns in both source GPR halves, with
+independent checks for logical operations, aliasing and the skipped branch
+path, in addition to complete architectural transcript comparisons.
 This tests synthetic fixtures, not the full EE dispatcher or retail games.
 Next: production aggregate SSA coverage, integer intrinsics, MMI vectors and COP1 operations; validate IOP
 runtime integration and inventory VU1. Evaluate JuliaHubOSS
