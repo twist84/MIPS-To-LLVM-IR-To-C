@@ -62,6 +62,32 @@ def architectural_report(path):
     return report
 
 
+def report_differences(actual, expected, path=""):
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        for key in sorted(actual.keys() | expected.keys()):
+            field = f"{path}.{key}" if path else key
+            if key not in actual or key not in expected:
+                yield field
+            else:
+                yield from report_differences(actual[key], expected[key], field)
+    elif isinstance(actual, list) and isinstance(expected, list):
+        if len(actual) != len(expected):
+            yield f"{path}.length"
+        for index, (actual_item, expected_item) in enumerate(zip(actual, expected)):
+            yield from report_differences(actual_item, expected_item, f"{path}[{index}]")
+    elif actual != expected:
+        yield path
+
+
+def require_architectural_match(actual, expected):
+    differences = list(report_differences(actual, expected))
+    if differences:
+        summary = ", ".join(differences[:16])
+        if len(differences) > 16:
+            summary += f" (+{len(differences) - 16} more)"
+        raise ValueError("terminal architectural report differs: " + summary)
+
+
 def validate_run(args, directory, reference, recording, polls, run):
     if run["returncode"] != 4 or not terminal_budget(directory, args.max_dispatches):
         raise ValueError("arm did not reach terminal dispatch budget")
@@ -73,10 +99,7 @@ def validate_run(args, directory, reference, recording, polls, run):
         raise ValueError("arm sampled transitions differ")
     report = architectural_report(directory / "report.json")
     expected = architectural_report(reference / "report.json")
-    changed = sorted(key for key in report.keys() | expected.keys()
-                     if report.get(key) != expected.get(key))
-    if changed:
-        raise ValueError("terminal architectural report differs: " + ", ".join(changed))
+    require_architectural_match(report, expected)
     if sha(directory / "gs-webgpu.ppm") != sha(reference / "gs-webgpu.ppm"):
         raise ValueError("terminal GS screenshot differs")
     aot = report["vu1_aot"]

@@ -13,7 +13,9 @@ from replay_ee_dedup_experiment import (
     read_json, record_count, replay_environment, run_one, sha,
     terminal_budget, validate_source_libraries, replay_summary, trace_comparison,
 )
-from replay_ee_graphics_sweep import aot_identity, validate_aot_pair, validate_run
+from replay_ee_graphics_sweep import (
+    aot_identity, require_architectural_match, validate_aot_pair, validate_run,
+)
 
 
 # All fields are emitted exclusively by host-side diagnostic collectors.
@@ -41,11 +43,7 @@ def normalize(report):
 
 
 def require_match(actual, expected):
-    actual, expected = normalize(actual), normalize(expected)
-    changed = sorted(key for key in actual.keys() | expected.keys()
-                     if key not in actual or key not in expected or actual[key] != expected[key])
-    if changed:
-        raise ValueError("terminal architectural report differs: " + ", ".join(changed))
+    require_architectural_match(normalize(actual), normalize(expected))
 
 
 def check_accounting(profile):
