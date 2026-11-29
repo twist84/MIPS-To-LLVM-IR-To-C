@@ -345,6 +345,8 @@ with tempfile.TemporaryDirectory() as directory:
         "@g = private constant i32 poison\ndefine ptr @f() { ret ptr @g }",
         "define i128 @f(i128 %a) { ret i128 %a }",
         "define i32 @f() { ret i32 poison }",
+        "define i32 @f(ptr %p) { %v = load <4 x i1>, ptr %p %b = extractelement <4 x i1> %v, i32 0 %r = zext i1 %b to i32 ret i32 %r }",
+        "define i32 @f(ptr %p) { %v = load <2 x i32>, ptr %p %r = extractelement <2 x i32> %v, i32 0 ret i32 %r }",
         "define {i32, i1} @f() { ret {i32, i1} zeroinitializer }",
         "define i32 @f(ptr %p) { %v = load {i32, i1}, ptr %p %r = extractvalue {i32, i1} %v, 0 ret i32 %r }",
         "define i32 @f(ptr %p) { %v = call {i32, i1} %p() %r = extractvalue {i32, i1} %v, 0 ret i32 %r }",
@@ -412,6 +414,10 @@ entry:
     vector_ir.write_text("""
 declare <4 x i32> @llvm.smax.v4i32(<4 x i32>, <4 x i32>)
 declare <8 x i16> @llvm.smin.v8i16(<8 x i16>, <8 x i16>)
+declare <16 x i8> @llvm.sadd.sat.v16i8(<16 x i8>, <16 x i8>)
+declare <16 x i8> @llvm.ssub.sat.v16i8(<16 x i8>, <16 x i8>)
+declare <2 x i64> @llvm.uadd.sat.v2i64(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.usub.sat.v2i64(<2 x i64>, <2 x i64>)
 define i64 @vector_test(ptr %p, i32 %index, i64 %input) {
 entry:
   %v = load <2 x i64>, ptr %p, align 1
@@ -419,12 +425,23 @@ entry:
   %insert = insertelement <2 x i64> %v, i64 %input, i32 %i
   %bytes = bitcast <2 x i64> %insert to <16 x i8>
   %mixed = xor <16 x i8> %bytes, <i8 1, i8 2, i8 3, i8 4, i8 5, i8 6, i8 7, i8 8, i8 9, i8 10, i8 11, i8 12, i8 13, i8 14, i8 15, i8 16>
-  %words = bitcast <16 x i8> %mixed to <4 x i32>
+  %positive = call <16 x i8> @llvm.sadd.sat.v16i8(<16 x i8> %mixed, <16 x i8> %bytes)
+  %negative = call <16 x i8> @llvm.ssub.sat.v16i8(<16 x i8> %mixed, <16 x i8> %bytes)
+  %cmp = icmp slt <16 x i8> %mixed, %bytes
+  %selected = select <16 x i1> %cmp, <16 x i8> %positive, <16 x i8> %negative
+  %mask_bytes = sext <16 x i1> %cmp to <16 x i8>
+  %masked = xor <16 x i8> %selected, %mask_bytes
+  %shuffled = shufflevector <16 x i8> %masked, <16 x i8> %bytes, <16 x i32> <i32 15, i32 16, i32 14, i32 17, i32 13, i32 18, i32 12, i32 19, i32 11, i32 20, i32 10, i32 21, i32 9, i32 22, i32 8, i32 23>
+  %words = bitcast <16 x i8> %shuffled to <4 x i32>
   %max = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %words, <4 x i32> <i32 -1, i32 0, i32 -2147483648, i32 2147483647>)
   %halves = bitcast <4 x i32> %max to <8 x i16>
   %min = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %halves, <8 x i16> zeroinitializer)
   %wide = bitcast <8 x i16> %min to i128
-  %result = bitcast i128 %wide to <2 x i64>
+  %lanes = bitcast i128 %wide to <2 x i64>
+  %sum = call <2 x i64> @llvm.uadd.sat.v2i64(<2 x i64> %lanes, <2 x i64> %insert)
+  %difference = call <2 x i64> @llvm.usub.sat.v2i64(<2 x i64> %lanes, <2 x i64> %insert)
+  %unsigned_cmp = icmp uge <2 x i64> %insert, %lanes
+  %result = select <2 x i1> %unsigned_cmp, <2 x i64> %sum, <2 x i64> %difference
   store <2 x i64> %result, ptr %p, align 1
   %ret = extractelement <2 x i64> %result, i32 %i
   ret i64 %ret

@@ -65,8 +65,10 @@ const llvm::FixedVectorType* vector_type(const llvm::Type* type)
         reject("unsupported vector type");
     }
     const auto bits = width(vector->getElementType());
-    if ((bits != 8u && bits != 16u && bits != 32u && bits != 64u) ||
-        vector->getNumElements() != 128u / bits)
+    const auto lanes = vector->getNumElements();
+    if ((bits != 1u && bits != 8u && bits != 16u && bits != 32u && bits != 64u) ||
+        (lanes != 2u && lanes != 4u && lanes != 8u && lanes != 16u) ||
+        lanes * bits > 128u)
     {
         reject("unsupported vector shape");
     }
@@ -77,8 +79,9 @@ uint64_t storage_size(llvm::Type* type, const llvm::DataLayout& layout)
 {
     if (type->isVectorTy())
     {
-        (void)vector_type(type);
-        if (layout.getTypeStoreSize(type).getFixedValue() != 16u ||
+        const auto* vector = vector_type(type);
+        if (width(vector->getElementType()) * vector->getNumElements() != 128u ||
+            layout.getTypeStoreSize(type).getFixedValue() != 16u ||
             layout.getTypeAllocSize(type).getFixedValue() != 16u)
         {
             reject("unsupported vector memory layout");
@@ -256,6 +259,10 @@ bool supported_vector_intrinsic(const llvm::Function* function)
     case llvm::Intrinsic::smin:
     case llvm::Intrinsic::umax:
     case llvm::Intrinsic::umin:
+    case llvm::Intrinsic::sadd_sat:
+    case llvm::Intrinsic::ssub_sat:
+    case llvm::Intrinsic::uadd_sat:
+    case llvm::Intrinsic::usub_sat:
         return true;
     default:
         return false;
@@ -509,8 +516,12 @@ public:
         out << "typedef struct\n{\n" << fields << "} " << alias << ";\n";
         if (type->isVectorTy())
         {
-            out << "static_assert(sizeof(" << alias
-                << ") == 16, \"LLVM vector size mismatch\");\n";
+            const auto* vector = vector_type(type);
+            const auto bits = width(vector->getElementType());
+            // i1 masks use one C bool per lane, never LLVM packed storage.
+            const auto bytes = vector->getNumElements() * (bits == 1u ? 1u : bits / 8u);
+            out << "static_assert(sizeof(" << alias << ") == " << bytes
+                << ", \"LLVM vector representation size mismatch\");\n";
         }
         m_names.emplace(type, alias);
     }
@@ -902,6 +913,34 @@ private:
                   << narrow(element->getType(), value(element)) << ";\n";
             return;
         }
+        if (const auto* shuffle = llvm::dyn_cast<llvm::ShuffleVectorInst>(&inst))
+        {
+            const auto* source_type = vector_type(shuffle->getOperand(0)->getType());
+            const auto* result_type = vector_type(inst.getType());
+            const auto count = source_type->getNumElements();
+            const auto mask = shuffle->getShuffleMask();
+            if (mask.size() != result_type->getNumElements())
+            {
+                reject("invalid shuffle mask");
+            }
+            for (unsigned lane = 0u; lane < mask.size(); ++lane)
+            {
+                const int index = mask[lane];
+                std::string expression = "0";
+                if (index >= 0)
+                {
+                    const auto* source = shuffle->getOperand(static_cast<unsigned>(index) / count);
+                    if (!llvm::isa<llvm::UndefValue>(source) && !llvm::isa<llvm::PoisonValue>(source))
+                    {
+                        expression = "(" + value(source) + ").elements[" +
+                            std::to_string(static_cast<unsigned>(index) % count) + "]";
+                    }
+                }
+                m_out << "    " << value(&inst) << ".elements[" << lane << "] = "
+                      << expression << ";\n";
+            }
+            return;
+        }
         if (const auto* cast = llvm::dyn_cast<llvm::BitCastInst>(&inst))
         {
             const auto* source = cast->getOperand(0);
@@ -1004,11 +1043,19 @@ private:
                     return signed_compare ? "(" + wide(operand) + " ^ " + sign_bit(bits) + ")" :
                         wide(operand);
                 };
+                const bool saturating = id == llvm::Intrinsic::sadd_sat || id == llvm::Intrinsic::ssub_sat ||
+                    id == llvm::Intrinsic::uadd_sat || id == llvm::Intrinsic::usub_sat;
+                const bool subtract = id == llvm::Intrinsic::ssub_sat || id == llvm::Intrinsic::usub_sat;
+                const bool signed_sat = id == llvm::Intrinsic::sadd_sat || id == llvm::Intrinsic::ssub_sat;
+                const auto expression = saturating ?
+                    "llvm_to_c_saturate(" + wide(lhs) + ", " + wide(rhs) + ", " +
+                    std::to_string(bits) + "u, " + (subtract ? "true" : "false") + ", " +
+                    (signed_sat ? "true" : "false") + ")" :
+                    key(lhs) + (maximum ? " > " : " < ") + key(rhs) + " ? " + lhs + " : " + rhs;
                 m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
                       << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
                       << value(&inst) << ".elements[llvm_to_c_lane] = "
-                      << key(lhs) << (maximum ? " > " : " < ") << key(rhs)
-                      << " ? " << lhs << " : " << rhs << ";\n    }\n";
+                      << narrow(vector->getElementType(), expression) << ";\n    }\n";
                 return;
             }
             if (supported_integer_intrinsic(call->getCalledFunction()))
@@ -1201,9 +1248,16 @@ private:
                     "(uintptr_t)" + value(cmp->getOperand(1)));
                 return;
             }
-            const unsigned bits = width(cmp->getOperand(0)->getType());
-            std::string a = wide(value(cmp->getOperand(0)), bits);
-            std::string b = wide(value(cmp->getOperand(1)), bits);
+            const auto* operand_type = cmp->getOperand(0)->getType();
+            const auto* vector = operand_type->isVectorTy() ? vector_type(operand_type) : nullptr;
+            const unsigned bits = width(vector != nullptr ? vector->getElementType() : operand_type);
+            const auto lane = [&](const llvm::Value* operand)
+            {
+                return vector != nullptr ? "(" + value(operand) + ").elements[llvm_to_c_lane]" :
+                    value(operand);
+            };
+            std::string a = wide(lane(cmp->getOperand(0)), bits);
+            std::string b = wide(lane(cmp->getOperand(1)), bits);
             if (cmp->isSigned())
             {
                 const auto sign = sign_bit(bits);
@@ -1221,11 +1275,35 @@ private:
             case llvm::CmpInst::ICMP_SGE: case llvm::CmpInst::ICMP_UGE: op = ">="; break;
             default: reject("unsupported comparison");
             }
-            assign(inst, a + " " + op + " " + b);
+            if (vector != nullptr)
+            {
+                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                      << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                      << value(&inst) << ".elements[llvm_to_c_lane] = "
+                      << a << " " << op << " " << b << ";\n    }\n";
+            }
+            else
+            {
+                assign(inst, a + " " + op + " " + b);
+            }
             return;
         }
         if (const auto* select = llvm::dyn_cast<llvm::SelectInst>(&inst))
         {
+            if (select->getCondition()->getType()->isVectorTy())
+            {
+                const auto* vector = vector_type(inst.getType());
+                const auto lane = [&](const llvm::Value* operand)
+                {
+                    return "(" + value(operand) + ").elements[llvm_to_c_lane]";
+                };
+                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                      << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                      << value(&inst) << ".elements[llvm_to_c_lane] = "
+                      << lane(select->getCondition()) << " ? " << lane(select->getTrueValue())
+                      << " : " << lane(select->getFalseValue()) << ";\n    }\n";
+                return;
+            }
             assign(inst, value(select->getCondition()) + " ? " +
                          value(select->getTrueValue()) + " : " +
                          value(select->getFalseValue()));
@@ -1234,6 +1312,24 @@ private:
         if (inst.getOpcode() == I::Trunc || inst.getOpcode() == I::ZExt ||
             inst.getOpcode() == I::SExt)
         {
+            if (inst.getType()->isVectorTy())
+            {
+                const auto* source = vector_type(inst.getOperand(0)->getType());
+                const auto* dest = vector_type(inst.getType());
+                const auto bits = width(source->getElementType());
+                std::string expression = wide("(" + value(inst.getOperand(0)) +
+                                              ").elements[llvm_to_c_lane]");
+                if (inst.getOpcode() == I::SExt)
+                {
+                    const auto sign = sign_bit(bits);
+                    expression = "(" + expression + " ^ " + sign + ") - " + sign;
+                }
+                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                      << dest->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                      << value(&inst) << ".elements[llvm_to_c_lane] = "
+                      << narrow(dest->getElementType(), expression) << ";\n    }\n";
+                return;
+            }
             const unsigned bits = width(inst.getOperand(0)->getType());
             const auto dest_bits = width(inst.getType());
             std::string a = wide(value(inst.getOperand(0)), bits > dest_bits ? bits : dest_bits);
@@ -1265,8 +1361,8 @@ private:
                 case I::And: expression = a + " & " + b; break;
                 case I::Or: expression = a + " | " + b; break;
                 case I::Xor: expression = a + " ^ " + b; break;
-                case I::Shl: expression = a + " << " + b; break;
-                case I::LShr: expression = a + " >> " + b; break;
+                case I::Shl: expression = a + " << (" + b + " % " + std::to_string(bits) + "u)"; break;
+                case I::LShr: expression = a + " >> (" + b + " % " + std::to_string(bits) + "u)"; break;
                 case I::AShr:
                     expression = "llvm_to_c_ashr(" + a + ", " + b + ", " +
                                  std::to_string(bits) + "u)";
@@ -1356,6 +1452,18 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             << "static_assert(CHAR_BIT == 8 && sizeof(bool) == 1 && sizeof(void *) == 8 && sizeof(uintptr_t) == 8, \"unsupported C target ABI\");\n\n"
             << "typedef unsigned _BitInt(128) llvm_to_c_u128;\n"
             << "static_assert(sizeof(llvm_to_c_u128) == 16, \"unsupported i128 storage\");\n\n"
+            << "static inline uint64_t llvm_to_c_saturate(uint64_t a, uint64_t b, unsigned bits, bool subtract, bool signed_sat)\n"
+            << "{\n"
+            << "    const uint64_t mask = UINT64_MAX >> (64u - bits);\n"
+            << "    const uint64_t sign = UINT64_C(1) << (bits - 1u);\n"
+            << "    const uint64_t result = (subtract ? a - b : a + b) & mask;\n"
+            << "    if (!signed_sat)\n    {\n"
+            << "        return subtract ? (a < b ? 0u : result) : (b > mask - a ? mask : result);\n    }\n"
+            << "    const uint64_t signs = subtract ? (a ^ b) : ~(a ^ b);\n"
+            << "    if ((signs & (a ^ result) & sign) != 0u)\n    {\n"
+            << "        return (a & sign) != 0u ? sign : sign - 1u;\n    }\n"
+            << "    return result;\n"
+            << "}\n\n"
             << "static inline unsigned llvm_to_c_ctlz(llvm_to_c_u128 value, unsigned bits)\n"
             << "{\n"
             << "    if (value == 0u)\n    {\n        return bits;\n    }\n"

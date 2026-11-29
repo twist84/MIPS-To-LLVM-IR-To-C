@@ -40,7 +40,11 @@ the first architectural integration target is the existing PS2 IOP lifter.
   bitcasts among these vectors and i128, memory transfers, integer binary
   operations and signed/unsigned min/max intrinsics. Out-of-range lane
   indices and unspecified constructor lanes are refined deterministically.
-  No public vector ABI, vector comparisons, shuffles or saturating intrinsics yet.
+  Also supports lane comparisons, boolean mask SSA, lane-wise selects,
+  integer vector casts, shuffles and signed/unsigned saturating add/sub.
+  Narrower SSA vectors are supported for 2/4/8/16 lanes up to 128 bits;
+  only full 128-bit vectors support memory transfers and bitcasts.
+  No public vector ABI or packed boolean mask memory representation.
 - Preserve explicit DLL export annotations on external definitions.
 - Enforce a little-endian integral 64-bit pointer data layout and compatible
   C ABI. Memory operations use scalar storage sizes checked against LLVM.
@@ -154,7 +158,7 @@ packed signed/unsigned boundary patterns in both source GPR halves, with
 independent checks for logical operations, aliasing and the skipped branch
 path, in addition to complete architectural transcript comparisons.
 This tests synthetic fixtures, not the full EE dispatcher or retail games.
-Next: production aggregate SSA coverage, integer intrinsics, MMI vectors and COP1 operations; validate IOP
+Next: COP1 floating-point conversions and broader production coverage; validate IOP
 runtime integration and inventory VU1. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
