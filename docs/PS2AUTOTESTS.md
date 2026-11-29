@@ -712,7 +712,7 @@ The memory/ee/default ELF initializes the heap from its startup thread
 EndOfHeap at 0x00109f54 and rejects the requested new break if it exceeds
 that limit. The previous HLE stored the limit on the startup thread only;
 new threads saw zero. The reference OpenPS2BIOS
-(`893b9fa96678f89c8e56cde28ffda00330cf35b1`, src/ee/kernel.c) uses a single
+(`893b9fa96678f89c8e56cde28ffda00330cf35b1`, r5900/src/ee/kernel.c) uses a single
 heap_end for SetupHeap/EndOfHeap, consistent with PS2SDK's shared libc
 allocator. Store the limit at executable scope, keep existing range and
 startup-context validation, and test an actual worker query and return to
@@ -1062,7 +1062,7 @@ this arithmetic calculation is not a complete original ELF pass.
 
 Use fixed-word coefficients and general polynomial identities documented
 in [ps2-native-recomp vu_ops.hpp](https://github.com/exoteric33/ps2-native-recomp/blob/2a1cbfe7c355d5a3d6830810879b399868d760c1/runtime/include/ps2/vu_ops.hpp)
-(MIT license retained in src/runtime/LICENSE.ps2-native-recomp). Evaluate
+(MIT license retained in r5900/src/runtime/LICENSE.ps2-native-recomp). Evaluate
 with our signed-digit quotient and truncated Booth/FMAC arithmetic, not
 libm or the reference's fitted root/reciprocal rules. No special-case
 output replacements for zero, saturation, or any other input. EEXP uses

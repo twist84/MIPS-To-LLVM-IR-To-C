@@ -3,10 +3,10 @@
 set -e
 # Resolve the checkout root independently of the caller's working directory.
 cd "$(dirname "$0")/.."
-SRCS="src/ee/decoder.cpp src/ee/opcode_tables.cpp src/ee/function_analyzer.cpp src/elf/elf_loader.cpp src/llvm/llvm_context.cpp src/llvm/module_builder.cpp src/llvm/object_emitter.cpp src/lift/instruction_lifter.cpp src/lift/native_codegen.cpp src/runtime/ee_memory.cpp src/runtime/ee_exceptions.cpp"
-INC="-Iinclude -Iinclude/ee -Isrc/llvm -Isrc/lift -Isrc/runtime"
+SRCS="r5900/src/ee/decoder.cpp r5900/src/ee/opcode_tables.cpp r5900/src/ee/function_analyzer.cpp r5900/src/elf/elf_loader.cpp r5900/src/llvm/llvm_context.cpp r5900/src/llvm/module_builder.cpp r5900/src/llvm/object_emitter.cpp r5900/src/lift/instruction_lifter.cpp r5900/src/lift/native_codegen.cpp r5900/src/runtime/ee_memory.cpp r5900/src/runtime/ee_exceptions.cpp"
+INC="-Ir5900/include -Ir5900/include/ee -Ir5900/src/llvm -Ir5900/src/lift -Ir5900/src/runtime"
 CXX=${CXX:-g++}
 mkdir -p build/recompiled
 $CXX -std=c++23 -O1 $INC -o build/ee_smoke_test tests/smoke/smoke_test.cpp tests/smoke/native_smoke.cpp $SRCS
-$CXX -std=c++23 -O1 $INC -o build/ee_recomp src/tools/ee_recomp_main.cpp src/ee/ee_recomp.cpp $SRCS
-$CXX -std=c++23 -O1 -Wall -Wextra -Iinclude/ee -o build/ee_decoder_test tests/decoder/decoder_test.cpp src/ee/decoder.cpp src/lift/instruction_lifter.cpp
+$CXX -std=c++23 -O1 $INC -o build/ee_recomp r5900/src/tools/ee_recomp_main.cpp r5900/src/ee/ee_recomp.cpp $SRCS
+$CXX -std=c++23 -O1 -Wall -Wextra $INC -o build/ee_decoder_test tests/decoder/decoder_test.cpp r5900/src/ee/decoder.cpp r5900/src/ee/function_analyzer.cpp r5900/src/ee/recompiled_functions.cpp r5900/src/lift/instruction_lifter.cpp

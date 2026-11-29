@@ -16,7 +16,7 @@ The 19 November 13:53 matched boot proves VIF1 CHCR=0x1c5 and TADR=0x00771400 at
 
 ## Batch A — Reference-derived VIF1 staging and device integration
 
-New `src/runtime/ee_vif1.h/.cpp`:
+New `r5900/src/runtime/ee_vif1.h/.cpp`:
 
 - Persistent VIF1 code, mode, cycle, mask, row, col, double-buffer/base/offset/ITOP state and bounded pending 32-bit words. Commands can cross 128-bit DMA boundaries.
 - STCYCL, BASE, OFFSET, ITOP, STMOD, MARK, STMASK, STROW and STCOL; NOP and no-active-VU FLUSHE/FLUSH/FLUSHA.

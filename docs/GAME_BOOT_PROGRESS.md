@@ -1078,7 +1078,7 @@ runner. These diagnostics distinguish checkpoint overhead from
 native instruction work without guessing, and do not assume
 the game has booted correctly.
 
-Only `src/tools/ee_game_runner_main.cpp` is modified;
+Only `r5900/src/tools/ee_game_runner_main.cpp` is modified;
 the translator, object linker, and native DLL remain unchanged,
 preserving the 170-function translated cache. The next user-owned
 Windows run is needed to measure the new timing counters and
@@ -1406,7 +1406,7 @@ both expansion and final replay.
 Because this changes LLVM emission and appends native runtime ABI
 fields, the existing translated guest library must be **re-emitted
 and relinked**. `run_game.py` fingerprints `ee_recomp`, all
-`include/ee` and `src/runtime` files, and the driver itself.
+`r5900/include/ee` and `r5900/src/runtime` files, and the driver itself.
 The Windows launcher validates cache provenance before deciding
 whether to reuse objects, and will take its full-translation path
 when those inputs change. Do not force `--no-recompile` with the old
@@ -2117,7 +2117,7 @@ manufacture any IOP module start or proof of live game progression.
 
 `tools/iop_irx_imports.py` now reads the imported library name and ordinal
 from **file-backed PT_LOAD** sections of a bounded ELF32/MIPS IRX.
-Its signature matches `src/iop/irx_loader.cpp::resolve_imports`:
+Its signature matches `r5900/src/iop/irx_loader.cpp::resolve_imports`:
 `0x41e00000` import header, eight-byte library name at +12, followed by
 actual `JR RA / ADDIU zero,zero,ordinal` stubs. It never executes, links,
 relocates or loads an IRX, and ignores non-file-backed and unsupported tables.

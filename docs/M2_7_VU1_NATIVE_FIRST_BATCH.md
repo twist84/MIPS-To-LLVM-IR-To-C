@@ -32,7 +32,7 @@ Next port upstream Q/P scalar pipelines, lower DIV/SQRT/RSQRT, register-hazard s
 
 ## Batch B — PS2 FMAC and delayed flags (validation pending)
 
-- Ported ps2-web-recomp:SDBZ runtime/include/ps2/fpu.hpp to C++17-friendly src/runtime/ee_vu1_fp.h, replacing bit_cast/countl_zero without changing reference arithmetic.
+- Ported ps2-web-recomp:SDBZ runtime/include/ps2/fpu.hpp to C++17-friendly r5900/src/runtime/ee_vu1_fp.h, replacing bit_cast/countl_zero without changing reference arithmetic.
 - Implemented VU1 ACC operations, MADD/MSUB, FTOI/ITOF, CLIP, VF0 suppression, MAC/status/clip results and four-issued-pair flag visibility, with lower flag instructions.
 - Corrected synthetic XGKICK GIFtag fixture: NREG=0 means sixteen payload registers; the fixture now encodes NREG=1 for its single payload.
 - Added ACC/MADD, FTOI4 and delayed CLIP->FCGET regression vectors. No real-game boot progression is claimed.

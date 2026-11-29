@@ -78,7 +78,7 @@ For the first 100 emitted functions:
 - LLVM parse and verification with llvmlite / LLVM 20.1.8: **100 / 100 passed**.
 - Host object generation at `opt=0`: **100 / 100 passed**.
 - Aggregate object size: **601,056 bytes**.
-- Native link: **PASS**, after adding `src/runtime/ee_vu0.cpp` to `tools/link_native_objects.py`'s required runtime sources.
+- Native link: **PASS**, after adding `r5900/src/runtime/ee_vu0.cpp` to `tools/link_native_objects.py`'s required runtime sources.
 - Shared-library size: **580,176 bytes**.
 - The library loads with `ctypes.CDLL`; `ldd -r` reports no unresolved dynamic symbols; exports include `ee_game_run` and `ee_fn_00100008`.
 
@@ -101,7 +101,7 @@ After applying the final shared-index fix to the per-function emission path, the
 - LLVM parse and verification with llvmlite / LLVM 20.1.8: **7,901 / 7,901 passed**, zero invalid modules.
 - Host object generation at `opt=0`: **7,901 / 7,901 passed**.
 - Aggregate object size: **33,823,808 bytes**.
-- Native link: **PASS**, linking all **7,901** guest objects with the dispatcher and the runtime sources, including `src/runtime/ee_vu0.cpp`.
+- Native link: **PASS**, linking all **7,901** guest objects with the dispatcher and the runtime sources, including `r5900/src/runtime/ee_vu0.cpp`.
 - Output: `libee_game.so`, **28,187,040 bytes** (x86-64).
 - The generated `.link.json` manifest reports `complete: true`, `function_count: 7901`, `object_count: 7901` and the exact output size.
 - The library loads through `ctypes.CDLL`; `ldd -r` reports no unresolved dynamic symbols; exported entries include `ee_game_run` and `ee_fn_00100008`.

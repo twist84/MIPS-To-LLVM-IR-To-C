@@ -29,7 +29,7 @@ evidence of a stuck game update, VU microprogram or VBlank.
 | `0x001027e0..0x0010280c` | Construct scratchpad GIF payload at `0x70000000`, call `0x001002b0`, FlushCache, and channel setup `0x00172e20` | Actual committed GIF DMA and packet consumption |
 | `0x00102814..0x0010282c` | Read GIF CHCR at `0x1000a000`; test `0x100`; loop if busy | Physical GIF channel 2 |
 
-The current `src/runtime/ee_dmac.cpp` commits a supported normal
+The current `r5900/src/runtime/ee_dmac.cpp` commits a supported normal
 or GIF source-chain transfer synchronously when its consumer accepts
 all bytes, and then clears CHCR.STR. A rejected transfer can leave STR
 set; this is a **candidate dependency**, not yet a proven run blocker.

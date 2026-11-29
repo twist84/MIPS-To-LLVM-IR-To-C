@@ -555,7 +555,7 @@ def test_clean_ctrl_c_cancellation():
 def test_guest_rpc_snapshots_in_cached_probe():
     # A long cached probe must retain read-only guest worker diagnostics
     # without writing one line for every EE dispatch.
-    runner = (ROOT / "src" / "tools" /
+    runner = (ROOT / "r5900" / "src" / "tools" /
               "ee_game_runner_main.cpp").read_text(encoding="utf-8")
     assert "if (report_path != nullptr &&\n            dispatched >= next_iop_guest_rpc_snapshot)" in runner
     assert "if (trace && report_path != nullptr &&\n            dispatched >= next_iop_guest_rpc_snapshot)" not in runner

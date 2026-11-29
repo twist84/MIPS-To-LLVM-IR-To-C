@@ -506,7 +506,7 @@ at the configured dispatch limit, not at a new IOP fault.
 
 ### Source audit: the exact incomplete SIO2 event
 
-`src/iop/iop_hw.cpp` processes SEND3 packets through the
+`r5900/src/iop/iop_hw.cpp` processes SEND3 packets through the
 actual IOP TX FIFO or DMA11. The packet handler can
 queue replies and advance `m_sio2_index` even before
 a subsequent `CTRL.start`. However

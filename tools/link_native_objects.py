@@ -251,7 +251,7 @@ def build_dispatch_source(metadata, functions):
 def build_dispatch_data_source(metadata, functions):
     """Function table as a header-free C translation unit.
 
-    Linked with src/runtime/ee_dispatch_data_glue.cpp, which rebuilds the
+    Linked with r5900/src/runtime/ee_dispatch_data_glue.cpp, which rebuilds the
     s_recompiled_elf metadata at load and exports ee_game_run.
     """
     if not functions:
@@ -652,7 +652,7 @@ def runtime_cache_key(sources, source_root, compiler, flags):
     canonical = hashlib.sha256(json.dumps(info, sort_keys=True).encode("utf-8"))
     legacy = [hashlib.sha256(legacy_info) for _ in range(3)]
     paths = list(sources)
-    for directory in ("include", "src/runtime", "src/ee"):
+    for directory in ("r5900/include", "r5900/src/runtime", "r5900/src/ee"):
         paths.extend(
             p for p in (source_root / directory).rglob("*")
             if p.is_file() and p.suffix in (".h", ".hpp", ".inl")
@@ -824,12 +824,12 @@ def main():
         )
 
         required_sources = [
-            source_root / "src/runtime/ee_memory.cpp",
-            source_root / "src/runtime/ee_unaligned.cpp",
-            source_root / "src/runtime/ee_exceptions.cpp",
-            source_root / "src/runtime/ee_vu0.cpp",
-            source_root / "src/ee/recompiled_functions.cpp",
-            source_root / "src/ee/ee_dispatcher.cpp",
+            source_root / "r5900/src/runtime/ee_memory.cpp",
+            source_root / "r5900/src/runtime/ee_unaligned.cpp",
+            source_root / "r5900/src/runtime/ee_exceptions.cpp",
+            source_root / "r5900/src/runtime/ee_vu0.cpp",
+            source_root / "r5900/src/ee/recompiled_functions.cpp",
+            source_root / "r5900/src/ee/ee_dispatcher.cpp",
         ]
         for source in required_sources:
             if not source.is_file():
@@ -839,9 +839,9 @@ def main():
         dispatch_source = args.output.with_suffix(args.output.suffix + ".dispatch.cpp")
         dispatch_object = args.output.with_suffix(args.output.suffix + ".dispatch.o")
         include_args = [
-            "-I" + str(source_root / "include"),
-            "-I" + str(source_root / "include/ee"),
-            "-I" + str(source_root / "src/runtime"),
+            "-I" + str(source_root / "r5900/include"),
+            "-I" + str(source_root / "r5900/include/ee"),
+            "-I" + str(source_root / "r5900/src/runtime"),
         ]
         compile_flags = ["-std=c++23", f"-O{args.dispatcher_opt}"]
         if sys.platform in ("linux", "darwin"):
@@ -877,7 +877,7 @@ def main():
             )
             glue_objects = cached_runtime_objects(
                 cache_base.with_name(cache_base.name + ".data-dispatch"),
-                [source_root / "src/runtime/ee_dispatch_data_glue.cpp"],
+                [source_root / "r5900/src/runtime/ee_dispatch_data_glue.cpp"],
                 source_root, args.cxx, include_args, runtime_flags,
             )
             dispatch_objects = [data_object, *glue_objects]

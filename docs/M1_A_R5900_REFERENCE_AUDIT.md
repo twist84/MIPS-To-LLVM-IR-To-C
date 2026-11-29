@@ -135,7 +135,7 @@ the R5900.
 
 ## Decoder-grounded COP0 and VU0 transfer coverage
 
-The shared decoder (`src/ee/decoder.cpp`) already admits exact
+The shared decoder (`r5900/src/ee/decoder.cpp`) already admits exact
 `MFC0/MTC0`, `QMFC2/QMTC2` (VU0 VF), and `CFC2/CTC2`
 (VU0 VI) encodings. The offline probe keeps distinct **functional**
 VU0 VF and VI instruction masks and an independent COP0 register bank,

@@ -6,21 +6,21 @@ retirement semantics retained). This audit changes no runtime behavior.
 
 ## Current pipeline
 
-* `src/tools/ee_game_runner_main.cpp`: module-loaded callback records
+* `r5900/src/tools/ee_game_runner_main.cpp`: module-loaded callback records
   relocated, import-linked .text from IOP RAM, FNV-1a-64, base, text_size,
   entry, gp and export addresses. Current capture also stores source_name
   and first export_library. It does not preserve all ordinal/library pairs,
   relocation records, import stub ranges or a code/data map.
-* `src/iop/irx_loader.{h,cpp}`: the live loader has validated entry,
+* `r5900/src/iop/irx_loader.{h,cpp}`: the live loader has validated entry,
   GP, export library/ordinal/address triples and linked import resolution.
   Capture text alone cannot reconstruct every original relocation or
   distinguish code/data with certainty. Existing entry and export addresses
   are sufficient to start conservative discovery without a new capture.
-* `src/tools/iop_recomp_main.cpp`: sorts capture metadata, reads and
+* `r5900/src/tools/iop_recomp_main.cpp`: sorts capture metadata, reads and
   checks full text hash, truncates trailing incomplete words for legacy
   translation, then serially generates one code IR and one table IR per
   capture. It ignores entry/exports for translation. No function discovery.
-* `src/iop/iop_ir_lifter.cpp`: a single `iop_aot_fn` has a switch case
+* `r5900/src/iop/iop_ir_lifter.cpp`: a single `iop_aot_fn` has a switch case
   and guest instruction block per aligned text word, irrespective of
   reachability. Branch delay instructions are also emitted on control
   paths. Direct jumps use fixed labels when in range; indirect JR/JALR
@@ -35,12 +35,12 @@ retirement semantics retained). This audit changes no runtime behavior.
   but still compiles the whole supplied inventory. No per-function cache.
   Aggregate build time is printed; per-stage/module build times, native
   code sizes and peak build memory are not established.
-* `src/iop/iop_aot.{h,cpp}`: activation checks complete physical text
+* `r5900/src/iop/iop_aot.{h,cpp}`: activation checks complete physical text
   base/range/hash; active ranges scanned linearly. Physical alias lookup
   does not imply that an alias is a supported native entry (lifter
   dispatches exact original PC). Do not normalize guest architectural PC
   silently. Preserve original IRX filenames and activation identity.
-* `src/iop/iop_aot_abi.h`, `src/iop/iop_cpu.cpp`: one descriptor entry
+* `r5900/src/iop/iop_aot_abi.h`, `r5900/src/iop/iop_cpu.cpp`: one descriptor entry
   per library. Context carries GPR/HI/LO/RAM, callbacks, budget, retired
   count, PC/next PC/delay state/branch PC. CPU admits only ordinary
   instruction boundaries with no active guest exception mode, caps the

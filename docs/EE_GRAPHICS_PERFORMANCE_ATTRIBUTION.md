@@ -16,7 +16,7 @@ experiments for future speed claims. Preserve the original and experimental cach
 
 ### Existing instrumentation audit (67b6646)
 
-* `src/runtime/ee_runtime_profile.h` uses thread-local steady-clock scopes.
+* `r5900/src/runtime/ee_runtime_profile.h` uses thread-local steady-clock scopes.
   Nested children are subtracted from parents. The sum of exclusive durations
   equals completed root-scope coverage; uncovered time is separately reported.
   This measures elapsed runner-thread time, **not** OS-scheduled CPU time.

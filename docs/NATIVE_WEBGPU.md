@@ -7,19 +7,19 @@ Emscripten, JavaScript, SDL, or window required.
 
 ## Implementation
 
-- `src/runtime/ps2_webgpu/gs/gpu/gpu.cpp`: native WebGPU compute
+- `r5900/src/runtime/ps2_webgpu/gs/gpu/gpu.cpp`: native WebGPU compute
   upload, copy, CLUT, raster, resolve, snapshot, decode, and GS display
   pipelines; native wgpu surface support remains available in the source.
-- `src/runtime/ps2_webgpu/gs/gpu/gs.wgsl`: the reference GS compute
+- `r5900/src/runtime/ps2_webgpu/gs/gpu/gs.wgsl`: the reference GS compute
   shader, including VRAM swizzle, texture formats and primitive raster.
-- `src/runtime/ps2_webgpu/gs/gpu/blit.wgsl`: the reference present/blit
+- `r5900/src/runtime/ps2_webgpu/gs/gpu/blit.wgsl`: the reference present/blit
   shader; no window is needed for diagnostic readback.
-- `src/runtime/ps2_webgpu/gs/swizzle.cpp`: swizzle tables needed by the
+- `r5900/src/runtime/ps2_webgpu/gs/swizzle.cpp`: swizzle tables needed by the
   imported compute renderer.
-- `src/runtime/ee_webgpu_bridge.cpp`: adapts the recompiler's **committed**
+- `r5900/src/runtime/ee_webgpu_bridge.cpp`: adapts the recompiler's **committed**
   GIF events to the reference GS register, primitive and image-transfer API.
   It has no path to fake DMA success, IRQs, VBlank, or guest execution.
-- `src/tools/ee_game_runner_main.cpp`: optional native, offscreen
+- `r5900/src/tools/ee_game_runner_main.cpp`: optional native, offscreen
   GPU-processed GS VRAM snapshot. It does not claim that the guest presented
   a frame.
 - `tests/smoke/ee_webgpu_native_smoke.cpp`: real GPU upload, raster and

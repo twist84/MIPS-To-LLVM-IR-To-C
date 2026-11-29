@@ -23,7 +23,7 @@ G8D.2 interpreter report matches the previous reference exactly:
 40M dispatches, 21910026110 guest instruction attempts, 21912038396
 reference slots, 138937 HLE boundaries, 22115080673 published EE cycles,
 4494 fields, 42578752 IOP turns, zero debt. 3127 valid PAD polls.
-Current formula (include/ee/ee_runtime.h):
+Current formula (r5900/include/ee/ee_runtime.h):
 slots + compatibility idle + 300 * recognized HLE boundaries.
 Thus HLE cost 41681100, idle contribution (inferred by subtraction)
 161361177, and slot count exceeds attempts by 2012286. Slots are not
@@ -117,7 +117,7 @@ before generating any new EE image; no cache invalidation for T1.0.
 
 ## T1.1: standalone cost primitive
 
-`include/ee/ee_pcsx2_timing.h` implements numerical timing categories
+`r5900/include/ee/ee_pcsx2_timing.h` implements numerical timing categories
 independently using raw architectural selector fields, gated by the local
 decoder's VALID classification. A zero result means no established cost;
 it is not a zero-cycle instruction. Decoder validity is required even for

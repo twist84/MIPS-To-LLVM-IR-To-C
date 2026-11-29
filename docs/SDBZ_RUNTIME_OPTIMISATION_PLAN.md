@@ -222,8 +222,8 @@ is not an instruction-level writer trace. No EE or VU1 cache changes;
 collect the new diagnostic in the next combined retail replay rather
 than request a standalone run.
 
-The callback helper lives in `src/tools/ee_sdbz_slot_callback_probe.h`;
-restore the original `include/ee/ee_sdbz_dma_wait_probe.h` byte-for-byte
+The callback helper lives in `r5900/src/tools/ee_sdbz_slot_callback_probe.h`;
+restore the original `r5900/include/ee/ee_sdbz_dma_wait_probe.h` byte-for-byte
 because that header is included in the EE translation-cache input hash.
 
 ## Batch 6: exact per-PC native profiling cache

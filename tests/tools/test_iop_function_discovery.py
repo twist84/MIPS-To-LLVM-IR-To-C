@@ -755,8 +755,9 @@ fallback:
 
     @staticmethod
     def shared_memory_fixture():
-        source = (TOOLS.parent / "src/iop/iop_ir_lifter.cpp").read_text(encoding="utf-8")
-        prefix = source.split('const char* k_helpers = R"IR(', 1)[1].split(')IR";', 1)[0]
+        source = (TOOLS.parent / "common/src/ir_lifter.cpp").read_text(encoding="utf-8")
+        prefix = source.split('constexpr std::string_view k_helpers = R"IR(', 1)[1].split(')IR";', 1)[0]
+        prefix = prefix.replace("@mips_", "@iop_")
         regions = []
         for index, width in enumerate((1, 2, 4)):
             regions.append(prefix + f"""define dso_local i32 @iop_aot_fn_region_{index}(ptr %c, i32 %start) {{

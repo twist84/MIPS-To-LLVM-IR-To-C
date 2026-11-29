@@ -424,9 +424,9 @@ static bool build_and_run_multi_test(const std::vector<TestFn>& tests)
 
     std::string obj_path = "build/recompiled/multi_fn_test.obj";
     std::string compile_cmd =
-        "clang++ -O2 -Wall -Wextra -I include -I include/ee -I src/lift -I src/runtime "
-        + cpp_path + " tests/smoke/native_smoke.cpp src/runtime/ee_memory.cpp "
-        + "src/runtime/ee_exceptions.cpp -o " + obj_path;
+        "clang++ -O2 -Wall -Wextra -std=c++23 -I r5900/include -I r5900/include/ee -I r5900/src/lift -I r5900/src/runtime "
+        + cpp_path + " tests/smoke/native_smoke.cpp r5900/src/runtime/ee_memory.cpp "
+        + "r5900/src/runtime/ee_exceptions.cpp -o " + obj_path;
     int rc = std::system(compile_cmd.c_str());
     if (rc != 0) {
         std::printf("FAIL: compile multi-function test\n");

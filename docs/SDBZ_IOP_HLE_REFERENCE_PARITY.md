@@ -7,7 +7,7 @@
 
 Main architectural reference: [twist84/ps2-web-recomp, `SDBZ` branch](https://github.com/twist84/ps2-web-recomp/tree/SDBZ), specifically [`runtime/src/iop/libs.cpp`](https://github.com/twist84/ps2-web-recomp/blob/SDBZ/runtime/src/iop/libs.cpp), blob `061b8a092688660005764d9d45d9fb1f348546df`.
 
-Current native LLVM-IR implementation: [`src/iop/iop_kernel_hle_bridge.cpp`](../src/iop/iop_kernel_hle_bridge.cpp); the baseline audited blob was `623875f9bacb21633a539ce2529570b81132c474`.
+Current native LLVM-IR implementation: [`r5900/src/iop/iop_kernel_hle_bridge.cpp`](../r5900/src/iop/iop_kernel_hle_bridge.cpp); the baseline audited blob was `623875f9bacb21633a539ce2529570b81132c474`.
 
 The reference file defines **172 explicitly named `def("library", ordinal, ...)` handlers**. The HLE-first runtime now installs **196 guest-callable export ordinals** across
 the kernel bridge (154), CDVDMAN bridge (14), SIFCMD bridge (15) and
@@ -937,7 +937,7 @@ translation cache records only the entry-function IR
 runner process quit.
 
 Code inspection identified a concrete build configuration mismatch:
-`src/tools/ee_game_runner_main.cpp` holds
+`r5900/src/tools/ee_game_runner_main.cpp` holds
 `s_kernel_thread threads[256]` on the main function's stack;
 each thread stores a full `s_ee_vu0_state` with two 4 KiB
 micro/data memories (over 2 MiB for VU0 snapshots alone). However
@@ -2058,7 +2058,7 @@ blocked, 0 faulted threads. The observed strict priority may
 starve the ARKD worker; do not bypass or synthesize its completion.
 
 The missing hardware producer is concrete, independent of possible
-guest-script loops: native `src/iop/iop_hw.cpp` only recorded SIO2
+guest-script loops: native `r5900/src/iop/iop_hw.cpp` only recorded SIO2
 TX FIFO, SEND3, DMA11/12 and CTRL registers; it returned no RX bytes,
 no completed transfer and no IRQ17. The primary reference
 `twist84/ps2-web-recomp`, `SDBZ` branch,

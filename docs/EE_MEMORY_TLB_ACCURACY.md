@@ -1818,7 +1818,7 @@ at a001836c / a001838c targets SRFSH b2000030, after 798707 /
 https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/46067337236
 
 Recognize the actual NTSC/PAL register tuples in both pinned
-OpenPS2BIOS src/ee/kernel.c set_gs_crt routines. Address assignments
+OpenPS2BIOS r5900/src/ee/kernel.c set_gs_crt routines. Address assignments
 and FIELD interlace behavior agree with PCSX2 Hw.h/GS.cpp/Counters.cpp.
 Only canonical SD timing writes, matching tuple and ordered hold /
 release SINT accepted; no syscall interception or PC matching.

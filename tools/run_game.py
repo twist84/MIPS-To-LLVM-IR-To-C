@@ -70,6 +70,7 @@ def sha256_path(path):
 @metrics.measure("native_input_fingerprints")
 def translation_inputs(elf, recomp, source_root):
     """Fingerprint the ELF and every local input that builds translated code."""
+    r5900_root = source_root / "r5900"
     paths = [
         ("ELF", elf),
         ("ee_recomp", recomp),
@@ -81,15 +82,15 @@ def translation_inputs(elf, recomp, source_root):
         ("tools/native_alu_certificate.py",
          source_root / "tools" / "native_alu_certificate.py"),
         ("src/ee/ee_dispatcher.cpp",
-         source_root / "src" / "ee" / "ee_dispatcher.cpp"),
+         r5900_root / "src" / "ee" / "ee_dispatcher.cpp"),
         ("src/ee/recompiled_functions.cpp",
-         source_root / "src" / "ee" / "recompiled_functions.cpp"),
+         r5900_root / "src" / "ee" / "recompiled_functions.cpp"),
     ]
     for relative in ("include/ee", "src/runtime"):
-        directory = source_root / relative
+        directory = r5900_root / relative
         for path in sorted(directory.rglob("*")):
             if path.is_file() and path.suffix in (".h", ".hpp", ".cpp"):
-                paths.append((path.relative_to(source_root).as_posix(), path))
+                paths.append((path.relative_to(r5900_root).as_posix(), path))
     inputs = shared_ir.fingerprint_sources(paths, binary_keys={"ELF", "ee_recomp"})
     # Certificate mode changes only the linked host library. Never reuse
     # a DLL from the opposite mode as if it contained the requested table.
@@ -102,6 +103,8 @@ def translation_inputs(elf, recomp, source_root):
 @metrics.measure("source_fingerprints")
 def ir_generation_inputs(elf, source_root):
     """Separate guest lowering source fingerprints from host-only runtime code."""
+    # Keep source keys stable so existing EE IR caches remain valid after the move.
+    r5900_root = source_root / "r5900"
     paths = [("ELF", elf)]
     ir_ee_sources = {
         "decoder.cpp", "opcode_tables.cpp",
@@ -109,7 +112,7 @@ def ir_generation_inputs(elf, source_root):
     }
     for directory in ("include/ee", "src/ee", "src/elf",
                       "src/lift", "src/llvm", "src/architecture"):
-        for item in sorted((source_root / directory).rglob("*")):
+        for item in sorted((r5900_root / directory).rglob("*")):
             if not item.is_file() or item.suffix not in (".h", ".hpp", ".cpp"):
                 continue
             if directory == "src/ee" and item.suffix == ".cpp" and (
@@ -117,13 +120,13 @@ def ir_generation_inputs(elf, source_root):
             ):
                 # Dispatch glue and runtime linking do not affect IR text.
                 continue
-            paths.append((item.relative_to(source_root).as_posix(), item))
+            paths.append((item.relative_to(r5900_root).as_posix(), item))
     # The EE VU0 emitter also consumes the shared VU FMAC template.
     shared_fmac = "src/runtime/ee_vu_fmac4_ir.h"
-    paths.append((shared_fmac, source_root / shared_fmac))
+    paths.append((shared_fmac, r5900_root / shared_fmac))
     paths.append((
         "src/tools/ee_recomp_main.cpp",
-        source_root / "src/tools/ee_recomp_main.cpp"
+        r5900_root / "src/tools/ee_recomp_main.cpp"
     ))
     return shared_ir.fingerprint_sources(paths, binary_keys={"ELF"})
 

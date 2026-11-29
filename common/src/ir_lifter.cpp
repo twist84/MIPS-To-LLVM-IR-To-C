@@ -1,15 +1,17 @@
-#include "iop_ir_lifter.h"
+#include "mips/ir_lifter.h"
 
 #include <algorithm>
 #include <cstdio>
-#include <set>
 #include <functional>
+#include <set>
+#include <string_view>
+#include <utility>
 
-namespace iop
+namespace mips
 {
 namespace
 {
-// s_iop_aot_context byte offsets (checked by static_assert in iop_aot.cpp).
+// Bootstrap IOP AOT context offsets, checked by static_assert in the PS2 IOP runtime.
 constexpr int k_ctx_gpr = 0;
 constexpr int k_ctx_hi = 8;
 constexpr int k_ctx_lo = 16;
@@ -23,6 +25,19 @@ constexpr int k_ctx_pc = 64;
 constexpr int k_ctx_next_pc = 68;
 constexpr int k_ctx_in_delay = 72;
 constexpr int k_ctx_branch_pc = 76;
+
+struct s_ir_names
+{
+    const char* m_label;
+    std::string m_prefix;
+};
+
+const s_ir_names& ir_names(e_ir_target target)
+{
+    static const s_ir_names iop{"IOP", "iop_"};
+    static const s_ir_names r3000a{"R3000A", "r3000a_"};
+    return target == e_ir_target::iop ? iop : r3000a;
+}
 
 std::string c32(uint32_t value)
 {
@@ -113,9 +128,9 @@ struct s_fail
 class c_emitter
 {
 public:
-    c_emitter(const s_iop_ir_module& module, std::string& out,
-              const std::vector<uint32_t>* pcs = nullptr)
-        : m_module(module), m_out(out), m_region_pcs(pcs)
+    c_emitter(const s_ir_module& module, std::string& out,
+              const std::string& prefix, const std::vector<uint32_t>* pcs = nullptr)
+        : m_module(module), m_out(out), m_prefix(prefix), m_region_pcs(pcs)
     {
         m_size = static_cast<uint32_t>(module.m_text.size() & ~size_t(3));
     }
@@ -332,7 +347,7 @@ private:
 
     // Emits a simple instruction; on success increments n. Does not
     // terminate the block.
-    void emit_simple(uint32_t pc, uint32_t w, const s_fail& fail)
+    void emit_simple(uint32_t w, const s_fail& fail)
     {
         const s_fields f = fields(w);
         if (f.op == 0u)
@@ -393,8 +408,8 @@ private:
             {
                 const std::string l = reg(f.rs);
                 const std::string t = reg(f.rt);
-                line(std::string("  call void @") +
-                     (funct == 0x1au ? "iop_divs" : "iop_divu") +
+                line("  call void @" + m_prefix +
+                     (funct == 0x1au ? "divs" : "divu") +
                      "(ptr %hi, ptr %lo, i32 " + l + ", i32 " + t + ")");
             }
             else if (funct == 0x20u || funct == 0x22u)
@@ -525,7 +540,7 @@ private:
             const std::string l = reg(f.rs);
             const std::string address = tmp(), ok = tmp(), raw = tmp();
             line("  " + address + " = add i32 " + l + ", " + sext_imm(f.simm));
-            line("  " + ok + " = call i1 @iop_ld(ptr %c, i32 " + address + ", i32 " +
+            line("  " + ok + " = call i1 @" + m_prefix + "ld(ptr %c, i32 " + address + ", i32 " +
                  std::to_string(width) + ", ptr %ldv)");
             guard(ok, fail);
             line("  " + raw + " = load i32, ptr %ldv");
@@ -550,7 +565,7 @@ private:
             const std::string t = reg(f.rt);
             const std::string address = tmp(), ok = tmp();
             line("  " + address + " = add i32 " + l + ", " + sext_imm(f.simm));
-            line("  " + ok + " = call i1 @iop_st(ptr %c, i32 " + address + ", i32 " +
+            line("  " + ok + " = call i1 @" + m_prefix + "st(ptr %c, i32 " + address + ", i32 " +
                  std::to_string(width) + ", i32 " + t + ")");
             guard(ok, fail);
             break;
@@ -583,7 +598,7 @@ private:
         const s_fail here{pc, c32(pc + 4u), false, 0u};
         if (is_simple(w))
         {
-            emit_simple(pc, w, here);
+            emit_simple(w, here);
             jump(pc, pc + 4u);
             return;
         }
@@ -606,7 +621,7 @@ private:
             }
             add_n(1u);
             check_delay_budget(pc, target);
-            emit_simple(delay_pc, delay, s_fail{delay_pc, target, true, pc});
+            emit_simple(delay, s_fail{delay_pc, target, true, pc});
             line("  store i32 " + target + ", ptr %pcs");
             const std::string nv = tmp(), over = tmp(), next = tmp();
             const std::string stop = label();
@@ -627,7 +642,7 @@ private:
             }
             add_n(1u);
             check_delay_budget(pc, c32(target));
-            emit_simple(delay_pc, delay, s_fail{delay_pc, c32(target), true, pc});
+            emit_simple(delay, s_fail{delay_pc, c32(target), true, pc});
             jump(pc, target);
             return;
         }
@@ -655,7 +670,7 @@ private:
         line("  " + next + " = select i1 " + taken + ", i32 " + c32(target) +
              ", i32 " + c32(fall));
         check_delay_budget(pc, next);
-        emit_simple(delay_pc, delay, s_fail{delay_pc, next, true, pc});
+        emit_simple(delay, s_fail{delay_pc, next, true, pc});
         const std::string yes = label();
         const std::string no = label();
         line("  br i1 " + taken + ", label %" + yes + ", label %" + no);
@@ -665,20 +680,21 @@ private:
         jump(pc, fall);
     }
 
-    const s_iop_ir_module& m_module;
+    const s_ir_module& m_module;
     std::string& m_out;
+    const std::string& m_prefix;
     const std::vector<uint32_t>* m_region_pcs = nullptr;
     uint32_t m_size = 0u;
     uint64_t m_counter = 0u;
 };
 
-const char* k_helpers = R"IR(declare {i32, i1} @llvm.sadd.with.overflow.i32(i32, i32)
+constexpr std::string_view k_helpers = R"IR(declare {i32, i1} @llvm.sadd.with.overflow.i32(i32, i32)
 declare {i32, i1} @llvm.ssub.with.overflow.i32(i32, i32)
 
 ; Same mapping as c_cpu::read/write: KUSEG/KSEG0/KSEG1, aligned, 2 MiB RAM
 ; mirrored through the first 8 MiB physical. Everything else (MMIO, faults)
 ; goes through the runtime slow path.
-define internal i1 @iop_ram_ok(i32 %a, i32 %w) alwaysinline {
+define internal i1 @mips_ram_ok(i32 %a, i32 %w) alwaysinline {
 entry:
   %region = and i32 %a, -536870912
   %r0 = icmp eq i32 %region, 0
@@ -696,7 +712,7 @@ entry:
   ret i1 %ok
 }
 
-define internal ptr @iop_ram_ptr(ptr %c, i32 %a) alwaysinline {
+define internal ptr @mips_ram_ptr(ptr %c, i32 %a) alwaysinline {
 entry:
   %ramp = getelementptr i8, ptr %c, i64 24
   %ram = load ptr, ptr %ramp
@@ -706,12 +722,12 @@ entry:
   ret ptr %p
 }
 
-define internal i1 @iop_ld(ptr %c, i32 %a, i32 %w, ptr %out) alwaysinline {
+define internal i1 @mips_ld(ptr %c, i32 %a, i32 %w, ptr %out) alwaysinline {
 entry:
-  %ok = call i1 @iop_ram_ok(i32 %a, i32 %w)
+  %ok = call i1 @mips_ram_ok(i32 %a, i32 %w)
   br i1 %ok, label %fast, label %slow
 fast:
-  %p = call ptr @iop_ram_ptr(ptr %c, i32 %a)
+  %p = call ptr @mips_ram_ptr(ptr %c, i32 %a)
   switch i32 %w, label %b1 [ i32 4, label %b4
                              i32 2, label %b2 ]
 b4:
@@ -738,12 +754,12 @@ slow:
   ret i1 %rb
 }
 
-define internal i1 @iop_st(ptr %c, i32 %a, i32 %w, i32 %v) alwaysinline {
+define internal i1 @mips_st(ptr %c, i32 %a, i32 %w, i32 %v) alwaysinline {
 entry:
-  %ok = call i1 @iop_ram_ok(i32 %a, i32 %w)
+  %ok = call i1 @mips_ram_ok(i32 %a, i32 %w)
   br i1 %ok, label %fast, label %slow
 fast:
-  %p = call ptr @iop_ram_ptr(ptr %c, i32 %a)
+  %p = call ptr @mips_ram_ptr(ptr %c, i32 %a)
   switch i32 %w, label %b1 [ i32 4, label %b4
                              i32 2, label %b2 ]
 b4:
@@ -768,7 +784,7 @@ slow:
 }
 
 ; c_cpu DIV/DIVU, including the R3000 divide-by-zero and overflow results.
-define internal void @iop_divs(ptr %hi, ptr %lo, i32 %l, i32 %r) alwaysinline {
+define internal void @mips_divs(ptr %hi, ptr %lo, i32 %l, i32 %r) alwaysinline {
 entry:
   %z = icmp eq i32 %r, 0
   br i1 %z, label %zero, label %nz
@@ -795,7 +811,7 @@ norm:
   ret void
 }
 
-define internal void @iop_divu(ptr %hi, ptr %lo, i32 %l, i32 %r) alwaysinline {
+define internal void @mips_divu(ptr %hi, ptr %lo, i32 %l, i32 %r) alwaysinline {
 entry:
   %z = icmp eq i32 %r, 0
   br i1 %z, label %zero, label %nz
@@ -812,23 +828,35 @@ nz:
 }
 
 )IR";
+std::string helper_ir(const std::string& prefix)
+{
+    constexpr std::string_view marker = "@mips_";
+    std::string ir(k_helpers);
+    for (size_t pos = ir.find(marker); pos != std::string::npos;
+         pos = ir.find(marker, pos + prefix.size() + 1))
+    {
+        ir.replace(pos + 1, marker.size() - 1, prefix);
+    }
+    return ir;
+}
 } // namespace
 
-std::string iop_lift_module_ir(const s_iop_ir_module& module,
+std::string lift_module_ir(e_ir_target target, const s_ir_module& module,
                                const std::string& symbol)
 {
+    const auto& names = ir_names(target);
     std::string out;
     out.reserve(module.m_text.size() * 160u);
-    out += "; IOP IRX " + module.m_name + " at 0x" + hex8(module.m_base) +
+    out += std::string("; ") + names.m_label + " IRX " + module.m_name + " at 0x" + hex8(module.m_base) +
            " (" + std::to_string(module.m_text.size()) + " bytes)\n";
-    out += "; Generated by iop_recomp. Do not edit.\n\n";
-    out += k_helpers;
-    c_emitter emitter(module, out);
+    out += "; Generated by " + names.m_prefix + "recomp. Do not edit.\n\n";
+    out += helper_ir(names.m_prefix);
+    c_emitter emitter(module, out, names.m_prefix);
     emitter.emit_function(symbol);
     return out;
 }
 
-bool iop_lift_regions_ir(const s_iop_ir_module& module,
+bool lift_regions_ir(e_ir_target target, const s_ir_module& module,
     const std::vector<std::vector<uint32_t>>& regions,
     const std::string& symbol, std::vector<std::string>* code,
     std::string* dispatcher)
@@ -859,13 +887,16 @@ bool iop_lift_regions_ir(const s_iop_ir_module& module,
         }
     }
 
+    const auto& names = ir_names(target);
+    const std::string helpers = helper_ir(names.m_prefix);
     std::vector<std::string> generated;
-    std::string router = "; Split IOP module dispatcher. No cross-region chaining.\n";
+    std::string router = std::string("; Split ") + names.m_label +
+                         " module dispatcher. No cross-region chaining.\n";
     for (size_t i = 0u; i < regions.size(); ++i)
     {
         const std::string name = symbol + "_region_" + std::to_string(i);
-        std::string ir = k_helpers;
-        c_emitter emitter(module, ir, &regions[i]);
+        std::string ir = helpers;
+        c_emitter emitter(module, ir, names.m_prefix, &regions[i]);
         emitter.emit_function(name);
         generated.push_back(std::move(ir));
         router += "declare i32 @" + name + "(ptr, i32)\n";
@@ -910,10 +941,12 @@ bool iop_lift_regions_ir(const s_iop_ir_module& module,
     return true;
 }
 
-std::string iop_table_module_ir(const std::vector<s_iop_ir_table_entry>& entries,
+std::string table_module_ir(e_ir_target target, const std::vector<s_ir_table_entry>& entries,
                                 bool windows_exports)
 {
-    std::string out = "; IOP AOT module table. Generated by iop_recomp.\n\n";
+    const auto& names = ir_names(target);
+    std::string out = std::string("; ") + names.m_label +
+                      " AOT module table. Generated by " + names.m_prefix + "recomp.\n\n";
     for (size_t i = 0; i < entries.size(); ++i)
     {
         const std::string& name = entries[i].m_name;
@@ -934,9 +967,9 @@ std::string iop_table_module_ir(const std::vector<s_iop_ir_table_entry>& entries
     }
     out += "]\n\n";
     const std::string exported = windows_exports ? "dllexport " : "";
-    out += "define " + exported + "i32 @iop_aot_module_count() {\n  ret i32 " +
+    out += "define " + exported + "i32 @" + names.m_prefix + "aot_module_count() {\n  ret i32 " +
            std::to_string(entries.size()) + "\n}\n\n";
-    out += "define " + exported + "ptr @iop_aot_modules() {\n  ret ptr @modules\n}\n";
+    out += "define " + exported + "ptr @" + names.m_prefix + "aot_modules() {\n  ret ptr @modules\n}\n";
     return out;
 }
-} // namespace iop
+} // namespace mips

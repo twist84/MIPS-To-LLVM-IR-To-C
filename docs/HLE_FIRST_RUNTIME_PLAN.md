@@ -77,16 +77,16 @@ no playable boot is implied.
 
 ## Existing implementation to preserve
 
-- `src/tools/ee_game_runner_main.cpp`: selected EE startup/syscall/thread/
+- `r5900/src/tools/ee_game_runner_main.cpp`: selected EE startup/syscall/thread/
   semaphore/interrupt HLE; authentic native EE dispatch and hardware state.
-- `src/iop/iop_cpu.cpp` and `src/iop/iop_kernel.cpp`: R3000A interpreter,
+- `r5900/src/iop/iop_cpu.cpp` and `r5900/src/iop/iop_kernel.cpp`: R3000A interpreter,
   IRX module loader, import resolution and guest module threads.
-- `src/iop/iop_sifman_bridge.cpp`, `iop_sifcmd_bridge.cpp`,
+- `r5900/src/iop/iop_sifman_bridge.cpp`, `iop_sifcmd_bridge.cpp`,
   `iop_sif_rpc_bridge.cpp`, `iop_disc_loader.cpp`: existing partial
   kernel/service-HLE-to-real-IRX path.
-- `src/iop/iop_cdvd.cpp` and `src/iop/iop_sif[01]_dma_transport.cpp`:
+- `r5900/src/iop/iop_cdvd.cpp` and `r5900/src/iop/iop_sif[01]_dma_transport.cpp`:
   genuine sector/transfer and hardware bridge work already validated with ROM0.
-- `src/runtime/ee_scanout_clock.cpp`: separate cycle-input scanout state
+- `r5900/src/runtime/ee_scanout_clock.cpp`: separate cycle-input scanout state
   model, **not connected** until native EE timing is validated.
 - The 8,046-module native translation cache and provenance validation. Switching
   an IOP boot backend should not require regenerating unmodified EE LLVM IR.

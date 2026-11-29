@@ -17,10 +17,10 @@ SPEC.loader.exec_module(run_game)
 def verify_real_probe_location():
     """Protect the placement of the real native pad-return observer."""
     probe_name = "ee_sdbz_pad_return_probe.h"
-    probe_path = SOURCE_ROOT / "src" / "runtime" / probe_name
+    probe_path = SOURCE_ROOT / "r5900" / "src" / "runtime" / probe_name
     if not probe_path.is_file():
         raise AssertionError("SDBZ pad-return observer must live in src/runtime")
-    if (SOURCE_ROOT / "include" / "ee" / probe_name).exists():
+    if (SOURCE_ROOT / "r5900" / "include" / "ee" / probe_name).exists():
         raise AssertionError("host-only observer cannot live in guest IR include/ee")
 
     # A synthetic ELF/compiler is sufficient for the source fingerprint maps.
@@ -73,16 +73,16 @@ def verify_preservation_when_host_only_inputs_change():
             "src/runtime/ee_vu_fmac4_ir.h": b"shared FMAC lowering",
         }
         for name, content in paths.items():
-            path = source_root / name
+            path = source_root / ("r5900" if name.startswith(("src/", "include/")) else "") / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
 
         initial_host = run_game.translation_inputs(elf, recomp, source_root)
         initial_guest = run_game.ir_generation_inputs(elf, source_root)
-        guest_header = source_root / "include/ee/guest_lifter_input.h"
+        guest_header = source_root / "r5900/include/ee/guest_lifter_input.h"
         legacy_guest = {
             name: (run_game.sha256_path(elf) if name == "ELF"
-                   else run_game.sha256_path(source_root / name))
+                   else run_game.sha256_path(source_root / "r5900" / name))
             for name in initial_guest
         }
         guest_header.write_bytes(b"guest header\n")
@@ -146,9 +146,9 @@ def verify_preservation_when_host_only_inputs_change():
             cache, initial_host, initial_guest, 0, metadata_path, object_dir
         )
 
-        probe = source_root / "src/runtime/ee_sdbz_pad_return_probe.h"
+        probe = source_root / "r5900/src/runtime/ee_sdbz_pad_return_probe.h"
         probe.write_bytes(b"updated host diagnostics")
-        extra = source_root / "src/runtime/ee_sdbz_other_diagnostic.h"
+        extra = source_root / "r5900/src/runtime/ee_sdbz_other_diagnostic.h"
         extra.write_bytes(b"additional host-only probe")
         next_host = run_game.translation_inputs(elf, recomp, source_root)
         next_guest = run_game.ir_generation_inputs(elf, source_root)
@@ -176,7 +176,7 @@ def verify_preservation_when_host_only_inputs_change():
 
         # A shared runtime header actually consumed by the EE emitter
         # must invalidate guest IR, unlike an unrelated host-only probe.
-        shared_fmac = source_root / "src/runtime/ee_vu_fmac4_ir.h"
+        shared_fmac = source_root / "r5900/src/runtime/ee_vu_fmac4_ir.h"
         shared_fmac.write_bytes(b"changed shared FMAC lowering")
         changed_fmac = run_game.ir_generation_inputs(elf, source_root)
         assert changed_fmac != initial_guest
@@ -191,13 +191,13 @@ def verify_preservation_when_host_only_inputs_change():
             raise AssertionError("changed shared FMAC template unexpectedly reused")
         shared_fmac.write_bytes(paths["src/runtime/ee_vu_fmac4_ir.h"])
 
-        architecture = source_root / "src/architecture/ee_scalar_constant.h"
+        architecture = source_root / "r5900/src/architecture/ee_scalar_constant.h"
         architecture.write_bytes(b"changed scalar evaluator")
         assert run_game.ir_generation_inputs(elf, source_root) != initial_guest
         architecture.write_bytes(paths["src/architecture/ee_scalar_constant.h"])
 
         # A genuinely changed guest lowering header must still fail closed.
-        (source_root / "include/ee/guest_lifter_input.h").write_bytes(
+        (source_root / "r5900/include/ee/guest_lifter_input.h").write_bytes(
             b"changed guest IR source"
         )
         changed_guest = run_game.ir_generation_inputs(elf, source_root)

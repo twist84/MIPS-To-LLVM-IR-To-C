@@ -1,6 +1,18 @@
 # MIPS To LLVM IR To C
 
-PS2 Emotion Engine (R5900) static recompiler and experimental HLE-first native PS2 runtime.
+A monorepo for PlayStation 2 and PlayStation static recompilation to LLVM IR.
+
+| Directory | Ownership |
+| --- | --- |
+| [r5900/](r5900/) | PS2 Emotion Engine recompiler, native runtime, devices, VU, and PS2 IOP integration |
+| [r3000a/](r3000a/) | PlayStation R3000A prototype, command-line frontend, and PS1 porting notes |
+| [common/](common/) | Shared R3000A instruction lowering and LLVM IR emitter used by both the PS2 IOP and the PlayStation prototype |
+
+A root CMake build includes both targets. Use `-DMIPS_BUILD_R5900=OFF` for
+the R3000A prototype alone, or `-DMIPS_BUILD_R3000A=OFF` for PS2 alone.
+Run the PS2 scripts from the checkout as before.
+
+## PlayStation 2
 
 [Current status and documentation index](docs/README.md) · [Accuracy roadmap](docs/ACCURACY_PLAN.md) · [Original console test results](docs/PS2AUTOTESTS.md)
 

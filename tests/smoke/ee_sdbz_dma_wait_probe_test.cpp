@@ -1,5 +1,5 @@
 #include "ee_sdbz_dma_wait_probe.h"
-#include "../../src/tools/ee_sdbz_slot_callback_probe.h"
+#include "../../r5900/src/tools/ee_sdbz_slot_callback_probe.h"
 
 #include <cstdint>
 #include <cstring>

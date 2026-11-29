@@ -16,7 +16,7 @@ Increasing dispatch budgets or pre-setting \`SMFLAG\` is not a fix.
 
 ## Transport added in this milestone
 
-\`src/iop/iop_sif1_bridge.{h,cpp}\` models the data movement component
+\`r5900/src/iop/iop_sif1_bridge.{h,cpp}\` models the data movement component
 of the EE kernel's SIF1 \`sceSifSetDma\` operation:
 
 - Reads guest EE 16-byte descriptors \`{src,dst,size,attr}\`.

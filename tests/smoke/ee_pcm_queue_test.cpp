@@ -1,5 +1,5 @@
 #include "ee_pcm_queue.h"
-#include "../../src/iop/iop_audio_profile.h"
+#include "../../r5900/src/iop/iop_audio_profile.h"
 
 #include <atomic>
 #include <cstdint>

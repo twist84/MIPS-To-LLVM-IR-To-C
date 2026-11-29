@@ -14,7 +14,7 @@ from build_ee_cop1_mul_experiment import DEPENDENCIES, ROOTS, rewrite_mul, share
 
 
 def emitted(path, index=0):
-    header = (ROOT / "src/llvm" / path).read_bytes()
+    header = (ROOT / "r5900/src/llvm" / path).read_bytes()
     return header.split(b'R"IR(')[index+1].split(b')IR"', 1)[0]
 
 

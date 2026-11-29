@@ -1,0 +1,10 @@
+add_library(mips_ir_lifter STATIC src/ir_lifter.cpp)
+target_include_directories(mips_ir_lifter PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(mips_ir_lifter PUBLIC cxx_std_23)
+set_target_properties(mips_ir_lifter PROPERTIES CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    target_compile_options(mips_ir_lifter PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(mips_ir_lifter PRIVATE -Wall -Wextra -Wpedantic)
+endif()

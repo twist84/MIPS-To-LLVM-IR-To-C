@@ -1965,7 +1965,7 @@ All five workflows passed on aac15fc.
 ## Checkpoint 8a — typed constexpr integer semantics
 
 Architecture-aware lowering starts with the pure C++17 evaluator
-`src/architecture/ee_scalar_constant.h`. Existing module_builder SSA/dirty-half
+`r5900/src/architecture/ee_scalar_constant.h`. Existing module_builder SSA/dirty-half
 tracking, string constant parsing, immediate folding, memory/exception
 lowering and internal dispatcher entries remain unchanged.
 The reference strategy is PCSX2's separation of constant, one-constant
@@ -2007,7 +2007,7 @@ zero/ones absorbers and identities avoid emitting unnecessary operations
 or reads. Existing dynamic lowerings remain the fallback; trapping,
 memory, COP, HI/LO and control-flow instructions are not specialized.
 The existing immediate constant-folding paths now use the same evaluator.
-Track src/architecture in guest lowering provenance before using its
+Track r5900/src/architecture in guest lowering provenance before using its
 header; old accepted IR and objects must be retained for comparison.
 The new JIT fixture covers folded IR shape, dynamic and fixed shifts,
 identity word sign extension, V0, zero writes, counters, delay slots

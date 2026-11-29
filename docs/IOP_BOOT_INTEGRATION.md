@@ -100,7 +100,7 @@ IOP CPU and IRX parser cannot yet satisfy this wait.
 
 ## Kernel module and thread execution milestone
 
-The standalone `src/iop/iop_kernel.{h,cpp}` composes the existing R3000
+The standalone `r5900/src/iop/iop_kernel.{h,cpp}` composes the existing R3000
 interpreter and IRX loader. It owns 2 MiB of isolated guest IOP RAM,
 allocates module images and stacks inside the user area, resolves only
 explicitly registered IOP library exports and offers a host-injected

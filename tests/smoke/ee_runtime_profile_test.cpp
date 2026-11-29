@@ -1,6 +1,6 @@
 #include "ee_runtime_profile.h"
 #include "ee_performance_overlay.h"
-#include "../../src/tools/ee_pc_profile.h"
+#include "../../r5900/src/tools/ee_pc_profile.h"
 
 #include <cstdio>
 #include <string>

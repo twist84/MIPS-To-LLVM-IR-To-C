@@ -121,8 +121,8 @@ class ChunkDispatcherTests(unittest.TestCase):
     def test_runtime_source_line_endings_and_legacy_key(self):
         with tempfile.TemporaryDirectory(prefix="ee-runtime-fingerprint-") as tmp:
             root = Path(tmp)
-            source = root / "src/runtime/test.cpp"
-            header = root / "include/test.h"
+            source = root / "r5900/src/runtime/test.cpp"
+            header = root / "r5900/include/test.h"
             source.parent.mkdir(parents=True)
             header.parent.mkdir()
             source.write_bytes(b"int f();\r\n")

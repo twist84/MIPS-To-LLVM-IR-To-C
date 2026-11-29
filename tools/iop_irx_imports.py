@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded static IOP IRX import inventory; never resolves or executes modules.
 
-Mirrors the strict import-table signature in src/iop/irx_loader.cpp:
+Mirrors the strict import-table signature in r5900/src/iop/irx_loader.cpp:
 0x41e00000 header, eight-byte library at +12, 20-byte header,
 then consecutive JR RA / ADDIU zero,zero,ordinal import stubs.
 Only file-backed PT_LOAD ranges are scanned. Findings are static

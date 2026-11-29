@@ -35,7 +35,7 @@ entry:
 
 
 def main():
-    header = (ROOT / "src/llvm/ee_cop1_mul_ir.h").read_bytes()
+    header = (ROOT / "r5900/src/llvm/ee_cop1_mul_ir.h").read_bytes()
     body = header.split(b'R"IR(', 1)[1].split(b')IR"', 1)[0]
     raw = body + WRAPPER
     info = ir_inventory(raw, "guest_a")

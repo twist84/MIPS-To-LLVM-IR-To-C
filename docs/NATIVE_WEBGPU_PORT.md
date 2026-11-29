@@ -8,7 +8,7 @@
 The native GS compute backend, VRAM/CLUT/upload/raster/display WGSL, and
 swizzle tables are adapted from
 [twist84/ps2-web-recomp:SDBZ](https://github.com/twist84/ps2-web-recomp/tree/SDBZ).
-See `src/runtime/ps2_webgpu/gs/LICENSE.upstream` for its MIT license.
+See `r5900/src/runtime/ps2_webgpu/gs/LICENSE.upstream` for its MIT license.
 
 There is **no** Emscripten, JavaScript, browser window, SDL, resource-pack UI,
 or FFON text overlay. The port uses the original native wgpu-native API.
