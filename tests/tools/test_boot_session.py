@@ -920,6 +920,10 @@ def main():
             '    if not defined SDBZ_HOST_AUDIO set "SDBZ_HOST_AUDIO=1"\n'
             ')\n'
             'if not defined SDBZ_HOST_AUDIO set "SDBZ_HOST_AUDIO=0"') in preset
+    # The post-pull restart uses %0 after parsing has consumed the options.
+    shifts = [line.strip() for line in launcher_text.splitlines()
+              if line.strip().lower().startswith("shift")]
+    assert shifts and all(line == "shift /1" for line in shifts)
     assert 'call "%~f0" %*\nexit /b %ERRORLEVEL%' in launcher_text
     assert "--replay-provenance ^" in launcher_text
     assert "'first-boot.json','replay-provenance.json'" in launcher_text

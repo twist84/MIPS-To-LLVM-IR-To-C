@@ -113,57 +113,57 @@ if /I "%~1"=="--p40" goto :parse_p40
 if /I "%~1"=="--p40-listen" goto :parse_p40
 if /I "%~1"=="--full" (
     set "REQUESTED_SESSION_MODE=full"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--quick" (
     set "REQUESTED_SESSION_MODE=quick"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--matched" (
     set "REQUESTED_SESSION_MODE=matched"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--recover-cache" (
     set "REQUESTED_SESSION_MODE=recover"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--overwrite-ir" (
     set "OVERWRITE_IR=1"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--full-native-backup" (
     set "FULL_NATIVE_BACKUP=--full-native-backup"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--accept-new-ir" (
     set "ACCEPT_NEW_IR=--allow-ir-changes"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--replay-after-expand" (
     set "CACHE_MISS_ARGS=--replay-after-expand"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--live-full-relink" (
     set "LIVE_RELINK_ARG=--live-full-relink"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--cross" (
     set "REQUESTED_PAD_PROFILE=cross"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--neutral" (
     set "REQUESTED_PAD_PROFILE=neutral"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 echo ERROR: Unknown launcher option "%~1".
@@ -172,7 +172,7 @@ exit /b 2
 
 :parse_p40
 set "P40_PRESET=%~1"
-shift
+shift /1
 goto :parse_launcher_options
 
 :launcher_options_ready
