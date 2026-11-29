@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce matched SDBZ neutral/Cross native replays without auto-expansion.
+"""Run matched neutral/Cross native replays without auto-expansion.
 
 Two modes:
   Reuse the locally verified guest IR, objects and translated library:
@@ -34,7 +34,6 @@ import recovery_metrics as metrics
 
 IR_NAME = re.compile(r"sub_0x([0-9a-fA-F]{1,8})_0x([0-9a-fA-F]{1,8})\.ll")
 DIGEST = re.compile(r"[0-9a-f]{64}")
-CROSS_PC = "0x00109d50"
 from r5900_layout import canonical_ee, game_runtime_dir, is_default_ee
 DEFAULT_WORK = None
 
@@ -308,7 +307,7 @@ def prepare_existing(elf, build, config, work, jobs):
         )
 
 
-def trace_branch_count(path):
+def trace_branch_count(path, branch_pc):
     if not path.is_file():
         raise ValueError(f"missing original EE instruction trace: {path}")
     count = 0
@@ -322,7 +321,7 @@ def trace_branch_count(path):
             if row and row[0].startswith("#"):
                 truncated = "truncated=true" in row[0]
                 continue
-            if len(row) > 1 and row[1].lower() == CROSS_PC:
+            if len(row) > 1 and int(row[1], 16) == branch_pc:
                 count += 1
     if truncated:
         raise ValueError("instruction trace truncated; branch count incomplete")
@@ -330,7 +329,7 @@ def trace_branch_count(path):
 
 
 def replay_pair(elf, disc, build, config, work, output,
-                max_dispatches, timeout_seconds, jobs):
+                max_dispatches, timeout_seconds, jobs, branch_pc=None):
     """Execute both experiments against exactly one validated native DLL."""
     source_root = run_game.SOURCE_DIR
     output.mkdir(parents=True, exist_ok=True)
@@ -360,11 +359,11 @@ def replay_pair(elf, disc, build, config, work, output,
         if profile == "cross":
             env["PS2_PAD0_CROSS_FIRST_POLL"] = "200"
             env["PS2_PAD0_CROSS_POLL_COUNT"] = "8"
-        command = [
-            *base, "--report", str(report),
-            "--trace-instructions", str(trace),
-            "--trace-instructions-window=0x00109d50:0x00109d50",
-        ]
+        command = [*base, "--report", str(report)]
+        if branch_pc is not None:
+            pc = f"0x{branch_pc:08x}"
+            command += ["--trace-instructions", str(trace),
+                        f"--trace-instructions-window={pc}:{pc}"]
         print(f"=== Known-cache CPU-only {profile} replay ===", flush=True)
         result = subprocess.run(command, env=env, check=False)
         if result.returncode not in (0, 3, 4):
@@ -380,15 +379,15 @@ def replay_pair(elf, disc, build, config, work, output,
                 f"{profile} stopped after {report_data.get('dispatches')} "
                 f"dispatches; expected {max_dispatches}; replay parity is incomplete"
             )
-        count = trace_branch_count(trace)
         outcomes[profile] = {
             "exit_code": result.returncode,
             "dispatches": report_data.get("dispatches"),
             "final_pc": report_data.get("final_pc"),
-            "original_branch_0x00109d50": count,
             "report": str(report),
-            "instruction_trace": str(trace),
         }
+        if branch_pc is not None:
+            outcomes[profile][f"original_branch_0x{branch_pc:08x}"] = trace_branch_count(trace, branch_pc)
+            outcomes[profile]["instruction_trace"] = str(trace)
         if library_cache.read_bytes() != before:
             raise ValueError("cache metadata changed during known-function replay")
     summary = {
@@ -422,7 +421,11 @@ def main(argv=None):
     parser.add_argument("--emit-jobs", type=int, default=8)
     parser.add_argument("--max-dispatches", type=int, default=6000000)
     parser.add_argument("--timeout-seconds", type=int, default=600)
+    parser.add_argument("--branch-pc", type=lambda value: int(value, 0),
+                        help="Optional guest branch address for title-specific trace evidence")
     args = parser.parse_args(argv)
+    if args.branch_pc is not None and not (0 <= args.branch_pc <= 0xffffffff and args.branch_pc % 4 == 0):
+        parser.error("--branch-pc must be an aligned 32-bit guest address")
     if args.reconstruct and args.manifest is None:
         parser.error("--reconstruct requires --manifest")
     if args.reconstruct and (args.work_dir is None or is_default_ee(args.work_dir)):
@@ -471,7 +474,7 @@ def main(argv=None):
                     raise ValueError("local cache does not match expected known IR hashes")
         replay_pair(
             elf, disc, build, args.config, work, output,
-            args.max_dispatches, args.timeout_seconds, args.emit_jobs,
+            args.max_dispatches, args.timeout_seconds, args.emit_jobs, branch_pc=args.branch_pc,
         )
         return 0
     except (ValueError, OSError, subprocess.CalledProcessError,

@@ -378,7 +378,7 @@ def test_replay_pair_is_cpu_only_and_uses_one_library():
                  "PS2_PAD0_CROSS_POLL_COUNT": "99",
              }):
             result = known.replay_pair(elf, disc, root, "Release", work,
-                                       root / "output", 6000000, 600, 8)
+                                       root / "output", 6000000, 600, 8, branch_pc=0x00109d50)
         assert calls == [None, "200"]
         assert result["results"]["neutral"]["original_branch_0x00109d50"] == 0
         assert result["results"]["cross"]["original_branch_0x00109d50"] == 8
@@ -394,7 +394,7 @@ def test_incomplete_branch_trace_is_not_evidence():
             "# truncated=true range=0x00109d50:0x00109d50\n"
         )
         try:
-            known.trace_branch_count(trace)
+            known.trace_branch_count(trace, 0x00109d50)
         except ValueError as exc:
             assert "truncated" in str(exc)
         else:
