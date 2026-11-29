@@ -96,13 +96,13 @@ set "SDBZ_GS_GPU_VRAM=1"
 rem Disable byte-wise image hashing, retain committed event/QWC counters.
 set "SDBZ_GIF_IMAGE_DIGEST=0"
 
-set "SDBZ_VU1_AOT=%CD%\build\vu1-native-v20"
-if exist "build\vu1-package-set\static\vu1-objects.cmake" set "SDBZ_VU1_AOT=static"
+set "SDBZ_VU1_AOT="
+if exist "generated\vu1\static\vu1-objects.cmake" set "SDBZ_VU1_AOT=static"
 rem Compare already-built native inventories without changing other P40 settings.
 if defined SDBZ_P40_VU1_AOT set "SDBZ_VU1_AOT=%SDBZ_P40_VU1_AOT%"
 echo P40 VU1 AOT: "%SDBZ_VU1_AOT%"
 set "SDBZ_VU1_AOT_CAPTURE="
-set "SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\build\vu1-misses"
+set "SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\generated\vu1\capture"
 
 set "EE_WEBGPU_SNAPSHOT=1"
 set "EE_WEBGPU_WINDOW=1"
@@ -185,7 +185,7 @@ if defined P40_PRESET if /I not "%REQUESTED_SESSION_MODE%"=="full" (
     echo ERROR: P40 requires full replay.
     exit /b 2
 )
-rem Optimized native object variants never replace the O0 baseline.
+rem All optimisation levels use one active generated EE cache.
 if not defined SDBZ_EE_OPT set "SDBZ_EE_OPT=0"
 if not "%SDBZ_EE_OPT%"=="0" if not "%SDBZ_EE_OPT%"=="1" if not "%SDBZ_EE_OPT%"=="2" if not "%SDBZ_EE_OPT%"=="3" if not "%SDBZ_EE_OPT%"=="4" if not "%SDBZ_EE_OPT%"=="5" (
     echo ERROR: SDBZ_EE_OPT must be 0..5 ^(4=O2 IR + O2 backend, 5=host-native O2 backend^).
@@ -196,7 +196,7 @@ if not "%SDBZ_EE_OPT%"=="0" if /I not "%REQUESTED_SESSION_MODE%"=="full" if /I n
     exit /b 2
 )
 if defined OVERWRITE_IR if /I not "%REQUESTED_SESSION_MODE%"=="full" (
-    echo ERROR: --overwrite-ir requires --full and an existing canonical cache.
+    echo ERROR: --overwrite-ir requires --full.
     exit /b 2
 )
 if defined FULL_NATIVE_BACKUP if /I not "%REQUESTED_SESSION_MODE%"=="recover" (
@@ -254,7 +254,8 @@ if defined SDBZ_PAD0_SCRIPT set "CAPTURE_PROFILE=pad-script"
 
 set "DISC_ROOT=%CD%\PS2_GAME"
 if defined SDBZ_DISC_ROOT set "DISC_ROOT=%SDBZ_DISC_ROOT%"
-set "BASE_WORK_DIR=build\ps2-game-hle"
+set "BASE_WORK_DIR=generated\ee"
+set "SESSION_DIR=runtime"
 set "WORK_DIR=%BASE_WORK_DIR%"
 if not defined EMIT_JOBS set "EMIT_JOBS=%NUMBER_OF_PROCESSORS%"
 if not defined EMIT_JOBS set "EMIT_JOBS=8"
@@ -282,8 +283,6 @@ if errorlevel 1 (
     echo ERROR: Python was not found in PATH.
     exit /b 1
 )
-rem Read a legacy active pointer only until the next canonical recovery.
-for /f "usebackq delims=" %%I in (`python "tools_r5900\recover_translation_cache.py" --base-work-dir "%CD%\%BASE_WORK_DIR%" --print-active`) do set "WORK_DIR=%%I"
 set "GAME_ELF="
 for /f "usebackq delims=" %%I in (`python "tools_r5900\resolve_ps2_boot.py" "%DISC_ROOT%"`) do set "GAME_ELF=%%I"
 if not defined GAME_ELF (
@@ -360,7 +359,7 @@ set "EE_WEBGPU_RUN_ARG="
 set "EE_WEBGPU_WINDOW_ARG="
 if /I "%EE_WEBGPU_SNAPSHOT%"=="1" (
     set "EE_WEBGPU_MODE=ON"
-    set "EE_WEBGPU_RUN_ARG=--gs-webgpu-snapshot=%WORK_DIR%\gs-webgpu.ppm"
+    set "EE_WEBGPU_RUN_ARG=--gs-webgpu-snapshot=%SESSION_DIR%\gs-webgpu.ppm"
 )
 if /I "%EE_WEBGPU_WINDOW%"=="1" (
     set "EE_WEBGPU_MODE=ON"
@@ -375,11 +374,17 @@ if "%EE_WEBGPU_MODE%"=="ON" (
     python "tools_r5900\ensure_wgpu_native.py" --root "%EE_WEBGPU_ROOT%"
     if errorlevel 1 exit /b 1
 )
+set "VU1_STATIC_MANIFEST="
+if exist "generated\vu1\static\vu1-objects.cmake" set "VU1_STATIC_MANIFEST=%CD%\generated\vu1\static\vu1-objects.cmake"
+if not defined SDBZ_VU1_AOT if defined VU1_STATIC_MANIFEST set "SDBZ_VU1_AOT=static"
+if not defined SDBZ_VU1_AOT_CAPTURE_MISSES set "SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\generated\vu1\capture"
+if not exist "%SDBZ_VU1_AOT_CAPTURE_MISSES%" mkdir "%SDBZ_VU1_AOT_CAPTURE_MISSES%"
+if not defined SDBZ_IOP_AOT if exist "generated\iop\aot\modules" set "SDBZ_IOP_AOT=%CD%\generated\iop\aot\modules"
 echo === Configuring native host tools ===
 if exist "build\CMakeCache.txt" (
-    cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
+    cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" "-DEE_VU1_AOT_STATIC_MANIFEST=%VU1_STATIC_MANIFEST%" -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
 ) else (
-    cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
+    cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" "-DEE_VU1_AOT_STATIC_MANIFEST=%VU1_STATIC_MANIFEST%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
 )
 if errorlevel 1 exit /b 1
 
@@ -394,14 +399,20 @@ if defined SDBZ_IOP_AOT_CAPTURE (
 if not exist "%WORK_DIR%" mkdir "%WORK_DIR%"
 if errorlevel 1 exit /b 1
 
-rem Git checkout may rebuild host tools without changing guest LLVM IR.
-rem Try exact reuse first; if host inputs changed, relink existing guest objects.
-rem --quick forces the non-traced probe even if no guest cache survives.
-rem Without --quick, WebGPU requests still require full replay snapshots.
-rem Only rebuild guest IR when preserved provenance cannot be verified.
+rem One active EE cache. Existing IR is authenticated before replacing native objects.
 set "CACHE_FLAG="
-if defined OVERWRITE_IR (
-    echo === Re-emitting existing EE function inventory for selected native profile ===
+set "COLD_START="
+if not exist "%SESSION_DIR%" mkdir "%SESSION_DIR%"
+if errorlevel 1 exit /b 1
+if /I "%REQUESTED_SESSION_MODE%"=="recover" (
+    python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
+        --build-dir build --config Release ^
+        --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
+        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% %ACCEPT_NEW_IR% %FULL_NATIVE_BACKUP%
+    exit /b
+)
+if defined OVERWRITE_IR if exist "%WORK_DIR%\ir\ee_functions.json" (
+    echo === Re-emitting existing EE function inventory in place ===
     python tools_r5900\refresh_known_ir.py --elf "%GAME_ELF%" ^
         --build-dir build --config Release ^
         --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
@@ -409,86 +420,27 @@ if defined OVERWRITE_IR (
     if errorlevel 1 exit /b 1
     set "CACHE_FLAG=--no-recompile"
 )
-rem Optimized full replay validates the shared source IR in the profile
-rem builder. Neither an O0 DLL nor an O2 DLL is a prerequisite.
-if not defined CACHE_FLAG if not "%SDBZ_EE_OPT%"=="0" if /I not "%REQUESTED_SESSION_MODE%"=="recover" if exist "%WORK_DIR%\ir\ee_functions.json" (
-    echo === Validating shared EE IR for selected optimization profile ===
-    python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
-        --base-work-dir "%CD%\%BASE_WORK_DIR%" --check-active-source --require-portable
-    if errorlevel 1 (
-        echo ERROR: Shared source is not current. Existing caches retained.
-        echo Run with the selected SDBZ_EE_OPT and --recover-cache --accept-new-ir
-        echo only when changed lowering is intentional, or use --full --overwrite-ir.
-        exit /b 1
-    )
-    set "CACHE_FLAG=--no-recompile"
+rem Strict unattended recovery only accepts matching source and IR hashes.
+if not defined CACHE_FLAG if exist "%WORK_DIR%\ir\ee_functions.json" (
+    echo === Validating shared EE IR and active native output ===
+    python tools_r5900\prepare_runtime_cache.py "%GAME_ELF%" ^
+        --build-dir build --config Release --work-dir "%WORK_DIR%" ^
+        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% --existing-only
+    if not errorlevel 1 set "CACHE_FLAG=--no-recompile"
 )
-if not defined CACHE_FLAG if "%SDBZ_EE_OPT%"=="0" if exist "%WORK_DIR%\translation-cache.json" (
-    echo === Validating saved EE translation ===
-    python tools_r5900\run_game.py "%GAME_ELF%" ^
-        --build-dir build --config Release ^
-        --work-dir "%WORK_DIR%" --emit-opt=0 ^
-        --no-recompile --link-only >nul 2>nul
-    if not errorlevel 1 (
-        echo EE translation cache valid; reusing existing functions.
-        set "CACHE_FLAG=--no-recompile"
-    ) else (
-        echo Native cache changed; checking preserved guest IR and objects...
-        python tools_r5900\run_game.py "%GAME_ELF%" ^
-            --build-dir build --config Release ^
-            --work-dir "%WORK_DIR%" --emit-opt=0 ^
-            --relink-existing --link-only
-        if not errorlevel 1 (
-            echo Preserved guest IR and objects; relinked host library.
-            set "CACHE_FLAG=--no-recompile"
-        ) else (
-            echo Guest translation provenance changed; full IR rebuild required.
-        )
-    )
+if not defined CACHE_FLAG if /I not "%REQUESTED_SESSION_MODE%"=="matched" (
+    set "HAVE_KNOWN_MANIFEST="
+    if exist "%WORK_DIR%\translation-cache.json" set "HAVE_KNOWN_MANIFEST=1"
+    if exist "runtime\recovery\ee-known-manifests\*.json" set "HAVE_KNOWN_MANIFEST=1"
 )
-
-rem Cache recovery is reconstruction-only: no guest replay or discovery.
-rem Recovery also migrates valid legacy caches to the canonical directory.
-if /I "%REQUESTED_SESSION_MODE%"=="recover" if defined CACHE_FLAG (
-    python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
-        --base-work-dir "%CD%\%BASE_WORK_DIR%" --check-active-source --require-portable
-    if errorlevel 1 set "CACHE_FLAG="
-)
-rem Do not enter the interactive destructive rebuild path on failure.
-if /I "%REQUESTED_SESSION_MODE%"=="recover" (
-    if defined CACHE_FLAG (
-        echo Translation cache is already valid; no recovery needed.
-        exit /b 0
-    )
-    echo === Reconstructing known EE functions in a new cache directory ===
+if not defined CACHE_FLAG if defined HAVE_KNOWN_MANIFEST if /I not "%REQUESTED_SESSION_MODE%"=="matched" (
+    echo === Recovering verified EE inventory in place ===
     python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
         --build-dir build --config Release ^
         --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
-        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% %ACCEPT_NEW_IR% %FULL_NATIVE_BACKUP%
-    exit /b
-)
-
-rem Strict unattended recovery: hashes AND lowering sources must match.
-rem The user's first post-update invalidation may predate snapshot support;
-rem the existing cache record itself is also a known-entry manifest.
-rem Any changed generator or differing IR remains an explicit user decision.
-set "HAVE_KNOWN_MANIFEST="
-if exist "build\ee-known-manifests\*.json" set "HAVE_KNOWN_MANIFEST=1"
-if exist "%WORK_DIR%\translation-cache.json" set "HAVE_KNOWN_MANIFEST=1"
-if exist "%BASE_WORK_DIR%\translation-cache.json" set "HAVE_KNOWN_MANIFEST=1"
-if not defined CACHE_FLAG (
-    if defined HAVE_KNOWN_MANIFEST (
-        echo === Attempting strict, non-destructive known-IR recovery ===
-        python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
-            --build-dir build --config Release ^
-            --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
-            --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS%
-        if not errorlevel 1 (
-            for /f "usebackq delims=" %%I in (`python "tools_r5900\recover_translation_cache.py" --base-work-dir "%CD%\%BASE_WORK_DIR%" --print-active`) do set "WORK_DIR=%%I"
-            set "CACHE_FLAG=--no-recompile"
-            echo Recovered translated library validated; guest discovery skipped.
-        )
-    )
+        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS%
+    if errorlevel 1 exit /b 1
+    set "CACHE_FLAG=--no-recompile"
 )
 
 rem A paired experiment MUST use the existing guest IR, never prompt for
@@ -517,23 +469,23 @@ if /I "%REQUESTED_SESSION_MODE%"=="matched" (
     exit /b
 )
 
-rem Normal boots may regenerate guest IR automatically when exact reuse,
-rem host-only relinking and strict non-destructive recovery all fail.
-rem --matched and --recover-cache already take their separate paths above.
+rem Cold runs create one selected native cache directly, including P40.
 if not defined CACHE_FLAG (
-    echo Guest translation cache is not reusable; regenerating IR automatically.
+    set "COLD_START=1"
+    set "COLD_FUNCTIONS=all"
+    if "%PRECOMPILE_ALL%"=="0" set "COLD_FUNCTIONS=entry"
 )
-
-rem Build only the selected profile from the canonical shared IR.
+if not defined CACHE_FLAG (
+    python tools_r5900\prepare_runtime_cache.py "%GAME_ELF%" ^
+        --build-dir build --config Release --work-dir "%WORK_DIR%" ^
+        --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% --functions=%COLD_FUNCTIONS%
+    if errorlevel 1 exit /b 1
+    set "CACHE_FLAG=--no-recompile"
+)
 set "DIRECT_REPLAY_ARG="
-set "WARM_VALIDATION_ARG="
 if "%SDBZ_SKIP_HEADLESS_EXPANSION%"=="1" (
     if /I not "%REQUESTED_SESSION_MODE%"=="full" (
         echo ERROR: SDBZ_SKIP_HEADLESS_EXPANSION requires --full.
-        exit /b 1
-    )
-    if not defined CACHE_FLAG (
-        echo ERROR: Direct replay requires an existing translation cache.
         exit /b 1
     )
     if defined CACHE_MISS_ARGS (
@@ -545,37 +497,8 @@ if "%SDBZ_SKIP_HEADLESS_EXPANSION%"=="1" (
         exit /b 1
     )
     set "DIRECT_REPLAY_ARG=--skip-headless-expansion"
-    set "WARM_VALIDATION_ARG=--defer-warm-validation"
 )
-if not "%SDBZ_EE_OPT%"=="0" (
-    if not defined CACHE_FLAG (
-        echo ERROR: Optimized EE replay requires a verified shared IR cache.
-        exit /b 1
-    )
-    if "%SDBZ_EE_OPT%"=="4" (
-        python tools_r5900\build_optimized_cache.py "%GAME_ELF%" ^
-            --build-dir build --config Release ^
-            --source-work-dir "%WORK_DIR%" ^
-            --work-dir "%WORK_DIR%\IR-O2" --emit-opt=4 --emit-jobs=%EMIT_JOBS% %WARM_VALIDATION_ARG%
-        if errorlevel 1 exit /b 1
-        set "WORK_DIR=%WORK_DIR%\IR-O2"
-    ) else if "%SDBZ_EE_OPT%"=="5" (
-        python tools_r5900\build_optimized_cache.py "%GAME_ELF%" ^
-            --build-dir build --config Release ^
-            --source-work-dir "%WORK_DIR%" ^
-            --work-dir "%WORK_DIR%\O2-native" --emit-opt=5 --emit-jobs=%EMIT_JOBS% %WARM_VALIDATION_ARG%
-        if errorlevel 1 exit /b 1
-        set "WORK_DIR=%WORK_DIR%\O2-native"
-    ) else (
-        python tools_r5900\build_optimized_cache.py "%GAME_ELF%" ^
-            --build-dir build --config Release ^
-            --source-work-dir "%WORK_DIR%" --work-dir "%WORK_DIR%\O%SDBZ_EE_OPT%" ^
-            --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% %WARM_VALIDATION_ARG%
-        if errorlevel 1 exit /b 1
-        set "WORK_DIR=%WORK_DIR%\O%SDBZ_EE_OPT%"
-    )
-)
-if /I "%EE_WEBGPU_SNAPSHOT%"=="1" set "EE_WEBGPU_RUN_ARG=--gs-webgpu-snapshot=%WORK_DIR%\gs-webgpu.ppm"
+if /I "%EE_WEBGPU_SNAPSHOT%"=="1" set "EE_WEBGPU_RUN_ARG=--gs-webgpu-snapshot=%SESSION_DIR%\gs-webgpu.ppm"
 if "%SDBZ_EE_OPT%"=="4" (
     echo EE native object optimization: O2 IR pipeline + O2 backend
 ) else if "%SDBZ_EE_OPT%"=="5" (
@@ -588,22 +511,22 @@ echo === Starting extracted-disc HLE boot session ===
 set "SESSION_ARGS=--quick-probe --no-iop-catalog"
 set "REPORT_NAME=quick-probe.json"
 set "DEFAULT_MAX_DISPATCHES=100000"
-if not defined CACHE_FLAG set "SESSION_ARGS="
+if defined COLD_START set "SESSION_ARGS="
 if /I "%REQUESTED_SESSION_MODE%"=="quick" set "SESSION_ARGS=--quick-probe --no-iop-catalog"
 if /I "%REQUESTED_SESSION_MODE%"=="full" set "SESSION_ARGS="
 if "%EE_WEBGPU_MODE%"=="ON" set "SESSION_ARGS="
 if defined SESSION_ARGS (
     echo Using the cached HLE quick probe.
-    echo Boot log: "%WORK_DIR%\quick-probe.log"
+    echo Boot log: "%SESSION_DIR%\quick-probe.log"
 ) else (
     set "REPORT_NAME=first-boot.json"
     set "DEFAULT_MAX_DISPATCHES=6000000"
-    set "SESSION_ARGS=--gs-snapshot=%WORK_DIR%\gs-display.ppm --gs-upload-snapshot=%WORK_DIR%\gs-upload.ppm"
+    set "SESSION_ARGS=--gs-snapshot=%SESSION_DIR%\gs-display.ppm --gs-upload-snapshot=%SESSION_DIR%\gs-upload.ppm"
     echo Using the full traced HLE boot session.
-    echo Boot log: "%WORK_DIR%\boot.log"
-    echo Expansion log: "%WORK_DIR%\expansion.log"
-    echo Guest display VRAM if configured: "%WORK_DIR%\gs-display.ppm"
-    echo GS texture upload if complete: "%WORK_DIR%\gs-upload.ppm"
+    echo Boot log: "%SESSION_DIR%\boot.log"
+    echo Expansion log: "%SESSION_DIR%\expansion.log"
+    echo Guest display VRAM if configured: "%SESSION_DIR%\gs-display.ppm"
+    echo GS texture upload if complete: "%SESSION_DIR%\gs-upload.ppm"
 )
 rem Full replays have millions of dispatch boundaries. Retain every
 rem actual dispatch and the complete JSON diagnostic summaries while
@@ -632,25 +555,22 @@ if not defined LOOP_YIELD_RESUMES set "LOOP_YIELD_RESUMES=16"
 echo Native loop watchdog: 1000000 instructions per native slice, %LOOP_YIELD_RESUMES% resumes between real GS/GIF/IOP progress
 echo Expansion budget: %EXPANSION_PASSES% passes, %EXPANSION_PER_PASS% new functions per pass
 echo Dispatch budgets: %MAX_EXPANSION_DISPATCHES% per expansion pass, %MAX_REPLAY_DISPATCHES% final replay; timeout: %BOOT_TIMEOUT_SECONDS% seconds
-echo Report: "%WORK_DIR%\%REPORT_NAME%"
+echo Report: "%SESSION_DIR%\%REPORT_NAME%"
 echo Controller profile: %CAPTURE_PROFILE%
 if defined SDBZ_PAD0_CROSS_FIRST_POLL echo Injected Cross: first poll %SDBZ_PAD0_CROSS_FIRST_POLL%, count %SDBZ_PAD0_CROSS_POLL_COUNT%
-if /I "%EE_WEBGPU_SNAPSHOT%"=="1" echo Native WebGPU raster: "%WORK_DIR%\gs-webgpu.ppm"
+if /I "%EE_WEBGPU_SNAPSHOT%"=="1" echo Native WebGPU raster: "%SESSION_DIR%\gs-webgpu.ppm"
 if /I "%EE_WEBGPU_WINDOW%"=="1" echo Native WebGPU presentation: raylib Win32 window in final replay
 rem Clear only presentation outputs before a full replay, so that a
 rem cancelled run cannot accidentally archive old GS images as new ones.
 rem NEVER remove the guest IR, translated DLL, or object cache here.
 if /I "%REPORT_NAME%"=="first-boot.json" (
     for %%F in (gs-display.ppm gs-upload.ppm gs-webgpu.ppm replay-provenance.json first-boot.json.pc-profile.csv) do (
-        if exist "%WORK_DIR%\%%F" del /q "%WORK_DIR%\%%F"
+        if exist "%SESSION_DIR%\%%F" del /q "%SESSION_DIR%\%%F"
     )
 )
 
-rem Only a cold translation (no reusable cache) honors --functions=all;
-rem cached passes and the final replay always run with --no-recompile.
+rem The active generated library is ready before starting the runtime.
 set "FUNCTIONS_ARG="
-if not defined CACHE_FLAG if not "%PRECOMPILE_ALL%"=="0" set "FUNCTIONS_ARG=--functions=all"
-if defined FUNCTIONS_ARG echo Cold translation: precompiling all statically discovered EE functions
 if defined LIVE_RELINK_ARG echo Live cache misses: legacy full-library relink
 if not defined LIVE_RELINK_ARG if not defined CACHE_MISS_ARGS echo Live cache misses: fast overlay DLLs
 
@@ -671,7 +591,8 @@ python tools_r5900\run_boot_session.py "%GAME_ELF%" ^
     --build-dir build ^
     --config Release ^
     --work-dir "%WORK_DIR%" ^
-    --report "%WORK_DIR%\%REPORT_NAME%" ^
+    --session-dir "%SESSION_DIR%" ^
+    --report "%SESSION_DIR%\%REPORT_NAME%" ^
     --expansion-passes=%EXPANSION_PASSES% ^
     --expansion-per-pass=%EXPANSION_PER_PASS% ^
     --hle-startup ^
@@ -704,16 +625,16 @@ rem Keep the original native exit code; archive failure is non-fatal.
 if /I "%REPORT_NAME%"=="first-boot.json" call :archive_full_run
 echo.
 echo Native HLE boot session exit code: %EXIT_CODE%
-echo Logs are in "%WORK_DIR%".
+echo Logs are in "%SESSION_DIR%".
 exit /b %EXIT_CODE%
 
 :archive_full_run
 rem Match the files formerly selected by the manual PowerShell command.
 rem Never include guest .ll/.o files in these small diagnostic archives.
 rem Distinct neutral/Cross names prevent overwriting experiment evidence.
-powershell -NoProfile -Command "$files = @(Get-ChildItem -LiteralPath '%WORK_DIR%' -File | Where-Object { $_.Name -in @('boot.log','expansion.log','first-boot.json','replay-provenance.json','first-boot.json.pc-profile.csv','translation-cache.json','iop-disc-catalog.json','gs-display.ppm','gs-webgpu.ppm','gs-upload.ppm') }); if ($files.Count -gt 0) { $archive = 'sdbz-graphics-pr148-%CAPTURE_PROFILE%-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.zip'; Compress-Archive -LiteralPath $files.FullName -DestinationPath $archive -ErrorAction Stop; Write-Output ('Diagnostic archive: ' + $archive) } else { Write-Output 'No diagnostic files to archive.' }"
+powershell -NoProfile -Command "$files = @(Get-ChildItem -LiteralPath '%SESSION_DIR%' -File | Where-Object { $_.Name -in @('boot.log','expansion.log','first-boot.json','replay-provenance.json','first-boot.json.pc-profile.csv','iop-disc-catalog.json','gs-display.ppm','gs-webgpu.ppm','gs-upload.ppm') }); if (Test-Path -LiteralPath '%WORK_DIR%\translation-cache.json') { $files += Get-Item -LiteralPath '%WORK_DIR%\translation-cache.json' }; if ($files.Count -gt 0) { $archive = '%SESSION_DIR%\sdbz-graphics-pr148-%CAPTURE_PROFILE%-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.zip'; Compress-Archive -LiteralPath $files.FullName -DestinationPath $archive -ErrorAction Stop; Write-Output ('Diagnostic archive: ' + $archive) } else { Write-Output 'No diagnostic files to archive.' }"
 if errorlevel 1 (
-    echo WARNING: Diagnostic archive failed; original logs remain in "%WORK_DIR%".
+    echo WARNING: Diagnostic archive failed; original logs remain in "%SESSION_DIR%".
     exit /b 1
 )
 exit /b 0
