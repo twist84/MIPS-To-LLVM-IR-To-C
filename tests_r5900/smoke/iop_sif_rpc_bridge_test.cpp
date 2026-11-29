@@ -1540,6 +1540,48 @@ int main()
     {
         return fail("FILEIO open did not deliver the disc descriptor via SIF0");
     }
+    auto fileio_seek = fileio_open;
+    fileio_seek[0] = 0x1c40u;
+    fileio_seek[8] = 4u;
+    fileio_seek[9] = 0x1cu;
+    packet(memory, call_source, fileio_seek);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 0x1cu);
+    const auto file_end = static_cast<uint32_t>(
+        std::filesystem::file_size(folder.m_path / "PADMAN.IRX"));
+    struct s_seek_case
+    {
+        uint32_t m_offset;
+        uint32_t m_whence;
+        uint32_t m_expected;
+    };
+    const s_seek_case seek_cases[] = {
+        {0u, 2u, file_end},
+        {1u, 1u, static_cast<uint32_t>(-22)},
+        {0xffffffffu, 1u, file_end - 1u},
+    };
+    for (const auto& seek : seek_cases)
+    {
+        packet(memory, args_source, {open_semaphore, open_result, 4u, 3u,
+                                    seek.m_offset, seek.m_whence, 0u});
+        dmac.acknowledge(5u);
+        dmac.acknowledge(6u);
+        if (!sif1.set_dma(list, 2u, &dma_id) ||
+            memory.read32(rpc_result) != 1u ||
+            rpc.pending_replies() != 1u)
+        {
+            return fail("FILEIO seek did not acknowledge before its completion");
+        }
+        dmac.acknowledge(5u);
+        if (!rpc.pump() ||
+            memory.read32(ee_receive + 8u) != 0x80000011u ||
+            memory.read32(completion_area + 4u) != 4u ||
+            memory.read32(completion_area + 16u) != seek.m_expected ||
+            rpc.pending_replies() != 0u)
+        {
+            return fail("FILEIO seek returned an incorrect completion record");
+        }
+    }
     // Restore the BIND descriptor for the remaining independent tests.
     packet(memory, bind_source, bind64);
     descriptor(memory, list, bind_source,
