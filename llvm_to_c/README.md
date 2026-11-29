@@ -226,6 +226,22 @@ Profiling, dynamic packaging, cache reuse and Windows validation remain
 follow-up work. Linux CI builds the production capture fixture and links
 both native and generated-C static tables to the real runtime fixture,
 which checks exact-code dispatch, rollback, EFU, PATH1 and worker parity.
+## EE production object emission
+
+The existing production emitter has a fresh-only opt-in C23 mode:
+
+```sh
+python tools_r5900/verify_ir.py 'IR/*.ll' --emit-dir=FRESH_C23 \
+  --emit-opt=2 --llvm-to-c=/path/to/llvm_to_c --clang=clang-22
+```
+
+This initial object-emission gate keeps generated C and hashes in a separate
+`objects-c23.json` receipt. Native emission rejects that directory. It does
+not yet support the production linker, runtime cache, incremental/append-only
+emission, parallel compilation or profiles 4/5; native defaults are unchanged.
+The same original LLVM IR is verified and passed to the converter, and all
+objects are staged before publication.
+
 Next: integrate EE build and runtime dispatch; validate IOP runtime
 integration. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.

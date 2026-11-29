@@ -84,6 +84,13 @@ jobs:
         run: |
           python3 tests_llvm_to_c/test_ee_execution.py \
             build-ee-inventory/llvm-to-c-inventory build-ee-inventory/r5900/libee_core.a "$(command -v clang-22)"
+      - name: Test EE production object emission
+        run: |
+          python3 -m venv build-llvm-to-c/ee-venv
+          build-llvm-to-c/ee-venv/bin/python -m pip install llvmlite
+          build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_ee_build.py \
+            build-ee-inventory/llvm-to-c-inventory build-ee-inventory/r5900/libee_core.a \
+            build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Test generated VU1 C against native LLVM and interpreter
         run: |
           python3 tests_llvm_to_c/test_vu1_execution.py \

@@ -6,6 +6,7 @@ Examples:
   python3 tools/verify_ir.py 'out/*.ll' --emit
   python3 tools/verify_ir.py 'out/*.ll' --emit-dir=out/objects --emit-opt=0
   python3 tools/verify_ir.py 'out/*.ll' --emit-dir=out/objects-ir-o2 --emit-opt=4
+  python3 tools/verify_ir.py 'out/*.ll' --emit-dir=out/c23 --emit-opt=2 --llvm-to-c=/path/to/llvm_to_c --clang=clang-22
   python3 tools/verify_ir.py 'out/*.ll' --emit-dir=out/objects --emit-opt=0 --incremental --jobs=4
   python3 tools/verify_ir.py out/NEW1.ll out/NEW2.ll --emit-dir=out/objects --emit-opt=0 --incremental --append-only
 
@@ -29,6 +30,9 @@ import json
 import multiprocessing
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import sys
 import time
 from pathlib import Path
@@ -334,6 +338,93 @@ def append_cached_objects(emit_dir, emit_opt, target_triple, new_files):
     return old
 
 
+def file_digest(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def emit_c23_objects(files, emit_dir, emit_opt, converter, clang):
+    """Fresh-only C23 object inventory; never publish into the native cache."""
+    if emit_dir.exists() or emit_dir.is_symlink():
+        raise ValueError("C23 requires a fresh output directory")
+    converter = Path(converter).resolve(strict=True)
+    compiler = shutil.which(clang)
+    if not converter.is_file() or compiler is None:
+        raise ValueError("LLVM-to-C converter or Clang executable missing")
+    compiler = Path(compiler).resolve(strict=True)
+    target = llvm.get_default_triple()
+    if not target.startswith("x86_64-"):
+        raise ValueError("C23 EE object emission currently requires an x64 host")
+    names = [Path(filename).stem for filename in files]
+    if len(set(names)) != len(names):
+        raise ValueError("input modules have duplicate basenames")
+    flags = ["-std=c23", f"--target={target}", f"-O{emit_opt}"]
+    if sys.platform != "win32":
+        flags.append("-fPIC")
+    identity = {
+        "backend": "c23",
+        "optimization_level": emit_opt,
+        "target_triple": target,
+        "llvm_version": ".".join(map(str, llvm.llvm_version_info)),
+        "converter_sha256": file_digest(converter),
+        "compiler_sha256": file_digest(compiler),
+        "compiler": subprocess.check_output([str(compiler), "--version"], text=True),
+        "compiler_flags": flags,
+    }
+    emit_dir = emit_dir.absolute()
+    emit_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".ee-c23-", dir=emit_dir.parent) as temp:
+        stage = Path(temp) / "objects"
+        stage.mkdir()
+        (stage / "c").mkdir()
+        entries = []
+        for filename in files:
+            ir = Path(filename)
+            raw = ir.read_bytes()
+            ir_hash = hashlib.sha256(raw).hexdigest()
+            with llvm.create_context() as context, llvm.parse_assembly(
+                    raw.decode("utf-8"), context=context) as module:
+                module.verify()
+                symbols = [fn.name for fn in module.functions if not fn.is_declaration]
+            c_source = stage / "c" / (ir.stem + ".c")
+            obj = stage / (ir.stem + ".o")
+            subprocess.run([str(converter), str(ir), str(c_source)], check=True)
+            subprocess.run([str(compiler), *flags, "-c", str(c_source), "-o", str(obj)],
+                           check=True)
+            if file_digest(ir) != ir_hash:
+                raise ValueError(f"IR changed during compilation: {ir}")
+            if not obj.stat().st_size:
+                raise ValueError(f"empty compiled object: {ir}")
+            entries.append({
+                "input": relative_input(ir, emit_dir),
+                "object": obj.name,
+                "size_bytes": obj.stat().st_size,
+                "sha256": file_digest(obj),
+                "ir_sha256": ir_hash,
+                "c_source": c_source.relative_to(stage).as_posix(),
+                "c_sha256": file_digest(c_source),
+                "defined_symbols": symbols,
+            })
+        if (file_digest(converter) != identity["converter_sha256"] or
+                file_digest(compiler) != identity["compiler_sha256"] or
+                any(file_digest(Path(filename)) != row["ir_sha256"]
+                    for filename, row in zip(files, entries))):
+            raise ValueError("C23 build inputs changed before publication")
+        manifest = dict(identity, complete=True, path_format="manifest-relative-v1",
+                        input_module_count=len(entries), object_count=len(entries),
+                        object_bytes=sum(row["size_bytes"] for row in entries),
+                        objects=entries)
+        # Deliberately separate from objects.json until the cache and linker
+        # are backend-aware. A native reader must never accept this inventory.
+        (stage / "objects-c23.json").write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        if emit_dir.exists() or emit_dir.is_symlink():
+            raise ValueError("C23 destination appeared during compilation")
+        stage.rename(emit_dir)
+    print(f"EE C23: {len(entries)}/{len(files)} modules compiled in {emit_dir}")
+    return 0
+
+
 def main():
     args = sys.argv[1:]
     if not args or "-h" in args or "--help" in args:
@@ -347,6 +438,8 @@ def main():
     jobs = 1
     progress_every = 250
     patterns = []
+    converter = None
+    clang = None
     for arg in args:
         if arg == "--emit":
             emit_opt = 2
@@ -358,6 +451,14 @@ def main():
             emit_dir = Path(arg.split("=", 1)[1])
             if emit_opt is None:
                 emit_opt = 0
+        elif arg.startswith("--llvm-to-c="):
+            converter = arg.split("=", 1)[1]
+            if not converter:
+                raise SystemExit("--llvm-to-c requires a converter executable")
+        elif arg.startswith("--clang="):
+            clang = arg.split("=", 1)[1]
+            if not clang:
+                raise SystemExit("--clang requires an executable")
         elif arg == "--incremental":
             incremental = True
         elif arg == "--append-only":
@@ -380,6 +481,20 @@ def main():
         print("No LLVM IR files matched the supplied pattern(s).")
         return 2
 
+    if converter is not None:
+        if (emit_dir is None or emit_opt not in range(4) or incremental or
+                append_only or jobs != 1 or not clang):
+            raise SystemExit("C23 requires fresh --emit-dir, explicit --clang, "
+                             "O0..O3 and one worker; no incremental or append-only")
+        try:
+            return emit_c23_objects(files, emit_dir, emit_opt, converter, clang)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            print(f"verify_ir: C23 emission failed: {exc}", file=sys.stderr)
+            return 1
+    if clang is not None:
+        raise SystemExit("--clang requires --llvm-to-c")
+    if emit_dir is not None and (emit_dir / "objects-c23.json").exists():
+        raise SystemExit("native emission refuses a C23 object inventory")
     target_triple = llvm.get_default_triple() if emit_opt is not None else None
     if emit_opt == HOST_NATIVE_PROFILE:
         try:
