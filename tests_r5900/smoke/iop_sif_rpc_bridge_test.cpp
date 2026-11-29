@@ -169,6 +169,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (!sectors.valid() || !commands.install() ||
         !init_sifcmd_guest(kernel))
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     kernel.cpu().state().m_gpr[4] = 0u;
@@ -176,6 +178,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
             kernel, iop::c_sifcmd_bridge::k_service_base + 14u) ||
         kernel.cpu().state().m_gpr[2] != 0u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -187,6 +191,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
                iop::c_sifcmd_bridge::k_command_buffer, 24u);
     if (!sif1.set_dma(k_list, 1u, &dma_id))
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     dmac.acknowledge(6u);
@@ -210,6 +216,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
         memory.read32(k_receive + 16u) != 0xcafef00du ||
         (dmac.status() & (1u << 5u)) != 0u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -223,12 +231,16 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
         rpc.pending_replies() != 0u ||
         memory.read32(k_receive + 16u) != 0xcafef00du)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
     if (!kernel.cpu().write32(k_handler, 0x03e00008u) ||
         !kernel.cpu().write32(k_stack + 24u, k_queue))
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     const uint32_t thread_id = kernel.create_thread(
@@ -237,11 +249,15 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     // advance IOP time or answer the waiting EE client.
     if (thread_id == 0u || rpc.has_waiting_bind_guest_work())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     if (!kernel.start_thread(thread_id) ||
         !rpc.has_waiting_bind_guest_work())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     const iop::s_kernel_run_result guest_turn = kernel.run(1u, 1u);
@@ -254,6 +270,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     {
         // A real guest instruction must be permitted to execute without
         // prematurely manufacturing an RPC registration or EE IRQ.
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -262,10 +280,14 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (!commands.handle_syscall(
             kernel, iop::c_sifcmd_bridge::k_service_base + 19u))
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     if (rpc.pending_binds() != 1u || !rpc.scheduler_barrier())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -283,6 +305,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
         rpc.has_waiting_bind_guest_work() ||
         memory.read32(k_receive + 16u) != 0xcafef00du)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -294,6 +318,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
         rpc.pending_replies() != 1u ||
         memory.read32(k_receive + 16u) != 0xcafef00du)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     // Kernel HLE acknowledges DMA5 before running the EE callback.
@@ -303,6 +329,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (rpc.pump() || rpc.pending_replies() != 1u ||
         memory.read32(k_receive + 16u) != 0xcafef00du)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     rpc.set_ee_receive_busy(false);
@@ -318,6 +346,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
             (k_server ^ iop::c_sif_rpc_bridge::k_server_xor) ||
         (dmac.status() & (1u << 5u)) == 0u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -327,17 +357,23 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (!rpc.scheduler_barrier() || dmac.pending() != 0u ||
         rpc.pending_replies() != 0u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     rpc.set_ee_receive_busy(true);
     dmac.acknowledge(5u);
     if (!rpc.scheduler_barrier())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     rpc.set_ee_receive_busy(false);
     if (rpc.scheduler_barrier())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -348,6 +384,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (!sif1.set_dma(k_list, 1u, &dma_id) ||
         rpc.pending_binds() != 1u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     rpc.reset_for_reboot();
