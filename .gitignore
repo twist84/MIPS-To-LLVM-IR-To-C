@@ -11,3 +11,6 @@
 *.exe
 __pycache__/
 *.pyc
+
+/generated/
+/runtime/

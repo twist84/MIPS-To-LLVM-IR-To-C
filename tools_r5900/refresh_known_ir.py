@@ -13,6 +13,7 @@ import run_game
 import run_known_replays as known
 import shared_ee_ir as shared_ir
 import recovery_metrics as metrics
+from r5900_layout import EE_DIR, is_default_ee
 
 
 PROFILE_DIRS = {0: "", 1: "O1", 2: "O2", 3: "O3",
@@ -88,7 +89,7 @@ def refresh(elf, build, config, base, opt, jobs, *, ir_jobs=8):
     options = known.recovery_recompiler_options(ir_jobs)
     elf = elf.resolve(strict=True)
     base = base.resolve(strict=True)
-    work = base / PROFILE_DIRS[opt]
+    work = base if is_default_ee(base) else base / PROFILE_DIRS[opt]
     root = run_game.SOURCE_DIR
     with shared_ir.ir_lock(base):
         ir = base / "ir"
@@ -194,7 +195,7 @@ def main(argv=None):
     parser.add_argument("--elf", required=True, type=Path)
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--config", default="Release")
-    parser.add_argument("--base-work-dir", required=True, type=Path)
+    parser.add_argument("--base-work-dir", default=EE_DIR, type=Path)
     parser.add_argument("--emit-opt", type=int, choices=range(6), required=True)
     parser.add_argument("--emit-jobs", type=int, default=8)
     parser.add_argument("--ir-jobs", type=int, choices=range(33), default=8,

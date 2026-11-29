@@ -35,7 +35,8 @@ import recovery_metrics as metrics
 IR_NAME = re.compile(r"sub_0x([0-9a-fA-F]{1,8})_0x([0-9a-fA-F]{1,8})\.ll")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 CROSS_PC = "0x00109d50"
-DEFAULT_WORK = Path("build/ps2-game-hle")
+from r5900_layout import EE_DIR, RUNTIME_DIR, is_default_ee
+DEFAULT_WORK = EE_DIR
 
 
 @metrics.measure("manifest_read_validation")
@@ -444,7 +445,8 @@ def main(argv=None):
     build = args.build_dir.resolve()
     work = args.work_dir.resolve()
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    output = (args.output_dir or (work / "known-replays" / timestamp)).resolve()
+    default_output = (RUNTIME_DIR if is_default_ee(work) else work) / "known-replays" / timestamp
+    output = (args.output_dir or default_output).resolve()
     if output == work or output == work / "ir" or output == work / "objects":
         parser.error("--output-dir cannot replace guest cache directories")
     try:

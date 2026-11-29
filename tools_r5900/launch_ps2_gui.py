@@ -13,8 +13,8 @@ from ps2_direct_options import TOOL_OPTIONS, tool_arguments
 from resolve_ps2_boot import resolve_boot_elf
 
 ROOT = Path(__file__).resolve().parents[1]
-LOG_PATH = ROOT / "build" / "ps2-launcher.log"
-SETTINGS_PATH = ROOT / "build" / "ps2-launcher-settings.json"
+LOG_PATH = ROOT / "runtime" / "ps2-launcher.log"
+SETTINGS_PATH = ROOT / "runtime" / "ps2-launcher-settings.json"
 FORCE_CLOSE_HOLD_MS = 2000
 
 
@@ -62,8 +62,8 @@ DIAGNOSTIC_SETTINGS = {
 RUNTIME_SETTINGS = {
     "idle_skip": ("SDBZ_IDLE_SKIP", True, "Accelerate idle polling loops"),
     "pad_script": ("SDBZ_PAD0_SCRIPT", "200:8:cross", "Pad script"),
-    "iop_aot": ("SDBZ_IOP_AOT", str(ROOT / "build" / "iop-aot" / "modules"), "IOP AOT library or directory"),
-    "iop_capture": ("SDBZ_IOP_AOT_CAPTURE", str(ROOT / "build" / "iop-capture"), "Capture linked IRX modules"),
+    "iop_aot": ("SDBZ_IOP_AOT", str(ROOT / "generated" / "iop" / "aot" / "modules"), "IOP AOT library or directory"),
+    "iop_capture": ("SDBZ_IOP_AOT_CAPTURE", str(ROOT / "generated" / "iop" / "capture"), "Capture linked IRX modules"),
     "iop_verify": ("SDBZ_IOP_AOT_VERIFY", False, "Verify IOP AOT (diagnostic only)"),
     "trace_ipu": ("SDBZ_TRACE_IPU", False, "Trace IPU"),
     "trace_cdvd": ("SDBZ_TRACE_CDVD", False, "Trace CDVD"),
@@ -71,9 +71,9 @@ RUNTIME_SETTINGS = {
     "trace_iop_threads": ("SDBZ_TRACE_IOP_THREADS", False, "Dump IOP threads at exit"),
     "trace_iop_sema": ("SDBZ_TRACE_IOP_SEMA", "128", "IOP semaphore trace limit"),
     "trace_rpc_args": ("SDBZ_TRACE_RPC_ARGS", "0x80000593", "Trace RPC server ID"),
-    "frame_dir": ("SDBZ_FRAME_DUMP", str(ROOT / "build" / "ps2-game-hle" / "frames"), "Frame dump directory"),
+    "frame_dir": ("SDBZ_FRAME_DUMP", str(ROOT / "runtime" / "frames"), "Frame dump directory"),
     "frame_interval": (None, "60", "Frame dump interval (fields)"),
-    "dump_ram": ("SDBZ_DUMP_RAM", str(ROOT / "build" / "ps2-game-hle" / "ee-ram.bin"), "EE RAM dump file"),
+    "dump_ram": ("SDBZ_DUMP_RAM", str(ROOT / "runtime" / "ee-ram.bin"), "EE RAM dump file"),
 }
 
 # A populated value is not an opt-in. These switches are persisted separately
@@ -411,14 +411,15 @@ def default_settings():
 def batch_tool_defaults(disc):
     """Map the batch launcher's full-replay defaults to each tool's CLI."""
     numeric = default_settings()["numeric"]
-    work = Path("build") / "ps2-game-hle"
+    work = Path("generated") / "ee"
+    session = Path("runtime")
     disc = Path(disc).expanduser()
     common = {
         "--disc-folder": str(disc),
-        "--report": str(work / "first-boot.json"),
-        "--gs-snapshot": str(work / "gs-display.ppm"),
-        "--gs-upload-snapshot": str(work / "gs-upload.ppm"),
-        "--gs-webgpu-snapshot": str(work / "gs-webgpu.ppm"),
+        "--report": str(session / "first-boot.json"),
+        "--gs-snapshot": str(session / "gs-display.ppm"),
+        "--gs-upload-snapshot": str(session / "gs-upload.ppm"),
+        "--gs-webgpu-snapshot": str(session / "gs-webgpu.ppm"),
         "--gs-webgpu-window": True,
         "--max-dispatches": numeric["MAX_REPLAY_DISPATCHES"],
         "--loop-budget": "1000000",

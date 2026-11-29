@@ -8,7 +8,7 @@ Examples:
   python tools_r5900/run_game.py SLUS_214.42 --build-dir build --trace
   python tools_r5900/run_game.py SLUS_214.42 --hle-startup --auto-expand=16 --trace
   python tools_r5900/run_game.py SLUS_214.42 --extra-functions=0x17f018,0x17edc8
-  python tools_r5900/run_game.py SLUS_214.42 --functions=all --work-dir=build/sdbz
+  python tools_r5900/run_game.py SLUS_214.42 --functions=all --work-dir=generated/ee
 """
 import argparse
 import functools
@@ -29,7 +29,7 @@ import time
 _tools_path = str(Path(__file__).resolve().parent)
 if _tools_path not in sys.path:
     sys.path.insert(0, _tools_path)
-from r5900_layout import SOURCE_DIR, tools_dir
+from r5900_layout import SOURCE_DIR, tools_dir, EE_DIR, history_dir
 import shared_ee_ir as shared_ir
 import recovery_metrics as metrics
 
@@ -495,7 +495,7 @@ def archive_known_function_manifest(path, snapshot):
         owner = shared_ir.ir_directory(owner).parent
     if owner.name.startswith("recovery-"):
         owner = owner.parent
-    folder = owner.parent / "ee-known-manifests"
+    folder = history_dir(owner)
     folder.mkdir(parents=True, exist_ok=True)
     destination = folder / (
         f"ee-{inputs['ELF'][:12]}-{len(hashes):06d}-{digest[:16]}.json"
@@ -1488,7 +1488,7 @@ def main(argv=None):
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--config", default="Release", choices=("Debug", "Release", "RelWithDebInfo", "MinSizeRel"),
                         help="CMake configuration for multi-config generators (default: Release)")
-    parser.add_argument("--work-dir", type=Path, default=Path("build/game-run"))
+    parser.add_argument("--work-dir", type=Path, default=EE_DIR)
     parser.add_argument(
         "--functions", default="entry",
         help="'entry' (default), a positive function cap, or 'all'",

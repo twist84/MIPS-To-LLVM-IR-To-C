@@ -293,6 +293,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
     parser.add_argument("--work-dir", required=True, type=Path)
+    parser.add_argument("--session-dir", type=Path,
+                        help="Separate runtime logs, catalog and replay provenance from generated code")
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument(
         "--gs-snapshot", type=Path,
@@ -393,18 +395,20 @@ def main(argv=None):
         except (OSError, ValueError, KeyError) as exc:
             print(f"EE discovery evidence unavailable: {exc}", file=sys.stderr, flush=True)
     report = args.report.resolve()
-    catalog_path = work / ("quick-probe-iop-disc-catalog.json" if args.quick_probe
+    session_dir = args.session_dir.resolve() if args.session_dir is not None else work
+    catalog_path = session_dir / ("quick-probe-iop-disc-catalog.json" if args.quick_probe
                            else "iop-disc-catalog.json")
-    boot_log = work / ("quick-probe.log" if args.quick_probe else "boot.log")
-    expansion_log = boot_log if args.quick_probe else work / "expansion.log"
+    boot_log = session_dir / ("quick-probe.log" if args.quick_probe else "boot.log")
+    expansion_log = boot_log if args.quick_probe else session_dir / "expansion.log"
     metadata_path = ir_directory(work) / "ee_functions.json"
-    provenance_path = work / ("quick-probe-provenance.json" if args.quick_probe
+    provenance_path = session_dir / ("quick-probe-provenance.json" if args.quick_probe
                               else "replay-provenance.json")
     if report in (args.elf.resolve(), args.driver.resolve(), catalog_path,
                   boot_log, expansion_log, metadata_path, provenance_path, work / "translation-cache.json",
                   work / EVIDENCE_NAME):
         parser.error("report path must be distinct from inputs, logs, and cache metadata")
     work.mkdir(parents=True, exist_ok=True)
+    session_dir.mkdir(parents=True, exist_ok=True)
     report.parent.mkdir(parents=True, exist_ok=True)
     if args.no_iop_catalog and args.iop_auto_irx:
         parser.error("--iop-auto-irx requires disc catalog discovery")
