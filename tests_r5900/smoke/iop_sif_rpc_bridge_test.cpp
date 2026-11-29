@@ -1695,24 +1695,26 @@ int main()
         return fail("64-byte CDVD Init BIND did not reply through SIF0");
     }
 
-    // An unregistered CDVDFSV server remains unsupported. A valid
-    // identity alone must not synthesize another server or interrupt.
+    // An unregistered CDVDFSV server gets the normal BIND completion,
+    // but its descriptor pointers must be null and no server is created.
     dmac.acknowledge(5u);
     dmac.acknowledge(6u);
     memory.write32(bind_source + 32u, 0x80000594u);
-    iop::s_sif1_dma_diagnostic cdvd_rejection{};
-    if (sif1.set_dma(list, 1u, &dma_id, &cdvd_rejection) ||
-        cdvd_rejection.m_failure !=
-            iop::e_sif1_dma_failure::unsupported_rpc_packet ||
-        cdvd_rejection.m_rpc_server != 0x80000594u ||
-        cdvd_rejection.m_rpc_client != 0x005688a8u ||
-        memory.read32(ee_receive + 36u) !=
-            (iop::c_sif_rpc_bridge::k_cdvd_init_server ^
-             iop::c_sif_rpc_bridge::k_server_xor) ||
+    if (!sif1.set_dma(list, 1u, &dma_id) ||
+        memory.read32(ee_receive + 0u) != 48u ||
+        memory.read32(ee_receive + 8u) !=
+            iop::c_sif_rpc_bridge::k_reply_cid ||
+        memory.read32(ee_receive + 28u) != 0x005688a8u ||
+        memory.read32(ee_receive + 32u) !=
+            iop::c_sif_rpc_bridge::k_bind_cid ||
+        memory.read32(ee_receive + 36u) != 0u ||
+        memory.read32(ee_receive + 40u) != 0u ||
+        memory.read32(ee_receive + 44u) != 0u ||
         rpc.pending_replies() != 0u ||
-        (dmac.status() & ((1u << 5u) | (1u << 6u))) != 0u)
+        (dmac.status() & (1u << 5u)) == 0u ||
+        kernel.module(1u) != nullptr)
     {
-        return fail("unsupported CDVDFSV bind fabricated a response");
+        return fail("unregistered CDVDFSV bind lacked a null-descriptor reply");
     }
     memory.write32(bind_source + 28u, 0x15000u);
 
