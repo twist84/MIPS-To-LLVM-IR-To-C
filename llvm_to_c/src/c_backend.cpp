@@ -36,7 +36,7 @@ unsigned width(const llvm::Type* type)
         reject("only scalar integer values are supported");
     }
     const unsigned bits = type->getIntegerBitWidth();
-    if (bits != 1u && bits != 8u && bits != 16u && bits != 32u && bits != 64u)
+    if (bits != 1u && bits != 8u && bits != 16u && bits != 32u && bits != 64u && bits != 128u)
     {
         reject("unsupported integer width: " + std::to_string(bits));
     }
@@ -106,12 +106,42 @@ std::string c_type(const llvm::Type* type)
         return "void";
     }
     const unsigned bits = width(type);
+    if (bits == 128u)
+    {
+        return "llvm_to_c_u128";
+    }
     return bits == 1u ? "bool" : "uint" + std::to_string(bits) + "_t";
 }
 
 std::string literal(uint64_t value)
 {
     return "UINT64_C(" + std::to_string(value) + ")";
+}
+
+std::string integer_literal(const llvm::ConstantInt& constant)
+{
+    const unsigned bits = width(constant.getType());
+    if (bits == 1u)
+    {
+        return constant.isZero() ? "false" : "true";
+    }
+    if (bits == 128u)
+    {
+        const auto& value = constant.getValue();
+        const auto high = value.lshr(64u).trunc(64u).getZExtValue();
+        const auto low = value.trunc(64u).getZExtValue();
+        return "(((llvm_to_c_u128)" + literal(high) + " << 64u) | " + literal(low) + ")";
+    }
+    return literal(constant.getZExtValue());
+}
+
+std::string sign_bit(unsigned bits)
+{
+    if (bits == 128u)
+    {
+        return "((llvm_to_c_u128)1u << 127u)";
+    }
+    return literal(uint64_t{1} << (bits - 1u));
 }
 
 std::string narrow(const llvm::Type* type, const std::string& value)
@@ -128,9 +158,10 @@ std::string narrow(const llvm::Type* type, const std::string& value)
     return "(" + c_type(type) + ")(" + value + ")";
 }
 
-std::string wide(const std::string& value)
+std::string wide(const std::string& value, unsigned bits = 64u)
 {
-    return "((uint64_t)(" + value + "))";
+    return std::string("((") + (bits == 128u ? "llvm_to_c_u128" : "uint64_t") +
+           ")(" + value + "))";
 }
 
 std::string symbol(const llvm::Function& function)
@@ -324,7 +355,7 @@ private:
         const auto* type = constant->getType();
         if (const auto* integer = llvm::dyn_cast<llvm::ConstantInt>(constant))
         {
-            return narrow(type, literal(integer->getZExtValue()));
+            return narrow(type, integer_literal(*integer));
         }
         if (llvm::isa<llvm::ConstantPointerNull>(constant))
         {
@@ -432,6 +463,10 @@ public:
             {
                 reject("public i1 ABI is not supported");
             }
+            if (type->isIntegerTy(128))
+            {
+                reject("by-value i128 function ABI is unsupported");
+            }
             return c_type(type);
         };
         if (m_function.hasDLLExportStorageClass())
@@ -538,12 +573,7 @@ private:
     {
         if (const auto* constant = llvm::dyn_cast<llvm::ConstantInt>(operand))
         {
-            const auto bits = width(constant->getType());
-            if (bits == 1u)
-            {
-                return constant->isZero() ? "false" : "true";
-            }
-            return literal(constant->getZExtValue());
+            return integer_literal(*constant);
         }
         if (llvm::isa<llvm::ConstantPointerNull>(operand))
         {
@@ -674,9 +704,10 @@ private:
                     reject("unsupported overflow intrinsic call");
                 }
                 const auto* type = call->getArgOperand(0)->getType();
-                const auto sign = literal(uint64_t{1} << (width(type) - 1u));
-                const auto a = wide(value(call->getArgOperand(0)));
-                const auto b = wide(value(call->getArgOperand(1)));
+                const auto bits = width(type);
+                const auto sign = sign_bit(bits);
+                const auto a = wide(value(call->getArgOperand(0)), bits);
+                const auto b = wide(value(call->getArgOperand(1)), bits);
                 const bool add = call->getCalledFunction()->getIntrinsicID() ==
                                  llvm::Intrinsic::sadd_with_overflow;
                 const auto result = value(call) + "_result";
@@ -686,7 +717,7 @@ private:
                       << narrow(type, a + (add ? " + " : " - ") + b) << ";\n";
                 m_out << "    " << value(call) << "_overflow = ((("
                       << (add ? "~" : "") << "(" << a << " ^ " << b << ") & ("
-                      << a << " ^ " << wide(result) << ")) & " << sign << ") != 0u);\n";
+                      << a << " ^ " << wide(result, bits) << ")) & " << sign << ") != 0u);\n";
                 return;
             }
             const auto* type = call->getFunctionType();
@@ -717,6 +748,10 @@ private:
                 // pointer representations are supported.
                 const auto callback_type = [](const llvm::Type* t)
                 {
+                    if (t->isIntegerTy(128))
+                    {
+                        reject("by-value i128 callback ABI is unsupported");
+                    }
                     return c_type(t);
                 };
                 expression = "((" + callback_type(type->getReturnType()) + " (*)(";
@@ -833,7 +868,9 @@ private:
                 }
                 first = false;
                 const auto scale = gep_stride(current, layout);
-                const auto sign = literal(uint64_t{1} << (width(index->getType()) - 1u));
+                const auto index_bits = width(index->getType());
+                // The DataLayout index width is 64; wider indices truncate.
+                const auto sign = sign_bit(index_bits > 64u ? 64u : index_bits);
                 const auto offset = "((" + wide(value(index)) + " ^ " + sign + ") - " + sign + ")";
                 expression += " + (uintptr_t)(" + offset + " * " + literal(scale) + ")";
             }
@@ -856,11 +893,11 @@ private:
                 return;
             }
             const unsigned bits = width(cmp->getOperand(0)->getType());
-            std::string a = wide(value(cmp->getOperand(0)));
-            std::string b = wide(value(cmp->getOperand(1)));
+            std::string a = wide(value(cmp->getOperand(0)), bits);
+            std::string b = wide(value(cmp->getOperand(1)), bits);
             if (cmp->isSigned())
             {
-                const auto sign = literal(uint64_t{1} << (bits - 1u));
+                const auto sign = sign_bit(bits);
                 a = "(" + a + " ^ " + sign + ")";
                 b = "(" + b + " ^ " + sign + ")";
             }
@@ -889,10 +926,11 @@ private:
             inst.getOpcode() == I::SExt)
         {
             const unsigned bits = width(inst.getOperand(0)->getType());
-            std::string a = wide(value(inst.getOperand(0)));
+            const auto dest_bits = width(inst.getType());
+            std::string a = wide(value(inst.getOperand(0)), bits > dest_bits ? bits : dest_bits);
             if (inst.getOpcode() == I::SExt)
             {
-                const auto sign = literal(uint64_t{1} << (bits - 1u));
+                const auto sign = sign_bit(bits);
                 a = "(" + a + " ^ " + sign + ") - " + sign;
             }
             assign(inst, a);
@@ -901,8 +939,8 @@ private:
         if (const auto* binary = llvm::dyn_cast<llvm::BinaryOperator>(&inst))
         {
             const unsigned bits = width(binary->getType());
-            const auto a = wide(value(binary->getOperand(0)));
-            const auto b = wide(value(binary->getOperand(1)));
+            const auto a = wide(value(binary->getOperand(0)), bits);
+            const auto b = wide(value(binary->getOperand(1)), bits);
             const char* op = nullptr;
             switch (inst.getOpcode())
             {
@@ -918,12 +956,12 @@ private:
             case I::URem: op = "%"; break;
             case I::SDiv:
             case I::SRem:
-                assign(inst, "llvm_to_c_signed_divrem(" + a + ", " + b + ", " +
+                assign(inst, std::string(bits == 128u ? "llvm_to_c_signed_divrem128(" : "llvm_to_c_signed_divrem(") + a + ", " + b + ", " +
                              std::to_string(bits) + "u, " +
                              (inst.getOpcode() == I::SRem ? "1u)" : "0u)"));
                 return;
             case I::AShr:
-                assign(inst, "llvm_to_c_ashr(" + a + ", " + b + ", " +
+                assign(inst, std::string(bits == 128u ? "llvm_to_c_ashr128(" : "llvm_to_c_ashr(") + a + ", " + b + ", " +
                              std::to_string(bits) + "u)");
                 return;
             default: reject(std::string("unsupported opcode: ") + inst.getOpcodeName());
@@ -974,6 +1012,26 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             << "#error unsupported big-endian C target\n#endif\n"
             << "#if defined(_WIN32)\n#define LLVM_TO_C_EXPORT __declspec(dllexport)\n#else\n#define LLVM_TO_C_EXPORT __attribute__((visibility(\"default\")))\n#endif\n"
             << "static_assert(CHAR_BIT == 8 && sizeof(bool) == 1 && sizeof(void *) == 8 && sizeof(uintptr_t) == 8, \"unsupported C target ABI\");\n\n"
+            << "typedef unsigned _BitInt(128) llvm_to_c_u128;\n"
+            << "static_assert(sizeof(llvm_to_c_u128) == 16, \"unsupported i128 storage\");\n\n"
+            << "static inline llvm_to_c_u128 llvm_to_c_ashr128(llvm_to_c_u128 a, llvm_to_c_u128 b, unsigned bits)\n"
+            << "{\n"
+            << "    if (b == 0u || b >= bits) return a;\n"
+            << "    const llvm_to_c_u128 sign = (llvm_to_c_u128)1u << 127u;\n"
+            << "    const llvm_to_c_u128 mask = ~(llvm_to_c_u128)0;\n"
+            << "    return (a >> b) | ((a & sign) ? (mask ^ (mask >> b)) : (llvm_to_c_u128)0);\n"
+            << "}\n\n"
+            << "static inline llvm_to_c_u128 llvm_to_c_signed_divrem128(llvm_to_c_u128 a, llvm_to_c_u128 b, unsigned bits, bool rem)\n"
+            << "{\n"
+            << "    (void)bits;\n"
+            << "    const llvm_to_c_u128 sign = (llvm_to_c_u128)1u << 127u;\n"
+            << "    const bool neg_a = (a & sign) != 0u;\n"
+            << "    const bool neg_b = (b & sign) != 0u;\n"
+            << "    const llvm_to_c_u128 mag_a = neg_a ? (llvm_to_c_u128)0 - a : a;\n"
+            << "    const llvm_to_c_u128 mag_b = neg_b ? (llvm_to_c_u128)0 - b : b;\n"
+            << "    const llvm_to_c_u128 mag = rem ? mag_a % mag_b : mag_a / mag_b;\n"
+            << "    return (rem ? neg_a : (neg_a != neg_b)) ? (llvm_to_c_u128)0 - mag : mag;\n"
+            << "}\n\n"
             << "static inline uint64_t llvm_to_c_ashr(uint64_t a, uint64_t b, unsigned bits)\n"
             << "{\n"
             << "    const uint64_t sign = UINT64_C(1) << (bits - 1u);\n"

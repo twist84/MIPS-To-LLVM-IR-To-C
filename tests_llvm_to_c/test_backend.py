@@ -294,6 +294,7 @@ with tempfile.TemporaryDirectory() as directory:
         "@g = internal global i32 1\ndefine ptr @f() { ret ptr @g }",
         "@g = private constant <{ i8, i32 }> <{ i8 0, i32 1 }>\ndefine ptr @f() { ret ptr @g }",
         "@g = private constant i32 poison\ndefine ptr @f() { ret ptr @g }",
+        "define i128 @f(i128 %a) { ret i128 %a }",
         "define i32 @f() { ret i32 poison }",
         "not LLVM IR",
     ):
@@ -382,9 +383,13 @@ with tempfile.TemporaryDirectory() as directory:
         print("IOP AOT shared-library registration: PASS")
     # Evaluate C23 wide integers independently of backend support.
     probe_dir = Path(__file__).parent
+    probe_ir = probe_dir / "bitint_probe.ll"
+    probe_c = root / "bitint-translated.c"
+    run(CONVERTER, str(probe_ir), str(probe_c))
     for opt in ("-O0", "-O2"):
-        probe = root / ("bitint-probe" + suffix)
-        run(CLANG, "-std=c23", opt, str(probe_dir / "bitint_probe.c"),
-            str(probe_dir / "bitint_probe.ll"), "-o", str(probe))
-        print(opt, run(str(probe)).stdout.decode().strip())
+        for label, implementation in (("native", probe_ir), ("translated", probe_c)):
+            probe = root / ("bitint-probe" + suffix)
+            run(CLANG, "-std=c23", opt, str(probe_dir / "bitint_probe.c"),
+                str(implementation), "-o", str(probe))
+            print(label, opt, run(str(probe)).stdout.decode().strip())
     print("LLVM-to-C foundation: PASS")

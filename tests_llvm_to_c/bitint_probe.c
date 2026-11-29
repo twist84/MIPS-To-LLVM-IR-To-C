@@ -13,7 +13,14 @@ static void candidate(void *out, const void *left, const void *right)
     t_u128 a, b;
     memcpy(&a, left, sizeof(a));
     memcpy(&b, right, sizeof(b));
-    t_u128 result = (a + b) ^ (a * b) ^ (a >> 65);
+    const t_u128 sign = (t_u128)1 << 127;
+    const t_u128 all = ~(t_u128)0;
+    const t_u128 sar = (a >> 65) | ((a & sign) ? (all ^ (all >> 65)) : 0);
+    const uint64_t low = (uint64_t)b;
+    const t_u128 extended = (low & (UINT64_C(1) << 63))
+        ? ((t_u128)low | (all << 64)) : (t_u128)low;
+    const t_u128 chosen = ((a ^ sign) < (b ^ sign)) ? extended : (t_u128)low;
+    t_u128 result = (a + b) ^ (a * b) ^ (a >> 65) ^ sar ^ chosen ^ sign;
     memcpy(out, &result, sizeof(result));
 }
 

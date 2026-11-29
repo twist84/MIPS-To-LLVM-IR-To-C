@@ -8,7 +8,7 @@ the first architectural integration target is the existing PS2 IOP lifter.
 
 - Read LLVM textual IR and bitcode through LLVM's parser and verifier.
 - Inventory definitions, declarations, globals, opcodes, and call categories.
-- Emit deterministic C23 for a strict scalar subset: i1/i8/i16/i32/i64,
+- Emit deterministic C23 for a strict scalar subset: i1/i8/i16/i32/i64/i128,
   integer add/sub/mul, bitwise operations, shifts, integer comparisons,
   truncation/extension, select, branches, switches, PHIs and returns.
 - Use unsigned representations and explicit narrowing to avoid C signed
@@ -37,7 +37,8 @@ Poison/undef/freeze semantics, packed/vector GEP, dynamic allocas,
 volatile/atomic operations, nonzero address spaces, pointer/integer casts,
 variadic and special calling conventions, other intrinsics, mutable/external globals, general constant expressions,
 floating point,
-vector and wide types, and public i1 function definitions/declarations are
+vector types, other integer widths, by-value i128 function/callback ABI,
+and public i1 function definitions/declarations are
 not implemented. Direct and indirect i8/i16 calls use the conventional x64
 low-bit C ABI. LLVM i1 SSA values use native C23 bool, with explicit
 low-bit masking for modulo-2 arithmetic and truncation. Indirect i1 arguments
@@ -124,14 +125,15 @@ memcpy instead of the freestanding LLVM DLL linker options.
 The EE inventory CI stage builds existing scalar, control-flow, checked
 arithmetic, MMI and COP1 fixtures using the production R5900 emitter.
 It verifies every module, records opcode/type/GEP/alloca counts and the first
-conversion rejection, and uploads the IR and JSON report. Scalar and control
+conversion rejection, and uploads the IR and JSON report. Scalar, control, checked ADD/DADD and COP1 equality
 fixtures must now translate and compile as C; remaining fixtures are inventoried. A successful audit
 is not a claim that EE translation works. Next: lower the reported EE scalar
 ABI and memory operations; validate IOP runtime integration and inventory VU1. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
 MSVC's native C frontend is not a baseline requirement; clang-cl or Clang
-is the intended Windows C23 compiler. The _BitInt(128) probe evaluates
-representation, arithmetic and memory round trips separately from the
-converter; by-value wide integer ABI and full i128 lowering remain unvalidated.
+is the intended Windows C23 compiler. The C23 unsigned _BitInt(128) representation supports scalar i128 SSA,
+constants, casts, integer arithmetic, comparisons and memory round trips.
+The probe compares both native LLVM and generated C against a separate C
+implementation at O0/O2. Wide by-value ABI remains deliberately rejected.
 No game-specific semantics belong in this backend.
