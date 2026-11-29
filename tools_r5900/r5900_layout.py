@@ -63,14 +63,14 @@ def game_directory(elf, *, claim=False):
     directory = GENERATED_DIR / key
     runtime = RUNTIME_DIR / key
     # Both directories authenticate their owner independently: removing
-    # generated code must not make persistent saves available to a collision.
+    # generated code must not mix diagnostics and recovery data across ELF revisions.
     check_identity(directory, identity)
     check_identity(runtime, identity)
     if claim:
         claim_identity(runtime, identity)
         claim_identity(directory, identity)
         for name in ("memcards", "patches"):
-            (runtime / name).mkdir(exist_ok=True)
+            (RUNTIME_DIR / name).mkdir(exist_ok=True)
     return directory
 
 

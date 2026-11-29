@@ -603,11 +603,14 @@ def test_pcsx2_elf_output_identity():
             assert layout.is_default_ee(game / "ee")
             runtime = root / "runtime" / game.name
             assert layout.game_runtime_dir(game / "ee") == runtime
-            assert (runtime / "memcards").is_dir()
-            assert (runtime / "patches").is_dir()
+            shared = root / "runtime"
+            assert (shared / "memcards").is_dir()
+            assert (shared / "patches").is_dir()
+            assert not (runtime / "memcards").exists()
+            assert not (runtime / "patches").exists()
             assert json.loads((runtime / "elf-identity.json").read_text()) == json.loads((game / "elf-identity.json").read_text())
-            card = runtime / "memcards" / "slot1.ps2"
-            patch_file = runtime / "patches" / "12345678.pnach"
+            card = shared / "memcards" / "slot1.ps2"
+            patch_file = shared / "patches" / "12345678.pnach"
             card.write_bytes(b"saved card")
             patch_file.write_text("user patch", encoding="utf-8")
             assert layout.game_directory(elf, claim=True) == game
@@ -628,7 +631,9 @@ def test_pcsx2_elf_output_identity():
             elf.write_bytes(bytes.fromhex("79563412aabbcc"))
             other = layout.game_directory(elf, claim=True)
             assert other.name == "SLUS_214.42_12345679" and other != game
-            assert not (root / "runtime" / other.name / "memcards" / "slot1.ps2").exists()
+            assert not (shared / other.name / "memcards").exists()
+            assert not (shared / other.name / "patches").exists()
+            assert patch_file.read_text(encoding="utf-8") == "user patch"
             assert card.read_bytes() == b"saved card"
 
 
