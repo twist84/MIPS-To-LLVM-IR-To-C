@@ -5,6 +5,7 @@
 #include <bitset>
 #include <cstdio>
 #include <string>
+#include <span>
 
 namespace ee
 {
@@ -19,6 +20,24 @@ using t_vu1_aot_info = const uint32_t* (*)();
 using t_vu1_aot_code = const uint8_t* (*)();
 using t_vu1_aot_mul_profile = void (*)(uint64_t*);
 using t_vu1_code = std::array<uint8_t, c_ee_vu1::k_memory_size>;
+
+struct s_vu1_aot_exports
+{
+    t_vu1_aot_info m_info;
+    t_vu1_aot_code m_code;
+    t_vu1_aot_entry m_entry;
+    t_vu1_aot_mul_profile m_mul_profile;
+};
+
+struct s_vu1_aot_table
+{
+    uint32_t m_version;
+    uint32_t m_count;
+    const s_vu1_aot_exports* m_programs;
+};
+
+inline constexpr uint32_t k_vu1_aot_table_version = 1u;
+using t_vu1_aot_table = const s_vu1_aot_table* (*)();
 
 enum class e_vu1_aot_fallback : uint32_t
 {
@@ -38,6 +57,7 @@ public:
     c_ee_vu1_aot& operator=(const c_ee_vu1_aot&) = delete;
 
     bool open(const std::string& path, std::string* error);
+    bool register_table(const s_vu1_aot_table* table, std::string* error);
     size_t open_directory(const std::string& path, std::string* error);
     bool enable_capture(const std::string& path, std::string* error,
         bool misses_only = false);
@@ -62,7 +82,7 @@ public:
     {
         return m_fallback_reasons[static_cast<size_t>(reason)];
     }
-    size_t program_count() const { return m_libraries.size(); }
+    size_t program_count() const { return m_program_count; }
 
 private:
     struct s_code_range
@@ -93,6 +113,10 @@ private:
         uint64_t m_profiled_pairs = 0u;
         uint64_t m_compiled_exclusive_ns = 0u;
     };
+    bool register_programs(std::span<const s_vu1_aot_exports> exports, std::string* error);
+    bool validate_program(const s_vu1_aot_exports& exports, uint32_t& start,
+        s_program& program, std::string* error) const;
+    size_t m_program_count = 0u;
     std::array<std::vector<s_program>, 2048> m_programs;
     std::vector<void*> m_libraries;
     std::string m_capture_path;
