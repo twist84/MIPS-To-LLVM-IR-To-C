@@ -543,6 +543,25 @@ def make_heap_boundary_elf(path):
         0x2403003e,
         0x0000000c,
         0x00407021,  # t6 = 0x00642000 regardless of A0
+        0x3c050010,  # a1 = explicit stack base 0x00100000
+        0x3c060001,  # a2 = stack size 0x00010000
+        0x3c070012,  # a3 = CRT argument area 0x00120000
+        0x2403003c,  # SetupThread
+        0x0000000c,
+        0x00407821,  # t7 = 0x00110000
+        0x3c040056,
+        0x3484aefc,  # a0 = heap base 0x0056aefc, above the stack
+        0x3c050001,  # a1 = explicit heap size 0x00010000
+        0x2403003d,  # SetupHeap
+        0x0000000c,
+        0x00408021,  # s0 = 0x0057aefc
+        0x2403003e,  # EndOfHeap
+        0x0000000c,
+        0x00408821,  # s1 = 0x0057aefc
+        0x8cf20000,  # s2 = argc
+        0x8cf30004,  # s3 = argv[0] pointer
+        0x8cf40008,  # s4 = argv[1] terminator
+        0x8e750000,  # s5 = first four bytes of argv[0]
         0x00000008,  # jr zero
         0x00000000,  # delay-slot nop
     )
@@ -3514,7 +3533,9 @@ def main():
 
         with tempfile.TemporaryDirectory(prefix="ee-native-heap-boundary-") as tmp:
             root = Path(tmp)
-            elf = root / "kernel-heap.elf"
+            disc = root / "disc"
+            elf = disc / "boot" / "kernel-heap.elf"
+            elf.parent.mkdir(parents=True)
             make_heap_boundary_elf(elf)
             report_path = root / "heap.json"
             command = [
@@ -3538,7 +3559,7 @@ def main():
             assert "HLE EndOfHeap:" not in without_hle.stdout
 
             with_hle = subprocess.run(
-                command + ["--no-recompile", "--hle-startup"],
+                command + ["--no-recompile", "--hle-startup", "--disc-folder", str(disc)],
                 capture_output=True, text=True, check=False,
             )
             assert with_hle.returncode == 3, with_hle.stdout + with_hle.stderr
@@ -3548,6 +3569,9 @@ def main():
                 "HLE EndOfHeap: id=1 end=0x01ffb000",
                 "HLE SetupHeap: base=0x00640000 end=0x00642000 size=0x00002000",
                 "HLE EndOfHeap: id=1 end=0x00642000",
+                r"HLE SetupThread disc argv[0]: cdrom0:\boot\kernel-heap.elf;1",
+                "HLE SetupHeap: base=0x0056aefc end=0x0057aefc size=0x00010000",
+                "HLE EndOfHeap: id=1 end=0x0057aefc",
             ):
                 assert trace_line in with_hle.stdout, (
                     trace_line, with_hle.stdout, with_hle.stderr
@@ -3564,6 +3588,13 @@ def main():
             assert regs[12] == 0x00642000, state # SetupHeap(size) result
             assert regs[13] == 0x00642000, state # EndOfHeap updated
             assert regs[14] == 0x00642000, state # EndOfHeap ignores A0
+            assert regs[15] == 0x00110000, state # explicit stack top
+            assert regs[16] == 0x0057aefc, state # heap above the stack
+            assert regs[17] == 0x0057aefc, state # exact process heap limit
+            assert regs[18] == 1, state
+            assert regs[19] == 0x00120044, state
+            assert regs[20] == 0, state
+            assert regs[21] == int.from_bytes(b"cdro", "little"), state
 
         with tempfile.TemporaryDirectory(prefix="ee-native-shared-heap-") as tmp:
             root = Path(tmp)

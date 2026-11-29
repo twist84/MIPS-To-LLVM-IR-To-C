@@ -508,6 +508,58 @@ int main()
         return fail("IOP HLE reset/reinstall lifecycle was inconsistent");
     }
 
+    constexpr uint32_t user_table = 0x1d000u;
+    constexpr uint32_t user_handler = 0x1d100u;
+    constexpr uint32_t user_result = 0x1d200u;
+    constexpr uint32_t user_gp = 0x1d300u;
+    auto& registers = kernel.cpu().state().m_gpr;
+    registers[4] = user_table;
+    registers[5] = 16u;
+    if (!commands.handle_syscall(kernel, iop::c_sifcmd_bridge::k_service_base + 8u))
+    {
+        return fail("cannot install a guest SIF command table");
+    }
+    registers[4] = 1u;
+    registers[5] = user_handler;
+    registers[6] = user_result;
+    registers[28] = user_gp;
+    if (!kernel.cpu().write32(user_handler, 0x8c880010u) ||      // lw t0,16(a0)
+        !kernel.cpu().write32(user_handler + 4u, 0xacbc0004u) || // sw gp,4(a1)
+        !kernel.cpu().write32(user_handler + 8u, 0x03e00008u) || // jr ra
+        !kernel.cpu().write32(user_handler + 12u, 0xaca80000u) || // sw t0,0(a1)
+        !commands.handle_syscall(kernel, iop::c_sifcmd_bridge::k_service_base + 10u))
+    {
+        return fail("cannot register a guest user command handler");
+    }
+    for (uint32_t offset = 0u; offset < 112u; offset += 4u)
+    {
+        ee_ram.write32(k_source + offset, 0u);
+    }
+    ee_ram.write32(k_source, 112u);
+    ee_ram.write32(k_source + 8u, 1u);
+    ee_ram.write32(k_source + 16u, 0x64u);
+    descriptor(ee_ram, k_list, k_source,
+               iop::c_sifcmd_bridge::k_command_buffer, 112u, 0x44u);
+    if (!transport.set_dma(k_list, 1u, &dma_id))
+    {
+        return fail("registered guest user command was rejected");
+    }
+    // The callback must see its own packet even after the mailbox changes.
+    kernel.cpu().write32(iop::c_sifcmd_bridge::k_command_buffer + 16u, 0u);
+    (void)kernel.run(64u, 64u);
+    uint32_t observed_gp = 0u;
+    if (!kernel.cpu().read32(user_result, &iop_word) || iop_word != 0x64u ||
+        !kernel.cpu().read32(user_result + 4u, &observed_gp) || observed_gp != user_gp)
+    {
+        return fail("guest SIF callback did not receive its packet, argument and GP");
+    }
+    registers[4] = 1u;
+    if (!commands.handle_syscall(kernel, iop::c_sifcmd_bridge::k_service_base + 11u) ||
+        transport.set_dma(k_list, 1u, &dma_id))
+    {
+        return fail("removed guest SIF command handler remained callable");
+    }
+
     std::printf("IOP guest SIFCMD: PASS\n");
     return 0;
 }

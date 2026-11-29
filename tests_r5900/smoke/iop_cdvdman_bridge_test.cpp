@@ -304,11 +304,11 @@ int main()
     }
 
 
-    // Each supported CDVDMAN ordinal has an executable guest stub;
-    // unknown hardware commands still fail to link.
+    // Each supported CDVDMAN ordinal, including sceCdBreak, has an
+    // executable guest stub; unknown hardware commands still fail to link.
     for (uint16_t ordinal : {
         4u, 5u, 6u, 8u, 10u, 11u, 12u, 13u,
-        15u, 24u, 28u, 37u, 38u, 75u
+        15u, 24u, 28u, 37u, 38u, 39u, 75u
     })
     {
         uint32_t entry = 0u;
@@ -320,7 +320,7 @@ int main()
             return fail("supported CDVDMAN import has no guest stub");
         }
     }
-    for (uint16_t ordinal : {7u, 22u, 39u})
+    for (uint16_t ordinal : {7u, 22u})
     {
         uint32_t entry = 0u;
         if (kernel.lookup_library("cdvdman", ordinal, &entry))

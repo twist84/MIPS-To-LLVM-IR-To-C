@@ -169,6 +169,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (!sectors.valid() || !commands.install() ||
         !init_sifcmd_guest(kernel))
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     kernel.cpu().state().m_gpr[4] = 0u;
@@ -176,6 +178,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
             kernel, iop::c_sifcmd_bridge::k_service_base + 14u) ||
         kernel.cpu().state().m_gpr[2] != 0u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -187,6 +191,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
                iop::c_sifcmd_bridge::k_command_buffer, 24u);
     if (!sif1.set_dma(k_list, 1u, &dma_id))
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     dmac.acknowledge(6u);
@@ -210,25 +216,34 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
         memory.read32(k_receive + 16u) != 0xcafef00du ||
         (dmac.status() & (1u << 5u)) != 0u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
-    // An unrelated unknown server still fails atomically.
+    // A malformed BIND still fails atomically while a valid bind is deferred.
     dmac.acknowledge(6u);
-    memory.write32(k_packet + 32u, 0x8000beefu);
+    memory.write32(k_packet + 12u, 2u);
     iop::s_sif1_dma_diagnostic rejected{};
     if (sif1.set_dma(k_list, 1u, &dma_id, &rejected) ||
-        rejected.m_rpc_rejection != iop::e_rpc_rejection::unknown_server ||
+        rejected.m_rpc_rejection != iop::e_rpc_rejection::invalid_envelope ||
         rpc.pending_binds() != 1u ||
         rpc.pending_replies() != 0u ||
         memory.read32(k_receive + 16u) != 0xcafef00du)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
+
+    // Restore the valid BIND before reusing this packet for server 0x501.
+    memory.write32(k_packet + 12u, bind[3]);
 
     if (!kernel.cpu().write32(k_handler, 0x03e00008u) ||
         !kernel.cpu().write32(k_stack + 24u, k_queue))
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     const uint32_t thread_id = kernel.create_thread(
@@ -237,11 +252,15 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     // advance IOP time or answer the waiting EE client.
     if (thread_id == 0u || rpc.has_waiting_bind_guest_work())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     if (!kernel.start_thread(thread_id) ||
         !rpc.has_waiting_bind_guest_work())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     const iop::s_kernel_run_result guest_turn = kernel.run(1u, 1u);
@@ -254,6 +273,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     {
         // A real guest instruction must be permitted to execute without
         // prematurely manufacturing an RPC registration or EE IRQ.
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -262,10 +283,14 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (!commands.handle_syscall(
             kernel, iop::c_sifcmd_bridge::k_service_base + 19u))
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     if (rpc.pending_binds() != 1u || !rpc.scheduler_barrier())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -283,6 +308,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
         rpc.has_waiting_bind_guest_work() ||
         memory.read32(k_receive + 16u) != 0xcafef00du)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -294,6 +321,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
         rpc.pending_replies() != 1u ||
         memory.read32(k_receive + 16u) != 0xcafef00du)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     // Kernel HLE acknowledges DMA5 before running the EE callback.
@@ -303,6 +332,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (rpc.pump() || rpc.pending_replies() != 1u ||
         memory.read32(k_receive + 16u) != 0xcafef00du)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     rpc.set_ee_receive_busy(false);
@@ -318,6 +349,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
             (k_server ^ iop::c_sif_rpc_bridge::k_server_xor) ||
         (dmac.status() & (1u << 5u)) == 0u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -327,17 +360,23 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (!rpc.scheduler_barrier() || dmac.pending() != 0u ||
         rpc.pending_replies() != 0u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     rpc.set_ee_receive_busy(true);
     dmac.acknowledge(5u);
     if (!rpc.scheduler_barrier())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     rpc.set_ee_receive_busy(false);
     if (rpc.scheduler_barrier())
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
 
@@ -348,6 +387,8 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
     if (!sif1.set_dma(k_list, 1u, &dma_id) ||
         rpc.pending_binds() != 1u)
     {
+        std::fprintf(stderr,
+            "ARKD deferred BIND assertion failed at line %u\n", __LINE__);
         return false;
     }
     rpc.reset_for_reboot();
@@ -358,6 +399,11 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
 
 bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
 {
+    const auto fail_stage = [](int line) -> bool
+    {
+        std::fprintf(stderr, "Guest IOP SIFRPC lifecycle failed at line %d\n", line);
+        return false;
+    };
     // A registered guest IOP server cannot satisfy a bind before
     // sceSifInitRpc/SetRpcQueue/RegisterRpc have run. An EE RPC call
     // may only complete after the actual R3000 handler returns.
@@ -392,7 +438,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         memory, kernel.cpu(), dmac, &commands, &rpc);
     if (!sectors.valid() || !commands.install())
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     kernel.bind_syscall(
         [&](iop::c_kernel& active, uint32_t service)
@@ -411,7 +457,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             !kernel.cpu().read32(entry + 8u, &syscall_instruction) ||
             syscall_instruction != 0x0000000cu)
         {
-            return false;
+            return fail_stage(__LINE__);
         }
         if (ordinal == 14u)
         {
@@ -422,9 +468,9 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             loop_stub = entry;
         }
     }
-    // Both newly supported SIFCMD send variants must be backed by
-    // executable import stubs; #13 remains unimplemented.
-    for (uint16_t ordinal : {12u, 28u})
+    // All supported SIFCMD send variants, including legacy iSifSendCmd
+    // (#13), must be backed by executable import stubs.
+    for (uint16_t ordinal : {12u, 13u, 28u})
     {
         uint32_t entry = 0u;
         uint32_t opcode = 0u;
@@ -432,13 +478,8 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             !kernel.cpu().read32(entry + 8u, &opcode) ||
             opcode != 0x0000000cu)
         {
-            return false;
+            return fail_stage(__LINE__);
         }
-    }
-    uint32_t unimplemented = 0u;
-    if (kernel.lookup_library("sifcmd", 13u, &unimplemented))
-    {
-        return false;
     }
 
     iop::c_sif_rpc_bridge::s_request preview{};
@@ -448,11 +489,12 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         1u, 0x11000u, 0x1234u, 0x15000u, k_server
     };
     if (!init_sifcmd_guest(kernel) ||
-        rpc.prepare_command(bind, 36u, 0u, 0u,
-                            &preview, &rejection) ||
-        rejection != iop::e_rpc_rejection::unknown_server)
+        !rpc.prepare_command(bind, 36u, 0u, 0u,
+                             &preview, &rejection) ||
+        !preview.m_missing_bind_server ||
+        rejection != iop::e_rpc_rejection::none)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // R3000 JAL -> exported #14 -> syscall -> original caller.
@@ -465,19 +507,19 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         !kernel.cpu().write32(
             k_init_rpc_entry + 8u, 0x0000000du))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     const uint32_t init_id = kernel.create_thread(
         k_init_rpc_entry, 0u, 1u, 0x400u);
     if (init_id == 0u || !kernel.start_thread(init_id))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     const iop::s_kernel_run_result initialized = kernel.run(64u);
     if (initialized.m_stop != iop::e_kernel_stop::breakpoint ||
         initialized.m_guest_pc != k_init_rpc_entry + 8u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     // Actual guest callback increments the incoming argument word and
     // returns its buffer pointer in v0 to the SIFCMD finish trampoline.
@@ -499,7 +541,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         if (!kernel.cpu().write32(
                 k_function + i * 4u, handler[i]))
         {
-            return false;
+            return fail_stage(__LINE__);
         }
     }
     if (!kernel.cpu().write32(
@@ -508,13 +550,13 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         !kernel.cpu().write32(k_loop + 4u, 0u) ||
         !kernel.cpu().write32(k_loop + 8u, 0x0000000du))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     const uint32_t loop_id = kernel.create_thread(
         k_loop, 0u, 1u, 0x400u, k_queue);
     if (loop_id == 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     kernel.cpu().state().m_gpr[4] = k_queue;
@@ -523,11 +565,11 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             kernel, iop::c_sifcmd_bridge::k_service_base + 19u) ||
         kernel.cpu().state().m_gpr[2] != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     if (!kernel.cpu().write32(k_stack + 24u, k_queue))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     kernel.cpu().state().m_gpr[4] = k_descriptor;
     kernel.cpu().state().m_gpr[5] = k_server;
@@ -540,7 +582,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         !commands.has_guest_rpc_server(k_server) ||
         !kernel.start_thread(loop_id))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     const iop::s_kernel_run_result idle = kernel.run(128u);
@@ -551,7 +593,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         loop_thread->m_status != iop::e_thread_status::blocked ||
         rpc.pending_replies() != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // EE establishes the receive buffer using an actual SIF1
@@ -564,7 +606,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
                iop::c_sifcmd_bridge::k_command_buffer, 24u);
     if (!sif1.set_dma(k_list, 1u, &dma_id))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     dmac.acknowledge(6u);
     packet(memory, k_packet, bind);
@@ -573,7 +615,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
     if (!sif1.set_dma(k_list, 1u, &dma_id) ||
         rpc.pending_replies() != 1u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     const ee::s_ee_u128 armed{0x184u, 0u};
     if (!ee::c_ee_dmac::mmio_write(
@@ -586,7 +628,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         memory.read32(k_receive + 32u) !=
             iop::c_sif_rpc_bridge::k_bind_cid)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // A real 4-byte payload and 56-byte RPC call. Merely committing
@@ -611,7 +653,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         rpc.pending_replies() != 0u ||
         (dmac.status() & (1u << 5u)) != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // Runner-equivalent bounded turns: an EE WaitSema may have no
@@ -624,7 +666,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         memory.read32(k_result) != 0xcafebabeu ||
         (dmac.status() & (1u << 5u)) != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     iop::s_kernel_run_result finished = first;
     for (uint32_t turn = 0u;
@@ -632,13 +674,13 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
     {
         if (!kernel.has_guest_work())
         {
-            return false;
+            return fail_stage(__LINE__);
         }
         finished = kernel.run(128u, 64u);
         if (finished.m_stop != iop::e_kernel_stop::budget_exhausted &&
             finished.m_stop != iop::e_kernel_stop::idle)
         {
-            return false;
+            return fail_stage(__LINE__);
         }
         (void)rpc.pump();
     }
@@ -658,7 +700,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         memory.read32(k_receive + 32u) !=
             iop::c_sif_rpc_bridge::k_call_cid)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
 
     // No outstanding requests may remain after executing the handler.
@@ -667,7 +709,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
             kernel, iop::c_sifcmd_bridge::k_service_base + 24u) ||
         kernel.cpu().state().m_gpr[2] != 0u)
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     kernel.cpu().state().m_gpr[4] = k_queue;
     if (!commands.handle_syscall(
@@ -675,7 +717,7 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         kernel.cpu().state().m_gpr[2] != 0u ||
         commands.has_guest_rpc_server(k_server))
     {
-        return false;
+        return fail_stage(__LINE__);
     }
     return true;
 }
@@ -1070,7 +1112,7 @@ bool test_guest_sifcmd_send(const std::filesystem::path& disc_root)
     {
         return fail_at(__LINE__);
     }
-    for (uint32_t ordinal : {12u, 28u})
+    for (uint32_t ordinal : {12u, 13u, 28u})
     {
         const uint32_t guest_program = k_program + ordinal * 0x40u;
         uint32_t stub = 0u;
@@ -1380,23 +1422,22 @@ int main()
         return fail("64-byte LOADFILE bind did not reply through SIF0");
     }
 
-    // A syntactically valid 64-byte bind is not proof that an
-    // arbitrary RPC server exists. Verify transactional rejection
-    // and preserve the last completed EE receive packet.
+    // An unregistered server returns a normal BIND completion with
+    // null server and buffer pointers, as required by retrying clients.
     dmac.acknowledge(5u);
     dmac.acknowledge(6u);
-    memory.write32(bind_source + 32u, 0x80000004u);
-    iop::s_sif1_dma_diagnostic bind_rejection{};
-    if (sif1.set_dma(list, 1u, &dma_id, &bind_rejection) ||
-        bind_rejection.m_failure !=
-            iop::e_sif1_dma_failure::unsupported_rpc_packet ||
-        bind_rejection.m_rpc_server != 0x80000004u ||
-        bind_rejection.m_rpc_client != 0x15000u ||
-        memory.read32(ee_receive + 16u) != 5u ||
+    memory.write32(bind_source + 32u, 0x00534e03u);
+    if (!sif1.set_dma(list, 1u, &dma_id) ||
+        memory.read32(ee_receive + 8u) != iop::c_sif_rpc_bridge::k_reply_cid ||
+        memory.read32(ee_receive + 28u) != 0x15000u ||
+        memory.read32(ee_receive + 32u) != iop::c_sif_rpc_bridge::k_bind_cid ||
+        memory.read32(ee_receive + 36u) != 0u ||
+        memory.read32(ee_receive + 40u) != 0u ||
+        memory.read32(ee_receive + 44u) != 0u ||
         rpc.pending_replies() != 0u ||
-        (dmac.status() & ((1u << 5u) | (1u << 6u))) != 0u)
+        (dmac.status() & (1u << 5u)) == 0u)
     {
-        return fail("unknown 64-byte RPC bind mutated guest state");
+        return fail("unknown 64-byte RPC bind did not return null pointers");
     }
 
     // FILEIO is a bounded console service, not an arbitrary RPC
@@ -1467,6 +1508,200 @@ int main()
     {
         return fail("FILEIO write did not return committed byte count");
     }
+    // GET_VERSION negotiates the completion-record layout using an
+    // eight-byte request and response, as observed in the retail boot.
+    auto fileio_version = fileio_call;
+    fileio_version[0] = 0x840u;
+    fileio_version[8] = 0xffu;
+    fileio_version[9] = 8u;
+    fileio_version[11] = 8u;
+    packet(memory, call_source, fileio_version);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 8u);
+    constexpr uint32_t completion_area = 0x001b0000u;
+    packet(memory, args_source, {completion_area + 1u, 0u});
+    memory.write32(rpc_result, 0xabcdef01u);
+    memory.write32(rpc_result + 4u, 0xabcdef02u);
+    dmac.acknowledge(5u);
+    dmac.acknowledge(6u);
+    if (sif1.set_dma(list, 2u, &dma_id) ||
+        memory.read32(rpc_result) != 0xabcdef01u ||
+        memory.read32(rpc_result + 4u) != 0xabcdef02u ||
+        rpc.pending_replies() != 0u ||
+        (dmac.status() & ((1u << 5u) | (1u << 6u))) != 0u)
+    {
+        return fail("malformed FILEIO version negotiation mutated guest state");
+    }
+    memory.write32(args_source, completion_area);
+    if (!sif1.set_dma(list, 2u, &dma_id) ||
+        memory.read32(rpc_result) != 0x30303133u ||
+        memory.read32(rpc_result + 4u) != 2u ||
+        memory.read32(ee_receive + 32u) != iop::c_sif_rpc_bridge::k_call_cid ||
+        rpc.pending_replies() != 0u)
+    {
+        return fail("FILEIO version negotiation did not return the version and remainder mode");
+    }
+    auto fileio_open = fileio_call;
+    fileio_open[0] = 0x41840u;
+    fileio_open[8] = 0u;
+    fileio_open[9] = 0x418u;
+    packet(memory, call_source, fileio_open);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 0x418u);
+    constexpr uint32_t open_result = 0x001b1000u;
+    constexpr uint32_t open_semaphore = 7u;
+    packet(memory, args_source, {open_semaphore, open_result, 4u, 1u, 0u});
+    constexpr char open_path[] = "cdrom0:\\PADMAN.IRX;1";
+    for (uint32_t index = 0u; index < sizeof(open_path); ++index)
+    {
+        memory.write8(args_source + 20u + index, static_cast<uint8_t>(open_path[index]));
+    }
+    memory.write32(open_result, 0xabcdef01u);
+    memory.write32(completion_area, 0xabcdef02u);
+    dmac.acknowledge(5u);
+    dmac.acknowledge(6u);
+    if (!sif1.set_dma(list, 2u, &dma_id) ||
+        memory.read32(rpc_result) != 1u ||
+        memory.read32(ee_receive + 32u) != iop::c_sif_rpc_bridge::k_call_cid ||
+        memory.read32(completion_area) != 0xabcdef02u ||
+        rpc.pending_replies() != 1u)
+    {
+        return fail("FILEIO open did not acknowledge before its completion");
+    }
+    dmac.acknowledge(5u);
+    if (!rpc.pump() ||
+        memory.read32(ee_receive + 8u) != 0x80000011u ||
+        memory.read32(completion_area) != open_semaphore ||
+        memory.read32(completion_area + 4u) != 0u ||
+        memory.read32(completion_area + 8u) != open_result ||
+        memory.read32(completion_area + 12u) != 4u ||
+        memory.read32(completion_area + 16u) != 3u ||
+        memory.read32(open_result) != 0xabcdef01u ||
+        rpc.pending_replies() != 0u)
+    {
+        return fail("FILEIO open did not deliver the disc descriptor via SIF0");
+    }
+    auto fileio_seek = fileio_open;
+    fileio_seek[0] = 0x1c40u;
+    fileio_seek[8] = 4u;
+    fileio_seek[9] = 0x1cu;
+    packet(memory, call_source, fileio_seek);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 0x1cu);
+    const auto file_end = static_cast<uint32_t>(
+        std::filesystem::file_size(folder.m_path / "PADMAN.IRX"));
+    struct s_seek_case
+    {
+        uint32_t m_offset;
+        uint32_t m_whence;
+        uint32_t m_expected;
+    };
+    const s_seek_case seek_cases[] = {
+        {0u, 2u, file_end},
+        {1u, 1u, static_cast<uint32_t>(-22)},
+        {0xffffffffu, 1u, file_end - 1u},
+        {0u, 0u, 0u},
+    };
+    for (const auto& seek : seek_cases)
+    {
+        packet(memory, args_source, {open_semaphore, open_result, 4u, 3u,
+                                    seek.m_offset, seek.m_whence, 0u});
+        dmac.acknowledge(5u);
+        dmac.acknowledge(6u);
+        if (!sif1.set_dma(list, 2u, &dma_id) ||
+            memory.read32(rpc_result) != 1u ||
+            rpc.pending_replies() != 1u)
+        {
+            return fail("FILEIO seek did not acknowledge before its completion");
+        }
+        dmac.acknowledge(5u);
+        if (!rpc.pump() ||
+            memory.read32(ee_receive + 8u) != 0x80000011u ||
+            memory.read32(completion_area + 4u) != 4u ||
+            memory.read32(completion_area + 16u) != seek.m_expected ||
+            rpc.pending_replies() != 0u)
+        {
+            return fail("FILEIO seek returned an incorrect completion record");
+        }
+    }
+    auto fileio_read = fileio_open;
+    fileio_read[0] = 0x2040u;
+    fileio_read[8] = 2u;
+    fileio_read[9] = 0x20u;
+    packet(memory, call_source, fileio_read);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 0x20u);
+    constexpr uint32_t read_address = 0x001b2003u;
+    constexpr uint32_t read_count = 160u;
+    constexpr uint32_t read_head = 61u;
+    constexpr uint32_t read_middle = 64u;
+    constexpr uint32_t read_tail = read_count - read_head - read_middle;
+    packet(memory, args_source, {open_semaphore, open_result, 4u, 3u,
+                                read_address, read_count, 0u, 0u});
+    memory.write8(read_address + read_head, 0xffu);
+    dmac.acknowledge(5u);
+    dmac.acknowledge(6u);
+    if (!sif1.set_dma(list, 2u, &dma_id) ||
+        memory.read32(rpc_result) != 1u ||
+        memory.read8(read_address + read_head) != 0xffu ||
+        rpc.pending_replies() != 1u)
+    {
+        return fail("FILEIO read wrote data before its acknowledgement");
+    }
+    dmac.acknowledge(5u);
+    if (!rpc.pump() ||
+        memory.read32(ee_receive + 8u) != 0x80000011u ||
+        memory.read32(completion_area + 4u) != 2u ||
+        memory.read32(completion_area + 16u) != read_count ||
+        memory.read32(completion_area + 20u) != read_head ||
+        memory.read32(completion_area + 24u) != read_tail ||
+        memory.read32(completion_area + 28u) != read_address ||
+        memory.read32(completion_area + 32u) != read_address + read_head + read_middle)
+    {
+        return fail("FILEIO read did not publish its unaligned remainder");
+    }
+    std::ifstream disc_file(folder.m_path / "PADMAN.IRX", std::ios::binary);
+    for (uint32_t index = 0u; index < read_count; ++index)
+    {
+        uint32_t address = read_address + index;
+        if (index < read_head)
+        {
+            address = completion_area + 36u + index;
+        }
+        else if (index >= read_head + read_middle)
+        {
+            address = completion_area + 100u + index - read_head - read_middle;
+        }
+        if (disc_file.get() != memory.read8(address))
+        {
+            return fail("FILEIO read returned incorrect disc bytes");
+        }
+    }
+
+    auto fileio_close = fileio_open;
+    fileio_close[0] = 0x1440u;
+    fileio_close[8] = 1u;
+    fileio_close[9] = 0x14u;
+    packet(memory, call_source, fileio_close);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 0x14u);
+    packet(memory, args_source, {open_semaphore, open_result, 4u, 3u, 0u});
+    for (const uint32_t status : {0u, static_cast<uint32_t>(-9)})
+    {
+        dmac.acknowledge(5u);
+        dmac.acknowledge(6u);
+        if (!sif1.set_dma(list, 2u, &dma_id) || memory.read32(rpc_result) != 1u)
+        {
+            return fail("FILEIO close did not acknowledge its request");
+        }
+        dmac.acknowledge(5u);
+        if (!rpc.pump() ||
+            memory.read32(completion_area + 4u) != 1u ||
+            memory.read32(completion_area + 16u) != status)
+        {
+            return fail("FILEIO close did not release the descriptor");
+        }
+    }
     // Restore the BIND descriptor for the remaining independent tests.
     packet(memory, bind_source, bind64);
     descriptor(memory, list, bind_source,
@@ -1501,24 +1736,26 @@ int main()
         return fail("64-byte CDVD Init BIND did not reply through SIF0");
     }
 
-    // An unregistered CDVDFSV server remains unsupported. A valid
-    // identity alone must not synthesize another server or interrupt.
+    // An unregistered CDVDFSV server gets the normal BIND completion,
+    // but its descriptor pointers must be null and no server is created.
     dmac.acknowledge(5u);
     dmac.acknowledge(6u);
     memory.write32(bind_source + 32u, 0x80000594u);
-    iop::s_sif1_dma_diagnostic cdvd_rejection{};
-    if (sif1.set_dma(list, 1u, &dma_id, &cdvd_rejection) ||
-        cdvd_rejection.m_failure !=
-            iop::e_sif1_dma_failure::unsupported_rpc_packet ||
-        cdvd_rejection.m_rpc_server != 0x80000594u ||
-        cdvd_rejection.m_rpc_client != 0x005688a8u ||
-        memory.read32(ee_receive + 36u) !=
-            (iop::c_sif_rpc_bridge::k_cdvd_init_server ^
-             iop::c_sif_rpc_bridge::k_server_xor) ||
+    if (!sif1.set_dma(list, 1u, &dma_id) ||
+        memory.read32(ee_receive + 0u) != 48u ||
+        memory.read32(ee_receive + 8u) !=
+            iop::c_sif_rpc_bridge::k_reply_cid ||
+        memory.read32(ee_receive + 28u) != 0x005688a8u ||
+        memory.read32(ee_receive + 32u) !=
+            iop::c_sif_rpc_bridge::k_bind_cid ||
+        memory.read32(ee_receive + 36u) != 0u ||
+        memory.read32(ee_receive + 40u) != 0u ||
+        memory.read32(ee_receive + 44u) != 0u ||
         rpc.pending_replies() != 0u ||
-        (dmac.status() & ((1u << 5u) | (1u << 6u))) != 0u)
+        (dmac.status() & (1u << 5u)) == 0u ||
+        kernel.module(1u) != nullptr)
     {
-        return fail("unsupported CDVDFSV bind fabricated a response");
+        return fail("unregistered CDVDFSV bind lacked a null-descriptor reply");
     }
     memory.write32(bind_source + 28u, 0x15000u);
 
@@ -1671,12 +1908,13 @@ int main()
     memory.write32(rpc_result, 0xa5a5a5a5u);
     dmac.acknowledge(5u);
     dmac.acknowledge(6u);
-    if (sif1.set_dma(list, 1u, &dma_id) ||
-        memory.read32(rpc_result) != 0xa5a5a5a5u ||
+    if (!sif1.set_dma(list, 1u, &dma_id) ||
+        memory.read32(rpc_result) != 0x30303133u ||
+        memory.read32(ee_receive + 32u) != iop::c_sif_rpc_bridge::k_call_cid ||
         rpc.pending_replies() != 0u ||
-        (dmac.status() & ((1u << 5u) | (1u << 6u))) != 0u)
+        (dmac.status() & (1u << 5u)) == 0u)
     {
-        return fail("version RPC fabricated metadata before reboot");
+        return fail("LOADFILE did not return the initial HLE version before reboot");
     }
     if (!rpc.configure_reboot_image_version(
             "rom0:UDNL cdrom0:\\IOPRP300.IMG;1"))
@@ -2458,22 +2696,24 @@ int main()
         return fail("accepted RPC preview changed guest state or reason");
     }
 
-    // A bind request for an unknown server is distinct from malformed
-    // packets, and neither may overwrite the output staging request.
+    // An unregistered BIND is accepted as a null-descriptor request.
+    // Previewing it must not mutate guest memory or queue a reply.
     std::vector<uint32_t> invalid_bind = valid_bind;
     invalid_bind[8] = 0x8000beefu;
-    staged.m_server_id = 0xcafebabeu;
-    if (rpc.prepare_command(
+    if (!rpc.prepare_command(
             invalid_bind, 36u, 0u, 0u, &staged, &status) ||
-        status != iop::e_rpc_rejection::unknown_server ||
-        staged.m_server_id != 0xcafebabeu ||
-        rpc.pending_replies() != 0u)
+        status != iop::e_rpc_rejection::none ||
+        staged.m_server_id != 0x8000beefu ||
+        !staged.m_missing_bind_server ||
+        rpc.pending_replies() != 0u ||
+        memory.read32(rpc_result) != unchanged_rpc_result)
     {
-        return fail("unsupported bind mutated output or lost server identity");
+        return fail("unregistered bind was not staged without side effects");
     }
 
     invalid_bind = valid_bind;
     invalid_bind[1] = 0x01234560u;
+    staged.m_server_id = 0xcafebabeu;
     if (rpc.prepare_command(
             invalid_bind, 36u, 0u, 0u, &staged, &status) ||
         status != iop::e_rpc_rejection::invalid_envelope ||
