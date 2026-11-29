@@ -587,31 +587,18 @@ def test_launcher_recovers_before_automatic_rebuild():
     batch = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     assert 'if /I "%~1"=="--recover-cache" (' in batch
     assert 'if /I "%~1"=="--accept-new-ir" (' in batch
-    assert "--print-active" in batch
-    preflight = batch.index("=== Validating shared EE IR")
-    flag = batch.index('set "CACHE_FLAG=--no-recompile"', preflight)
-    assert "--check-active-source" in batch[preflight:flag]
-    assert "exit /b 1" in batch[preflight:flag]
-    recovery_guard = batch.index('rem Recovery also migrates valid legacy caches')
-    assert "--check-active-source" in batch[recovery_guard:batch.index("rem Strict unattended recovery")]
-    assert 'if errorlevel 1 set "CACHE_FLAG="' in batch[recovery_guard:batch.index("rem Strict unattended recovery")]
-    assert 'set "BASE_WORK_DIR=build\\ps2-game-hle"' in batch
+    assert 'set "BASE_WORK_DIR=generated\\ee"' in batch
+    recover = batch.index('if /I "%REQUESTED_SESSION_MODE%"=="recover" (\n    python tools_r5900\\recover_translation_cache.py')
     strict = batch.index("rem Strict unattended recovery")
-    automatic = batch.index(
-        'if not defined CACHE_FLAG (\n'
-        '    echo Guest translation cache is not reusable; regenerating IR automatically.'
-    )
-    assert strict < automatic
-    section = batch[strict:automatic]
-    assert "recover_translation_cache.py --elf" in section
-    assert "if not errorlevel 1 (" in section
-    assert "set \"CACHE_FLAG=--no-recompile\"" in section
-    assert "--accept-new-ir" not in section
-    assert "--allow-ir-changes" not in section
-    recover = batch.index('if /I "%REQUESTED_SESSION_MODE%"=="recover" (\n    if defined CACHE_FLAG')
-    assert recover < strict
+    cold = batch.index("rem Cold runs create one selected native cache")
+    assert recover < strict < cold
     assert "exit /b\n)" in batch[recover:strict]
-    assert "run_boot_session.py" not in batch[recover:strict]
+    section = batch[strict:cold]
+    assert "prepare_runtime_cache.py" in section and "--existing-only" in section
+    assert "recover_translation_cache.py --elf" in section
+    assert "if errorlevel 1 exit /b 1" in section
+    assert 'set "CACHE_FLAG=--no-recompile"' in section
+    assert "--allow-ir-changes" not in section
     assert "call :confirm_guest_cache_rebuild" not in batch
     assert "choice /C YN" not in batch
 
@@ -1051,7 +1038,7 @@ def test_overwrite_launcher_routes_before_preflight():
     assert "--emit-opt=%SDBZ_EE_OPT%" in launcher[start:end]
     assert 'set "CACHE_FLAG=--no-recompile"' in launcher[start:end]
     assert 'if errorlevel 1 exit /b 1' in launcher[start:end]
-    assert 'if not defined CACHE_FLAG if not "%SDBZ_EE_OPT%"=="0"' in launcher[start:end]
+    assert 'if not defined CACHE_FLAG if exist "%WORK_DIR%\\ir\\ee_functions.json"' in launcher[start:end]
 
 
 def main():

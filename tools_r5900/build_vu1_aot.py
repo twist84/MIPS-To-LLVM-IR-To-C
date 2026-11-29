@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import tempfile
 import time
-from r5900_layout import VU1_DIR
 
 
 def instrument_mul_corrections(ir):
@@ -333,6 +332,7 @@ def matching_captures(capture_dir, baseline, suffix, march):
 
 
 def main():
+    from r5900_layout import VU1_DIR
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--capture", type=Path, default=VU1_DIR / "capture")

@@ -275,73 +275,29 @@ def test_ll_counter():
 
 
 def test_windows_launcher_preserves_guest_cache():
-    # The Windows launcher must try a safe host-only relink before any
-    # checkout-triggered cache miss falls back to recompiling all guest IR.
     launcher = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
-    # Progress is always enabled, including --quick (which is what the
-    # retail boot user runs); do not duplicate it in --full arguments.
     assert 'python tools_r5900\\run_boot_session.py "%GAME_ELF%" ^\n    --ll-progress ^' in launcher
     assert 'set "SESSION_ARGS=--ll-progress' not in launcher
-    probe = launcher.split(
-        "rem Git checkout may rebuild host tools", 1
-    )[1].split("echo === Starting extracted-disc", 1)[0]
-    check = probe.index("--no-recompile --link-only")
-    recovery = probe.index("--relink-existing --link-only")
-    assert check < recovery, "must validate existing library first"
-    cache_probes = probe.split(
-        "rem Cache recovery is reconstruction-only", 1
-    )[0]
-    assert cache_probes.count('--emit-opt=0') == 2, "both probes use boot optimization"
-    assert cache_probes.count('--work-dir "%WORK_DIR%"') == 2, "same guest cache"
-    # Optimized full replays defer source validation to the shared IR
-    # builder. Only profile 0 enters the native-library probes below.
-    optimized = cache_probes.index(
-        'if not "%SDBZ_EE_OPT%"=="0" if /I not "%REQUESTED_SESSION_MODE%"=="recover" if exist "%WORK_DIR%\\ir\\ee_functions.json" (')
-    baseline = cache_probes.index(
-        'if not defined CACHE_FLAG if "%SDBZ_EE_OPT%"=="0" if exist "%WORK_DIR%\\translation-cache.json" (')
-    assert optimized < baseline
-    assert 'set "CACHE_FLAG=--no-recompile"' in cache_probes[optimized:baseline]
-    assert '--link-only' not in cache_probes[optimized:baseline]
-    assert cache_probes[baseline:].count('set "CACHE_FLAG=--no-recompile"') == 2
-
-    # All optimization profiles now use the canonical IR directly.
-    variants = probe.split("rem Build only the selected profile", 1)[1]
-    assert variants.count('python tools_r5900\\build_optimized_cache.py') == 3
-    assert variants.count('--source-work-dir "%WORK_DIR%"') == 3
-    assert '--source-opt=2' not in variants
-    assert '--work-dir "%WORK_DIR%\\IR-O2" --emit-opt=4' in variants
-    assert '--work-dir "%WORK_DIR%\\O2-native" --emit-opt=5' in variants
-    assert '--work-dir "%WORK_DIR%-O2" --emit-opt=2' not in variants
-    assert 'set "DIRECT_REPLAY_ARG=--skip-headless-expansion"' in variants
-    assert 'set "WARM_VALIDATION_ARG=--defer-warm-validation"' in variants
-    assert variants.count('%WARM_VALIDATION_ARG%') == 3
-    assert "if not errorlevel 1 (" in probe, "failed relink must not reuse"
-    assert "full IR rebuild required" in probe
-
-    # Normal boots automatically regenerate when validation, relinking and
-    # strict non-destructive recovery all fail. Existing --matched and
-    # --recover-cache branches must return before that fallback.
-    rebuild_text = (
-        'if not defined CACHE_FLAG (\n'
-        '    echo Guest translation cache is not reusable; regenerating IR automatically.'
-    )
+    assert 'set "BASE_WORK_DIR=generated\\ee"' in launcher
+    assert 'set "SESSION_DIR=runtime"' in launcher
+    assert '--session-dir "%SESSION_DIR%"' in launcher
+    assert '--work-dir "%WORK_DIR%\\O' not in launcher
+    assert '--work-dir "%WORK_DIR%\\IR-O2' not in launcher
+    assert 'build_optimized_cache.py' not in launcher
+    probe = launcher.split("rem One active EE cache.", 1)[1].split("echo === Starting extracted-disc", 1)[0]
+    refresh = probe.index("refresh_known_ir.py")
+    preflight = probe.index("prepare_runtime_cache.py")
+    strict = probe.index("=== Recovering verified EE inventory in place ===")
+    matched = probe.index("rem A paired experiment MUST")
+    rebuild_text = "rem Cold runs create one selected native cache directly, including P40."
     rebuild = probe.index(rebuild_text)
-    strict = probe.index("rem Strict unattended recovery")
-    matched = probe.index("rem A paired experiment MUST use the existing guest IR")
-    recover_mode = probe.index(
-        'if /I "%REQUESTED_SESSION_MODE%"=="recover" (\n'
-        '    if defined CACHE_FLAG'
-    )
-    assert check < recovery < recover_mode < strict < matched < rebuild
-    assert "recover_translation_cache.py --elf" in probe[strict:rebuild]
-    assert 'set "CACHE_FLAG=--no-recompile"' in probe[strict:rebuild]
-    assert 'if not defined CACHE_FLAG (' in probe[rebuild:]
+    assert refresh < preflight < strict < matched < rebuild
+    assert "--existing-only" in probe[preflight:strict]
+    assert "--emit-opt=%SDBZ_EE_OPT%" in probe
+    assert "set \"CACHE_FLAG=--no-recompile\"" in probe
+    assert 'set "DIRECT_REPLAY_ARG=--skip-headless-expansion"' in probe
     assert "call :confirm_guest_cache_rebuild" not in launcher
     assert "choice /C YN" not in launcher
-    assert ":confirm_guest_cache_rebuild" not in launcher
-    assert launcher.index(rebuild_text) < launcher.index(
-        "echo === Starting extracted-disc"
-    )
 
     # The full retail replay must be able to continue genuine guest IOP
     # execution past the old fixed 100k ceiling; quick probes stay short.
@@ -361,7 +317,7 @@ def test_windows_launcher_preserves_guest_cache():
         'if /I "%REQUESTED_SESSION_MODE%"=="quick" '
         'set "SESSION_ARGS=--quick-probe --no-iop-catalog"'
     )
-    assert launcher.index('if not defined CACHE_FLAG set "SESSION_ARGS="') < quick_session
+    assert launcher.index('if defined COLD_START set "SESSION_ARGS="') < quick_session
     # There is also an earlier --full block configuring WebGPU
     # defaults. Compare the two session-mode assignments specifically.
     assert quick_session < launcher.index(
@@ -412,13 +368,14 @@ def test_windows_launcher_preserves_guest_cache():
     # It must never silently overwrite the neutral/Cross evidence nor
     # include the expensive cached guest .ll or .o files.
     archive = launcher.split("\n:archive_full_run\n", 1)[1]
-    assert "Get-ChildItem -LiteralPath '%WORK_DIR%' -File" in archive
+    assert "Get-ChildItem -LiteralPath '%SESSION_DIR%' -File" in archive
     for diagnostic in (
         "boot.log", "expansion.log", "first-boot.json", "first-boot.json.pc-profile.csv",
-        "translation-cache.json", "iop-disc-catalog.json",
+        "iop-disc-catalog.json",
         "gs-display.ppm", "gs-webgpu.ppm", "gs-upload.ppm",
     ):
         assert f"'{diagnostic}'" in archive
+    assert "Get-Item -LiteralPath '%WORK_DIR%\\translation-cache.json'" in archive
     assert "Get-Date -Format 'yyyyMMdd-HHmmssfff'" in archive
     assert "sdbz-graphics-pr148-%CAPTURE_PROFILE%-" in archive
     assert "Compress-Archive -LiteralPath $files.FullName" in archive
@@ -430,7 +387,7 @@ def test_windows_launcher_preserves_guest_cache():
     assert launcher.index('set "EXIT_CODE=%ERRORLEVEL%"') < launcher.index(
         'call :archive_full_run'
     )
-    assert launcher.index('if exist "%WORK_DIR%\\%%F" del /q "%WORK_DIR%\\%%F"') < (
+    assert launcher.index('if exist "%SESSION_DIR%\\%%F" del /q "%SESSION_DIR%\\%%F"') < (
         launcher.index('python tools_r5900\\run_boot_session.py "%GAME_ELF%"')
     )
     # Strict recovery and normal automatic fallback precede guest execution.
@@ -900,9 +857,9 @@ def main():
         "set \"SDBZ_GS_ASYNC=1\"",
         "set \"SDBZ_GS_GPU_VRAM=1\"",
         "set \"SDBZ_GIF_IMAGE_DIGEST=0\"",
-        "set \"SDBZ_VU1_AOT=%CD%\\build\\vu1-native-v20\"",
+        "set \"SDBZ_VU1_AOT=\"",
         "set \"SDBZ_VU1_AOT_CAPTURE=\"",
-        "set \"SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\\build\\vu1-misses\"",
+        "set \"SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\\generated\\vu1\\capture\"",
         "set \"EE_WEBGPU_SNAPSHOT=1\"",
         "set \"EE_WEBGPU_WINDOW=1\"",
     ]

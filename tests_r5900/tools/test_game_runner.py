@@ -2569,6 +2569,29 @@ def main():
             for key in ("final_pc", "dispatches", "exit_reason", "dispatch_status",
                         "guest_instruction_attempts", "gpr_lo"):
                 assert states[0][key] == states[1][key], (key, states)
+            # Production-style profile switching uses one IR and one object inventory.
+            single = root / "single"
+            single_command = [
+                sys.executable, str(Path(__file__).resolve().parents[2] / "tools_r5900" / "prepare_runtime_cache.py"),
+                str(elf), "--build-dir", str(build), "--work-dir", str(single),
+            ]
+            known_hashes = None
+            for opt in (0, 2, 0, 0):
+                prepared = subprocess.run([*single_command, f"--emit-opt={opt}"],
+                                          capture_output=True, text=True)
+                assert prepared.returncode == 0, prepared.stdout + prepared.stderr
+                snapshot = json.loads((single / "translation-cache.json").read_text())
+                objects = json.loads((single / "objects" / "objects.json").read_text())
+                assert snapshot["emit_opt"] == opt == objects["optimization_level"]
+                if known_hashes is None:
+                    known_hashes = snapshot["ir_hashes"]
+                else:
+                    assert snapshot["ir_hashes"] == known_hashes
+                    assert "ee_recomp: loading" not in prepared.stdout
+                assert not any((single / name).exists() for name in
+                               ("O1", "O2", "O3", "IR-O2", "O2-native"))
+            assert "Reusing verified O0 EE cache" in prepared.stdout
+
             # A refreshed canonical source can have current IR provenance
             # while a native profile still carries older lowering fingerprints.
             # Rebuild the profile using only authenticated shared IR and the
