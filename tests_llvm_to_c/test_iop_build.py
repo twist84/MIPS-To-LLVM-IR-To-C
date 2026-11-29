@@ -70,9 +70,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not (native / "c").exists()
     assert original == {p.name: hashlib.sha256(p.read_bytes()).digest() for p in capture.iterdir()}
     before = (generated / "modules/fixture.so").read_bytes()
-    rejected = subprocess.run([*common, "--out", str(generated), "--llvm-to-c", CONVERTER])
-    assert rejected.returncode != 0 and (generated / "modules/fixture.so").read_bytes() == before
+    rejected = subprocess.run([*common, "--out", str(generated), "--llvm-to-c", CONVERTER],
+                              capture_output=True, text=True)
+    assert rejected.returncode != 0 and "requires a fresh output directory" in rejected.stderr
+    assert (generated / "modules/fixture.so").read_bytes() == before
+    print("Expected rejection: existing output preserved")
     failed = root / "failed"
-    rejected = subprocess.run([*common, "--out", str(failed), "--llvm-to-c", "/bin/false"])
+    rejected = subprocess.run([*common, "--out", str(failed), "--llvm-to-c", "/bin/false"],
+                              capture_output=True, text=True)
     assert rejected.returncode != 0 and not failed.exists()
+    assert "C conversion failed" in rejected.stderr and "Traceback" not in rejected.stderr
+    print("Expected rejection: failed converter published no output")
     print("IOP AOT production tool integration: PASS")

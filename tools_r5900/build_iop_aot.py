@@ -582,7 +582,10 @@ def compile_iop_object(args, clang, source, obj):
     if converter is not None:
         generated = obj.parent.parent / "c" / (source.stem + ".c")
         generated.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(converter), str(source), str(generated)], check=True)
+        try:
+            subprocess.run([str(converter), str(source), str(generated)], check=True)
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"C conversion failed for {source.name} (exit {error.returncode})") from error
         command += ["-std=c11"]
         if os.name != "nt":
             command += ["-fPIC"]
@@ -846,7 +849,11 @@ def main():
         destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="iop-c-aot-", dir=destination.parent) as temporary:
             staged = Path(temporary) / "output"
-            result = build(args, staged)
+            try:
+                result = build(args, staged)
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                print(f"build_iop_aot: {error}", file=sys.stderr)
+                return 1
             if result == 0:
                 if destination.exists():
                     raise ValueError("C backend destination appeared during build")

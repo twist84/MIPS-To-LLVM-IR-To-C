@@ -2,6 +2,7 @@
 
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
@@ -16,6 +17,33 @@
 #include <map>
 #include <string>
 #include <string_view>
+
+namespace
+{
+std::string type_category(const llvm::Type* type)
+{
+    if (type->isIntegerTy())
+    {
+        return "i" + std::to_string(type->getIntegerBitWidth());
+    }
+    if (type->isPointerTy())
+    {
+        return "ptr.as" + std::to_string(type->getPointerAddressSpace());
+    }
+    if (type->isVoidTy()) return "void";
+    if (type->isFloatTy()) return "float";
+    if (type->isDoubleTy()) return "double";
+    if (type->isStructTy()) return "struct";
+    if (type->isArrayTy()) return "array";
+    if (const auto* vector = llvm::dyn_cast<llvm::FixedVectorType>(type))
+    {
+        return "v" + std::to_string(vector->getNumElements()) + "." +
+               type_category(vector->getElementType());
+    }
+    if (type->isVectorTy()) return "scalable_vector";
+    return "other";
+}
+}
 
 int main(int argc, char** argv)
 {
@@ -58,6 +86,16 @@ int main(int argc, char** argv)
                     for (const auto& inst : block)
                     {
                         ++counts[std::string("opcode.") + inst.getOpcodeName()];
+                        ++counts["result." + type_category(inst.getType())];
+                        if (const auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(&inst))
+                        {
+                            ++counts["gep.source." + type_category(gep->getSourceElementType())];
+                            ++counts["gep.indices." + std::to_string(gep->getNumIndices())];
+                        }
+                        if (const auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(&inst))
+                        {
+                            ++counts["alloca.type." + type_category(alloca->getAllocatedType())];
+                        }
                         if (const auto* call = llvm::dyn_cast<llvm::CallBase>(&inst))
                         {
                             const auto* callee = call->getCalledFunction();

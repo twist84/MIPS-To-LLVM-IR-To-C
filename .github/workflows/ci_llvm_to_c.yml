@@ -8,6 +8,7 @@ on:
       - 'tests_llvm_to_c/**'
       - 'common/**'
       - 'tools_r5900/**'
+      - 'tests_r5900/smoke/**'
       - 'r5900'
       - 'CMakeLists.txt'
       - '.github/workflows/ci_llvm_to_c.yml'
@@ -18,6 +19,7 @@ on:
       - 'tests_llvm_to_c/**'
       - 'common/**'
       - 'tools_r5900/**'
+      - 'tests_r5900/smoke/**'
       - 'r5900'
       - 'CMakeLists.txt'
       - '.github/workflows/ci_llvm_to_c.yml'
@@ -66,3 +68,20 @@ jobs:
             -o build-llvm-to-c/iop-tool/iop_recomp
           python3 tests_llvm_to_c/test_iop_build.py \
             build-llvm-to-c/iop-tool build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
+      - name: Build representative EE IR fixtures
+        run: |
+          cmake -S . -B build-ee-inventory -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=OFF
+          cmake --build build-ee-inventory --parallel 2 --target \
+            ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_checked_ir_fixture \
+            ee_mmi_ir_fixture ee_fpu_compare_ir_fixture
+      - name: Inventory real EE lowering output
+        run: |
+          python3 tests_llvm_to_c/audit_ee_ir.py build-llvm-to-c/llvm_to_c/llvm_to_c \
+            build-ee-inventory/r5900 build-ee-inventory/llvm-to-c-inventory
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: llvm-to-c-ee-inventory
+          path: build-ee-inventory/llvm-to-c-inventory/
+          if-no-files-found: warn

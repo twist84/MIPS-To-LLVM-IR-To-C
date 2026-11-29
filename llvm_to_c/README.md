@@ -113,8 +113,12 @@ compact-router/helper/chain rewrites are intentionally rejected for this
 backend until independently validated. C DLLs use the normal host CRT for
 memcpy instead of the freestanding LLVM DLL linker options.
 
-Next: validate IOP runtime integration and inventory EE IR. Inventory
-real EE, IOP, and VU1 modules. Evaluate JuliaHubOSS
+The EE inventory CI stage builds existing scalar, control-flow, checked
+arithmetic, MMI and COP1 fixtures using the production R5900 emitter.
+It verifies every module, records opcode/type/GEP/alloca counts and the first
+conversion rejection, and uploads the IR and JSON report. A successful audit
+is not a claim that EE translation works. Next: lower the reported EE scalar
+ABI and memory operations; validate IOP runtime integration and inventory VU1. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and GCC/MSVC generated-C validation remain follow-up work.
 No game-specific semantics belong in this backend.
