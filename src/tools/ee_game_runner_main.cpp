@@ -4120,6 +4120,12 @@ int main(int argc, char** argv)
     std::string vu1_capture_misses_environment;
     const char* vu1_path = read_host_environment(
         "SDBZ_VU1_AOT", &vu1_aot_environment);
+#if defined(EE_VU1_AOT_STATIC)
+    if (vu1_path == nullptr || *vu1_path == '\0')
+    {
+        vu1_path = "static";
+    }
+#endif
     const char* vu1_capture = read_host_environment(
         "SDBZ_VU1_AOT_CAPTURE", &vu1_capture_environment);
     const char* vu1_capture_misses = read_host_environment(

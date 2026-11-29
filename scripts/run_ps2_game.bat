@@ -100,6 +100,7 @@ rem Disable byte-wise image hashing, retain committed event/QWC counters.
 set "SDBZ_GIF_IMAGE_DIGEST=0"
 
 set "SDBZ_VU1_AOT=%CD%\build\vu1-native-v20"
+if exist "build\vu1-package-set\static\vu1-objects.cmake" set "SDBZ_VU1_AOT=static"
 rem Compare already-built native inventories without changing other P40 settings.
 if defined SDBZ_P40_VU1_AOT set "SDBZ_VU1_AOT=%SDBZ_P40_VU1_AOT%"
 echo P40 VU1 AOT: "%SDBZ_VU1_AOT%"
