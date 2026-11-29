@@ -1704,12 +1704,13 @@ int main()
     memory.write32(rpc_result, 0xa5a5a5a5u);
     dmac.acknowledge(5u);
     dmac.acknowledge(6u);
-    if (sif1.set_dma(list, 1u, &dma_id) ||
-        memory.read32(rpc_result) != 0xa5a5a5a5u ||
+    if (!sif1.set_dma(list, 1u, &dma_id) ||
+        memory.read32(rpc_result) != 0x30303133u ||
+        memory.read32(ee_receive + 32u) != iop::c_sif_rpc_bridge::k_call_cid ||
         rpc.pending_replies() != 0u ||
-        (dmac.status() & ((1u << 5u) | (1u << 6u))) != 0u)
+        (dmac.status() & (1u << 5u)) == 0u)
     {
-        return fail("version RPC fabricated metadata before reboot");
+        return fail("LOADFILE did not return the initial HLE version before reboot");
     }
     if (!rpc.configure_reboot_image_version(
             "rom0:UDNL cdrom0:\\IOPRP300.IMG;1"))
