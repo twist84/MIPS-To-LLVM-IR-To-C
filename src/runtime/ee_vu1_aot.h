@@ -76,6 +76,7 @@ public:
         t_vu1_code& data, uint32_t pc, uint32_t top, uint32_t itop,
         std::vector<uint8_t>& path1, s_ee_vu1_issue& issue);
     void write_json(FILE* output) const;
+    void write_load_profile(FILE* output) const;
     uint64_t native_runs() const { return m_native_runs; }
     uint64_t fallbacks() const { return m_fallbacks; }
     uint64_t fallback_count(e_vu1_aot_fallback reason) const
@@ -116,6 +117,9 @@ private:
     bool register_programs(std::span<const s_vu1_aot_exports> exports, std::string* error);
     bool validate_program(const s_vu1_aot_exports& exports, uint32_t& start,
         s_program& program, std::string* error) const;
+    uint64_t m_library_load_ns = 0u;
+    uint64_t m_symbol_lookup_ns = 0u;
+    uint64_t m_registration_ns = 0u;
     size_t m_program_count = 0u;
     std::array<std::vector<s_program>, 2048> m_programs;
     std::vector<void*> m_libraries;

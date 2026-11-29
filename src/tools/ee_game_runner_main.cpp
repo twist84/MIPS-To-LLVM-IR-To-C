@@ -4155,6 +4155,7 @@ int main(int argc, char** argv)
                 vu1_aot->open_directory(vu1_path, &error);
             }
             std::fprintf(stderr, "VU1 AOT: %zu native programs loaded\n", vu1_aot->program_count());
+            vu1_aot->write_load_profile(stderr);
             if (!error.empty())
             {
                 std::fprintf(stderr, "VU1 AOT: %s\n", error.c_str());

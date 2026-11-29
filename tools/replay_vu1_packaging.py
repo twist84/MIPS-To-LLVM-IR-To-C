@@ -52,6 +52,16 @@ def package_identity(root, runner):
     }
 
 
+def startup_profile(stderr, expected_libraries, programs):
+    prefix = "VU1 AOT startup: "
+    with stderr.open(encoding="utf-8", errors="replace") as stream:
+        rows = [json.loads(line[len(prefix):]) for line in stream if line.startswith(prefix)]
+    if (len(rows) != 1 or rows[0]["libraries"] != expected_libraries or
+            rows[0]["programs"] != programs):
+        raise ValueError("VU1 startup profile inventory differs")
+    return rows[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("runner", "elf", "disc", "ee-image",
@@ -88,6 +98,7 @@ def main():
         packages = package_identity(args.packages, args.runner)
         arms = {"individual": str(args.packages / "individual"),
                 "combined": str(args.packages / "combined"), "static": "static"}
+        libraries = {"individual": packages["program_count"], "combined": 1, "static": 0}
         orders = list(itertools.permutations(arms))
         runs = {name: [] for name in arms}
         result = {
@@ -115,6 +126,7 @@ def main():
                     if measured != packages["program_count"]:
                         raise ValueError(f"{directory.name} registered {measured} programs")
                     run.update(validate_run(args, directory, reference, args.recording, polls, run))
+                    run["startup"] = startup_profile(directory / "stderr.log", libraries[mode], measured)
             result["inputs_unchanged"] = (
                 all(sha(path) == inputs[key] for key, path in input_paths.items()) and
                 package_identity(args.packages, args.runner) == packages)
@@ -124,6 +136,11 @@ def main():
                 mode: {name: stat(run["wall_seconds"] for run in arm)
                        for name, stat in (("median", statistics.median),
                                           ("min", min), ("max", max))}
+                for mode, arm in runs.items()
+            }
+            result["median_startup_ns"] = {
+                mode: {field: statistics.median(run["startup"][field] for run in arm)
+                       for field in ("load_ns", "symbol_lookup_ns", "registration_ns")}
                 for mode, arm in runs.items()
             }
             result["correctness_accepted"] = True
