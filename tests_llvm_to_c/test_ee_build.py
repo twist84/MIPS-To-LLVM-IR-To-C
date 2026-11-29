@@ -80,4 +80,63 @@ with tempfile.TemporaryDirectory(prefix="ee-production-c23-") as temp:
     assert not failed.exists()
     refuse(*common, f"--emit-dir={failed}", *options, "--incremental")
     assert not failed.exists()
+    # C23 generations never mutate the previous inventory, even on failure.
+    prior = work / "reused"
+    run(*common, f"--emit-dir={prior}", *options, "--incremental", f"--reuse-c23={c23}")
+    reused = json.loads((prior / "objects-c23.json").read_text())
+    assert reused["reused_objects"] == len(cases)
+    assert reused["previous_manifest_sha256"] == before
+    for x, y in zip(b["objects"], reused["objects"], strict=True):
+        assert all(x[key] == y[key] for key in ("sha256", "c_sha256", "ir_sha256"))
+    assert digest(receipt) == before
+
+    # Rebuild only a corrupt cached object in the next generation.
+    damaged = prior / reused["objects"][0]["object"]
+    damaged.write_bytes(b"corrupt")
+    repaired = work / "repaired"
+    run(*common, f"--emit-dir={repaired}", *options, "--incremental", f"--reuse-c23={prior}")
+    fixed = json.loads((repaired / "objects-c23.json").read_text())
+    assert fixed["reused_objects"] == len(cases) - 1
+    assert digest(repaired / fixed["objects"][0]["object"]) == fixed["objects"][0]["sha256"]
+    assert damaged.read_bytes() == b"corrupt"
+
+    # Incremental compilation must detect changed IR, not just unchanged names.
+    copied_ir = work / "changed.ll"
+    copied_ir.write_text("define i32 @changed() { ret i32 1 }\n")
+    first = work / "first"
+    run(sys.executable, emitter, copied_ir, "--emit-opt=2", f"--emit-dir={first}", *options)
+    copied_ir.write_text("define i32 @changed() { ret i32 2 }\n")
+    changed = work / "changed"
+    run(sys.executable, emitter, copied_ir, "--emit-opt=2", f"--emit-dir={changed}",
+        *options, "--incremental", f"--reuse-c23={first}")
+    assert json.loads((changed / "objects-c23.json").read_text())["reused_objects"] == 0
+
+    # Append new production IR without replacing any prior entry.
+    extra = inventory / "checked-dadd-delay.ll"
+    appended = work / "appended"
+    append = [sys.executable, emitter, extra, "--emit-opt=2", *options,
+              "--incremental", "--append-only"]
+    run(*append, f"--emit-dir={appended}", f"--reuse-c23={c23}")
+    expanded = json.loads((appended / "objects-c23.json").read_text())
+    assert expanded["reused_objects"] == len(cases)
+    assert expanded["object_count"] == len(cases) + 1
+    assert "stale or corrupt" in refuse(*append, f"--emit-dir={failed}", f"--reuse-c23={prior}")
+    assert not failed.exists()
+    assert "cannot replace" in refuse(*common, f"--emit-dir={failed}", *options,
+                                     "--incremental", "--append-only", f"--reuse-c23={c23}")
+    assert not failed.exists()
+    assert "identity mismatch" in refuse(*common, "--emit-opt=1", f"--emit-dir={failed}",
+                                         *options, "--incremental", f"--reuse-c23={c23}")
+    assert not failed.exists()
+    assert "native or ambiguous" in refuse(*common, f"--emit-dir={failed}", *options,
+                                            "--incremental", f"--reuse-c23={native}")
+    assert not failed.exists()
+    # A valid cached prefix plus unsupported new IR must publish nothing.
+    unsupported = work / "unsupported.ll"
+    unsupported.write_text("define float @unsupported(float %x) { ret float %x }\n")
+    refuse(sys.executable, emitter, unsupported, "--emit-opt=2", *options,
+           "--incremental", "--append-only", f"--reuse-c23={c23}", f"--emit-dir={failed}")
+    assert not failed.exists()
+    assert digest(receipt) == before
 print("EE production object emission: 6 modules, 6144 differential cases, atomic refusal PASS")
+print("EE C23 generations: verified reuse, repair, append, identity and failure isolation PASS")
