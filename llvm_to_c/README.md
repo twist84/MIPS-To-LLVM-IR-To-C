@@ -26,6 +26,12 @@ the first architectural integration target is the existing PS2 IOP lifter.
 - Private immutable globals with scalar, array and unpacked struct constant
   initializers, including data and function address relocations. Generated
   aggregate size and field-offset assertions preserve the host layout.
+- General SSA structure and fixed array values, including nested constants,
+  insertvalue/extractvalue, select, parallel PHI copies and direct internal
+  aggregate arguments and returns. SSA arrays use assignable C wrappers.
+  Poison/undef constructor seeds are refined to zero in untouched fields;
+  arbitrary poison/undef operands and freeze remain unsupported.
+  SSA representations are not memory layouts or external ABI types.
 - Preserve explicit DLL export annotations on external definitions.
 - Enforce a little-endian integral 64-bit pointer data layout and compatible
   C ABI. Memory operations use scalar storage sizes checked against LLVM.
@@ -37,7 +43,8 @@ Poison/undef/freeze semantics, packed/vector GEP, dynamic allocas,
 volatile/atomic operations, nonzero address spaces, pointer/integer casts,
 variadic and special calling conventions, other intrinsics, mutable/external globals, general constant expressions,
 floating point,
-vector types, other integer widths, by-value i128 function/callback ABI,
+vector types, other integer widths, aggregate memory transfers, external or
+address-taken aggregate ABI, by-value i128 function/callback ABI,
 and public i1 function definitions/declarations are
 not implemented. Direct and indirect i8/i16 calls use the conventional x64
 low-bit C ABI. LLVM i1 SSA values use native C23 bool, with explicit
@@ -133,7 +140,7 @@ library and real CPU/runtime headers. It compares 5120 input/observation
 cases at native LLVM and C O0/O2, including GPR halves, COP0 exception
 state, COP1 state, counters, trace entries and timing observer rejection.
 This tests synthetic fixtures, not the full EE dispatcher or retail games.
-Next: general aggregate SSA, MMI vectors and COP1 operations; validate IOP
+Next: production aggregate SSA coverage, integer intrinsics, MMI vectors and COP1 operations; validate IOP
 runtime integration and inventory VU1. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.

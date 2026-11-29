@@ -1,5 +1,6 @@
 #include "llvm_to_c/c_backend.h"
 
+#include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
@@ -404,6 +405,87 @@ private:
     std::map<const llvm::Type*, std::string> m_types;
 };
 
+// SSA aggregates are values, not C views of LLVM memory. In particular,
+// a wrapped array is assignable and can participate in parallel PHI copies.
+class c_ssa_types
+{
+public:
+    void declare(const llvm::Type* type, std::ostringstream& out)
+    {
+        if (!type->isAggregateType() || m_names.contains(type))
+        {
+            return;
+        }
+        std::string fields;
+        if (const auto* structure = llvm::dyn_cast<llvm::StructType>(type))
+        {
+            if (structure->isOpaque() || structure->isPacked() ||
+                structure->getNumElements() == 0u)
+            {
+                reject("unsupported SSA structure");
+            }
+            for (unsigned i = 0u; i < structure->getNumElements(); ++i)
+            {
+                const auto* element = structure->getElementType(i);
+                declare(element, out);
+                fields += "    " + name(element) + " field_" + std::to_string(i) + ";\n";
+            }
+        }
+        else
+        {
+            const auto* array = llvm::cast<llvm::ArrayType>(type);
+            if (array->getNumElements() == 0u || array->getNumElements() > 1048576u)
+            {
+                reject("unsupported SSA array length");
+            }
+            const auto* element = array->getElementType();
+            declare(element, out);
+            fields = "    " + name(element) + " elements[" +
+                     std::to_string(array->getNumElements()) + "];\n";
+        }
+        const auto alias = "llvm_to_c_ssa_" + std::to_string(m_names.size());
+        out << "typedef struct\n{\n" << fields << "} " << alias << ";\n";
+        m_names.emplace(type, alias);
+    }
+
+    std::string name(const llvm::Type* type) const
+    {
+        if (!type->isAggregateType())
+        {
+            return c_type(type);
+        }
+        return m_names.at(type);
+    }
+
+    std::string convert(const llvm::Type* type, const std::string& expression) const
+    {
+        return type->isAggregateType() ? "(" + expression + ")" : narrow(type, expression);
+    }
+
+    static std::string member(const llvm::Type* type, llvm::ArrayRef<unsigned> indices)
+    {
+        std::string result;
+        for (const auto index : indices)
+        {
+            if (const auto* structure = llvm::dyn_cast<llvm::StructType>(type))
+            {
+                result += ".field_" + std::to_string(index);
+                type = structure->getElementType(index);
+            }
+            else
+            {
+                const auto* array = llvm::cast<llvm::ArrayType>(type);
+                result += ".elements[" + std::to_string(index) + "]";
+                type = array->getElementType();
+            }
+        }
+        return result;
+    }
+
+private:
+    std::map<const llvm::Type*, std::string> m_names;
+};
+
 bool supported_abi_attributes(llvm::AttributeSet attrs, const llvm::Type* type)
 {
     // On the supported x64 ABI, C unsigned narrow arguments use zero
@@ -417,8 +499,8 @@ class c_function_emitter
 {
 public:
     c_function_emitter(const llvm::Function& function, std::ostringstream& out,
-                       const c_global_emitter& globals)
-        : m_function(function), m_out(out), m_globals(globals)
+                       const c_global_emitter& globals, const c_ssa_types& types)
+        : m_function(function), m_out(out), m_globals(globals), m_types(types)
     {
         unsigned next = 0u;
         for (const auto& arg : function.args())
@@ -458,6 +540,17 @@ public:
         // indirect boolean calls have a separate boundary contract.
         const auto abi_type = [&](const llvm::Type* type)
         {
+            if (type->isAggregateType())
+            {
+                // Both caller and callee must be generated in this TU.
+                // Never expose the value representation as a host ABI.
+                if (!m_function.hasLocalLinkage() || m_function.isDeclaration() ||
+                    m_function.hasAddressTaken())
+                {
+                    reject("external or address-taken aggregate ABI is unsupported");
+                }
+                return m_types.name(type);
+            }
             if (!type->isVoidTy() && !m_function.hasLocalLinkage() &&
                 !is_pointer(type) && width(type) == 1u)
             {
@@ -524,7 +617,7 @@ public:
                 }
                 if (!inst.getType()->isVoidTy())
                 {
-                    m_out << "    " << c_type(inst.getType()) << " "
+                    m_out << "    " << m_types.name(inst.getType()) << " "
                           << value(&inst) << ";\n";
                     if (const auto* alloc = llvm::dyn_cast<llvm::AllocaInst>(&inst))
                     {
@@ -549,7 +642,7 @@ public:
                     }
                     if (llvm::isa<llvm::PHINode>(inst))
                     {
-                        m_out << "    " << c_type(inst.getType()) << " "
+                        m_out << "    " << m_types.name(inst.getType()) << " "
                               << value(&inst) << "_edge;\n";
                     }
                 }
@@ -592,6 +685,30 @@ private:
             }
             return "((void *)&" + symbol(*function) + ")";
         }
+        if (const auto* constant = llvm::dyn_cast<llvm::Constant>(operand);
+            constant != nullptr && constant->getType()->isAggregateType())
+        {
+            if (llvm::isa<llvm::UndefValue>(constant) || llvm::isa<llvm::PoisonValue>(constant))
+            {
+                reject("unsupported aggregate undef or poison operand");
+            }
+            const auto* type = constant->getType();
+            const auto* array = llvm::dyn_cast<llvm::ArrayType>(type);
+            const auto count = array != nullptr ? array->getNumElements() :
+                llvm::cast<llvm::StructType>(type)->getNumElements();
+            std::string result = "((" + m_types.name(type) + "){" +
+                                 (array != nullptr ? "{" : "");
+            for (uint64_t i = 0u; i < count; ++i)
+            {
+                const auto* element = constant->getAggregateElement(static_cast<unsigned>(i));
+                if (element == nullptr)
+                {
+                    reject("unsupported aggregate constant element");
+                }
+                result += (i == 0u ? "" : ", ") + value(element);
+            }
+            return result + (array != nullptr ? "}})" : "})");
+        }
         const auto it = m_values.find(operand);
         if (it == m_values.end())
         {
@@ -628,7 +745,7 @@ private:
     void assign(const llvm::Instruction& inst, const std::string& expression)
     {
         m_out << "    " << value(&inst) << " = "
-              << narrow(inst.getType(), expression) << ";\n";
+              << m_types.convert(inst.getType(), expression) << ";\n";
     }
 
     void emit_instruction(const llvm::Instruction& inst)
@@ -685,13 +802,36 @@ private:
         if (const auto* extract = llvm::dyn_cast<llvm::ExtractValueInst>(&inst))
         {
             const auto* producer = llvm::dyn_cast<llvm::Instruction>(extract->getAggregateOperand());
-            if (producer == nullptr || !overflow_call(*producer) ||
-                extract->getNumIndices() != 1u || extract->getIndices()[0] > 1u)
+            if (producer != nullptr && overflow_call(*producer))
             {
-                reject("unsupported extractvalue");
+                if (extract->getNumIndices() != 1u || extract->getIndices()[0] > 1u)
+                {
+                    reject("unsupported overflow extractvalue");
+                }
+                assign(inst, value(producer) +
+                             (extract->getIndices()[0] == 0u ? "_result" : "_overflow"));
             }
-            assign(inst, value(producer) +
-                         (extract->getIndices()[0] == 0u ? "_result" : "_overflow"));
+            else
+            {
+                const auto* aggregate = extract->getAggregateOperand();
+                assign(inst, "(" + value(aggregate) + ")" +
+                             c_ssa_types::member(aggregate->getType(), extract->getIndices()));
+            }
+            return;
+        }
+        if (const auto* insert = llvm::dyn_cast<llvm::InsertValueInst>(&inst))
+        {
+            const auto* aggregate = insert->getAggregateOperand();
+            const auto* element = insert->getInsertedValueOperand();
+            // A poison/undef seed is common in aggregate constructors.
+            // Choose zero for untouched fields as a refinement on defined
+            // executions. Arbitrary poison operands and freeze remain rejected.
+            const bool seed = llvm::isa<llvm::UndefValue>(aggregate) ||
+                              llvm::isa<llvm::PoisonValue>(aggregate);
+            assign(inst, seed ? "(" + m_types.name(inst.getType()) + "){0}" : value(aggregate));
+            m_out << "    " << value(&inst)
+                  << c_ssa_types::member(inst.getType(), insert->getIndices())
+                  << " = " << m_types.convert(element->getType(), value(element)) << ";\n";
             return;
         }
         if (const auto* call = llvm::dyn_cast<llvm::CallInst>(&inst))
@@ -785,7 +925,7 @@ private:
                 {
                     expression += ", ";
                 }
-                expression += narrow(arg->getType(), value(arg));
+                expression += m_types.convert(arg->getType(), value(arg));
             }
             expression += ")";
             if (inst.getType()->isVoidTy())
@@ -978,6 +1118,7 @@ private:
     const llvm::Function& m_function;
     std::ostringstream& m_out;
     const c_global_emitter& m_globals;
+    const c_ssa_types& m_types;
     std::map<const llvm::Value*, std::string> m_values;
     std::map<const llvm::BasicBlock*, std::string> m_blocks;
 };
@@ -1052,6 +1193,32 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             << "    return (rem ? neg_a : (neg_a != neg_b)) ? ((UINT64_C(0) - mag) & mask) : mag;\n"
             << "}\n\n";
         c_global_emitter globals(module);
+        c_ssa_types types;
+        for (const auto& function : module)
+        {
+            if (function.isDeclaration() &&
+                (function.use_empty() || supported_overflow_intrinsic(&function)))
+            {
+                continue;
+            }
+            types.declare(function.getReturnType(), out);
+            for (const auto& arg : function.args())
+            {
+                types.declare(arg.getType(), out);
+            }
+            for (const auto& block : function)
+            {
+                for (const auto& inst : block)
+                {
+                    types.declare(inst.getType(), out);
+                    for (const auto& use : inst.operands())
+                    {
+                        types.declare(use->getType(), out);
+                    }
+                }
+            }
+        }
+        out << "\n";
         for (const auto& function : module)
         {
             try
@@ -1063,7 +1230,7 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
                 {
                     continue;
                 }
-                c_function_emitter(function, out, globals).prototype();
+                c_function_emitter(function, out, globals, types).prototype();
             }
             catch (const std::exception& ex)
             {
@@ -1078,7 +1245,7 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             {
                 if (!function.isDeclaration())
                 {
-                    c_function_emitter(function, out, globals).emit();
+                    c_function_emitter(function, out, globals, types).emit();
                 }
             }
             catch (const std::exception& ex)

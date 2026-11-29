@@ -126,6 +126,53 @@ entry:
   %r = add i8 %input, 17
   ret i8 %r
 }
+%pair = type { i32, [2 x i16], i1 }
+define internal %pair @make_pair(i32 %a, i32 %b) {
+entry:
+  %low = trunc i32 %b to i16
+  %flag = trunc i32 %a to i1
+  %x = insertvalue %pair poison, i32 %a, 0
+  %y = insertvalue %pair %x, i16 %low, 1, 0
+  %z = insertvalue %pair %y, i16 1234, 1, 1
+  %r = insertvalue %pair %z, i1 %flag, 2
+  ret %pair %r
+}
+define internal i32 @read_pair(%pair %p) {
+entry:
+  %x = extractvalue %pair %p, 0
+  %array = extractvalue %pair %p, 1
+  %lo = extractvalue [2 x i16] %array, 0
+  %hi = extractvalue %pair %p, 1, 1
+  %flag = extractvalue %pair %p, 2
+  %l = zext i16 %lo to i32
+  %h = zext i16 %hi to i32
+  %f = zext i1 %flag to i32
+  %a = add i32 %x, %l
+  %b = xor i32 %a, %h
+  %r = add i32 %b, %f
+  ret i32 %r
+}
+define i32 @guest_ssa(i32 %a, i32 %b, i32 %count) {
+entry:
+  %p = call %pair @make_pair(i32 %a, i32 %b)
+  %flag = trunc i32 %b to i1
+  %choice = select i1 %flag, %pair %p, %pair {i32 17, [2 x i16] [i16 8, i16 -1], i1 true}
+  br label %loop
+loop:
+  %x = phi %pair [ %choice, %entry ], [ %y, %body ]
+  %y = phi %pair [ zeroinitializer, %entry ], [ %x, %body ]
+  %n = phi i32 [ %count, %entry ], [ %dec, %body ]
+  %done = icmp eq i32 %n, 0
+  br i1 %done, label %exit, label %body
+body:
+  %dec = sub i32 %n, 1
+  br label %loop
+exit:
+  %r = call i32 @read_pair(%pair %x)
+  %s = call i32 @read_pair(%pair %y)
+  %result = sub i32 %r, %s
+  ret i32 %result
+}
 define i64 @guest_division(i64 %a, i64 %b, ptr %out) {
 entry:
   %zero = icmp eq i64 %b, 0
@@ -155,6 +202,7 @@ DRIVER = r"""
 #include <inttypes.h>
 #include <stdio.h>
 uint32_t guest_scalar(uint32_t, uint32_t);
+uint32_t guest_ssa(uint32_t, uint32_t, uint32_t);
 uint32_t guest_loop(uint32_t, uint32_t, uint32_t);
 uint64_t guest_wide(uint64_t, uint64_t);
 uint32_t guest_memory(void *, uint32_t, uint32_t);
@@ -201,6 +249,7 @@ int main(void)
         for (unsigned j = 0; j < sizeof(a)/sizeof(a[0]); ++j)
         {
             printf("%08" PRIx32 "\n", guest_scalar(a[i], a[j]));
+            printf("%08" PRIx32 "\n", guest_ssa(a[i], a[j], j));
             printf("%08" PRIx32 "\n", guest_loop(a[i], a[j], j));
             printf("%016" PRIx64 "\n",
                 guest_wide(((uint64_t)a[i] << 32) | a[j], a[j]));
@@ -296,6 +345,11 @@ with tempfile.TemporaryDirectory() as directory:
         "@g = private constant i32 poison\ndefine ptr @f() { ret ptr @g }",
         "define i128 @f(i128 %a) { ret i128 %a }",
         "define i32 @f() { ret i32 poison }",
+        "define {i32, i1} @f() { ret {i32, i1} zeroinitializer }",
+        "define i32 @f(ptr %p) { %v = load {i32, i1}, ptr %p %r = extractvalue {i32, i1} %v, 0 ret i32 %r }",
+        "define i32 @f(ptr %p) { %v = call {i32, i1} %p() %r = extractvalue {i32, i1} %v, 0 ret i32 %r }",
+        "define i32 @f() { %v = extractvalue {i32, i1} poison, 0 ret i32 %v }",
+        "define internal {i32, i1} @g() { ret {i32, i1} zeroinitializer }\ndefine ptr @f() { ret ptr @g }",
         "not LLVM IR",
     ):
         ir.write_text(unsupported, encoding="utf-8")
