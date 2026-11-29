@@ -2655,22 +2655,24 @@ int main()
         return fail("accepted RPC preview changed guest state or reason");
     }
 
-    // A bind request for an unknown server is distinct from malformed
-    // packets, and neither may overwrite the output staging request.
+    // An unregistered BIND is accepted as a null-descriptor request.
+    // Previewing it must not mutate guest memory or queue a reply.
     std::vector<uint32_t> invalid_bind = valid_bind;
     invalid_bind[8] = 0x8000beefu;
-    staged.m_server_id = 0xcafebabeu;
-    if (rpc.prepare_command(
+    if (!rpc.prepare_command(
             invalid_bind, 36u, 0u, 0u, &staged, &status) ||
-        status != iop::e_rpc_rejection::unknown_server ||
-        staged.m_server_id != 0xcafebabeu ||
-        rpc.pending_replies() != 0u)
+        status != iop::e_rpc_rejection::none ||
+        staged.m_server_id != 0x8000beefu ||
+        !staged.m_missing_bind_server ||
+        rpc.pending_replies() != 0u ||
+        memory.read32(rpc_result) != unchanged_rpc_result)
     {
-        return fail("unsupported bind mutated output or lost server identity");
+        return fail("unregistered bind was not staged without side effects");
     }
 
     invalid_bind = valid_bind;
     invalid_bind[1] = 0x01234560u;
+    staged.m_server_id = 0xcafebabeu;
     if (rpc.prepare_command(
             invalid_bind, 36u, 0u, 0u, &staged, &status) ||
         status != iop::e_rpc_rejection::invalid_envelope ||
