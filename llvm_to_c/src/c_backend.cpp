@@ -232,7 +232,7 @@ std::string symbol(const llvm::Function& function)
         "typedef", "union", "unsigned", "void", "volatile", "while",
         "uint8_t", "uint16_t", "uint32_t", "uint64_t", "UINT64_C",
         "llvm_to_c_ashr", "memcpy", "memset", "uintptr_t", "UINT64_MAX", "UINTPTR_MAX",
-        "size_t", "NULL", "CHAR_BIT", "offsetof", "LLVM_TO_C_EXPORT",
+        "size_t", "NULL", "CHAR_BIT", "offsetof", "LLVM_TO_C_EXPORT", "LLVM_TO_C_HIDDEN",
         "bool", "true", "false", "alignas", "alignof", "static_assert",
         "constexpr", "nullptr", "typeof", "typeof_unqual", "thread_local"
     };
@@ -634,7 +634,10 @@ public:
             (m_function.getDLLStorageClass() != llvm::GlobalValue::DefaultStorageClass &&
              (!m_function.hasDLLExportStorageClass() || m_function.hasLocalLinkage() ||
               m_function.isDeclaration())) ||
-            m_function.getVisibility() != llvm::GlobalValue::DefaultVisibility ||
+            (m_function.getVisibility() != llvm::GlobalValue::DefaultVisibility &&
+             (m_function.getVisibility() != llvm::GlobalValue::HiddenVisibility ||
+              !m_function.hasExternalLinkage() ||
+              m_function.getDLLStorageClass() != llvm::GlobalValue::DefaultStorageClass)) ||
             !supported_abi_attributes(m_function.getAttributes().getRetAttrs(), m_function.getReturnType()))
         {
             reject("unsupported function ABI or intrinsic declaration");
@@ -673,6 +676,10 @@ public:
         if (m_function.hasDLLExportStorageClass())
         {
             m_out << "LLVM_TO_C_EXPORT ";
+        }
+        else if (m_function.getVisibility() == llvm::GlobalValue::HiddenVisibility)
+        {
+            m_out << "LLVM_TO_C_HIDDEN ";
         }
         m_out << (m_function.hasLocalLinkage() ? "static " : "")
               << abi_type(m_function.getReturnType()) << " "
@@ -1666,7 +1673,7 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
             << "#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L\n#error generated code requires C23\n#endif\n"
             << "#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n"
             << "#error unsupported big-endian C target\n#endif\n"
-            << "#if defined(_WIN32)\n#define LLVM_TO_C_EXPORT __declspec(dllexport)\n#else\n#define LLVM_TO_C_EXPORT __attribute__((visibility(\"default\")))\n#endif\n"
+            << "#if defined(_WIN32)\n#define LLVM_TO_C_EXPORT __declspec(dllexport)\n#define LLVM_TO_C_HIDDEN\n#else\n#define LLVM_TO_C_EXPORT __attribute__((visibility(\"default\")))\n#define LLVM_TO_C_HIDDEN __attribute__((visibility(\"hidden\")))\n#endif\n"
             << "static_assert(CHAR_BIT == 8 && sizeof(bool) == 1 && sizeof(void *) == 8 && sizeof(uintptr_t) == 8, \"unsupported C target ABI\");\n\n"
             << "typedef unsigned _BitInt(128) llvm_to_c_u128;\n"
             << "static_assert(sizeof(llvm_to_c_u128) == 16, \"unsupported i128 storage\");\n\n"

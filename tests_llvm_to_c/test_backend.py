@@ -1,4 +1,5 @@
 """Exercise real IR parsing, C compilation, execution, and fail-closed output."""
+import ctypes
 from pathlib import Path
 import subprocess
 import sys
@@ -327,8 +328,41 @@ with tempfile.TemporaryDirectory() as directory:
             raise AssertionError(f"{opt}: line {line + 1}; "
                                  f"expected {want[line:line+1]}, got {got[line:line+1]}")
 
+    # Hidden external functions remain linkable across translation units but
+    # must not appear in the ELF dynamic symbol table.
+    if sys.platform.startswith("linux"):
+        visibility_inputs = (
+            "define dso_local hidden i32 @hidden_entry(i32 %a) { "
+            "%r = add i32 %a, 7 ret i32 %r }\n",
+            "declare hidden i32 @hidden_entry(i32)\n"
+            "define i32 @public_entry(i32 %a) { "
+            "%r = call i32 @hidden_entry(i32 %a) ret i32 %r }\n",
+        )
+        visibility_ir = []
+        visibility_c = []
+        for index, content in enumerate(visibility_inputs):
+            module = root / f"visibility_{index}.ll"
+            translated = root / f"visibility_{index}.c"
+            module.write_text(content, encoding="utf-8")
+            run(CONVERTER, str(module), str(translated))
+            assert b"LLVM_TO_C_HIDDEN uint32_t hidden_entry(" in translated.read_bytes()
+            visibility_ir.append(str(module))
+            visibility_c.append(str(translated))
+        for name, inputs in (("native", visibility_ir), ("c23", visibility_c)):
+            library = root / f"visibility-{name}.so"
+            run(CLANG, "-std=c23", "-O2", "-shared", "-fPIC", *inputs, "-o", str(library))
+            loaded = ctypes.CDLL(str(library))
+            assert not hasattr(loaded, "hidden_entry"), name
+            entry = loaded.public_entry
+            entry.argtypes = [ctypes.c_uint32]
+            entry.restype = ctypes.c_uint32
+            for value in (0, 1, 0x80000000, 0xffffffff):
+                assert entry(value) == (value + 7) & 0xffffffff, name
+        print("Hidden function linkage and ELF visibility: PASS")
+
     # Reject unsupported instructions and malformed IR without replacing output.
     for unsupported in (
+        "define protected i32 @f() { ret i32 0 }",
         "define i32 @f(ptr %p) { %v = load volatile i32, ptr %p ret i32 %v }",
         "define i32 @f(ptr %p) { %v = load atomic i32, ptr %p seq_cst, align 4 ret i32 %v }",
         "define i32 @f(ptr addrspace(1) %p) { %v = load i32, ptr addrspace(1) %p ret i32 %v }",
