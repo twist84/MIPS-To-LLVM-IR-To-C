@@ -49,3 +49,7 @@ configured against a different source directory.
 Standalone child builds retain their local test and tool directories and
 fetch a pinned copy of `common/` from this repository. Parent builds
 select the relocated copies instead.
+
+## Continuous integration
+
+The parent owns full R5900 validation: seven CTest shards, SIF DMA, native WebGPU, original ps2autotests, OpenPS2BIOS, console timing and the manual PCSX2 differential. It also builds R3000A independently and checks the combined architecture build. Both submodules retain their standalone compilation checks; the parent pins their tested source revisions.
