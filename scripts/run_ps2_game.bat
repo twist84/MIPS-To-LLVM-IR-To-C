@@ -31,10 +31,7 @@ set "OVERWRITE_IR="
 set "CACHE_MISS_ARGS="
 set "LIVE_RELINK_ARG="
 set "P40_PRESET="
-rem P40 is a first-position preset. Re-enter the updated launcher after
-rem fast-forwarding so the actual run uses the new script on disk.
-if /I "%~1"=="--p40" goto :p40_prepare
-if /I "%~1"=="--p40-listen" goto :p40_prepare
+rem Parse all options before applying P40 and re-enter after fast-forwarding.
 goto :parse_launcher_options
 
 :p40_prepare
@@ -48,11 +45,9 @@ exit /b %ERRORLEVEL%
 
 :p40_apply
 set "PS2_P40_UPDATED="
-set "P40_PRESET=1"
-if /I "%~1"=="--p40-listen" set "SDBZ_P40_LISTEN=1"
-set "REQUESTED_SESSION_MODE=full"
-set "REQUESTED_PAD_PROFILE=neutral"
-shift
+if /I "%P40_PRESET%"=="--p40-listen" set "SDBZ_P40_LISTEN=1"
+if not defined REQUESTED_SESSION_MODE set "REQUESTED_SESSION_MODE=full"
+if not defined REQUESTED_PAD_PROFILE set "REQUESTED_PAD_PROFILE=neutral"
 set "SDBZ_EE_OPT=5"
 set "SDBZ_SKIP_HEADLESS_EXPANSION=1"
 set "SDBZ_SPEED_PERCENT=0"
@@ -110,8 +105,12 @@ set "SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\build\vu1-misses"
 set "EE_WEBGPU_SNAPSHOT=1"
 set "EE_WEBGPU_WINDOW=1"
 echo P40 preset: speed=%SDBZ_SPEED_PERCENT% audio=%SDBZ_HOST_AUDIO% opt=%SDBZ_EE_OPT% dispatches=%MAX_DISPATCHES%
+goto :validate_launcher_options
+
 :parse_launcher_options
 if "%~1"=="" goto :launcher_options_ready
+if /I "%~1"=="--p40" goto :parse_p40
+if /I "%~1"=="--p40-listen" goto :parse_p40
 if /I "%~1"=="--full" (
     set "REQUESTED_SESSION_MODE=full"
     shift
@@ -171,7 +170,15 @@ echo ERROR: Unknown launcher option "%~1".
 echo Usage: scripts\run_ps2_game.bat [--p40 or --p40-listen] [--full or --quick or --matched or --recover-cache] [--cross or --neutral] [--accept-new-ir] [--full-native-backup] [--overwrite-ir] [--replay-after-expand] [--live-full-relink]
 exit /b 2
 
+:parse_p40
+set "P40_PRESET=%~1"
+shift
+goto :parse_launcher_options
+
 :launcher_options_ready
+if defined P40_PRESET goto :p40_prepare
+
+:validate_launcher_options
 if defined P40_PRESET if /I not "%REQUESTED_SESSION_MODE%"=="full" (
     echo ERROR: P40 requires full replay.
     exit /b 2

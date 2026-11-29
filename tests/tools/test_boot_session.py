@@ -961,6 +961,15 @@ def main():
                 assert f"P40 preset: speed={speed} audio={audio} opt=5 dispatches=40000000" in result.stdout
                 assert "Boot ELF:" in result.stdout
                 assert "P40 diagnostics: runtime=0 hotspots=0 boundary=0 overlap=0" in result.stdout
+                for options in (f"{option} --full --overwrite-ir",
+                                f"--full --overwrite-ir {option}"):
+                    reordered = subprocess.run(
+                        ["cmd.exe", "/d", "/c", fr"call scripts\run_ps2_game.bat {options}"],
+                        cwd=ROOT, env=preset_env, capture_output=True, text=True, timeout=30,
+                    )
+                    assert reordered.returncode == 0, reordered.stdout + reordered.stderr
+                    assert f"P40 preset: speed={speed} audio={audio} opt=5 dispatches=40000000" in reordered.stdout
+                    assert "Boot ELF:" in reordered.stdout
             diagnostic_env = dict(preset_env, **{flag: "1" for flag in diagnostic_flags})
             diagnostic = subprocess.run(
                 ["cmd.exe", "/d", "/c", r"call scripts\run_ps2_game.bat --p40 --overwrite-ir"],
