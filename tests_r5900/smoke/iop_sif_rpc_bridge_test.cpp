@@ -1559,6 +1559,7 @@ int main()
         {0u, 2u, file_end},
         {1u, 1u, static_cast<uint32_t>(-22)},
         {0xffffffffu, 1u, file_end - 1u},
+        {0u, 0u, 0u},
     };
     for (const auto& seek : seek_cases)
     {
@@ -1580,6 +1581,84 @@ int main()
             rpc.pending_replies() != 0u)
         {
             return fail("FILEIO seek returned an incorrect completion record");
+        }
+    }
+    auto fileio_read = fileio_open;
+    fileio_read[0] = 0x2040u;
+    fileio_read[8] = 2u;
+    fileio_read[9] = 0x20u;
+    packet(memory, call_source, fileio_read);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 0x20u);
+    constexpr uint32_t read_address = 0x001b2003u;
+    constexpr uint32_t read_count = 160u;
+    constexpr uint32_t read_head = 61u;
+    constexpr uint32_t read_middle = 64u;
+    constexpr uint32_t read_tail = read_count - read_head - read_middle;
+    packet(memory, args_source, {open_semaphore, open_result, 4u, 3u,
+                                read_address, read_count, 0u, 0u});
+    memory.write8(read_address + read_head, 0xffu);
+    dmac.acknowledge(5u);
+    dmac.acknowledge(6u);
+    if (!sif1.set_dma(list, 2u, &dma_id) ||
+        memory.read32(rpc_result) != 1u ||
+        memory.read8(read_address + read_head) != 0xffu ||
+        rpc.pending_replies() != 1u)
+    {
+        return fail("FILEIO read wrote data before its acknowledgement");
+    }
+    dmac.acknowledge(5u);
+    if (!rpc.pump() ||
+        memory.read32(ee_receive + 8u) != 0x80000011u ||
+        memory.read32(completion_area + 4u) != 2u ||
+        memory.read32(completion_area + 16u) != read_count ||
+        memory.read32(completion_area + 20u) != read_head ||
+        memory.read32(completion_area + 24u) != read_tail ||
+        memory.read32(completion_area + 28u) != read_address ||
+        memory.read32(completion_area + 32u) != read_address + read_head + read_middle)
+    {
+        return fail("FILEIO read did not publish its unaligned remainder");
+    }
+    std::ifstream disc_file(folder.m_path / "PADMAN.IRX", std::ios::binary);
+    for (uint32_t index = 0u; index < read_count; ++index)
+    {
+        uint32_t address = read_address + index;
+        if (index < read_head)
+        {
+            address = completion_area + 36u + index;
+        }
+        else if (index >= read_head + read_middle)
+        {
+            address = completion_area + 100u + index - read_head - read_middle;
+        }
+        if (disc_file.get() != memory.read8(address))
+        {
+            return fail("FILEIO read returned incorrect disc bytes");
+        }
+    }
+
+    auto fileio_close = fileio_open;
+    fileio_close[0] = 0x1440u;
+    fileio_close[8] = 1u;
+    fileio_close[9] = 0x14u;
+    packet(memory, call_source, fileio_close);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 0x14u);
+    packet(memory, args_source, {open_semaphore, open_result, 4u, 3u, 0u});
+    for (const uint32_t status : {0u, static_cast<uint32_t>(-9)})
+    {
+        dmac.acknowledge(5u);
+        dmac.acknowledge(6u);
+        if (!sif1.set_dma(list, 2u, &dma_id) || memory.read32(rpc_result) != 1u)
+        {
+            return fail("FILEIO close did not acknowledge its request");
+        }
+        dmac.acknowledge(5u);
+        if (!rpc.pump() ||
+            memory.read32(completion_area + 4u) != 1u ||
+            memory.read32(completion_area + 16u) != status)
+        {
+            return fail("FILEIO close did not release the descriptor");
         }
     }
     // Restore the BIND descriptor for the remaining independent tests.
