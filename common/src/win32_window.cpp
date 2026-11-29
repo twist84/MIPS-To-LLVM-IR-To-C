@@ -1,6 +1,8 @@
 #include "mips/win32_window.h"
 
+#define CloseWindow mips_raylib_close_window
 #include <raylib.h>
+#undef CloseWindow
 
 #include <cerrno>
 #include <cstdint>
@@ -82,7 +84,7 @@ bool c_win32_window::open(int initial_width, int initial_height,
     if (hwnd == nullptr || width <= 0 || height <= 0)
     {
         std::fprintf(stderr, "raylib: invalid Win32 window or framebuffer\n");
-        CloseWindow();
+        mips_raylib_close_window();
         return false;
     }
 
@@ -103,7 +105,7 @@ bool c_win32_window::open(int initial_width, int initial_height,
         {
             std::fprintf(stderr, "raylib: SetParent failed error=%lu\n",
                 static_cast<unsigned long>(GetLastError()));
-            CloseWindow();
+            mips_raylib_close_window();
             return false;
         }
         RECT parent_rect{};
@@ -116,7 +118,7 @@ bool c_win32_window::open(int initial_width, int initial_height,
                     SWP_SHOWWINDOW))
         {
             std::fprintf(stderr, "raylib: could not size embedded viewport\n");
-            CloseWindow();
+            mips_raylib_close_window();
             return false;
         }
         m_parent_window_handle = parent_handle;
@@ -130,7 +132,7 @@ void c_win32_window::close()
 {
     if (m_window_handle != nullptr)
     {
-        CloseWindow();
+        mips_raylib_close_window();
         m_window_handle = nullptr;
         m_parent_window_handle = nullptr;
     }

@@ -77,6 +77,11 @@ function(mips_configure_raylib_window source binary)
     set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
     add_subdirectory("${source}" "${binary}" SYSTEM)
 
+    # wgpu-native can link the User32 CloseWindow import alongside raylib.
+    # Rename the raylib definition and its declaration in win32_window.cpp.
+    set_property(SOURCE "${source}/src/rcore.c" TARGET_DIRECTORY raylib
+        APPEND PROPERTY COMPILE_DEFINITIONS CloseWindow=mips_raylib_close_window)
+
     # The pinned raylib ParseConfigHeader.cmake is not a C preprocessor.
     # It collects BOTH arms of the mesh-skinning conditional in config.h.
     # Replace the conflicting definitions with the actual non-skinning
