@@ -79,6 +79,10 @@ jobs:
         run: |
           python3 tests_llvm_to_c/audit_ee_ir.py build-llvm-to-c/llvm_to_c/llvm_to_c \
             build-ee-inventory/r5900 build-ee-inventory/llvm-to-c-inventory "$(command -v clang-22)"
+      - name: Test generated EE C against native LLVM
+        run: |
+          python3 tests_llvm_to_c/test_ee_execution.py \
+            build-ee-inventory/llvm-to-c-inventory build-ee-inventory/r5900/libee_core.a "$(command -v clang-22)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

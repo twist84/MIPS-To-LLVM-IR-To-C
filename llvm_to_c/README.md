@@ -127,8 +127,14 @@ arithmetic, MMI and COP1 fixtures using the production R5900 emitter.
 It verifies every module, records opcode/type/GEP/alloca counts and the first
 conversion rejection, and uploads the IR and JSON report. Scalar, control, checked ADD/DADD and COP1 equality
 fixtures must now translate and compile as C; remaining fixtures are inventoried. A successful audit
-is not a claim that EE translation works. Next: lower the reported EE scalar
-ABI and memory operations; validate IOP runtime integration and inventory VU1. Evaluate JuliaHubOSS
+is not a claim that all EE translation works. The EE differential execution
+stage links the five supported fixtures against the same production ee_core
+library and real CPU/runtime headers. It compares 5120 input/observation
+cases at native LLVM and C O0/O2, including GPR halves, COP0 exception
+state, COP1 state, counters, trace entries and timing observer rejection.
+This tests synthetic fixtures, not the full EE dispatcher or retail games.
+Next: general aggregate SSA, MMI vectors and COP1 operations; validate IOP
+runtime integration and inventory VU1. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
 MSVC's native C frontend is not a baseline requirement; clang-cl or Clang
