@@ -35,7 +35,7 @@ inputs. Input must not depend on ignored target-specific function attributes.
 
 ## Build
 
-Requires a full LLVM development SDK (LLVM 18+; the ordinary compiler-only
+Requires a full LLVM development SDK (LLVM 22.x; the ordinary compiler-only
 distribution is insufficient), C++23 and CMake 4.5.1.
 
 ```sh
@@ -45,7 +45,9 @@ cmake --build build-llvm-to-c --config Release
 ctest --test-dir build-llvm-to-c -C Release --output-on-failure
 ```
 
-Set MIPS_LLVM_TO_C_TESTS=OFF if the reference Clang and Python are unavailable.
+The differential tests require Clang 22.x and Python. Set
+MIPS_LLVM_TO_C_TESTS=OFF only for standalone builds without test tools.
+CI always enables and runs the tests.
 The optional converter does not change the existing CPU submodule build
 or require either CPU checkout.
 

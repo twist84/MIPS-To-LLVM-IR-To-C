@@ -31,13 +31,21 @@ jobs:
         uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3
         with:
           cmake-version: '4.5.1'
-      - name: Install LLVM SDK
-        run: sudo apt-get update && sudo apt-get install -y llvm-18-dev clang-18 ninja-build
+      - name: Install LLVM 22 SDK and Clang 22
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm-archive.asc >/dev/null
+          echo 'deb [signed-by=/etc/apt/keyrings/llvm-archive.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' | sudo tee /etc/apt/sources.list.d/llvm-22.list
+          sudo apt-get update
+          sudo apt-get install -y llvm-22-dev clang-22 ninja-build
+          llvm-config-22 --version
+          clang-22 --version
       - name: Configure standalone backend
         run: |
           cmake -S . -B build-llvm-to-c -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=ON \
-            -DLLVM_DIR="$(llvm-config-18 --cmakedir)"
+            -DLLVM_DIR="$(llvm-config-22 --cmakedir)" -DLLVM_TO_C_REFERENCE_CLANG="$(command -v clang-22)" \
+            -DMIPS_LLVM_TO_C_TESTS=ON
       - name: Build
         run: cmake --build build-llvm-to-c --parallel 2
       - name: Test
