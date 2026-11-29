@@ -184,12 +184,20 @@ accumulator operations, conversions, flags, Q and random-register state.
 The existing VU1 fixture emits a canonical interpreter transcript including
 all 16 KiB of data memory, which is retained beside its IR. Separate EE,
 VU0 and VU1 coverage and first-blocker maps are recorded in inventory.json.
-New VU modules are verified and conversion/compilation is attempted;
-execution parity is not established by this inventory. All 106 EE/VU0/VU1 modules are mandatory for translation and compilation;
+All 106 EE/VU0/VU1 modules are mandatory for translation and compilation;
 the existing 43-module EE execution gate is unchanged.
-Next: lower measured VU blockers and validate VU0/VU1 execution against
-native LLVM and the existing interpreter where applicable; validate IOP
-runtime integration. Evaluate JuliaHubOSS
+The VU1 execution gate compiles each of the 13 identical emitted programs
+directly with Clang and through generated C23, at O0 and O3. Each of the
+52 isolated executions must match the existing interpreter transcript
+(16,544 state/data fields), with 39 additional comparisons against
+native LLVM O0. It uses the existing fixture's initial VI/VF/ACC, scalar
+registers, TOP/ITOP and complete data memory, and checks cycles, step
+count, PC, flags and all data bytes. The generated code runs in separate
+processes with execution and compilation timeouts; no llvmlite is required.
+These are directed microprogram fixtures, not retail capture coverage
+or a test of VU1 AOT packaging, callbacks or the full dispatcher.
+Next: validate VU0 execution against native LLVM, then integrate EE/VU1
+build and runtime dispatch; validate IOP runtime integration. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
 MSVC's native C frontend is not a baseline requirement; clang-cl or Clang
