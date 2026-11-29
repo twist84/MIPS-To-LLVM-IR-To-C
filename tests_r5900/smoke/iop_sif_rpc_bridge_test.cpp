@@ -1500,6 +1500,46 @@ int main()
     {
         return fail("FILEIO version negotiation did not return the version and remainder mode");
     }
+    auto fileio_open = fileio_call;
+    fileio_open[0] = 0x41840u;
+    fileio_open[8] = 0u;
+    fileio_open[9] = 0x418u;
+    packet(memory, call_source, fileio_open);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 0x418u);
+    constexpr uint32_t open_result = 0x001b1000u;
+    constexpr uint32_t open_semaphore = 7u;
+    packet(memory, args_source, {open_semaphore, open_result, 4u, 1u, 0u});
+    constexpr char open_path[] = "cdrom0:\\PADMAN.IRX;1";
+    for (uint32_t index = 0u; index < sizeof(open_path); ++index)
+    {
+        memory.write8(args_source + 20u + index, static_cast<uint8_t>(open_path[index]));
+    }
+    memory.write32(open_result, 0xabcdef01u);
+    memory.write32(completion_area, 0xabcdef02u);
+    dmac.acknowledge(5u);
+    dmac.acknowledge(6u);
+    if (!sif1.set_dma(list, 2u, &dma_id) ||
+        memory.read32(rpc_result) != 1u ||
+        memory.read32(ee_receive + 32u) != iop::c_sif_rpc_bridge::k_call_cid ||
+        memory.read32(completion_area) != 0xabcdef02u ||
+        rpc.pending_replies() != 1u)
+    {
+        return fail("FILEIO open did not acknowledge before its completion");
+    }
+    dmac.acknowledge(5u);
+    if (!rpc.pump() ||
+        memory.read32(ee_receive + 8u) != 0x80000011u ||
+        memory.read32(completion_area) != open_semaphore ||
+        memory.read32(completion_area + 4u) != 0u ||
+        memory.read32(completion_area + 8u) != open_result ||
+        memory.read32(completion_area + 12u) != 4u ||
+        memory.read32(completion_area + 16u) != 3u ||
+        memory.read32(open_result) != 0xabcdef01u ||
+        rpc.pending_replies() != 0u)
+    {
+        return fail("FILEIO open did not deliver the disc descriptor via SIF0");
+    }
     // Restore the BIND descriptor for the remaining independent tests.
     packet(memory, bind_source, bind64);
     descriptor(memory, list, bind_source,
