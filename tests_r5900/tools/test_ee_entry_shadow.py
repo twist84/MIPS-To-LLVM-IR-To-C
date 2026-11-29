@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from audit_ee_entry_shadow import analyze, compare, read_module
 
 HEADER = "%ee_cpu_state = type { i32, i32, i32, i32, i32, i32, i32 }\ndeclare void @fault(ptr, i32)\n"

@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from iop_chain_pilot import append_chain_entry
 
 TABLE = "{ptr @name0, i32 4096, i32 16, i64 -1, ptr @iop_aot_fn}"

@@ -11,7 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "ee_run_game_hot_expand", ROOT / "tools" / "run_game.py"
+    "ee_run_game_hot_expand", ROOT / "tools_r5900" / "run_game.py"
 )
 DRIVER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(DRIVER)

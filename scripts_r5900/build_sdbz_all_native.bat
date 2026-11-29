@@ -25,14 +25,14 @@ if not exist "%CXX%" (
 )
 
 echo === Configuring and building native tools ===
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" -G Ninja -DCMAKE_BUILD_TYPE=Release
 if errorlevel 1 exit /b %errorlevel%
 cmake --build build --target ee_recomp ee_game_runner -j 8
 if errorlevel 1 exit /b %errorlevel%
 
 echo === Generating all SDBZ IR modules, compiling objects, and linking ===
 echo This intentionally does not launch the game runner.
-python tools\run_game.py PS2_GAME\SLUS_214.42 ^
+python tools_r5900\run_game.py PS2_GAME\SLUS_214.42 ^
     --work-dir=build\sdbz-all-native ^
     --build-dir=build ^
     --config=Release ^

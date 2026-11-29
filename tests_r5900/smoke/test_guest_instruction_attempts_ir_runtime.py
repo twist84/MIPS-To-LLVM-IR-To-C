@@ -17,7 +17,7 @@ import llvmlite.binding as llvm
 from ee_diagnostic_stubs import register_ee_diagnostic_stubs
 from test_control_flow_ir_runtime import EEState, make_aligned_state
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from verify_ir import optimize_guest_ir
 
 

@@ -54,7 +54,7 @@ def refresh_profile(elf, build, config, work, opt, jobs, inputs, library,
             shared_ir.current_state(metadata, ir_sources, hashes)
             print("Optimized native pipeline changed; re-emitting objects "
                   "from verified shared IR", flush=True)
-            root = Path(__file__).resolve().parents[1]
+            root = run_game.SOURCE_DIR
             run_game.build_linked_library(
                 root, work, metadata, work / "objects", library,
                 opt, emit_jobs=jobs)
@@ -83,7 +83,7 @@ def refresh_profile(elf, build, config, work, opt, jobs, inputs, library,
             # The ordinary incremental emitter authenticates every candidate
             # object against its IR hash, object hash, LLVM and target identity.
             # Never use the direct relink path for this recovery.
-            root = Path(__file__).resolve().parents[1]
+            root = run_game.SOURCE_DIR
             run_game.build_linked_library(
                 root, work, metadata, work / "objects", library,
                 opt, emit_jobs=jobs)
@@ -359,7 +359,7 @@ def seed_candidate_objects(candidates, work, metadata_path, hashes, opt,
 
 def prepare_locked(elf, build, config, source_work, work, opt, jobs, source_opt,
                    *, defer_warm_validation=False):
-    root = Path(__file__).resolve().parents[1]
+    root = run_game.SOURCE_DIR
     recomp = run_game.native_executable(build.resolve(), "ee_recomp", config)
     inputs = run_game.translation_inputs(elf, recomp, root)
     ir_sources = run_game.ir_generation_inputs(elf, root)

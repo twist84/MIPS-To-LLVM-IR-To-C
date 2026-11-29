@@ -134,18 +134,21 @@ def main() -> int:
                 f"PCSX2 revision mismatch: expected {PCSX2_REVISION}, got {revision}"
             )
 
-        installer = project_root / "tools" / "vu0_diff" / "integrate_pcsx2_test.py"
+        installer = project_root / "tools_r5900" / "vu0_diff" / "integrate_pcsx2_test.py"
         run([
             sys.executable, str(installer),
             "--pcsx2-root", str(pcsx2_root),
         ])
 
         cmake_configure(
-            project_root,
+            project_root / "r5900",
             project_build,
             args.build_type,
             args.generator,
-            [],
+            [f"-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED={project_root}",
+             f"-DR5900_TESTS_DIR={project_root / 'tests_r5900'}",
+             f"-DR5900_TOOLS_DIR={project_root / 'tools_r5900'}",
+             f"-DR5900_WORKSPACE_DIR={project_root}"],
         )
         run([
             "cmake", "--build", str(project_build),
@@ -208,7 +211,7 @@ def main() -> int:
         environment["VU0_TRACE_OUTPUT"] = str(pcsx2_trace)
         run([str(core_test), f"--gtest_filter={GTEST_FILTER}"], env=environment)
 
-        comparator = project_root / "tools" / "compare_vu0_traces.py"
+        comparator = project_root / "tools_r5900" / "compare_vu0_traces.py"
         run([
             sys.executable,
             str(comparator),

@@ -9,7 +9,7 @@ import zipfile
 
 
 def main():
-    script = Path(__file__).resolve().parents[2] / "tools" / "ensure_wgpu_native.py"
+    script = Path(__file__).resolve().parents[2] / "tools_r5900" / "ensure_wgpu_native.py"
     spec = importlib.util.spec_from_file_location("ensure_wgpu_native", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

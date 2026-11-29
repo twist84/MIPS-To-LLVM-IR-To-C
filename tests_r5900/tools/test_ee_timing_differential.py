@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 SOURCE = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(SOURCE / "tools"))
+sys.path.insert(0, str(SOURCE / "tools_r5900"))
 import ee_timing_differential as differential  # noqa: E402
 
 

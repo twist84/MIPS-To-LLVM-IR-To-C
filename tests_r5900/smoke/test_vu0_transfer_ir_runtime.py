@@ -292,7 +292,7 @@ def compile_jit(fixture, temp_dir, mode, target, optimized=False):
     module.data_layout = str(target_machine.target_data)
     module.verify()
     if optimized:
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools_r5900"))
         import verify_ir
         require(verify_ir.uses_ir_pipeline(5, ir_text.encode()),
                 "fixture does not select the native VU0 pipeline")

@@ -102,7 +102,7 @@ def main():
     report = work / "thread-scheduler.json"
     make_thread_elf(elf)
     command = [
-        sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+        sys.executable, str(source / "tools_r5900" / "run_game.py"), str(elf),
         "--build-dir", str(args.build_dir.resolve()),
         "--work-dir", str(work / "native"),
         "--functions=entry", "--extra-functions=0x00100200",
@@ -137,7 +137,7 @@ def main():
     blocking_report = work / "thread-blocking.json"
     make_thread_elf(blocking_elf, blocking=True)
     blocking_command = [
-        sys.executable, str(source / "tools" / "run_game.py"),
+        sys.executable, str(source / "tools_r5900" / "run_game.py"),
         str(blocking_elf),
         "--build-dir", str(args.build_dir.resolve()),
         "--work-dir", str(work / "native-blocking"),
@@ -177,7 +177,7 @@ def main():
     rotate_report = work / "thread-rotate.json"
     make_thread_elf(rotate_elf, rotate=True)
     rotate_command = [
-        sys.executable, str(source / "tools" / "run_game.py"),
+        sys.executable, str(source / "tools_r5900" / "run_game.py"),
         str(rotate_elf),
         "--build-dir", str(args.build_dir.resolve()),
         "--work-dir", str(work / "native-rotate"),

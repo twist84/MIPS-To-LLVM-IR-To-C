@@ -8,7 +8,7 @@ if errorlevel 1 goto :failed
 
 set "ELF=PS2_GAME\SLUS_214.42"
 set "WORK_DIR=build\sdbz"
-rem Parallel LLVM object emission (tools/run_game.py allows 1..32).
+rem Parallel LLVM object emission (tools_r5900/run_game.py allows 1..32).
 rem Default to 8 workers; callers can override with set EMIT_JOBS=16.
 rem Auto-expansion usually emits one module at a time, so this mostly
 rem benefits cache rebuilds and bulk translation.
@@ -61,11 +61,10 @@ if not exist "%ELF%" (
 if not exist "%WORK_DIR%" mkdir "%WORK_DIR%"
 if errorlevel 1 goto :failed
 
-for /f "delims=" %%I in ('git rev-parse --show-superproject-working-tree') do goto :repository_ready
 echo === Updating repository ===
-git switch main
-if errorlevel 1 goto :failed
 git pull --ff-only
+if errorlevel 1 goto :failed
+git submodule update --init --recursive
 if errorlevel 1 goto :failed
 
 :repository_ready
@@ -76,7 +75,7 @@ rem Verify the upstream checksum and cache the last verified release for
 rem offline reuse; do not run an unchecked or partial BIOS image.
 if not defined SDBZ_IOP_ROM0 if not defined IOP_IRX if not defined IOP_IRX_LIST (
     echo === Resolving latest official OpenPS2BIOS ROM0 ===
-    python tools\ensure_openps2bios.py --cache-dir "build\openps2bios"
+    python tools_r5900\ensure_openps2bios.py --cache-dir "build\openps2bios"
     if errorlevel 1 goto :failed
     set "SDBZ_IOP_ROM0=%CD%\build\openps2bios\rom0.bin"
 )
@@ -97,7 +96,7 @@ rem to be traced before declaring a genuine module load sequence.
 if not defined SDBZ_IOP_DISCOVERY set "SDBZ_IOP_DISCOVERY=1"
 if "%SDBZ_IOP_DISCOVERY%"=="1" (
     echo === Discovering static IOP IRX path candidates from the US ELF ===
-    python tools\analyze_iop_module_paths.py "%ELF%" ^
+    python tools_r5900\analyze_iop_module_paths.py "%ELF%" ^
         --json "%WORK_DIR%\iop-module-paths.json"
     if errorlevel 1 goto :failed
 )
@@ -163,7 +162,7 @@ rem is still valid. --link-only validates its complete input fingerprint
 rem without launching the game or recompiling any guest code.
 set "REUSE_FLAG="
 if exist "%WORK_DIR%\translation-cache.json" (
-    python tools\run_game.py "%ELF%" ^
+    python tools_r5900\run_game.py "%ELF%" ^
         --build-dir build ^
         --config Release ^
         --work-dir "%WORK_DIR%" ^
@@ -180,7 +179,7 @@ if not defined REUSE_FLAG (
         rem host DLL from the verified IR/object set when the guest generator
         rem and ELF are unchanged.
         echo === Checking preserved guest IR for a host-only relink ===
-        python tools\run_game.py "%ELF%" ^
+        python tools_r5900\run_game.py "%ELF%" ^
             --build-dir build ^
             --config Release ^
             --work-dir "%WORK_DIR%" ^
@@ -231,7 +230,7 @@ echo Trace: "%WORK_DIR%\boot.log"
 echo Expansion details: "%WORK_DIR%\expansion.log"
 echo Report: "%WORK_DIR%\first-boot.json"
 
-python tools\run_boot_session.py "%ELF%" ^
+python tools_r5900\run_boot_session.py "%ELF%" ^
     --build-dir build ^
     --config Release ^
     --work-dir "%WORK_DIR%" ^

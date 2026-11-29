@@ -10,7 +10,7 @@ import tempfile
 from unittest.mock import patch
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / "tools" / "verify_ir.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "tools_r5900" / "verify_ir.py"
 
 
 def run_emitter(ir_dir, object_dir, opt=0):

@@ -1773,7 +1773,7 @@ def main():
     # stale build-root executable. Exercise the path selection on CI too.
     import importlib.util
     spec = importlib.util.spec_from_file_location(
-        "run_game_driver", source / "tools" / "run_game.py"
+        "run_game_driver", (Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"
     )
     driver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(driver)
@@ -1807,7 +1807,7 @@ def main():
     if sys.platform != "win32":
         denied = subprocess.run(
             [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(source / "CMakeLists.txt"), "--pdb",
             ],
             capture_output=True, text=True, check=False,
@@ -1816,7 +1816,7 @@ def main():
         assert "--pdb requires a Windows" in denied.stderr, denied.stderr
         link_denied = subprocess.run(
             [
-                sys.executable, str(source / "tools" / "link_native_objects.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "link_native_objects.py"),
                 "missing.json", "missing-objects", "missing.so", "--pdb",
             ],
             capture_output=True, text=True, check=False,
@@ -1834,7 +1834,7 @@ def main():
 
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -1875,7 +1875,7 @@ def main():
             trace_env = dict(os.environ, SDBZ_TRACE_BUFFERED="1")
             buffered = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"), "--max-dispatches=8",
                     "--trace", "--kseg-ram", "--no-recompile",
@@ -1914,7 +1914,7 @@ def main():
             trace_path = root / "instruction-trace.csv"
             trace_report_path = root / "instruction-trace-report.json"
             trace_cmd = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(trace_elf), "--build-dir", str(build),
                 "--work-dir", str(trace_work), "--max-dispatches=8",
                 "--kseg-ram", "--report", str(trace_report_path),
@@ -1970,7 +1970,7 @@ def main():
             loop_trace_path = root / "loop-instructions.csv"
             loop_result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(loop_elf), "--build-dir", str(build),
                     "--work-dir", str(root / "instruction-loop-work"),
                     "--max-dispatches=8", "--loop-budget=40000",
@@ -2002,7 +2002,7 @@ def main():
             paced_environment["SDBZ_REPORT_SNAPSHOT_MS"] = "1000"
             paced_result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--max-dispatches=8", "--trace", "--kseg-ram",
@@ -2031,7 +2031,7 @@ def main():
             invalid_environment["SDBZ_REPORT_SNAPSHOT_MS"] = "not-a-number"
             invalid_result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--max-dispatches=8", "--no-recompile",
@@ -2049,7 +2049,7 @@ def main():
             assert (root / "out" / "objects" / "objects.json").is_file()
             link_only = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -2082,7 +2082,7 @@ def main():
             )
             stale_link = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--no-recompile", "--link-only",
@@ -2094,7 +2094,7 @@ def main():
 
             repaired = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--relink-existing", "--link-only",
@@ -2113,7 +2113,7 @@ def main():
 
             # A mismatched generator-source fingerprint must not reuse old IR.
             repair_command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--relink-existing", "--link-only",
@@ -2212,7 +2212,7 @@ def main():
             provenance = json.loads(cache_path.read_text(encoding="utf-8"))
             assert provenance["schema"] == "ee-translation-cache-v1", provenance
             cached_command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--no-recompile", "--link-only",
@@ -2293,7 +2293,7 @@ def main():
 
             wrapper_folder = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"), "--no-recompile",
                     "--max-dispatches=8", "--disc-folder", str(disc_folder),
@@ -2349,7 +2349,7 @@ def main():
             optimized_report = root / "optimized.json"
             optimized = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "optimized"),
@@ -2382,7 +2382,7 @@ def main():
             make_elf(elf, startup=True)
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -2409,7 +2409,7 @@ def main():
             elf = root / "caller-callee.elf"
             make_call_elf(elf)
             base = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -2437,7 +2437,7 @@ def main():
             early = root / "early-optimized"
             legacy = root / "legacy-optimized"
             prepare_early = [
-                sys.executable, str(source / "tools" / "build_optimized_cache.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "build_optimized_cache.py"),
                 str(elf), "--build-dir", str(build), "--emit-opt=2",
                 "--source-work-dir", str(root / "out"),
                 "--work-dir", str(early),
@@ -2446,7 +2446,7 @@ def main():
             assert result.returncode == 0, result.stdout + result.stderr
             assert not (early / "ir").exists()
             legacy_build = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build), "--emit-opt=2",
                 "--work-dir", str(legacy), "--link-only",
             ]
@@ -2518,7 +2518,7 @@ def main():
             original_map = metadata_path.read_bytes()
             variant = root / "optimized"
             prepare = [
-                sys.executable, str(source / "tools" / "build_optimized_cache.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "build_optimized_cache.py"),
                 str(elf), "--build-dir", str(build), "--emit-opt=2",
                 "--source-work-dir", str(root / "out"),
                 "--work-dir", str(variant),
@@ -2559,7 +2559,7 @@ def main():
             for work_dir, opt in ((root / "out", 0), (variant, 2)):
                 report = work_dir / "comparison.json"
                 result = subprocess.run([
-                    sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"), str(elf),
                     "--build-dir", str(build), "--work-dir", str(work_dir),
                     f"--emit-opt={opt}", "--max-dispatches=8", "--no-recompile",
                     f"--report={report}",
@@ -2602,7 +2602,7 @@ def main():
             assert "full IR verification deferred to runner" in warm.stdout
             rejected_report = variant / "rejected.json"
             rejected_run = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"), str(elf),
                 "--build-dir", str(build), "--work-dir", str(variant),
                 "--emit-opt=2", "--max-dispatches=8", "--no-recompile",
                 f"--report={rejected_report}",
@@ -2641,7 +2641,7 @@ def main():
                 elf.write_bytes(image)
                 report = root / (name + ".json")
                 result = subprocess.run([
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build), "--work-dir",
                     str(root / name), "--functions=entry", "--max-dispatches=1",
                     "--report", str(report),
@@ -2681,7 +2681,7 @@ def main():
             elf.write_bytes(image)
             report = root / "tail.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"), str(elf),
                 "--build-dir", str(build), "--work-dir", str(root / "out"),
                 "--functions=all", "--max-dispatches=8", "--hle-startup",
                 "--trace-entry=0x00100038",
@@ -2719,7 +2719,7 @@ def main():
             elf.write_bytes(image)
             report = root / "shift.json"
             result = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build), "--work-dir",
                 str(root / "out"), "--functions=entry", "--max-dispatches=8",
                 "--report", str(report),
@@ -2736,7 +2736,7 @@ def main():
             make_overlapping_entry_elf(elf)
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--max-dispatches=64", "--hle-startup", "--trace",
@@ -2788,7 +2788,7 @@ def main():
                 make_osd_config_elf(elf, invalid_set=invalid_set)
                 report_path = root / "osd-config.json"
                 command = [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -2848,7 +2848,7 @@ def main():
             make_sif_set_dchain_elf(elf)
             report_path = root / "sif-dchain.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--max-dispatches=16", "--trace",
@@ -2891,7 +2891,7 @@ def main():
             make_sif_register_elf(elf)
             report_path = root / "sif-register.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--max-dispatches=16", "--trace",
@@ -2948,7 +2948,7 @@ def main():
             make_sif_poll_elf(elf)
             report_path = root / "sif-poll.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--max-dispatches=48", "--hle-startup", "--trace",
@@ -2991,7 +2991,7 @@ def main():
             make_sif_handshake_elf(elf)
             report_path = root / "hle-sif.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--max-dispatches=48", "--hle-startup", "--trace",
@@ -3024,7 +3024,7 @@ def main():
             make_sif_guest_irx(irx)
             report_path = root / "ee-iop.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--max-dispatches=48", "--hle-startup", "--trace",
@@ -3200,7 +3200,7 @@ def main():
                 )
                 report_path = root / "deci2-kputs.json"
                 command = [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--max-dispatches=32",
@@ -3262,7 +3262,7 @@ def main():
                 make_deci2_open_close_elf(elf, invalid_open=invalid_open)
                 report_path = root / "deci2.json"
                 command = [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--max-dispatches=32", "--trace",
@@ -3324,7 +3324,7 @@ def main():
                 report_path = root / "deci2-reqsend.json"
                 result = subprocess.run(
                     [
-                        sys.executable, str(source / "tools" / "run_game.py"),
+                        sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                         str(elf), "--build-dir", str(build),
                         "--work-dir", str(root / "out"),
                         "--max-dispatches=48",
@@ -3393,7 +3393,7 @@ def main():
             elf = root / "word-watch.elf"
             make_guest_word_watch_elf(elf)
             args = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--max-dispatches=8",
@@ -3495,7 +3495,7 @@ def main():
             make_heap_boundary_elf(elf)
             report_path = root / "heap.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -3548,7 +3548,7 @@ def main():
             make_shared_heap_elf(elf)
             report_path = root / "shared-heap.json"
             result = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--max-dispatches=100", "--auto-expand=4",
@@ -3568,7 +3568,7 @@ def main():
             make_thread_sleep_wakeup_elf(elf)
             report_path = root / "sleep-wakeup.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -3611,7 +3611,7 @@ def main():
             make_thread_release_wait_elf(elf)
             report_path = root / "release-wait.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -3649,7 +3649,7 @@ def main():
             make_thread_semaphore_release_wait_elf(elf)
             report_path = root / "semaphore-release.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -3684,7 +3684,7 @@ def main():
                 report_path = root / "irq-status.json"
                 result = subprocess.run(
                     [
-                        sys.executable, str(source / "tools" / "run_game.py"),
+                        sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                         str(elf), "--build-dir", str(build),
                         "--work-dir", str(root / "out"),
                         "--max-dispatches=32", "--hle-startup", "--trace",
@@ -3706,7 +3706,7 @@ def main():
             make_thread_suspend_resume_elf(elf)
             report_path = root / "suspend-resume.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -3742,7 +3742,7 @@ def main():
             make_self_suspend_elf(elf)
             report_path = root / "self-suspend.json"
             result = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"), "--max-dispatches=100",
                 "--trace", "--report", str(report_path), "--hle-startup",
@@ -3759,7 +3759,7 @@ def main():
             make_thread_lifecycle_elf(elf)
             report_path = root / "lifecycle.json"
             result = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"), str(elf),
                 "--build-dir", str(build), "--work-dir", str(root / "out"),
                 "--max-dispatches=100", "--trace", "--report", str(report_path),
                 "--hle-startup",
@@ -3779,7 +3779,7 @@ def main():
             make_thread_priority_elf(elf)
             report_path = root / "thread-priority.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -3835,7 +3835,7 @@ def main():
             make_get_thread_id_elf(elf)
             report_path = root / "get-thread-id.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -3880,7 +3880,7 @@ def main():
             make_create_thread_elf(elf)
             report_path = root / "create-thread.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -3938,7 +3938,7 @@ def main():
             make_semaphore_elf(elf)
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -3963,7 +3963,7 @@ def main():
             make_flush_cache_elf(elf)
             report = root / "flush-cache.json"
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
@@ -4013,7 +4013,7 @@ def main():
             make_set_syscall_elf(elf)
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4043,7 +4043,7 @@ def main():
                 report_path = root / "eret.json"
                 result = subprocess.run(
                     [
-                        sys.executable, str(source / "tools" / "run_game.py"),
+                        sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                         str(elf),
                         "--build-dir", str(build),
                         "--work-dir", str(root / "out"),
@@ -4073,7 +4073,7 @@ def main():
             report_path = root / "shared-successor.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4128,7 +4128,7 @@ def main():
             report_path = root / "masks.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4158,7 +4158,7 @@ def main():
             report_path = root / "handlers.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4197,7 +4197,7 @@ def main():
             report_path = root / "out-of-range.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4241,7 +4241,7 @@ def main():
             report_path = root / "kernel-table.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4286,7 +4286,7 @@ def main():
                 report_path = root / "ram-handler.json"
                 result = subprocess.run(
                     [
-                        sys.executable, str(source / "tools" / "run_game.py"),
+                        sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                         str(elf),
                         "--build-dir", str(build),
                         "--work-dir", str(root / ("invoke" if invoke else "clear")),
@@ -4328,7 +4328,7 @@ def main():
             make_registered_callback_elf(elf)
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4375,7 +4375,7 @@ def main():
             report_path = root / "progress.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4403,7 +4403,7 @@ def main():
             env = dict(os.environ, SDBZ_REPORT_PROGRESS_EVERY="1024")
             sampled_report = root / "sampled.json"
             sampled = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"), str(elf),
                 "--build-dir", str(build), "--work-dir", str(root / "out"),
                 "--max-dispatches=300", "--timeout-seconds=30",
                 "--no-recompile", "--report", str(sampled_report),
@@ -4421,7 +4421,7 @@ def main():
                             SDBZ_REPORT_BOUNDARY_TIMING="0",
                             SDBZ_REPORT_PROGRESS_EVERY="256")
             lean_run = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"), str(elf),
                 "--build-dir", str(build), "--work-dir", str(root / "out"),
                 "--max-dispatches=300", "--timeout-seconds=30",
                 "--no-recompile", "--report", str(lean_report),
@@ -4453,7 +4453,7 @@ def main():
             direct_env = dict(env, SDBZ_EE_DIRECT_DISPATCH="1",
                               SDBZ_PROFILE_PCS="1", SDBZ_RUNTIME_PROFILE="1")
             direct_run = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"), str(elf),
                 "--build-dir", str(build), "--work-dir", str(root / "out"),
                 "--max-dispatches=300", "--timeout-seconds=30",
                 "--no-recompile", "--report", str(direct_report),
@@ -4483,7 +4483,7 @@ def main():
             window_env = dict(direct_env, SDBZ_PROFILE_PCS_FIRST="101",
                               SDBZ_PROFILE_PCS_LAST="200")
             window_run = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"), str(elf),
                 "--build-dir", str(build), "--work-dir", str(root / "out"),
                 "--max-dispatches=300", "--timeout-seconds=30",
                 "--no-recompile", "--report", str(window_report),
@@ -4504,7 +4504,7 @@ def main():
             worker_report = root / "worker.json"
             worker_env = dict(env, SDBZ_VU1_ASYNC="1")
             worker_run = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"), str(elf),
                 "--build-dir", str(build), "--work-dir", str(root / "out"),
                 "--max-dispatches=300", "--timeout-seconds=30",
                 "--no-recompile", "--report", str(worker_report),
@@ -4526,7 +4526,7 @@ def main():
             report_path = root / "loop-budget.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4559,7 +4559,7 @@ def main():
             report_path = root / "loop-yield.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -4608,7 +4608,7 @@ def main():
             report_path = root / "unsupported.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--functions=entry",
@@ -4645,7 +4645,7 @@ def main():
             report_path = root / "vu0-indexed.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--functions=entry",
@@ -4672,7 +4672,7 @@ def main():
 
             shadow_report = root / "vu0-indexed-shadow.json"
             shadow = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"), "--no-recompile",
                 "--functions=entry", "--max-dispatches=16",
@@ -4703,7 +4703,7 @@ def main():
             report_path = root / "timer0-poll.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--functions=entry",
@@ -4736,7 +4736,7 @@ def main():
             assert "EE horizon:" not in result.stderr, result.stderr
             shadow_report = root / "timer0-shadow.json"
             shadow = subprocess.run([
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"), "--no-recompile",
                 "--functions=entry", "--max-dispatches=16",
@@ -4804,7 +4804,7 @@ def main():
             report_path = root / "idle-timer.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf), "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
                     "--functions=entry", "--extra-functions=0x00100080",
@@ -4836,7 +4836,7 @@ def main():
                 "BOOT2 = cdrom0:\\\\SLUS_214.42;1\n", encoding="ascii"
             )
             command = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf), "--build-dir", str(build),
                 "--work-dir", str(root / "out"),
                 "--functions=entry", "--extra-functions=0x00100038",
@@ -5010,7 +5010,7 @@ def main():
                 )
                 report_path = root / "semaphore-ops.json"
                 command = [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -5083,7 +5083,7 @@ def main():
             report_path = root / "timeout.json"
             result = subprocess.run(
                 [
-                    sys.executable, str(source / "tools" / "run_game.py"),
+                    sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                     str(elf),
                     "--build-dir", str(build),
                     "--work-dir", str(root / "out"),
@@ -5115,7 +5115,7 @@ def main():
             archive_impostor.write_bytes(b"PK\x03\x04" + bytes(0x80000 - 4))
             report = root / "kernel-probe.json"
             cmd = [
-                sys.executable, str(source / "tools" / "run_game.py"),
+                sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),
                 str(elf),
                 "--build-dir", str(build),
                 "--work-dir", str(root / "out"),

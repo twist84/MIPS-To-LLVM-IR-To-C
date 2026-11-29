@@ -5,7 +5,7 @@ from pathlib import Path
 import random
 import sys
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools_r5900"))
 import llvmlite.binding as llvm
 from audit_ee_helper_inventory import ir_inventory
 from build_ee_cop1_mul_experiment import DEPENDENCIES, ROOTS, rewrite_mul, shared
@@ -35,7 +35,7 @@ entry:
 
 
 def main():
-    header = (ROOT / "src/llvm/ee_cop1_mul_ir.h").read_bytes()
+    header = (ROOT / "r5900/src/llvm/ee_cop1_mul_ir.h").read_bytes()
     body = header.split(b'R"IR(', 1)[1].split(b')IR"', 1)[0]
     raw = body + WRAPPER
     info = ir_inventory(raw, "guest_a")

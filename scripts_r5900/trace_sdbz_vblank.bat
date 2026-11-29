@@ -39,7 +39,7 @@ echo === Using validated 8046-module cache if current fingerprints match ===
 echo Expected guest stop: 0x00175210, LOOP_BUDGET(5); not a frame.
 echo Output: %SDBZ_TRACE%
 echo Report: %SDBZ_TRACE_REPORT%
-python tools\run_game.py PS2_GAME\SLUS_214.42 ^
+python tools_r5900\run_game.py PS2_GAME\SLUS_214.42 ^
     --work-dir=%SDBZ_WORK% ^
     --build-dir=build ^
     --config=Release ^

@@ -29,9 +29,9 @@ except ImportError:
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools_r5900"))
 SPEC = importlib.util.spec_from_file_location(
-    "launch_ps2_gui", ROOT / "tools" / "launch_ps2_gui.py"
+    "launch_ps2_gui", ROOT / "tools_r5900" / "launch_ps2_gui.py"
 )
 GUI = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GUI)
@@ -229,7 +229,7 @@ def test_game_tab_command_and_environment():
         env = {"EXPANSION_PER_PASS": "99", "SDBZ_DISC_ROOT": "stale", "SDBZ_PAD0_SCRIPT": "1:1:cross", "SDBZ_TRACE_IPU": "1", "SDBZ_IOP_AOT_VERIFY": "1"}
         command = GUI.Launcher.game_command(instance, env)
         assert command[:4] == [
-            "cmd.exe", "/d", "/c", r"scripts\run_ps2_game.bat"
+            "cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat"
         ], command
         assert "--full" in command and "--replay-after-expand" in command
         assert env["EXPANSION_PER_PASS"] == "128"
@@ -678,7 +678,7 @@ def test_direct_commands():
 
 
 def test_batch_route():
-    batch = (ROOT / "scripts" / "run_ps2_game.bat").read_text(encoding="utf-8")
+    batch = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     assert '--max-expansion-dispatches=%MAX_EXPANSION_DISPATCHES%' in batch
     assert '--max-replay-dispatches=%MAX_REPLAY_DISPATCHES%' in batch
     assert '--watch-word=%SDBZ_WATCH_WORD%' in batch
@@ -702,13 +702,13 @@ def test_batch_route():
     assert 'ERROR: --live-full-relink requires live cache-miss resume.' in batch
     # Boot-session argv is forwarded to the game translation driver,
     # which owns the implementation of --replay-after-expand.
-    session = (ROOT / "tools" / "run_boot_session.py").read_text(
+    session = (ROOT / "tools_r5900" / "run_boot_session.py").read_text(
         encoding="utf-8"
     )
     assert 'f"--report={report}", *forwarded,' in session
     assert '*(["--replay-after-expand"] if args.replay_after_expand else []),' in session
     assert '*forwarded,' in session
-    driver = (ROOT / "tools" / "run_game.py").read_text(encoding="utf-8")
+    driver = (ROOT / "tools_r5900" / "run_game.py").read_text(encoding="utf-8")
     assert 'parser.add_argument("--live-full-relink", action="store_true"' in driver
     assert 'use_overlays = not args.live_full_relink' in driver
 

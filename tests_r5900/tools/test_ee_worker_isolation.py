@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from replay_ee_worker_isolation import combat_window, gs_worker_stats, compare_arms, program_profile_delta
 import json
 

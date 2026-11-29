@@ -35,7 +35,7 @@ fixture, and SHA-256 helper source files.
 ~~~sh
 git clone https://github.com/PCSX2/pcsx2.git pcsx2-vu0-reference
 git -C pcsx2-vu0-reference checkout 82cac38b2af19d593dedfd9ddaa63448e7ec493c
-python3 tools/vu0_diff/integrate_pcsx2_test.py --pcsx2-root pcsx2-vu0-reference
+python3 tools_r5900/vu0_diff/integrate_pcsx2_test.py --pcsx2-root pcsx2-vu0-reference
 ~~~
 
 Configure and build the existing PCSX2 core test target using the toolchain
@@ -56,7 +56,7 @@ The one-command driver installs the PCSX2 adapter, configures and builds both
 projects, emits both traces, and compares them:
 
 ~~~sh
-python3 tools/vu0_diff/run_differential.py --pcsx2-root /path/to/pcsx2-vu0-reference
+python3 tools_r5900/vu0_diff/run_differential.py --pcsx2-root /path/to/pcsx2-vu0-reference
 ~~~
 
 There is also a manual GitHub Actions workflow named **VU0 PCSX2 differential**.
@@ -84,7 +84,7 @@ VU0_TRACE_OUTPUT="$PWD/build/pcsx2-vu0.jsonl" \
     pcsx2-vu0-reference/build-vu0-diff/bin/core_test \
     --gtest_filter='VU0IssueOrder.EmitDeterministicPerPairTrace'
 
-python3 tools/compare_vu0_traces.py \
+python3 tools_r5900/compare_vu0_traces.py \
     build/pcsx2-vu0.jsonl build/candidate-vu0.jsonl
 ~~~
 

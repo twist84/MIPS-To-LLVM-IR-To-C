@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from audit_ee_lowering_cost import scan_guest, band
 
 IR = b"""define internal void @ee_guard_guest_store_trace(ptr %rt) {

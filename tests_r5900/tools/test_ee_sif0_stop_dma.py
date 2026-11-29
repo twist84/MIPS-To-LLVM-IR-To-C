@@ -52,7 +52,7 @@ def main():
     make_stop_dma_elf(elf)
     result = subprocess.run(
         [
-            sys.executable, str(source / "tools" / "run_game.py"),
+            sys.executable, str(source / "tools_r5900" / "run_game.py"),
             str(elf), "--build-dir", str(args.build_dir.resolve()),
             "--work-dir", str(work / "native"),
             "--functions=entry", "--max-dispatches=32",

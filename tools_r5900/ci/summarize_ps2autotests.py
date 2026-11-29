@@ -66,7 +66,7 @@ def main():
     parser.add_argument("reports", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    manifest = json.loads((ROOT / "tools/ps2autotests_manifest.json").read_text())
+    manifest = json.loads((ROOT / "tools_r5900/ps2autotests_manifest.json").read_text())
     reports = [json.loads(path.read_text()) for path in
                sorted(args.reports.rglob("summary.json"))]
     summary = combine(reports, manifest)

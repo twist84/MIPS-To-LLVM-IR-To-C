@@ -6,7 +6,7 @@ import struct
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from build_iop_aot import prepare_captures, recover_export_library
 
 

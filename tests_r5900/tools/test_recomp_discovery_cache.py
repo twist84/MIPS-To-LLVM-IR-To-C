@@ -230,7 +230,7 @@ def test_persistent_session(ee_recomp):
                 y["ir_path"] = Path(y["ir_path"]).name
             assert a == b
         # Exercise the actual Python driver as well as the raw line protocol.
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
         import run_game
         with run_game.c_recomp_session(ee_recomp, elf, ir_jobs=4) as session:
             driver_seed = root / "driver-seed"

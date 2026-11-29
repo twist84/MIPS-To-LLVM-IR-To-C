@@ -297,7 +297,7 @@ OPTION_HELP = {
     "Accelerate idle polling loops": "Enable the runtime idle-loop accelerator. Uncheck for baseline comparisons.",
     "Pad script": "Select Scripted on the Game tab. Example: 740:8:cross,2900:8:cross,3500:4:start. Combine buttons with +.",
     "IOP AOT library or directory": "Load an IRX library or OUT/modules directory. With capture enabled, missing libraries are built after the first replay.",
-    "Capture linked IRX modules": "Capture relocated and linked IRX bytes for tools/build_iop_aot.py. Directory created when enabled.",
+    "Capture linked IRX modules": "Capture relocated and linked IRX bytes for tools_r5900/build_iop_aot.py. Directory created when enabled.",
     "Verify IOP AOT (diagnostic only)": "Replay translated calls on the interpreter; expensive and may repeat MMIO side effects. Do not use for normal play.",
     "Trace IPU": "Log IPU commands and MMIO activity.",
     "Trace CDVD": "Log disc searches and reads.",
@@ -628,7 +628,7 @@ def direct_command(tool, executable, arguments, help_only=False):
         command = [str(path)]
     else:
         script = "run_boot_session.py" if tool == "Boot session" else "run_game.py"
-        command = [sys.executable, str(ROOT / "tools" / script)]
+        command = [sys.executable, str(ROOT / "tools_r5900" / script)]
     if help_only:
         return command + ["--help"]
     # One argument per line keeps Windows paths and whitespace literal.
@@ -1027,7 +1027,7 @@ class Launcher(ttk.Frame):
         Tooltip(self.help_button, OPTION_HELP["Show --help"])
         defaults_button = ttk.Button(self.direct, text="Apply batch defaults", command=self.apply_batch_defaults)
         defaults_button.grid(row=3, column=2, sticky="e", pady=(6, 0))
-        Tooltip(defaults_button, "Apply the full-replay defaults from scripts/run_ps2_game.bat to this tool.")
+        Tooltip(defaults_button, "Apply the full-replay defaults from scripts_r5900/run_ps2_game.bat to this tool.")
         self.mode.trace_add("write", self.change_mode)
         self.window.trace_add("write", self.update_fields)
         self.cache_miss_resume.trace_add("write", self.update_fields)
@@ -1425,7 +1425,7 @@ class Launcher(ttk.Frame):
                    SDBZ_SPEED_PERCENT=str(SPEEDS[self.speed.get()]),
                    EE_WEBGPU_ASPECT=DISPLAY_ASPECTS[self.fields["display_aspect"].get()],
                    EE_WEBGPU_DEINTERLACE=DEINTERLACE_MODES[self.fields["deinterlace"].get()])
-        return ["cmd.exe", "/d", "/c", r"scripts\run_ps2_game.bat", *args]
+        return ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", *args]
 
     def toggle_launch(self):
         if self.process is None:

@@ -488,7 +488,7 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
     if opt not in range(6):
         raise ValueError("invalid recovery native profile")
     options = run_known_replays.recovery_recompiler_options(ir_jobs)
-    source_root = Path(__file__).resolve().parents[1]
+    source_root = run_game.SOURCE_DIR
     recomp = run_game.native_executable(build, "ee_recomp", config)
     ir_sources = run_game.ir_generation_inputs(elf, source_root)
     candidate, manifest, entries, same_sources = select_manifest(
@@ -648,7 +648,7 @@ def benchmark_reconstruction(elf, build, config, base_work, output, jobs,
             output.parent != base_work.parent or
             output.name.startswith((base_work.name + "-", "recovery-", "backup-", "retained-"))):
         raise ValueError("benchmark requires a fresh separate sibling work directory")
-    source_root = Path(__file__).resolve().parents[1]
+    source_root = run_game.SOURCE_DIR
     with shared_ir.ir_lock(base_work):
         sources = run_game.ir_generation_inputs(elf, source_root)
         candidate, manifest, entries, same_sources = select_manifest(
@@ -766,11 +766,11 @@ def main(argv=None):
                     allow_source_changes=args.benchmark_allow_source_changes,
                     ir_jobs=args.ir_jobs)
         elif args.migrate_source_fingerprints:
-            migrate_source_fingerprints(elf, base_work, Path(__file__).resolve().parents[1])
+            migrate_source_fingerprints(elf, base_work, run_game.SOURCE_DIR)
         elif args.check_active_source:
             work = active_work(base_work)
             print(f"Active EE source: {work}", flush=True)
-            source_root = Path(__file__).resolve().parents[1]
+            source_root = run_game.SOURCE_DIR
             sources = run_game.ir_generation_inputs(elf, source_root)
             count = check_source_header(elf, work, sources)
             if args.require_portable and not canonical_portable(base_work, work):

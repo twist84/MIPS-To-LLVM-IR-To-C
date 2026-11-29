@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "build_vu1_aot", ROOT / "tools" / "build_vu1_aot.py")
+    "build_vu1_aot", ROOT / "tools_r5900" / "build_vu1_aot.py")
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 

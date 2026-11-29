@@ -10,12 +10,12 @@ import sys
 import llvmlite.binding as llvm
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools_r5900"))
 from ee_vector_discard import SHAPE, helper, vector_discard
 
 
 def template(path):
-    return (ROOT / path).read_text(encoding="utf-8").split('R"IR(', 1)[1].split(')IR"', 1)[0]
+    return (ROOT / "r5900" / path).read_text(encoding="utf-8").split('R"IR(', 1)[1].split(')IR"', 1)[0]
 
 
 def arithmetic():

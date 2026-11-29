@@ -93,7 +93,7 @@ def main():
     # Verify the actual default, not a testing-only quantum override.
     env.pop("SDBZ_IOP_ROM0_QUANTUM", None)
     command = [
-        sys.executable, str(source / "tools" / "run_game.py"),
+        sys.executable, str(source / "tools_r5900" / "run_game.py"),
         str(elf), "--build-dir", str(build),
         "--work-dir", str(work / "translated"),
         "--max-dispatches=1024", "--sif-poll-limit=256",
@@ -137,7 +137,7 @@ def main():
     dma_log = log.with_name("rom0-ee-sifsetdma.log")
     make_rom0_sifsetdma_elf(dma_elf)
     dma_command = [
-        sys.executable, str(source / "tools" / "run_game.py"),
+        sys.executable, str(source / "tools_r5900" / "run_game.py"),
         str(dma_elf), "--build-dir", str(build),
         "--work-dir", str(work / "translated-dma"),
         "--max-dispatches=1024", "--sif-poll-limit=256",

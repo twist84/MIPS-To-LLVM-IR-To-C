@@ -11,7 +11,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOLS = ROOT / "tools"
+TOOLS = ROOT / "tools_r5900"
 sys.path.insert(0, str(TOOLS))
 SPEC = importlib.util.spec_from_file_location(
     "iop_disc_catalog", TOOLS / "iop_disc_catalog.py"

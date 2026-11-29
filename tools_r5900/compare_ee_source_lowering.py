@@ -181,7 +181,7 @@ def validate_resume(previous, current, comparison, metadata_hash, hashes):
 
 
 def compare(args, report):
-    source_root = Path(__file__).resolve().parents[1]
+    source_root = run_game.SOURCE_DIR
     elf, build = args.elf.resolve(strict=True), args.build_dir.resolve(strict=True)
     base_ir = args.baseline_ir.resolve(strict=True)
     profile = args.baseline_profile.resolve(strict=True)

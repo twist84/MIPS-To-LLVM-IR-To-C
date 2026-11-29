@@ -52,11 +52,11 @@ echo Report snapshot interval: %SDBZ_REPORT_SNAPSHOT_MS% ms
 set "SDBZ_WORK=build\sdbz-all-native"
 set "SDBZ_LOG=%SDBZ_WORK%\probe.log"
 if not exist "%SDBZ_WORK%\game-translated.dll" (
-    echo ERROR: Native SDBZ DLL is missing. Run scripts\build_sdbz_all_native.bat first.
+    echo ERROR: Native SDBZ DLL is missing. Run scripts_r5900\build_sdbz_all_native.bat first.
     exit /b 1
 )
 if not exist "%SDBZ_WORK%\translation-cache.json" (
-    echo ERROR: Translation cache is missing. Run scripts\build_sdbz_all_native.bat first.
+    echo ERROR: Translation cache is missing. Run scripts_r5900\build_sdbz_all_native.bat first.
     exit /b 1
 )
 
@@ -72,7 +72,7 @@ set "PROBE_RESULT=1"
 for /l %%P in (1,1,%SDBZ_PROBE_PASSES%) do (
     set "PASS_LOG=%SDBZ_WORK%\probe-pass-%%P.log"
     echo === Coverage pass %%P/%SDBZ_PROBE_PASSES% ===
-    python tools\run_game.py PS2_GAME\SLUS_214.42 ^
+    python tools_r5900\run_game.py PS2_GAME\SLUS_214.42 ^
         --work-dir=%SDBZ_WORK% ^
         --build-dir=build ^
         --config=Release ^

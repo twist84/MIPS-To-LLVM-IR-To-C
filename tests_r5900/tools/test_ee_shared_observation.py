@@ -3,7 +3,7 @@
 from pathlib import Path
 import ctypes
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 import llvmlite.binding as llvm
 from audit_ee_helper_inventory import ir_inventory
 from build_ee_helper_experiment import FAMILY, SHARED, COUNTER, SHARED_COUNTER, rewrite, rewrite_counter

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[2] / "tools" / "compare_vu0_traces.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "tools_r5900" / "compare_vu0_traces.py"
 
 
 def make_trace(engine, mutate=None):

@@ -8,7 +8,7 @@ import tempfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools_r5900"))
 import recover_translation_cache as recovery
 import refresh_known_ir as refresh
 import run_game
@@ -584,7 +584,7 @@ def test_source_fingerprint_migration_does_not_build_or_replace_ir():
 
 
 def test_launcher_recovers_before_automatic_rebuild():
-    batch = (ROOT / "scripts" / "run_ps2_game.bat").read_text(encoding="utf-8")
+    batch = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     assert 'if /I "%~1"=="--recover-cache" (' in batch
     assert 'if /I "%~1"=="--accept-new-ir" (' in batch
     assert "--print-active" in batch
@@ -1042,10 +1042,10 @@ def test_overwrite_ir_uses_active_inventory_and_selected_profile():
 
 
 def test_overwrite_launcher_routes_before_preflight():
-    launcher = (ROOT / "scripts" / "run_ps2_game.bat").read_text(encoding="utf-8")
+    launcher = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     assert 'if /I "%~1"=="--overwrite-ir" (' in launcher
     assert 'if defined OVERWRITE_IR if /I not "%REQUESTED_SESSION_MODE%"=="full"' in launcher
-    start = launcher.index("python tools\\refresh_known_ir.py")
+    start = launcher.index("python tools_r5900\\refresh_known_ir.py")
     end = launcher.index("=== Validating shared EE IR")
     assert start < end
     assert "--emit-opt=%SDBZ_EE_OPT%" in launcher[start:end]

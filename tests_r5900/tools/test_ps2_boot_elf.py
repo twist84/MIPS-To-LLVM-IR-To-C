@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 SOURCE = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(SOURCE / "tools"))
+sys.path.insert(0, str(SOURCE / "tools_r5900"))
 from resolve_ps2_boot import resolve_boot_elf  # noqa: E402
 
 
@@ -34,7 +34,7 @@ def main():
 
         assert resolve_boot_elf(root) == elf
         run = subprocess.run(
-            [sys.executable, str(SOURCE / "tools" / "resolve_ps2_boot.py"),
+            [sys.executable, str(SOURCE / "tools_r5900" / "resolve_ps2_boot.py"),
              str(root)],
             capture_output=True, text=True, check=False,
         )

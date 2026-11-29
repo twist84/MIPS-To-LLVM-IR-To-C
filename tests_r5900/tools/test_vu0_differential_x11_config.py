@@ -6,9 +6,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DRIVER = ROOT / "tools" / "vu0_diff" / "run_differential.py"
+DRIVER = ROOT / "tools_r5900" / "vu0_diff" / "run_differential.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "vu0-differential.yml"
-README = ROOT / "tools" / "vu0_diff" / "README.md"
+README = ROOT / "tools_r5900" / "vu0_diff" / "README.md"
 
 
 class VU0DifferentialX11ConfigTests(unittest.TestCase):

@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 import llvmlite.binding as llvm
 from benchmark_ee_native_size import MODES, band_for, emit_native, select_modules, summarize, size_attribute_ir, verify_size_attributes
 

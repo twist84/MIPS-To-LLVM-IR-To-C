@@ -9,7 +9,7 @@ from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools_r5900"))
 import run_known_replays as known
 import recover_translation_cache as recovery
 
@@ -420,10 +420,10 @@ def test_existing_cache_uses_only_safe_relink():
 
 
 def test_matched_launcher_never_falls_back_to_guest_rebuild():
-    launcher = (ROOT / "scripts" / "run_ps2_game.bat").read_text(encoding="utf-8")
+    launcher = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     assert 'if /I "%~1"=="--matched" (' in launcher
     assert 'if /I "%REQUESTED_SESSION_MODE%"=="matched" (' in launcher
-    assert 'python tools\\run_known_replays.py ^' in launcher
+    assert 'python tools_r5900\\run_known_replays.py ^' in launcher
     # Mode must branch BEFORE the normal automatic IR rebuild fallback.
     matched = launcher.index(
         'rem A paired experiment MUST use the existing guest IR'

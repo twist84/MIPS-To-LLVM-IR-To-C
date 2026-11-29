@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INSTALLER_PATH = REPO_ROOT / "tools" / "vu0_diff" / "integrate_pcsx2_test.py"
+INSTALLER_PATH = REPO_ROOT / "tools_r5900" / "vu0_diff" / "integrate_pcsx2_test.py"
 
 
 def load_installer():

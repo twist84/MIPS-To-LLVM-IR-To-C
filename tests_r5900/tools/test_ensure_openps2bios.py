@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 import ensure_openps2bios as updater
 
 
@@ -127,7 +127,7 @@ class TestOpenPS2BIOSBootstrap(unittest.TestCase):
 
     def test_batch_keeps_manual_override_and_irx_mode(self):
         script = (
-            Path(__file__).resolve().parents[2] / "scripts" / "run_sdbz_native.bat"
+            Path(__file__).resolve().parents[2] / "scripts_r5900" / "run_sdbz_native.bat"
         ).read_text(encoding="utf-8")
         self.assertIn(
             "if not defined SDBZ_IOP_ROM0 if not defined IOP_IRX "
@@ -138,7 +138,7 @@ class TestOpenPS2BIOSBootstrap(unittest.TestCase):
             'set "SDBZ_IOP_ROM0=%CD%\\build\\openps2bios\\rom0.bin"',
             script,
         )
-        self.assertIn("python tools\\ensure_openps2bios.py", script)
+        self.assertIn("python tools_r5900\\ensure_openps2bios.py", script)
         self.assertIn('if not exist "%SDBZ_IOP_ROM0%" (', script)
 
 

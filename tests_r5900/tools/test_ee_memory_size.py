@@ -42,7 +42,7 @@ def main():
     make_memory_size_elf(elf)
 
     command = [
-        sys.executable, str(source / "tools" / "run_game.py"), str(elf),
+        sys.executable, str(source / "tools_r5900" / "run_game.py"), str(elf),
         "--build-dir", str(args.build_dir.resolve()),
         "--work-dir", str(work / "native"),
         "--functions=entry", "--max-dispatches=32",

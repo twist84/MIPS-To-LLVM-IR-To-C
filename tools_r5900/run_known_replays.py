@@ -3,10 +3,10 @@
 
 Two modes:
   Reuse the locally verified guest IR, objects and translated library:
-    python tools/run_known_replays.py --disc-root PS2_GAME
+    python tools_r5900/run_known_replays.py --disc-root PS2_GAME
 
   Reconstruct *known* guest entries from an archived translation-cache.json:
-    python tools/run_known_replays.py --disc-root PS2_GAME \
+    python tools_r5900/run_known_replays.py --disc-root PS2_GAME \
       --manifest sdbz-graphics-pr148-20261121-203021.zip \
       --reconstruct --work-dir build/sdbz-known-1275
 
@@ -201,7 +201,7 @@ def reconstruct(manifest, entries, elf, build, config, work, jobs,
     if expected_elf != actual_elf:
         raise ValueError("ELF SHA-256 differs from archived translation manifest")
     recomp = run_game.native_executable(build, "ee_recomp", config)
-    source_root = Path(__file__).resolve().parents[1]
+    source_root = run_game.SOURCE_DIR
     metadata_path = ir_dir / "ee_functions.json"
     ir_dir.mkdir(parents=True, exist_ok=False)
     # First entry seeds full-ELF discovery and writes the normal metadata.
@@ -287,9 +287,9 @@ def reconstruct(manifest, entries, elf, build, config, work, jobs,
 
 def prepare_existing(elf, build, config, work, jobs):
     """Validate cached guest IR, or safely relink HOST objects if needed."""
-    source_root = Path(__file__).resolve().parents[1]
+    source_root = run_game.SOURCE_DIR
     base = [
-        sys.executable, str(source_root / "tools" / "run_game.py"),
+        sys.executable, str(run_game.tools_dir(source_root) / "run_game.py"),
         str(elf), "--build-dir", str(build), "--config", config,
         "--work-dir", str(work), "--emit-opt=0",
         f"--emit-jobs={jobs}", "--link-only",
@@ -331,10 +331,10 @@ def trace_branch_count(path):
 def replay_pair(elf, disc, build, config, work, output,
                 max_dispatches, timeout_seconds, jobs):
     """Execute both experiments against exactly one validated native DLL."""
-    source_root = Path(__file__).resolve().parents[1]
+    source_root = run_game.SOURCE_DIR
     output.mkdir(parents=True, exist_ok=True)
     base = [
-        sys.executable, str(source_root / "tools" / "run_game.py"),
+        sys.executable, str(run_game.tools_dir(source_root) / "run_game.py"),
         str(elf), "--build-dir", str(build), "--config", config,
         "--work-dir", str(work), "--emit-opt=0",
         f"--emit-jobs={jobs}", "--no-recompile", "--auto-expand=0",
@@ -432,11 +432,11 @@ def main(argv=None):
         parser.error("--emit-jobs must be between 1 and 32")
     if args.max_dispatches <= 0 or not 1 <= args.timeout_seconds <= 3600:
         parser.error("invalid replay limits")
-    source_root = Path(__file__).resolve().parents[1]
+    source_root = run_game.SOURCE_DIR
     disc = args.disc_root.resolve(strict=True)
     if not disc.is_dir():
         parser.error("--disc-root must be a directory")
-    resolve_boot = source_root / "tools" / "resolve_ps2_boot.py"
+    resolve_boot = run_game.tools_dir(source_root) / "resolve_ps2_boot.py"
     boot = subprocess.check_output(
         [sys.executable, str(resolve_boot), str(disc)], text=True
     ).strip()

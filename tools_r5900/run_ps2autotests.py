@@ -210,7 +210,7 @@ def run_case(case, args, manifest, run_dir, reference):
         work = args.output / "work" / name
         report = out / "runner.json"
         disc = prepare_disc(elf, out / "disc")
-        command = [sys.executable, str(ROOT / "tools/run_game.py"), str(elf),
+        command = [sys.executable, str(ROOT / "tools_r5900/run_game.py"), str(elf),
                    "--build-dir", str(args.build_dir), "--config", args.config,
                    "--work-dir", str(work), "--functions=all",
                    "--auto-expand", str(args.auto_expand),

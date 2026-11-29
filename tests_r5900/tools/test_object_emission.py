@@ -93,7 +93,7 @@ def main():
         original_ir = ir_path.read_bytes()
         audit_json = root / "ir-cost.json"
         subprocess.run([
-            sys.executable, str(source_root / "tools" / "audit_ir_cost.py"),
+            sys.executable, str((pathlib.Path(__file__).resolve().parents[2] / "tools_r5900") / "audit_ir_cost.py"),
             str(ir_path), "--profile", "0", "--compare-dir", str(root),
             "--json-out", str(audit_json),
         ], check=True)

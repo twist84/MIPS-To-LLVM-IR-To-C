@@ -4,7 +4,7 @@ import struct
 import tempfile
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[2] / "tools" / "inspect_sdbz_elf_hotspots.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "tools_r5900" / "inspect_sdbz_elf_hotspots.py"
 spec = importlib.util.spec_from_file_location("inspect_sdbz_elf_hotspots", SCRIPT)
 inspector = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inspector)

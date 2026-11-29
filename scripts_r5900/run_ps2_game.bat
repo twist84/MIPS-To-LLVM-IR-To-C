@@ -8,7 +8,7 @@ rem Never switch branches, fetch ROM0, or require an ISO.
 cd /d "%~dp0.."
 if errorlevel 1 exit /b 1
 
-rem Usage: scripts\run_ps2_game.bat [--p40^|--p40-listen] [--full^|--quick^|--matched^|--recover-cache] [--cross^|--neutral]
+rem Usage: scripts_r5900\run_ps2_game.bat [--p40^|--p40-listen] [--full^|--quick^|--matched^|--recover-cache] [--cross^|--neutral]
 rem --recover-cache reconstructs known IR without a game replay. Optional
 rem --accept-new-ir explicitly permits changed lowering IR hashes; this never
 rem deletes or overwrites the previous guest cache.
@@ -37,8 +37,9 @@ goto :parse_launcher_options
 :p40_prepare
 if /I "%PS2_GAME_RESOLVE_ONLY%"=="1" goto :p40_apply
 if "%PS2_P40_UPDATED%"=="1" goto :p40_apply
-for /f "delims=" %%I in ('git rev-parse --show-superproject-working-tree') do goto :p40_apply
 git pull --ff-only
+if errorlevel 1 exit /b 1
+git submodule update --init --recursive
 if errorlevel 1 exit /b 1
 set "PS2_P40_UPDATED=1"
 call "%~f0" %*
@@ -168,7 +169,7 @@ if /I "%~1"=="--neutral" (
     goto :parse_launcher_options
 )
 echo ERROR: Unknown launcher option "%~1".
-echo Usage: scripts\run_ps2_game.bat [--p40 or --p40-listen] [--full or --quick or --matched or --recover-cache] [--cross or --neutral] [--accept-new-ir] [--full-native-backup] [--overwrite-ir] [--replay-after-expand] [--live-full-relink]
+echo Usage: scripts_r5900\run_ps2_game.bat [--p40 or --p40-listen] [--full or --quick or --matched or --recover-cache] [--cross or --neutral] [--accept-new-ir] [--full-native-backup] [--overwrite-ir] [--replay-after-expand] [--live-full-relink]
 exit /b 2
 
 :parse_p40
@@ -282,9 +283,9 @@ if errorlevel 1 (
     exit /b 1
 )
 rem Read a legacy active pointer only until the next canonical recovery.
-for /f "usebackq delims=" %%I in (`python "tools\recover_translation_cache.py" --base-work-dir "%CD%\%BASE_WORK_DIR%" --print-active`) do set "WORK_DIR=%%I"
+for /f "usebackq delims=" %%I in (`python "tools_r5900\recover_translation_cache.py" --base-work-dir "%CD%\%BASE_WORK_DIR%" --print-active`) do set "WORK_DIR=%%I"
 set "GAME_ELF="
-for /f "usebackq delims=" %%I in (`python "tools\resolve_ps2_boot.py" "%DISC_ROOT%"`) do set "GAME_ELF=%%I"
+for /f "usebackq delims=" %%I in (`python "tools_r5900\resolve_ps2_boot.py" "%DISC_ROOT%"`) do set "GAME_ELF=%%I"
 if not defined GAME_ELF (
     echo ERROR: Could not resolve BOOT2 from PS2_GAME\SYSTEM.CNF.
     exit /b 1
@@ -371,14 +372,14 @@ rem Set this outside the block: cmd.exe expands %%VARS%% before executing
 rem a parenthesized block, so setting and reading inside it passes an empty root.
 if "%EE_WEBGPU_MODE%"=="ON" if not defined EE_WEBGPU_ROOT set "EE_WEBGPU_ROOT=%CD%\build\_deps\wgpu-native"
 if "%EE_WEBGPU_MODE%"=="ON" (
-    python "tools\ensure_wgpu_native.py" --root "%EE_WEBGPU_ROOT%"
+    python "tools_r5900\ensure_wgpu_native.py" --root "%EE_WEBGPU_ROOT%"
     if errorlevel 1 exit /b 1
 )
 echo === Configuring native host tools ===
 if exist "build\CMakeCache.txt" (
-    cmake -S . -B build -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
+    cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
 ) else (
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
+    cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_ENABLE_WEBGPU=%EE_WEBGPU_MODE% -DEE_ENABLE_RAYLIB_WINDOW=%EE_RAYLIB_MODE% "-DEE_WEBGPU_ROOT=%EE_WEBGPU_ROOT%"
 )
 if errorlevel 1 exit /b 1
 
@@ -401,7 +402,7 @@ rem Only rebuild guest IR when preserved provenance cannot be verified.
 set "CACHE_FLAG="
 if defined OVERWRITE_IR (
     echo === Re-emitting existing EE function inventory for selected native profile ===
-    python tools\refresh_known_ir.py --elf "%GAME_ELF%" ^
+    python tools_r5900\refresh_known_ir.py --elf "%GAME_ELF%" ^
         --build-dir build --config Release ^
         --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
         --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS%
@@ -412,7 +413,7 @@ rem Optimized full replay validates the shared source IR in the profile
 rem builder. Neither an O0 DLL nor an O2 DLL is a prerequisite.
 if not defined CACHE_FLAG if not "%SDBZ_EE_OPT%"=="0" if /I not "%REQUESTED_SESSION_MODE%"=="recover" if exist "%WORK_DIR%\ir\ee_functions.json" (
     echo === Validating shared EE IR for selected optimization profile ===
-    python tools\recover_translation_cache.py --elf "%GAME_ELF%" ^
+    python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
         --base-work-dir "%CD%\%BASE_WORK_DIR%" --check-active-source --require-portable
     if errorlevel 1 (
         echo ERROR: Shared source is not current. Existing caches retained.
@@ -424,7 +425,7 @@ if not defined CACHE_FLAG if not "%SDBZ_EE_OPT%"=="0" if /I not "%REQUESTED_SESS
 )
 if not defined CACHE_FLAG if "%SDBZ_EE_OPT%"=="0" if exist "%WORK_DIR%\translation-cache.json" (
     echo === Validating saved EE translation ===
-    python tools\run_game.py "%GAME_ELF%" ^
+    python tools_r5900\run_game.py "%GAME_ELF%" ^
         --build-dir build --config Release ^
         --work-dir "%WORK_DIR%" --emit-opt=0 ^
         --no-recompile --link-only >nul 2>nul
@@ -433,7 +434,7 @@ if not defined CACHE_FLAG if "%SDBZ_EE_OPT%"=="0" if exist "%WORK_DIR%\translati
         set "CACHE_FLAG=--no-recompile"
     ) else (
         echo Native cache changed; checking preserved guest IR and objects...
-        python tools\run_game.py "%GAME_ELF%" ^
+        python tools_r5900\run_game.py "%GAME_ELF%" ^
             --build-dir build --config Release ^
             --work-dir "%WORK_DIR%" --emit-opt=0 ^
             --relink-existing --link-only
@@ -449,7 +450,7 @@ if not defined CACHE_FLAG if "%SDBZ_EE_OPT%"=="0" if exist "%WORK_DIR%\translati
 rem Cache recovery is reconstruction-only: no guest replay or discovery.
 rem Recovery also migrates valid legacy caches to the canonical directory.
 if /I "%REQUESTED_SESSION_MODE%"=="recover" if defined CACHE_FLAG (
-    python tools\recover_translation_cache.py --elf "%GAME_ELF%" ^
+    python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
         --base-work-dir "%CD%\%BASE_WORK_DIR%" --check-active-source --require-portable
     if errorlevel 1 set "CACHE_FLAG="
 )
@@ -460,7 +461,7 @@ if /I "%REQUESTED_SESSION_MODE%"=="recover" (
         exit /b 0
     )
     echo === Reconstructing known EE functions in a new cache directory ===
-    python tools\recover_translation_cache.py --elf "%GAME_ELF%" ^
+    python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
         --build-dir build --config Release ^
         --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
         --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% %ACCEPT_NEW_IR% %FULL_NATIVE_BACKUP%
@@ -478,12 +479,12 @@ if exist "%BASE_WORK_DIR%\translation-cache.json" set "HAVE_KNOWN_MANIFEST=1"
 if not defined CACHE_FLAG (
     if defined HAVE_KNOWN_MANIFEST (
         echo === Attempting strict, non-destructive known-IR recovery ===
-        python tools\recover_translation_cache.py --elf "%GAME_ELF%" ^
+        python tools_r5900\recover_translation_cache.py --elf "%GAME_ELF%" ^
             --build-dir build --config Release ^
             --base-work-dir "%CD%\%BASE_WORK_DIR%" ^
             --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS%
         if not errorlevel 1 (
-            for /f "usebackq delims=" %%I in (`python "tools\recover_translation_cache.py" --base-work-dir "%CD%\%BASE_WORK_DIR%" --print-active`) do set "WORK_DIR=%%I"
+            for /f "usebackq delims=" %%I in (`python "tools_r5900\recover_translation_cache.py" --base-work-dir "%CD%\%BASE_WORK_DIR%" --print-active`) do set "WORK_DIR=%%I"
             set "CACHE_FLAG=--no-recompile"
             echo Recovered translated library validated; guest discovery skipped.
         )
@@ -499,12 +500,12 @@ if /I "%REQUESTED_SESSION_MODE%"=="matched" if not defined BOOT_TIMEOUT_SECONDS 
 if /I "%REQUESTED_SESSION_MODE%"=="matched" (
     if not defined CACHE_FLAG (
         echo ERROR: Known-function replay requires a valid guest translation cache.
-        echo Preserve existing IR; use --reconstruct with tools\run_known_replays.py
+        echo Preserve existing IR; use --reconstruct with tools_r5900\run_known_replays.py
         echo in a separate work directory if you need to rebuild from a manifest.
         exit /b 1
     )
     echo === Running matched CPU-only known-IR neutral/Cross replays ===
-    python tools\run_known_replays.py ^
+    python tools_r5900\run_known_replays.py ^
         --disc-root "%DISC_ROOT%" ^
         --build-dir build --config Release ^
         --work-dir "%WORK_DIR%" ^
@@ -552,21 +553,21 @@ if not "%SDBZ_EE_OPT%"=="0" (
         exit /b 1
     )
     if "%SDBZ_EE_OPT%"=="4" (
-        python tools\build_optimized_cache.py "%GAME_ELF%" ^
+        python tools_r5900\build_optimized_cache.py "%GAME_ELF%" ^
             --build-dir build --config Release ^
             --source-work-dir "%WORK_DIR%" ^
             --work-dir "%WORK_DIR%\IR-O2" --emit-opt=4 --emit-jobs=%EMIT_JOBS% %WARM_VALIDATION_ARG%
         if errorlevel 1 exit /b 1
         set "WORK_DIR=%WORK_DIR%\IR-O2"
     ) else if "%SDBZ_EE_OPT%"=="5" (
-        python tools\build_optimized_cache.py "%GAME_ELF%" ^
+        python tools_r5900\build_optimized_cache.py "%GAME_ELF%" ^
             --build-dir build --config Release ^
             --source-work-dir "%WORK_DIR%" ^
             --work-dir "%WORK_DIR%\O2-native" --emit-opt=5 --emit-jobs=%EMIT_JOBS% %WARM_VALIDATION_ARG%
         if errorlevel 1 exit /b 1
         set "WORK_DIR=%WORK_DIR%\O2-native"
     ) else (
-        python tools\build_optimized_cache.py "%GAME_ELF%" ^
+        python tools_r5900\build_optimized_cache.py "%GAME_ELF%" ^
             --build-dir build --config Release ^
             --source-work-dir "%WORK_DIR%" --work-dir "%WORK_DIR%\O%SDBZ_EE_OPT%" ^
             --emit-opt=%SDBZ_EE_OPT% --emit-jobs=%EMIT_JOBS% %WARM_VALIDATION_ARG%
@@ -662,7 +663,7 @@ if defined SDBZ_TRACE_V0 set "GUEST_TRACE_ARGS=%GUEST_TRACE_ARGS% --trace-v0=%SD
 
 rem Display live LLVM IR file count and percentage in both quick and full
 rem sessions; the orchestrator keeps in-place updates out of boot logs.
-python tools\run_boot_session.py "%GAME_ELF%" ^
+python tools_r5900\run_boot_session.py "%GAME_ELF%" ^
     --ll-progress ^
     --replay-provenance ^
     --disc-root "%DISC_ROOT%" ^
@@ -690,7 +691,7 @@ rem Build only after the runner exits (no loaded DLLs to replace). Preserve
 rem the session result even if optional AOT compilation fails.
 if defined SDBZ_IOP_AOT_BUILD_OUT if defined SDBZ_IOP_AOT_CAPTURE (
     echo === Building captured IOP IRX module libraries ===
-    python tools\build_iop_aot.py --build-dir build --capture "%SDBZ_IOP_AOT_CAPTURE%" --out "%SDBZ_IOP_AOT_BUILD_OUT%" --bootstrap
+    python tools_r5900\build_iop_aot.py --build-dir build --capture "%SDBZ_IOP_AOT_CAPTURE%" --out "%SDBZ_IOP_AOT_BUILD_OUT%" --bootstrap
     if errorlevel 1 (
         echo WARNING: IOP AOT build failed; captures retained for retry.
     ) else (

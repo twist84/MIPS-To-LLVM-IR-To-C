@@ -8,7 +8,7 @@ import unittest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "run_game", PROJECT_ROOT / "tools" / "run_game.py"
+    "run_game", PROJECT_ROOT / "tools_r5900" / "run_game.py"
 )
 run_game = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(run_game)

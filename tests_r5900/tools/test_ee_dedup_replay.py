@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from replay_ee_dedup_experiment import record_count, replay_summary, sha, validate_libraries, validate_prior, validate_source_libraries, validate_source_reference, trace_comparison, terminal_budget
 
 

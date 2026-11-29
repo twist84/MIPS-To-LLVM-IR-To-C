@@ -3,7 +3,7 @@
 import ctypes
 from pathlib import Path
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 import llvmlite.binding as llvm
 from audit_ee_helper_inventory import ir_inventory
 from build_ee_quadword_experiment import QUAD, GUARD, SHARED_QUAD, rewrite_quadword

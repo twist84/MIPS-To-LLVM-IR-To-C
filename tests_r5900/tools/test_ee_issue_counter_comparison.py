@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools_r5900"))
 from generate_ee_issue_bench import CASES, REPEATS, SAMPLES
 from compare_ee_issue_bench import (BEGIN, END, HEADER, PAIR_BEGIN, PAIR_END,
                                     PAIR_HEADER, parse_counter_log, parse_issue_pair_log,

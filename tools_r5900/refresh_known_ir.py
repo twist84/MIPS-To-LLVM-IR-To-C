@@ -89,7 +89,7 @@ def refresh(elf, build, config, base, opt, jobs, *, ir_jobs=8):
     elf = elf.resolve(strict=True)
     base = base.resolve(strict=True)
     work = base / PROFILE_DIRS[opt]
-    root = Path(__file__).resolve().parents[1]
+    root = run_game.SOURCE_DIR
     with shared_ir.ir_lock(base):
         ir = base / "ir"
         if (ir.is_symlink() or shared_ir.ir_directory(base) != ir or

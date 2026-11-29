@@ -5,7 +5,7 @@ from pathlib import Path
 import struct
 import sys
 
-TOOLS = Path(__file__).resolve().parents[2] / "tools"
+TOOLS = Path(__file__).resolve().parents[2] / "tools_r5900"
 sys.path.insert(0, str(TOOLS))
 from iop_irx_imports import scan_irx_imports
 

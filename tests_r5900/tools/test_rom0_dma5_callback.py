@@ -152,7 +152,7 @@ def main():
     env["SDBZ_IOP_ROM0"] = str(rom0)
     env.pop("SDBZ_IOP_ROM0_QUANTUM", None)
     command = [
-        sys.executable, str(source / "tools" / "run_game.py"),
+        sys.executable, str(source / "tools_r5900" / "run_game.py"),
         str(elf), "--build-dir", str(build),
         "--work-dir", str(work / "translation"),
         "--functions=entry", "--extra-functions=0x00100200",

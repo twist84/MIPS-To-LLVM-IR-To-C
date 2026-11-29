@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "ee_run_game_append", ROOT / "tools" / "run_game.py"
+    "ee_run_game_append", ROOT / "tools_r5900" / "run_game.py"
 )
 GAME = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GAME)

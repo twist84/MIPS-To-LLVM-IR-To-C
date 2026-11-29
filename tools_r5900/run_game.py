@@ -5,10 +5,10 @@ ee_recomp -> LLVM IR -> host objects -> link_native_objects -> ee_game_runner.
 No BIOS, IOP, GS, DMA or general MMIO emulation is implied.
 
 Examples:
-  python tools/run_game.py SLUS_214.42 --build-dir build --trace
-  python tools/run_game.py SLUS_214.42 --hle-startup --auto-expand=16 --trace
-  python tools/run_game.py SLUS_214.42 --extra-functions=0x17f018,0x17edc8
-  python tools/run_game.py SLUS_214.42 --functions=all --work-dir=build/sdbz
+  python tools_r5900/run_game.py SLUS_214.42 --build-dir build --trace
+  python tools_r5900/run_game.py SLUS_214.42 --hle-startup --auto-expand=16 --trace
+  python tools_r5900/run_game.py SLUS_214.42 --extra-functions=0x17f018,0x17edc8
+  python tools_r5900/run_game.py SLUS_214.42 --functions=all --work-dir=build/sdbz
 """
 import argparse
 import functools
@@ -24,11 +24,12 @@ import sys
 import tempfile
 import time
 
-# This driver is also loaded by path using importlib in tests/tools.
+# This driver is also loaded by path using importlib in tests_r5900/tools.
 # Resolve its sibling helpers for both script and module entry points.
 _tools_path = str(Path(__file__).resolve().parent)
 if _tools_path not in sys.path:
     sys.path.insert(0, _tools_path)
+from r5900_layout import SOURCE_DIR, tools_dir
 import shared_ee_ir as shared_ir
 import recovery_metrics as metrics
 
@@ -73,13 +74,13 @@ def translation_inputs(elf, recomp, source_root):
     paths = [
         ("ELF", elf),
         ("ee_recomp", recomp),
-        ("tools/run_game.py", source_root / "tools" / "run_game.py"),
-        ("tools/verify_ir.py", source_root / "tools" / "verify_ir.py"),
-        ("tools/shared_ee_ir.py", source_root / "tools" / "shared_ee_ir.py"),
+        ("tools/run_game.py", tools_dir(source_root) / "run_game.py"),
+        ("tools/verify_ir.py", tools_dir(source_root) / "verify_ir.py"),
+        ("tools/shared_ee_ir.py", tools_dir(source_root) / "shared_ee_ir.py"),
         ("tools/link_native_objects.py",
-         source_root / "tools" / "link_native_objects.py"),
+         tools_dir(source_root) / "link_native_objects.py"),
         ("tools/native_alu_certificate.py",
-         source_root / "tools" / "native_alu_certificate.py"),
+         tools_dir(source_root) / "native_alu_certificate.py"),
         ("src/ee/ee_dispatcher.cpp",
          source_root / "src" / "ee" / "ee_dispatcher.cpp"),
         ("src/ee/recompiled_functions.cpp",
@@ -1302,7 +1303,7 @@ def build_linked_library(source_root, work, metadata_path, object_dir, library,
         input_files = (list(appended_ir) if appended_ir is not None
                        else [str(metadata_path.parent / "*.ll")])
         command = [
-            sys.executable, source_root / "tools" / "verify_ir.py",
+            sys.executable, tools_dir(source_root) / "verify_ir.py",
             *input_files,
             f"--emit-dir={object_dir}",
             f"--emit-opt={emit_opt}",
@@ -1317,7 +1318,7 @@ def build_linked_library(source_root, work, metadata_path, object_dir, library,
     if emit_only:
         return
     command = [
-        sys.executable, source_root / "tools" / "link_native_objects.py",
+        sys.executable, tools_dir(source_root) / "link_native_objects.py",
         metadata_path, object_dir, library,
         "--source-root", source_root,
     ]
@@ -1380,7 +1381,7 @@ def build_overlay_library(source_root, metadata_path, object_dir, new_ir,
         json.dumps(overlay_manifest) + "\n", encoding="utf-8"
     )
     run([
-        sys.executable, source_root / "tools" / "link_native_objects.py",
+        sys.executable, tools_dir(source_root) / "link_native_objects.py",
         overlay_metadata_path, overlay_objects, output,
         "--source-root", source_root, f"--cache-base={cache_base}",
         "--data-dispatch",
@@ -1685,7 +1686,7 @@ def main(argv=None):
         if args.stack is not None and not 0 <= args.stack <= 0xFFFFFFFF:
             parser.error("--stack must fit uint32")
 
-        source_root = Path(__file__).resolve().parents[1]
+        source_root = SOURCE_DIR
         runner = native_executable(build, "ee_game_runner", args.config)
         metadata_path = shared_ir.ir_directory(work) / "ee_functions.json"
         object_dir = work / "objects"

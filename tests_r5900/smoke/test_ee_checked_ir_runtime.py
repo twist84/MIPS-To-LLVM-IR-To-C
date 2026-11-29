@@ -52,7 +52,7 @@ TRAPS = [
 ]
 
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools_r5900"))
 from verify_ir import optimize_guest_ir
 
 

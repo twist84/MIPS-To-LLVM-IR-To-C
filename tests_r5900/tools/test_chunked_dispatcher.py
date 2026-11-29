@@ -10,12 +10,12 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "link_native_objects", ROOT / "tools" / "link_native_objects.py"
+    "link_native_objects", ROOT / "tools_r5900" / "link_native_objects.py"
 )
 linker = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(linker)
 CERT_SPEC = importlib.util.spec_from_file_location(
-    "native_alu_certificate", ROOT / "tools" / "native_alu_certificate.py"
+    "native_alu_certificate", ROOT / "tools_r5900" / "native_alu_certificate.py"
 )
 certificate = importlib.util.module_from_spec(CERT_SPEC)
 CERT_SPEC.loader.exec_module(certificate)

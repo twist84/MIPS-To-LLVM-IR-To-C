@@ -10,11 +10,11 @@ import unittest
 from unittest.mock import patch, Mock
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 import run_game
 
 SPEC = importlib.util.spec_from_file_location(
-    "autotests", Path(__file__).resolve().parents[2] / "tools/run_ps2autotests.py")
+    "autotests", Path(__file__).resolve().parents[2] / "tools_r5900/run_ps2autotests.py")
 at = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(at)
 
@@ -93,7 +93,7 @@ class AutotestsHarness(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            command = [sys.executable, "-c", program, str(at.ROOT / "tools"), directory]
+            command = [sys.executable, "-c", program, str(at.ROOT / "tools_r5900"), directory]
             with at.suite_lock(root):
                 blocked = subprocess.run(command, capture_output=True, text=True, timeout=10)
                 self.assertNotEqual(blocked.returncode, 0)

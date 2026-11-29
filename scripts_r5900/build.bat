@@ -48,9 +48,9 @@ if errorlevel 1 (
 
 :configure
 if exist "build\CMakeCache.txt" (
-    cmake -S . -B build
+    cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%"
 ) else (
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=%CD%" "-DR5900_TESTS_DIR=%CD%\tests_r5900" "-DR5900_TOOLS_DIR=%CD%\tools_r5900" "-DR5900_WORKSPACE_DIR=%CD%" -G Ninja -DCMAKE_BUILD_TYPE=Release
 )
 if errorlevel 1 exit /b 1
 if /I "%BUILD_MODE%"=="--cdvd" goto :cdvd
@@ -142,7 +142,7 @@ call :usage
 exit /b 2
 
 :usage
-echo Usage: scripts\build.bat [--test or --native-tests or --quick-tests or --cdvd or --sif-probe]
+echo Usage: scripts_r5900\build.bat [--test or --native-tests or --quick-tests or --cdvd or --sif-probe]
 echo Default: configure and build all host targets. --test also runs CTest.
 echo --native-tests / --quick-tests: focused native runner regression.
 echo --cdvd: focused CDVD build and tests. --sif-probe: legacy real-disc probe.

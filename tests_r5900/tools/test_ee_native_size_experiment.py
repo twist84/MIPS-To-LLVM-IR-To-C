@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 import llvmlite.binding as llvm
 from benchmark_ee_native_size import emit_native, sha
 from build_ee_size_experiment import candidate, should_replace, reuse_trials

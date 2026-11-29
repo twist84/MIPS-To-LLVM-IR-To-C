@@ -7,8 +7,8 @@ from pathlib import Path
 import tempfile
 
 
-SOURCE_ROOT = Path(__file__).resolve().parents[2]
-MODULE = SOURCE_ROOT / "tools" / "run_game.py"
+SOURCE_ROOT = Path(__file__).resolve().parents[2] / "r5900"
+MODULE = SOURCE_ROOT.parent / "tools_r5900" / "run_game.py"
 SPEC = importlib.util.spec_from_file_location("run_game_input_split", MODULE)
 run_game = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(run_game)

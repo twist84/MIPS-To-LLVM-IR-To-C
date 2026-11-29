@@ -779,7 +779,7 @@ def main():
     parser.add_argument("output", type=Path, help="output shared library path")
     parser.add_argument("--cache-base", type=Path,
                         help="Stable output pathname used only for dispatcher/runtime object caches")
-    parser.add_argument("--source-root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--source-root", type=Path, default=Path(__file__).resolve().parents[1] / "r5900")
     parser.add_argument("--cxx", default=None,
                         help="native C++ compiler (Windows requires clang++.exe)")
     parser.add_argument(

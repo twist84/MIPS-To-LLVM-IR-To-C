@@ -5,28 +5,47 @@ and PlayStation 2 recompilers.
 
 | Location | Contents |
 | --- | --- |
-| [r5900](https://github.com/twist84/R5900-LLVM-IR) | R5900 Git submodule with the PS2 recompiler, runtime, tests, tooling, and PS2 workflows |
+| [r5900](https://github.com/twist84/R5900-LLVM-IR) | R5900 Git submodule with the PS2 recompiler and runtime |
 | [r3000a](https://github.com/twist84/R3000A-LLVM-IR) | R3000A Git submodule with the PlayStation prototype and CLI |
 | [common/](common/) | Shared LLVM IR lifter, host PCM output, and Win32 window backend |
+| [scripts_r5900/](scripts_r5900/) | PS2 build and launch entry points |
+| [tests_r5900/](tests_r5900/) | PS2 regression and hardware tests |
+| [tools_r5900/](tools_r5900/) | PS2 host tools, cache recovery, and profiling |
 
-Clone with both pinned submodules and build:
+Clone with both pinned submodules:
 
 ```sh
 git clone --recurse-submodules https://github.com/twist84/MIPS-To-LLVM-IR-To-C.git
 cd MIPS-To-LLVM-IR-To-C
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
 ```
 
-In an existing checkout, run `git submodule update --init --recursive` after
-pulling. Use a fresh build directory for the integrated build if you have an
-existing PS2 CMake cache.
+In an existing checkout, run `git submodule update --init --recursive`
+after pulling. The PS2 launch scripts use the parent checkout as their
+working directory. Put `PS2_GAME` at the parent root, or set
+`SDBZ_DISC_ROOT` to the existing extracted disc directory.
 
-Use `-DMIPS_BUILD_R3000A=OFF` for PS2 only or `-DMIPS_BUILD_R5900=OFF` for
-PlayStation only. The PS2 launch scripts now live in `r5900/scripts/`.
-They use the R5900 checkout as their working directory. Place the disc folder
-in `r5900/PS2_GAME` or point `SDBZ_DISC_ROOT` at the existing disc folder.
+On Windows:
 
-Standalone child builds fetch a pinned copy of `common/` from this repository.
-The integrated build uses the shared sources in the current parent checkout.
+```bat
+scripts_r5900\build.bat --test
+scripts_r5900\run_ps2_game.bat --p40
+```
+
+On POSIX, run `./scripts_r5900/build.sh`. These scripts configure the
+R5900 source submodule in the parent's `build/` directory and use the
+parent-owned tests, tools and shared sources. Keep the PS2 build/cache
+directory separate from an integrated build of both architectures:
+
+```sh
+cmake -S . -B build-integrated -DCMAKE_BUILD_TYPE=Release
+cmake --build build-integrated --parallel
+ctest --test-dir build-integrated --output-on-failure
+```
+
+Use `-DMIPS_BUILD_R3000A=OFF` for PS2 only or
+`-DMIPS_BUILD_R5900=OFF` for PlayStation only. Do not reuse a CMake cache
+configured against a different source directory.
+
+Standalone child builds retain their local test and tool directories and
+fetch a pinned copy of `common/` from this repository. Parent builds
+select the relocated copies instead.

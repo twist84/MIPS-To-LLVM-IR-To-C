@@ -54,7 +54,7 @@ if "%1"=="1" (
     set "PASS_KIND=fresh translation"
 )
 echo ==== %PASS_KIND% pass %1 ==== >> "%SDBZ_WORK%\run.log"
-python tools\run_game.py PS2_GAME\SLUS_214.42 ^
+python tools_r5900\run_game.py PS2_GAME\SLUS_214.42 ^
     --work-dir="%SDBZ_WORK%" ^
     --report="%SDBZ_WORK%\first-boot.json" ^
     --build-dir=build ^

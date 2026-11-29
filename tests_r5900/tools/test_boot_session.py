@@ -13,9 +13,9 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools_r5900"))
 SPEC = importlib.util.spec_from_file_location(
-    "run_boot_session", ROOT / "tools" / "run_boot_session.py",
+    "run_boot_session", ROOT / "tools_r5900" / "run_boot_session.py",
 )
 SESSION = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SESSION)
@@ -89,7 +89,7 @@ def run_case(passes, initial_reuse=False, diagnostics=False,
             str(elf), "--work-dir", str(work), "--report", str(report),
             "--expansion-passes=2",
             f"--expansion-per-pass={expansion_per_pass}",
-            "--driver", str(ROOT / "tools" / "run_game.py"),
+            "--driver", str(ROOT / "tools_r5900" / "run_game.py"),
             "--hle-startup", "--kseg-ram", "--max-dispatches=1000",
         ]
         argv.extend(dispatch_limits)
@@ -277,10 +277,10 @@ def test_ll_counter():
 def test_windows_launcher_preserves_guest_cache():
     # The Windows launcher must try a safe host-only relink before any
     # checkout-triggered cache miss falls back to recompiling all guest IR.
-    launcher = (ROOT / "scripts" / "run_ps2_game.bat").read_text(encoding="utf-8")
+    launcher = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     # Progress is always enabled, including --quick (which is what the
     # retail boot user runs); do not duplicate it in --full arguments.
-    assert 'python tools\\run_boot_session.py "%GAME_ELF%" ^\n    --ll-progress ^' in launcher
+    assert 'python tools_r5900\\run_boot_session.py "%GAME_ELF%" ^\n    --ll-progress ^' in launcher
     assert 'set "SESSION_ARGS=--ll-progress' not in launcher
     probe = launcher.split(
         "rem Git checkout may rebuild host tools", 1
@@ -306,7 +306,7 @@ def test_windows_launcher_preserves_guest_cache():
 
     # All optimization profiles now use the canonical IR directly.
     variants = probe.split("rem Build only the selected profile", 1)[1]
-    assert variants.count('python tools\\build_optimized_cache.py') == 3
+    assert variants.count('python tools_r5900\\build_optimized_cache.py') == 3
     assert variants.count('--source-work-dir "%WORK_DIR%"') == 3
     assert '--source-opt=2' not in variants
     assert '--work-dir "%WORK_DIR%\\IR-O2" --emit-opt=4' in variants
@@ -431,11 +431,11 @@ def test_windows_launcher_preserves_guest_cache():
         'call :archive_full_run'
     )
     assert launcher.index('if exist "%WORK_DIR%\\%%F" del /q "%WORK_DIR%\\%%F"') < (
-        launcher.index('python tools\\run_boot_session.py "%GAME_ELF%"')
+        launcher.index('python tools_r5900\\run_boot_session.py "%GAME_ELF%"')
     )
     # Strict recovery and normal automatic fallback precede guest execution.
     assert launcher.index(rebuild_text) < (
-        launcher.index('python tools\\run_boot_session.py "%GAME_ELF%"')
+        launcher.index('python tools_r5900\\run_boot_session.py "%GAME_ELF%"')
     )
 
 
@@ -480,7 +480,7 @@ def test_clean_ctrl_c_cancellation():
             argv = [
                 str(elf), "--work-dir", str(work),
                 "--report", str(report), "--expansion-passes=2",
-                "--driver", str(ROOT / "tools" / "run_game.py"),
+                "--driver", str(ROOT / "tools_r5900" / "run_game.py"),
                 "--no-iop-catalog",
             ]
             if quick_probe:
@@ -528,7 +528,7 @@ def test_clean_ctrl_c_cancellation():
         argv = [
             str(elf), "--work-dir", str(work),
             "--report", str(report), "--expansion-passes=1",
-            "--driver", str(ROOT / "tools" / "run_game.py"),
+            "--driver", str(ROOT / "tools_r5900" / "run_game.py"),
             "--no-iop-catalog",
         ]
         cancelled_stderr = io.StringIO()
@@ -555,7 +555,7 @@ def test_clean_ctrl_c_cancellation():
 def test_guest_rpc_snapshots_in_cached_probe():
     # A long cached probe must retain read-only guest worker diagnostics
     # without writing one line for every EE dispatch.
-    runner = (ROOT / "src" / "tools" /
+    runner = (ROOT / "r5900" / "src" / "tools" /
               "ee_game_runner_main.cpp").read_text(encoding="utf-8")
     assert "if (report_path != nullptr &&\n            dispatched >= next_iop_guest_rpc_snapshot)" in runner
     assert "if (trace && report_path != nullptr &&\n            dispatched >= next_iop_guest_rpc_snapshot)" not in runner
@@ -806,7 +806,7 @@ def main():
             argv = [
                 str(elf), "--work-dir", str(work), "--report", str(report),
                 "--expansion-passes=2", "--expansion-per-pass=2",
-                "--driver", str(ROOT / "tools" / "run_game.py"), "--no-iop-catalog",
+                "--driver", str(ROOT / "tools_r5900" / "run_game.py"), "--no-iop-catalog",
             ]
             if quick_probe:
                 argv.extend(("--quick-probe", "--no-recompile"))
@@ -819,7 +819,7 @@ def main():
             assert "compilation failed" in summary
             assert "dispatches=? stop=unknown" in summary
 
-    # All shipped Windows entry points are rooted in scripts/, while
+    # All shipped Windows entry points are rooted in scripts_r5900/, while
     # their working directory and build/disc paths remain repo-relative.
     batch_names = (
         "build.bat", "build_sdbz_all_native.bat",
@@ -828,7 +828,7 @@ def main():
         "trace_sdbz_vblank.bat",
     )
     for filename in batch_names:
-        script = ROOT / "scripts" / filename
+        script = ROOT / "scripts_r5900" / filename
         assert script.is_file(), filename
         assert not (ROOT / filename).exists(), filename
         assert 'cd /d "%~dp0.."' in script.read_text(encoding="utf-8"), filename
@@ -838,30 +838,30 @@ def main():
         ("build_sdbz_all_native.bat", "probe_sdbz_all_native.bat"),
     ):
         assert f'call "%~dp0{child}"' in (
-            ROOT / "scripts" / parent
+            ROOT / "scripts_r5900" / parent
         ).read_text(encoding="utf-8"), (parent, child)
 
     for filename in ("build_cdvd.bat", "test_sdbz_native.bat", "run_sdbz_p40.bat"):
-        assert not (ROOT / "scripts" / filename).exists(), filename
-    build_script = (ROOT / "scripts" / "build.bat").read_text(encoding="utf-8")
+        assert not (ROOT / "scripts_r5900" / filename).exists(), filename
+    build_script = (ROOT / "scripts_r5900" / "build.bat").read_text(encoding="utf-8")
     for mode in ("--test", "--native-tests", "--quick-tests", "--cdvd", "--sif-probe"):
         assert mode in build_script
     assert "game_runner_end_to_end_[0-3]" in build_script
     assert "--no-tests=error" in build_script
 
-    shell_script = ROOT / "scripts" / "build.sh"
+    shell_script = ROOT / "scripts_r5900" / "build.sh"
     assert shell_script.is_file()
     assert not (ROOT / "build.sh").exists()
     if os.name != "nt":
-        # Check POSIX syntax and root discovery without invoking the legacy
-        # compiler or touching the real checkout's build outputs.
+        # Check POSIX syntax and root discovery without invoking the real
+        # CMake build or touching the real checkout's build outputs.
         with tempfile.TemporaryDirectory(prefix="ee-shell-launcher-") as directory:
             checkout = Path(directory) / "checkout with spaces"
-            scripts = checkout / "scripts"
+            scripts = checkout / "scripts_r5900"
             scripts.mkdir(parents=True)
             launcher = scripts / "build.sh"
             launcher.write_bytes(shell_script.read_bytes())
-            fake_compiler = checkout / "fake-compiler"
+            fake_compiler = checkout / "cmake"
             fake_compiler.write_text(
                 '#!/bin/sh\n[ "$PWD" = "$EXPECTED_ROOT" ]\n',
                 encoding="utf-8",
@@ -870,15 +870,15 @@ def main():
             subprocess.run(["sh", "-n", str(launcher)], check=True)
             subprocess.run(
                 ["sh", str(launcher)], cwd=directory,
-                env=dict(os.environ, CXX="./fake-compiler",
+                env=dict(os.environ, PATH=str(checkout) + os.pathsep + os.environ.get("PATH", ""),
                          EXPECTED_ROOT=str(checkout.resolve())),
                 check=True, timeout=30,
             )
-            assert (checkout / "build" / "recompiled").is_dir()
+            assert (checkout / "scripts_r5900" / "build.sh").is_file()
 
     # Keep the reproducible P40 retail profiling preset identical to the
     # manually validated replay environment, and propagate launcher failure.
-    launcher_text = (ROOT / "scripts" / "run_ps2_game.bat").read_text(encoding="utf-8")
+    launcher_text = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     preset = launcher_text.split(':p40_apply\n', 1)[1].split(':parse_launcher_options\n', 1)[0]
     assert "git pull --ff-only\nif errorlevel 1 exit /b 1" in launcher_text
     assert launcher_text.index("git pull --ff-only") < launcher_text.index('set "SDBZ_EE_OPT=5"')
@@ -933,7 +933,7 @@ def main():
     # modifying caches, emitting IR or launching a game.
     if os.name == "nt":
         for filename in ("run_ps2_game.bat", "build.bat"):
-            data = (ROOT / "scripts" / filename).read_bytes()
+            data = (ROOT / "scripts_r5900" / filename).read_bytes()
             assert b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b""), filename
         with tempfile.TemporaryDirectory(prefix="ee-cmd-launcher-") as directory:
             disc = Path(directory)
@@ -944,7 +944,7 @@ def main():
             env = dict(os.environ, SDBZ_DISC_ROOT=str(disc),
                        PS2_GAME_RESOLVE_ONLY="1", SDBZ_EE_OPT="5")
             resolved = subprocess.run(
-                ["cmd.exe", "/d", "/c", r"call scripts\run_ps2_game.bat --full --neutral --overwrite-ir"],
+                ["cmd.exe", "/d", "/c", r"call scripts_r5900\run_ps2_game.bat --full --neutral --overwrite-ir"],
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
             )
             assert resolved.returncode == 0, resolved.stdout + resolved.stderr
@@ -958,7 +958,7 @@ def main():
                 for flag in diagnostic_flags:
                     preset_env.pop(flag, None)
                 result = subprocess.run(
-                    ["cmd.exe", "/d", "/c", fr"call scripts\run_ps2_game.bat {option} --overwrite-ir"],
+                    ["cmd.exe", "/d", "/c", fr"call scripts_r5900\run_ps2_game.bat {option} --overwrite-ir"],
                     cwd=ROOT, env=preset_env, capture_output=True, text=True, timeout=30,
                 )
                 assert result.returncode == 0, result.stdout + result.stderr
@@ -968,7 +968,7 @@ def main():
                 for options in (f"{option} --full --overwrite-ir",
                                 f"--full --overwrite-ir {option}"):
                     reordered = subprocess.run(
-                        ["cmd.exe", "/d", "/c", fr"call scripts\run_ps2_game.bat {options}"],
+                        ["cmd.exe", "/d", "/c", fr"call scripts_r5900\run_ps2_game.bat {options}"],
                         cwd=ROOT, env=preset_env, capture_output=True, text=True, timeout=30,
                     )
                     assert reordered.returncode == 0, reordered.stdout + reordered.stderr
@@ -976,7 +976,7 @@ def main():
                     assert "Boot ELF:" in reordered.stdout
             diagnostic_env = dict(preset_env, **{flag: "1" for flag in diagnostic_flags})
             diagnostic = subprocess.run(
-                ["cmd.exe", "/d", "/c", r"call scripts\run_ps2_game.bat --p40 --overwrite-ir"],
+                ["cmd.exe", "/d", "/c", r"call scripts_r5900\run_ps2_game.bat --p40 --overwrite-ir"],
                 cwd=ROOT, env=diagnostic_env, capture_output=True, text=True, timeout=30,
             )
             assert diagnostic.returncode == 0, diagnostic.stdout + diagnostic.stderr
@@ -985,25 +985,25 @@ def main():
                              SDBZ_P40_VU1_AOT="build\\vu1-test-inventory")
             short_env.pop("SDBZ_P40_LISTEN", None)
             short = subprocess.run(
-                ["cmd.exe", "/d", "/c", r"call scripts\run_ps2_game.bat --p40 --overwrite-ir"],
+                ["cmd.exe", "/d", "/c", r"call scripts_r5900\run_ps2_game.bat --p40 --overwrite-ir"],
                 cwd=ROOT, env=short_env, capture_output=True, text=True, timeout=30,
             )
             assert short.returncode == 0, short.stdout + short.stderr
             assert "opt=5 dispatches=7505000" in short.stdout, short.stdout
             assert 'P40 VU1 AOT: "build\\vu1-test-inventory"' in short.stdout, short.stdout
             help_result = subprocess.run(
-                ["cmd.exe", "/d", "/c", r"call scripts\build.bat --help"],
+                ["cmd.exe", "/d", "/c", r"call scripts_r5900\build.bat --help"],
                 cwd=ROOT, capture_output=True, text=True, timeout=30,
             )
             assert help_result.returncode == 0 and "--native-tests" in help_result.stdout
             invalid = subprocess.run(
-                ["cmd.exe", "/d", "/c", r"call scripts\build.bat --invalid"],
+                ["cmd.exe", "/d", "/c", r"call scripts_r5900\build.bat --invalid"],
                 cwd=ROOT, capture_output=True, text=True, timeout=30,
             )
             assert invalid.returncode == 2, invalid.stdout + invalid.stderr
             # Exercise a real invocation from outside the checkout, using
             # a quoted absolute script path (also covers paths with spaces).
-            launcher = ROOT / "scripts" / "run_ps2_game.bat"
+            launcher = ROOT / "scripts_r5900" / "run_ps2_game.bat"
             external = subprocess.run(
                 f'cmd.exe /d /c call "{launcher}" --full --neutral --overwrite-ir',
                 cwd=disc, env=env, capture_output=True, text=True, timeout=30,

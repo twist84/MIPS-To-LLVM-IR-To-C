@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[2] / "tools"
+TOOLS = Path(__file__).resolve().parents[2] / "tools_r5900"
 sys.path.insert(0, str(TOOLS))
 from audit_iop_function_discovery import fnv1a, inventory
 from build_iop_aot import (prepare_split_pilot, cached_split_object, split_cache_key,

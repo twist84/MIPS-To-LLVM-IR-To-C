@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
-TOOL = SOURCE_ROOT / "tools" / "analyze_iop_module_paths.py"
+TOOL = SOURCE_ROOT / "tools_r5900" / "analyze_iop_module_paths.py"
 spec = importlib.util.spec_from_file_location("iop_module_paths", TOOL)
 analyzer = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = analyzer
