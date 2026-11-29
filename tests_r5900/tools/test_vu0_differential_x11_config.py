@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / "tools_r5900" / "vu0_diff" / "run_differential.py"
-WORKFLOW = ROOT / ".github" / "workflows" / "vu0-differential.yml"
+WORKFLOW = ROOT / ".github" / "workflows" / "vu0-differential_r5900.yml"
 README = ROOT / "tools_r5900" / "vu0_diff" / "README.md"
 
 

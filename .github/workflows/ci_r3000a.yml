@@ -1,0 +1,38 @@
+name: R3000A — Build
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'r3000a'
+      - 'common/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/ci_r3000a.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'r3000a'
+      - 'common/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/ci_r3000a.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Set up CMake 4.5.1
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3
+        with:
+          cmake-version: '4.5.1'
+      - name: Configure R3000A and shared sources
+        run: cmake -S . -B build-r3000a -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF
+      - name: Build
+        run: cmake --build build-r3000a --parallel 2
+      - name: Run registered tests (when present)
+        run: ctest --test-dir build-r3000a --output-on-failure

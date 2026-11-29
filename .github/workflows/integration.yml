@@ -3,8 +3,24 @@ name: Recompiler integration
 on:
   push:
     branches: [main]
+    paths:
+      - 'r5900'
+      - 'r3000a'
+      - 'common/**'
+      - 'tests_r5900/**'
+      - 'tools_r5900/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/integration.yml'
   pull_request:
     branches: [main]
+    paths:
+      - 'r5900'
+      - 'r3000a'
+      - 'common/**'
+      - 'tests_r5900/**'
+      - 'tools_r5900/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/integration.yml'
   workflow_dispatch:
 
 permissions:
@@ -29,7 +45,8 @@ jobs:
         run: |
           cmake -S . -B build-integrated -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPython3_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
-      - name: Build and test
-        run: |
-          cmake --build build-integrated --parallel 2
-          ctest --test-dir build-integrated --parallel 2 --output-on-failure
+      - name: Build both architectures
+        run: cmake --build build-integrated --parallel 2
+      - name: Integrated CTest smoke check
+        run: ctest --test-dir build-integrated --output-on-failure --no-tests=error -R '^(smoke|decoder|iop_cpu)
+
