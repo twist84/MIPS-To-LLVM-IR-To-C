@@ -13,7 +13,7 @@ import run_game
 import run_known_replays as known
 import shared_ee_ir as shared_ir
 import recovery_metrics as metrics
-from r5900_layout import EE_DIR, is_default_ee
+from r5900_layout import canonical_ee, is_default_ee
 
 
 PROFILE_DIRS = {0: "", 1: "O1", 2: "O2", 3: "O3",
@@ -195,7 +195,7 @@ def main(argv=None):
     parser.add_argument("--elf", required=True, type=Path)
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--config", default="Release")
-    parser.add_argument("--base-work-dir", default=EE_DIR, type=Path)
+    parser.add_argument("--base-work-dir", default=None, type=Path)
     parser.add_argument("--emit-opt", type=int, choices=range(6), required=True)
     parser.add_argument("--emit-jobs", type=int, default=8)
     parser.add_argument("--ir-jobs", type=int, choices=range(33), default=8,
@@ -206,6 +206,7 @@ def main(argv=None):
     if not 1 <= args.emit_jobs <= 32:
         parser.error("--emit-jobs must be in 1..32")
     try:
+        args.base_work_dir = canonical_ee(args.elf, args.base_work_dir)
         output = args.timings_report or metrics.default_report(args.base_work_dir, "refresh")
         with metrics.report("refresh", output, cache=str(args.base_work_dir.resolve()),
                             elf=str(args.elf.resolve()), jobs=args.emit_jobs,

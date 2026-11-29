@@ -134,8 +134,8 @@ def emit_child(data):
 
 def default_report(base, mode):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
-    from r5900_layout import is_default_ee, RUNTIME_DIR
-    directory = RUNTIME_DIR / "recovery" if is_default_ee(base) else Path(base).resolve().parent
+    from r5900_layout import is_default_ee, game_runtime_dir
+    directory = game_runtime_dir(base) / "recovery" if is_default_ee(base) else Path(base).resolve().parent
     return directory / f"ee-{mode}-timings-{stamp}.json"
 
 

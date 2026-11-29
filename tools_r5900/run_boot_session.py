@@ -292,10 +292,10 @@ def run_session(command, log_path, append=False, progress=None, live_report=None
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
-    parser.add_argument("--work-dir", required=True, type=Path)
+    parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--session-dir", type=Path,
                         help="Separate runtime logs, catalog and replay provenance from generated code")
-    parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--report", type=Path)
     parser.add_argument(
         "--gs-snapshot", type=Path,
         help="Capture the final trace's real guest display buffer, if configured",
@@ -388,16 +388,16 @@ def main(argv=None):
     if not args.driver.is_file():
         parser.error(f"driver does not exist: {args.driver}")
 
-    work = args.work_dir.resolve()
+    from r5900_layout import canonical_ee, game_runtime_dir
+    work = canonical_ee(args.elf, args.work_dir)
     def preserve_discovery(output):
         try:
             record_discovery_evidence(work, args.elf, output)
         except (OSError, ValueError, KeyError) as exc:
             print(f"EE discovery evidence unavailable: {exc}", file=sys.stderr, flush=True)
-    report = args.report.resolve()
-    from r5900_layout import is_default_ee, RUNTIME_DIR
     session_dir = (args.session_dir.resolve() if args.session_dir is not None else
-                   RUNTIME_DIR if is_default_ee(work) else work)
+                   game_runtime_dir(work))
+    report = (args.report or (session_dir / ("quick-probe.json" if args.quick_probe else "first-boot.json"))).resolve()
     catalog_path = session_dir / ("quick-probe-iop-disc-catalog.json" if args.quick_probe
                            else "iop-disc-catalog.json")
     boot_log = session_dir / ("quick-probe.log" if args.quick_probe else "boot.log")

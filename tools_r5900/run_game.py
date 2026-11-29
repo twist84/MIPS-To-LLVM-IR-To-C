@@ -29,7 +29,7 @@ import time
 _tools_path = str(Path(__file__).resolve().parent)
 if _tools_path not in sys.path:
     sys.path.insert(0, _tools_path)
-from r5900_layout import SOURCE_DIR, tools_dir, EE_DIR, RUNTIME_DIR, history_dir
+from r5900_layout import SOURCE_DIR, tools_dir, canonical_ee, is_default_ee, game_runtime_dir, history_dir
 import shared_ee_ir as shared_ir
 import recovery_metrics as metrics
 
@@ -1111,10 +1111,10 @@ def batch_append_functions(recomp, elf, work, metadata_path, addresses,
 
     # Only guest-proven first entries are mandatory. Later speculative
     # table siblings may be rejected, but must never block the first.
-    canonical = work.resolve().is_relative_to(EE_DIR.resolve())
+    canonical = any(is_default_ee(path) for path in (work, *work.parents))
     if canonical:
         # Keep temporary and rejected lifts out of the single active IR store.
-        stage = RUNTIME_DIR / "staging"
+        stage = game_runtime_dir(work) / "staging"
         stage.mkdir(parents=True, exist_ok=True)
         output_dir = Path(tempfile.mkdtemp(prefix="ee-append-", dir=stage))
     else:
@@ -1501,7 +1501,7 @@ def main(argv=None):
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--config", default="Release", choices=("Debug", "Release", "RelWithDebInfo", "MinSizeRel"),
                         help="CMake configuration for multi-config generators (default: Release)")
-    parser.add_argument("--work-dir", type=Path, default=EE_DIR,
+    parser.add_argument("--work-dir", type=Path, default=None,
                         help="One active generated EE cache; use an explicit directory for experiments")
     parser.add_argument(
         "--functions", default="entry",
@@ -1690,7 +1690,7 @@ def main(argv=None):
         ]
         elf = args.elf.resolve(strict=True)
         build = args.build_dir.resolve()
-        work = args.work_dir.resolve()
+        work = canonical_ee(elf, args.work_dir)
         acquired_lock = shared_ir.ir_lock(work)
         acquired_lock.__enter__()
         lock = acquired_lock

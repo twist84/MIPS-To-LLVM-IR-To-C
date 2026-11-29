@@ -8,12 +8,12 @@ from pathlib import Path
 import build_optimized_cache as optimized
 import run_game
 import shared_ee_ir as shared_ir
-from r5900_layout import EE_DIR
+from r5900_layout import canonical_ee
 
 
 def prepare(elf, build, config, work, opt, jobs, *, existing_only=False, functions="all"):
     elf = elf.resolve(strict=True)
-    work = work.resolve()
+    work = canonical_ee(elf, work)
     build = build.resolve()
     with shared_ir.ir_lock(work):
         metadata = work / "ir" / "ee_functions.json"
@@ -69,7 +69,7 @@ def main(argv=None):
     parser.add_argument("elf", type=Path)
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--config", default="Release")
-    parser.add_argument("--work-dir", type=Path, default=EE_DIR)
+    parser.add_argument("--work-dir", type=Path, default=None)
     parser.add_argument("--emit-opt", type=int, choices=range(6), default=0)
     parser.add_argument("--emit-jobs", type=int, choices=range(1, 33), default=8)
     parser.add_argument("--functions", choices=("all", "entry"), default="all")

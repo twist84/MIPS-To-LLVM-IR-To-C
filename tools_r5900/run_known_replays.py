@@ -35,8 +35,8 @@ import recovery_metrics as metrics
 IR_NAME = re.compile(r"sub_0x([0-9a-fA-F]{1,8})_0x([0-9a-fA-F]{1,8})\.ll")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 CROSS_PC = "0x00109d50"
-from r5900_layout import EE_DIR, RUNTIME_DIR, is_default_ee
-DEFAULT_WORK = EE_DIR
+from r5900_layout import canonical_ee, game_runtime_dir, is_default_ee
+DEFAULT_WORK = None
 
 
 @metrics.measure("manifest_read_validation")
@@ -425,7 +425,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.reconstruct and args.manifest is None:
         parser.error("--reconstruct requires --manifest")
-    if args.reconstruct and args.work_dir.resolve() == DEFAULT_WORK.resolve():
+    if args.reconstruct and (args.work_dir is None or is_default_ee(args.work_dir)):
         parser.error("--reconstruct requires an isolated --work-dir")
     if args.allow_ir_mismatches and not args.reconstruct:
         parser.error("--allow-ir-mismatches requires --reconstruct")
@@ -443,9 +443,9 @@ def main(argv=None):
     ).strip()
     elf = Path(boot).resolve(strict=True)
     build = args.build_dir.resolve()
-    work = args.work_dir.resolve()
+    work = canonical_ee(elf, args.work_dir)
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    default_output = (RUNTIME_DIR if is_default_ee(work) else work) / "known-replays" / timestamp
+    default_output = game_runtime_dir(work) / "known-replays" / timestamp
     output = (args.output_dir or default_output).resolve()
     if output == work or output == work / "ir" or output == work / "objects":
         parser.error("--output-dir cannot replace guest cache directories")

@@ -332,10 +332,11 @@ def matching_captures(capture_dir, baseline, suffix, march):
 
 
 def main():
-    from r5900_layout import VU1_DIR
+    from r5900_layout import default_game_directory
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
-    parser.add_argument("--capture", type=Path, default=VU1_DIR / "capture")
+    parser.add_argument("--elf", type=Path, help="Select the game ELF; defaults to PS2_GAME BOOT2")
+    parser.add_argument("--capture", type=Path)
     parser.add_argument("--out", type=Path, help="Explicit output for experimental packaging")
     parser.add_argument("--static-only", action="store_true", help="Build only the static inventory")
     parser.add_argument("--opt", choices=("0", "1", "2", "3"), default="3")
@@ -361,10 +362,16 @@ def main():
             clang = str(candidate)
     if clang is None or not recomp.is_file():
         parser.error("clang and the built vu1_recomp executable are required")
+    if args.capture is None or args.out is None:
+        try:
+            vu1 = default_game_directory(args.elf, claim=True) / "vu1"
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        args.capture = args.capture or vu1 / "capture"
     if args.out is None:
         if args.package_set or args.match_inventory:
             parser.error("comparison modes require explicit --out")
-        args.out = VU1_DIR / "static"
+        args.out = vu1 / "static"
         args.static_only = True
     if args.static_only and args.package_set:
         parser.error("--static-only and --package-set are mutually exclusive")

@@ -29,7 +29,7 @@ import run_known_replays
 import shared_ee_ir as shared_ir
 import cache_backup
 import recovery_metrics as metrics
-from r5900_layout import EE_DIR, RUNTIME_DIR, is_default_ee, history_dir as layout_history_dir
+from r5900_layout import canonical_ee, default_game_directory, game_runtime_dir, is_default_ee, history_dir as layout_history_dir
 
 
 def history_dir(base_work):
@@ -619,7 +619,7 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
         if backup is not None:
             if single_cache:
                 # Keep recovery backups outside the one active generated tree.
-                archive_root = RUNTIME_DIR / "recovery"
+                archive_root = game_runtime_dir(base_work) / "recovery"
                 archive_root.mkdir(parents=True, exist_ok=True)
                 destination = archive_root / backup.name
                 try:
@@ -722,7 +722,7 @@ def main(argv=None):
     parser.add_argument("--config", choices=("Debug", "Release", "RelWithDebInfo",
                                             "MinSizeRel"), default="Release")
     parser.add_argument("--base-work-dir", type=Path,
-                        default=EE_DIR)
+                        default=None)
     parser.add_argument("--emit-jobs", type=int, default=8)
     parser.add_argument("--emit-opt", type=int, choices=range(6), default=0,
                         help="recover only this native profile (default O0)")
@@ -759,7 +759,12 @@ def main(argv=None):
             args.print_active or args.check_active_source or args.allow_ir_changes):
         parser.error("--migrate-source-fingerprints cannot be combined with other modes or --allow-ir-changes")
     if args.print_active:
-        print(active_work(args.base_work_dir.resolve()))
+        try:
+            work = (args.base_work_dir.resolve() if args.base_work_dir is not None else
+                    default_game_directory(args.elf) / "ee")
+            print(active_work(work))
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Cache resolution refused: {error}\n")
         return 0
     if args.elf is None:
         parser.error("--elf is required for recovery")
@@ -768,7 +773,8 @@ def main(argv=None):
     try:
         elf = args.elf.resolve(strict=True)
         build = args.build_dir.resolve()
-        base_work = args.base_work_dir.resolve()
+        base_work = canonical_ee(elf, args.base_work_dir,
+                                 claim=not (args.check_active_source or args.benchmark_reconstruct))
         if args.benchmark_reconstruct:
             report = args.timings_report or metrics.default_report(base_work, "ir-benchmark")
             with metrics.report("ir-benchmark", report, cache=str(base_work),
