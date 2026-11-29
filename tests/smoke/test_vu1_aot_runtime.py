@@ -115,6 +115,20 @@ def main():
                                      capture_output=True, text=True)
             assert refused.returncode != 0
             assert "VU1 target changed" in refused.stderr, refused.stderr
+        packaged = root / "packaged"
+        subprocess.run([sys.executable, str(builder), "--build-dir", str(recomp.parent),
+                        "--capture", str(capture), "--out", str(packaged),
+                        "--match-inventory", str(root / "native-O3-generic"),
+                        "--package-set", "--jobs", "2"], check=True)
+        profiles = []
+        for mode in ("individual", "combined"):
+            replay = subprocess.run([str(fixture), "run", str(packaged / mode)],
+                                    check=True, capture_output=True, text=True)
+            verify_program_profiles(replay.stdout)
+            prefix = "VU1 AOT synchronous profile: "
+            profiles.append(json.loads(next(line[len(prefix):] for line in replay.stdout.splitlines()
+                                            if line.startswith(prefix))))
+        assert profiles[0] == profiles[1]
     return 0
 
 

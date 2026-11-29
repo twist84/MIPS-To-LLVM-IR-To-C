@@ -393,6 +393,15 @@ add_test(NAME ee_reached_isa_inventory COMMAND ee_reached_isa_inventory_test)
 add_executable(ee_game_runner src/tools/ee_game_runner_main.cpp)
 target_link_libraries(ee_game_runner PRIVATE ee_core iop_cpu ${CMAKE_DL_LIBS})
 
+set(EE_VU1_AOT_STATIC_MANIFEST "" CACHE FILEPATH
+    "Optional vu1-objects.cmake from build_vu1_aot.py --package-set")
+if(EE_VU1_AOT_STATIC_MANIFEST)
+    include("${EE_VU1_AOT_STATIC_MANIFEST}")
+    set_source_files_properties(${EE_VU1_AOT_OBJECTS} PROPERTIES EXTERNAL_OBJECT TRUE)
+    target_sources(ee_game_runner PRIVATE ${EE_VU1_AOT_OBJECTS})
+    target_compile_definitions(ee_game_runner PRIVATE EE_VU1_AOT_STATIC)
+endif()
+
 # Fetch raylib once, also for headless builds. SOURCE_SUBDIR prevents
 # configuring its graphics/GLFW dependencies until the window is requested.
 include(FetchContent)

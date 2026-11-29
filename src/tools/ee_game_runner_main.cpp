@@ -91,6 +91,10 @@
 #include <dlfcn.h>
 #endif
 
+#if defined(EE_VU1_AOT_STATIC)
+extern "C" const ee::s_vu1_aot_table* ee_vu1_aot_static_table_v1();
+#endif
+
 namespace
 {
 
@@ -4133,8 +4137,24 @@ int main(int argc, char** argv)
         std::string error;
         if (vu1_path != nullptr && *vu1_path != '\0')
         {
-            const auto count = vu1_aot->open_directory(vu1_path, &error);
-            std::fprintf(stderr, "VU1 AOT: %zu native programs loaded\n", count);
+            if (std::strcmp(vu1_path, "static") == 0)
+            {
+#if defined(EE_VU1_AOT_STATIC)
+                if (!vu1_aot->register_table(ee_vu1_aot_static_table_v1(), &error))
+                {
+                    std::fprintf(stderr, "VU1 AOT static registration failed: %s\n", error.c_str());
+                    return 2;
+                }
+#else
+                std::fprintf(stderr, "VU1 AOT static programs are unavailable in this runner\n");
+                return 2;
+#endif
+            }
+            else
+            {
+                vu1_aot->open_directory(vu1_path, &error);
+            }
+            std::fprintf(stderr, "VU1 AOT: %zu native programs loaded\n", vu1_aot->program_count());
             if (!error.empty())
             {
                 std::fprintf(stderr, "VU1 AOT: %s\n", error.c_str());

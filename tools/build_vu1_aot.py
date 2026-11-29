@@ -6,12 +6,15 @@ deleted; the runtime checks exact microcode bytes before every native entry.
 """
 import argparse
 import concurrent.futures
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 
 def instrument_mul_corrections(ir):
@@ -86,6 +89,152 @@ def build_library(clang, ir, library, opt, march):
     subprocess.run(command, check=True)
 
 
+PACKAGE_SYMBOLS = {
+    "ee_vu1_aot_info": "ptr",
+    "ee_vu1_aot_code": "ptr",
+    "ee_vu1_program": "i32",
+    "ee_vu1_mul_profile": "void",
+}
+
+
+def package_program(ir, index, profiled):
+    names = [name for name in PACKAGE_SYMBOLS if name != "ee_vu1_mul_profile" or profiled]
+    for name in names:
+        ir, count = re.subn(r"@" + name + r"(?=\()", f"@{name}_{index}", ir)
+        if count != 1:
+            raise ValueError(f"expected one generated definition for {name}")
+    ir = ir.replace("dso_local dllexport ", "dso_local hidden ")
+    ir = re.sub(r"(?m)^@_fltused = [^\n]*\n", "", ir)
+    if os.name != "nt":
+        ir = re.sub(r"(?m)^define dso_local (?!hidden )", "define dso_local hidden ", ir)
+    return ir
+
+
+def table_ir(count, profiled, shared):
+    lines = []
+    rows = []
+    for index in range(count):
+        pointers = []
+        for name, ret in PACKAGE_SYMBOLS.items():
+            if name == "ee_vu1_mul_profile" and not profiled:
+                pointers.append("ptr null")
+                continue
+            symbol = f"@{name}_{index}"
+            # Only addresses are used here. The program ABI stays in the
+            # generated object and the runtime's typed descriptor.
+            lines.append(f"declare hidden {ret} {symbol}(...)")
+            pointers.append(f"ptr {symbol}")
+        rows.append("[4 x ptr] [" + ", ".join(pointers) + "]")
+    lines += [
+        f"@programs = private constant [{count} x [4 x ptr]] [",
+        ",\n".join(rows),
+        "]",
+        f"@table = private constant {{i32, i32, ptr}} {{i32 1, i32 {count}, ptr @programs}}",
+    ]
+    if shared and os.name == "nt":
+        lines.append("@_fltused = dso_local global i32 9875, align 4")
+    linkage = " dllexport" if shared and os.name == "nt" else ""
+    entry = "ee_vu1_aot_table_v1" if shared else "ee_vu1_aot_static_table_v1"
+    lines.append(f"define dso_local{linkage} ptr @{entry}() {{ ret ptr @table }}")
+    return "\n".join(lines) + "\n"
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def build_package_set(args, clang, recomp, captures, out, suffix):
+    started = time.perf_counter()
+    legacy = out / "individual"
+    combined = out / "combined"
+    static = out / "static"
+    programs = out / "programs"
+    for directory in (legacy, combined, static, programs):
+        directory.mkdir(parents=True)
+    flags = [f"-O{args.opt}", "-Wno-override-module"]
+    if args.march == "native":
+        flags.append("-march=native")
+    if os.name != "nt":
+        flags.append("-fPIC")
+    shared_flags = ["-shared", "-fuse-ld=lld"]
+    if os.name == "nt":
+        shared_flags += ["-Wl,/noentry"]
+
+    def compile_ir(ir, obj):
+        subprocess.run([clang, *flags, "-c", str(ir), "-o", str(obj)], check=True)
+
+    def link_shared(objects, library):
+        # Keep large capture inventories within Windows command-line limits.
+        response = library.with_suffix(".rsp")
+        response.write_text("\n".join(f'"{path.as_posix()}"' for path in objects),
+                            encoding="utf-8")
+        subprocess.run([clang, *shared_flags, "@" + str(response),
+                        "-o", str(library)], check=True)
+        response.unlink()
+
+    ext = ".obj" if os.name == "nt" else ".o"
+
+    def build_one(item):
+        index, capture = item
+        capture_hash = digest(capture)
+        start = int(capture.stem.split("-", 1)[0], 16)
+        ir = programs / (capture.stem + ".ll")
+        subprocess.run([str(recomp.resolve()), str(capture.resolve()), hex(start), str(ir)],
+                       check=True)
+        if digest(capture) != capture_hash:
+            raise ValueError(f"capture changed during compilation: {capture.name}")
+        source = ir.read_text(encoding="utf-8")
+        if args.profile_mul_corrections:
+            source = instrument_mul_corrections(source)
+            ir.write_text(source, encoding="utf-8")
+        distinct_ir = programs / f"program_{index}.ll"
+        distinct_ir.write_text(package_program(source, index, args.profile_mul_corrections),
+                               encoding="utf-8")
+        obj = static / f"program_{index}{ext}"
+        compile_ir(distinct_ir, obj)
+        legacy_obj = programs / f"individual_{index}{ext}"
+        compile_ir(ir, legacy_obj)
+        library = legacy / (capture.stem + suffix)
+        link_shared([legacy_obj], library)
+        return obj, {
+            "capture": capture.name, "capture_sha256": capture_hash, "entry_pc": start,
+            "ir_sha256": digest(ir), "packaged_ir_sha256": digest(distinct_ir),
+            "object_sha256": digest(obj), "individual_object_sha256": digest(legacy_obj),
+            "individual_library_sha256": digest(library),
+        }
+
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        results = list(pool.map(build_one, enumerate(captures)))
+    objects, inventory = zip(*results)
+    for directory, shared in ((combined, True), (static, False)):
+        ir = directory / "table.ll"
+        ir.write_text(table_ir(len(inventory), args.profile_mul_corrections, shared),
+                      encoding="utf-8")
+        compile_ir(ir, directory / ("table" + ext))
+    library = combined / ("vu1-aot" + suffix)
+    link_shared([combined / ("table" + ext), *objects], library)
+    manifest = static / "vu1-objects.cmake"
+    object_lines = [f'    "${{CMAKE_CURRENT_LIST_DIR}}/{obj.name}"' for obj in objects]
+    manifest.write_text("\n".join([
+        "set(EE_VU1_AOT_OBJECTS", f'    "${{CMAKE_CURRENT_LIST_DIR}}/table{ext}"',
+        *object_lines, ")", "",
+    ]), encoding="utf-8")
+    for directory in (legacy, combined):
+        (directory / "vu1-build-target.txt").write_text(args.march + "\n", encoding="utf-8")
+        (directory / "vu1-profile-mode.txt").write_text(
+            ("mul-corrections" if args.profile_mul_corrections else "off") + "\n",
+            encoding="utf-8")
+    (out / "vu1-package-receipt.json").write_text(json.dumps({
+        "compiler": subprocess.check_output([clang, "--version"], text=True),
+        "compiler_flags": flags, "shared_linker_flags": shared_flags,
+        "target": args.march, "programs": inventory,
+        "combined_library_sha256": digest(library),
+        "build_seconds": time.perf_counter() - started,
+    }, indent=2) + "\n", encoding="utf-8")
+    print(f"VU1 AOT packaging set: {len(inventory)} programs in {out}", flush=True)
+    return 0
+
+
 def matching_captures(capture_dir, baseline, suffix, march):
     target = (baseline / "vu1-build-target.txt").read_text(encoding="utf-8").strip()
     if target != march:
@@ -113,6 +262,8 @@ def main():
                         help="rebuild exactly the captures represented in the baseline library directory; requires fresh output")
     parser.add_argument("--profile-mul-corrections", action="store_true",
                         help="instrument vector FMAC multiply and exact-correction counts in this separate diagnostic inventory")
+    parser.add_argument("--package-set", action="store_true",
+                        help="build matched individual, static and combined configurations")
     args = parser.parse_args()
     suffix = ".dll" if os.name == "nt" else ".so"
     executable = "vu1_recomp.exe" if os.name == "nt" else "vu1_recomp"
@@ -140,9 +291,16 @@ def main():
         captures = sorted(args.capture.glob("*.bin"))
     if not captures:
         parser.error("no captured VU1 programs")
-    out.mkdir(parents=True, exist_ok=True)
     if args.jobs < 1:
         parser.error("--jobs must be positive")
+    if args.package_set:
+        if args.match_inventory is None:
+            parser.error("--package-set requires --match-inventory")
+        try:
+            return build_package_set(args, clang, recomp, captures, out, suffix)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            parser.error(str(error))
+    out.mkdir(parents=True, exist_ok=True)
 
     # A target-specific library can execute unsupported instructions on a
     # different host. Never mix portable and tuned libraries in one set.
