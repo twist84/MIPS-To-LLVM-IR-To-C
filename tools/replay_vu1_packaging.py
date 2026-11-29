@@ -76,8 +76,11 @@ def main():
                          help="enable both VU1 and GS workers for every arm")
     workers.add_argument("--async-vu1", action="store_true", help="enable only the VU1 worker")
     workers.add_argument("--async-gs", action="store_true", help="enable only the GS worker")
-    parser.add_argument("--control-only", action="store_true",
-                        help="repeat the individual-DLL arm to test replay stability")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--control-only", action="store_true",
+                           help="repeat the individual-DLL arm to test replay stability")
+    selection.add_argument("--mode", choices=("individual", "combined", "static"),
+                           help="run only this packaging mode")
     args = parser.parse_args()
     for key, value in vars(args).items():
         if isinstance(value, Path):
@@ -110,8 +113,9 @@ def main():
         packages = package_identity(args.packages, args.runner)
         arms = {"individual": str(args.packages / "individual"),
                 "combined": str(args.packages / "combined"), "static": "static"}
-        if args.control_only:
-            arms = {"individual": arms["individual"]}
+        selected_mode = "individual" if args.control_only else args.mode
+        if selected_mode:
+            arms = {selected_mode: arms[selected_mode]}
         libraries = {"individual": packages["program_count"], "combined": 1, "static": 0}
         orders = list(itertools.permutations(arms))
         runs = {name: [] for name in arms}
@@ -120,12 +124,12 @@ def main():
             "inputs": inputs, "packages": packages,
             "environment": {key: value for key, value in sorted(env.items())
                             if key.startswith(("SDBZ_", "EE_WEBGPU_")) or key == "PS2_SCALE"},
-            "control_only": args.control_only,
+            "control_only": args.control_only, "selected_mode": selected_mode,
             "recorded_polls": polls, "max_dispatches": args.max_dispatches,
             "orders": [], "runs": runs, "correctness_accepted": False, "error": None,
         }
         args.output.mkdir(parents=True)
-        reference = args.output / "individual-1"
+        reference = args.output / f"{next(iter(arms))}-1"
         try:
             for repeat in range(args.repeats):
                 order = orders[repeat % len(orders)]
