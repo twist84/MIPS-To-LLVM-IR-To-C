@@ -88,6 +88,14 @@ join:
   ret i32 %result
 }
 declare i32 @host_callback(ptr, i32)
+define i32 @guest_bool_callback(ptr %fn, ptr %state, i32 %v) {
+entry:
+  %small = trunc i32 %v to i16
+  %flag = trunc i32 %v to i1
+  %ok = call i1 %fn(ptr %state, i16 %small, i1 %flag)
+  %r = zext i1 %ok to i32
+  ret i32 %r
+}
 declare i8 @host_read8(i32)
 declare void @host_write16(ptr, i16)
 declare float @unused_fp(float)
@@ -153,6 +161,13 @@ typedef uint32_t (*callback)(void *, uint32_t);
 uint32_t guest_calls(void *, callback, uint32_t);
 uint64_t guest_division(uint64_t, uint64_t, void *);
 uint32_t guest_aggregate(void *, uint32_t, uint32_t);
+uint32_t guest_bool_callback(void *, void *, uint32_t);
+static _Bool bool_callback(void *state, uint16_t value, _Bool flag)
+{
+    uint32_t *word = state;
+    *word ^= (uint32_t)value | ((uint32_t)flag << 16);
+    return ((*word >> 2) & 1u) != 0u;
+}
 uint8_t host_read8(uint32_t v)
 {
     return (uint8_t)(v ^ 0xa5u);
@@ -204,6 +219,9 @@ int main(void)
                 printf("%02x", (unsigned)aggregate[k]);
             }
             puts("");
+            uint32_t bool_state = a[j];
+            uint32_t bool_result = guest_bool_callback((void *)bool_callback, &bool_state, a[i]);
+            printf("%08" PRIx32 " %08" PRIx32 "\n", bool_result, bool_state);
             uint32_t state = a[j];
             uint32_t calls = guest_calls(&state, indirect_callback, a[i]);
             printf("%08" PRIx32 " %08" PRIx32 "\n", calls, state);
@@ -260,7 +278,7 @@ with tempfile.TemporaryDirectory() as directory:
         "define ptr @f(ptr %p) { %v = getelementptr <{ i8, i32 }>, ptr %p, i32 0, i32 1 ret ptr %v }",
         'target datalayout = "E-p:64:64"\ndefine i32 @f() { ret i32 0 }',
         "declare i32 @variadic(i32, ...)\ndefine i32 @f() { %v = call i32 (i32, ...) @variadic(i32 0) ret i32 %v }",
-        "define i32 @f(ptr %fn) { %v = call i8 %fn() %r = zext i8 %v to i32 ret i32 %r }",
+        "define i32 @f(ptr %fn) { %v = call i8 %fn(i32 0) [ \"unsupported\"() ] %r = zext i8 %v to i32 ret i32 %r }",
         "declare i32 @llvm.ctpop.i32(i32)\ndefine i32 @f(i32 %a) { %v = call i32 @llvm.ctpop.i32(i32 %a) ret i32 %v }",
         "@g = internal global i32 1\ndefine ptr @f() { ret ptr @g }",
         "@g = private constant <{ i8, i32 }> <{ i8 0, i32 1 }>\ndefine ptr @f() { ret ptr @g }",

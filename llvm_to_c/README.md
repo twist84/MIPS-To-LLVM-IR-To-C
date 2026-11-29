@@ -37,9 +37,10 @@ Poison/undef/freeze semantics, packed/vector GEP, dynamic allocas,
 volatile/atomic operations, nonzero address spaces, pointer/integer casts,
 variadic and special calling conventions, other intrinsics, mutable/external globals, general constant expressions,
 floating point,
-vector and wide types, and public i1 and narrow indirect ABI are not implemented. Direct i8/i16
-calls use the conventional x64 low-bit C ABI; explicit extension attributes
-remain unsupported.
+vector and wide types, and public i1 function definitions/declarations are
+not implemented. Direct and indirect i8/i16 calls use the conventional x64
+low-bit C ABI; indirect i1 arguments and results use C _Bool. Explicit
+extension attributes remain unsupported.
 Indirect calls require compatible host function/data pointer representations.
 The defined-domain contract excludes division by zero and signed division overflow. Scalar i1 memory is not supported. The
 initial pointer representation targets conventional flat 64-bit little-endian

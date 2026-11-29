@@ -701,10 +701,12 @@ private:
                 // pointer representations are supported.
                 const auto callback_type = [](const llvm::Type* t)
                 {
-                    if (!t->isVoidTy() && !is_pointer(t) && width(t) < 32u)
+                    if (t->isIntegerTy(1))
                     {
-                        reject("narrow indirect-call ABI is unsupported");
+                        return std::string("_Bool");
                     }
+                    // LLVM's integer ABI carries the low bits on conventional
+                    // x64 hosts. i1 specifically corresponds to C _Bool.
                     return c_type(t);
                 };
                 expression = "((" + callback_type(type->getReturnType()) + " (*)(";

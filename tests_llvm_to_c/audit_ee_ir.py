@@ -50,11 +50,11 @@ for name, executable, arguments in cases:
     }
     print(name, "converted" if result.returncode == 0 else results[name]["first_blocker"])
 assert summary["modules"] == len(cases)
-for required in ("scalar", "control"):
-    assert results[required]["converted"], results[required]["first_blocker"]
 assert summary["gep.source.struct"] > 0 and summary["opcode.getelementptr"] > 0
 assert any(key.startswith("result.v") and key != "result.void" for key in results["mmi-o0"]["counts"])
 report = {"modules": len(cases), "converted": sum(row["converted"] for row in results.values()),
           "aggregate_counts": dict(sorted(summary.items())), "fixtures": results}
 (output / "inventory.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report, indent=2))
+for required in ("scalar", "control"):
+    assert results[required]["converted"], results[required]["first_blocker"]
