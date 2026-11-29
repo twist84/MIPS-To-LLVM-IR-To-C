@@ -352,6 +352,9 @@ with tempfile.TemporaryDirectory() as directory:
         "define i32 @f(ptr %p) { %v = load <2 x i32>, ptr %p %r = extractelement <2 x i32> %v, i32 0 ret i32 %r }",
         "define {i32, i1} @f() { ret {i32, i1} zeroinitializer }",
         "define i32 @f(ptr %p) { %v = load {i32, i1}, ptr %p %r = extractvalue {i32, i1} %v, 0 ret i32 %r }",
+        "define void @f(ptr %p) { store [2 x ptr] zeroinitializer, ptr %p ret void }",
+        "define void @f(ptr %p) { store [2 x i1] zeroinitializer, ptr %p ret void }",
+        "define void @f(ptr %p) { store [2 x i32] [i32 1, i32 2], ptr %p ret void }",
         "define i32 @f(ptr %p) { %v = call {i32, i1} %p() %r = extractvalue {i32, i1} %v, 0 ret i32 %r }",
         "define i32 @f() { %v = extractvalue {i32, i1} poison, 0 ret i32 %v }",
         "define internal {i32, i1} @g() { ret {i32, i1} zeroinitializer }\ndefine ptr @f() { ret ptr @g }",
@@ -676,6 +679,16 @@ target datalayout = "e-p:64:64-i64:64-v256:256"
 define i32 @history(ptr %out, i32 %input) {
   %flag = alloca i1, align 1
   %ring = alloca [8 x i32], align 4
+  %ready = alloca [144 x i32], align 4
+  %previous = alloca [16 x i16], align 2
+  store [144 x i32] zeroinitializer, ptr %ready, align 4
+  store [16 x i16] zeroinitializer, ptr %previous, align 2
+  %ready_end = getelementptr i32, ptr %ready, i32 143
+  %previous_end = getelementptr i16, ptr %previous, i32 15
+  %ready_value = load i32, ptr %ready_end, align 4
+  %previous_value = load i16, ptr %previous_end, align 2
+  %previous_word = zext i16 %previous_value to i32
+  %zero = or i32 %ready_value, %previous_word
   %bit = trunc i32 %input to i1
   store i1 %bit, ptr %flag, align 1
   %seed = insertelement <8 x i32> poison, i32 %input, i32 0
@@ -687,7 +700,14 @@ define i32 @history(ptr %out, i32 %input) {
   store <8 x i32> %read, ptr %out, align 1
   %last = load i1, ptr %flag, align 1
   %result = zext i1 %last to i32
-  ret i32 %result
+  %checked = or i32 %result, %zero
+  ret i32 %checked
+}
+define void @zero_arrays(ptr %p) {
+  store [8 x i32] zeroinitializer, ptr %p, align 1
+  %next = getelementptr i8, ptr %p, i32 32
+  store [2 x [8 x i16]] zeroinitializer, ptr %next, align 1
+  ret void
 }
 define i32 @flag_byte(ptr %p) {
   %value = load i1, ptr %p, align 1
@@ -701,10 +721,25 @@ define i32 @flag_byte(ptr %p) {
 #include <string.h>
 uint32_t history(void *, uint32_t);
 uint32_t flag_byte(void *);
+void zero_arrays(void *);
 int main(void)
 {
     for (uint32_t i = 0; i < 256u; ++i)
     {
+        uint8_t cleared[66];
+        memset(cleared, 0xff, sizeof(cleared));
+        zero_arrays(cleared + 1);
+        if (cleared[0] != 0xff || cleared[65] != 0xff)
+        {
+            return 4;
+        }
+        for (unsigned byte = 1u; byte < 65u; ++byte)
+        {
+            if (cleared[byte] != 0u)
+            {
+                return 5;
+            }
+        }
         uint8_t storage[33] = {0};
         uint32_t words[8];
         const uint32_t input = i * 0x1020305u;

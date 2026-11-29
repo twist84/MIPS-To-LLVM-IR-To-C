@@ -231,7 +231,7 @@ std::string symbol(const llvm::Function& function)
         "short", "signed", "sizeof", "static", "struct", "switch",
         "typedef", "union", "unsigned", "void", "volatile", "while",
         "uint8_t", "uint16_t", "uint32_t", "uint64_t", "UINT64_C",
-        "llvm_to_c_ashr", "memcpy", "uintptr_t", "UINT64_MAX", "UINTPTR_MAX",
+        "llvm_to_c_ashr", "memcpy", "memset", "uintptr_t", "UINT64_MAX", "UINTPTR_MAX",
         "size_t", "NULL", "CHAR_BIT", "offsetof", "LLVM_TO_C_EXPORT",
         "bool", "true", "false", "alignas", "alignof", "static_assert",
         "constexpr", "nullptr", "typeof", "typeof_unqual", "thread_local"
@@ -1356,6 +1356,31 @@ private:
             }
             const auto* stored = store->getValueOperand();
             (void)is_pointer(store->getPointerOperand()->getType());
+            if (stored->getType()->isArrayTy() &&
+                llvm::isa<llvm::ConstantAggregateZero>(stored))
+            {
+                // LLVM integer arrays have a byte-exact zero representation.
+                // Do not extend this to pointers, structs, arbitrary SSA
+                // aggregates or padded/sub-byte integer element layouts.
+                auto* element = stored->getType();
+                while (auto* array = llvm::dyn_cast<llvm::ArrayType>(element))
+                {
+                    element = array->getElementType();
+                }
+                if (!element->isIntegerTy() || width(element) < 8u)
+                {
+                    reject("unsupported zero array element type");
+                }
+                (void)storage_size(element, layout);
+                const auto size = gep_stride(stored->getType(), layout);
+                if (size == 0u || size > 1048576u)
+                {
+                    reject("unsupported zero array store size");
+                }
+                m_out << "    memset(" << value(store->getPointerOperand())
+                      << ", 0, " << size << "u);\n";
+                return;
+            }
             (void)storage_size(stored->getType(), layout);
             if (stored->getType()->isIntegerTy(1))
             {

@@ -51,7 +51,9 @@ the first architectural integration target is the existing PS2 IOP lifter.
   four i64 lanes, eight i32 lanes, scalar i4 with masked writes, mask/i4 bitcasts,
   vector integer/float conversions, abs, ctlz and OR reduction.
   Fixed aggregate allocas use LLVM layout in aligned byte storage;
-  aggregate loads and stores remain unsupported. Scalar i1 memory uses
+  zero-initializer stores to fixed integer arrays use layout-checked
+  byte clearing, including nested arrays. Other aggregate loads and
+  stores remain unsupported. Scalar i1 memory uses
   explicit byte loads/stores and low-bit normalization rather than
   copying arbitrary bytes into C bool objects.
 - Scalar IEEE binary32 SSA bit patterns, float/i32 bitcasts, and fptosi
