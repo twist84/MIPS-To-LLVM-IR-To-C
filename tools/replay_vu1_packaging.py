@@ -73,6 +73,8 @@ def main():
                         help="1 for a correctness pilot, 6 for every mode ordering")
     parser.add_argument("--async", dest="async_workers", action="store_true",
                         help="enable both VU1 and GS workers for every arm")
+    parser.add_argument("--control-only", action="store_true",
+                        help="repeat the individual-DLL arm to test replay stability")
     args = parser.parse_args()
     for key, value in vars(args).items():
         if isinstance(value, Path):
@@ -80,6 +82,8 @@ def main():
     try:
         if args.repeats < 1 or not 1 <= args.max_dispatches <= 0xffffffff:
             raise ValueError("invalid repetitions or dispatch limit")
+        if args.control_only and args.repeats < 2:
+            raise ValueError("--control-only requires at least two repetitions")
         archive = Path(str(args.output) + ".zip")
         protected = (args.disc, args.ee_image, args.packages,
                      args.recording, args.runner, args.elf)
@@ -102,6 +106,8 @@ def main():
         packages = package_identity(args.packages, args.runner)
         arms = {"individual": str(args.packages / "individual"),
                 "combined": str(args.packages / "combined"), "static": "static"}
+        if args.control_only:
+            arms = {"individual": arms["individual"]}
         libraries = {"individual": packages["program_count"], "combined": 1, "static": 0}
         orders = list(itertools.permutations(arms))
         runs = {name: [] for name in arms}
@@ -110,6 +116,7 @@ def main():
             "inputs": inputs, "packages": packages,
             "environment": {key: value for key, value in sorted(env.items())
                             if key.startswith(("SDBZ_", "EE_WEBGPU_")) or key == "PS2_SCALE"},
+            "control_only": args.control_only,
             "recorded_polls": polls, "max_dispatches": args.max_dispatches,
             "orders": [], "runs": runs, "correctness_accepted": False, "error": None,
         }

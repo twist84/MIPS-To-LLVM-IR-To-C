@@ -96,7 +96,12 @@ def validate_run(args, directory, reference, recording, polls, run):
         raise ValueError("arm PAD0 replay diverged")
     trace = trace_comparison(reference / "stdout.log", directory / "stdout.log")
     if not trace["common_samples"] or trace["different_common_samples"] or trace["unpaired_samples"]:
-        raise ValueError("arm sampled transitions differ")
+        raise ValueError(
+            f"arm sampled transitions differ: {trace['different_common_samples']} "
+            f"of {trace['common_samples']} shared samples, "
+            f"first mismatch at dispatch {trace['first_different_dispatch']}; "
+            f"{trace['unpaired_samples']} unpaired, "
+            f"first at dispatch {trace['first_unpaired_dispatch']}")
     report = architectural_report(directory / "report.json")
     expected = architectural_report(reference / "report.json")
     require_architectural_match(report, expected)
