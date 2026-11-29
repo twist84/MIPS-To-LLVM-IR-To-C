@@ -1,7 +1,9 @@
 add_library(mips_ir_lifter STATIC src/ir_lifter.cpp)
 target_include_directories(mips_ir_lifter PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(mips_ir_lifter PUBLIC cxx_std_23)
-set_target_properties(mips_ir_lifter PROPERTIES CXX_EXTENSIONS OFF)
+set_target_properties(mips_ir_lifter PROPERTIES
+    CXX_EXTENSIONS OFF
+    COMPILE_WARNING_AS_ERROR ON)
 
 if(MSVC)
     target_compile_options(mips_ir_lifter PRIVATE /W4 /permissive-)
@@ -37,6 +39,7 @@ function(mips_add_pcm_output raylib_source generated_dir)
     add_library(mips_pcm_output STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/pcm_output.cpp")
     target_include_directories(mips_pcm_output PUBLIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include")
     target_compile_features(mips_pcm_output PUBLIC cxx_std_23)
+    set_target_properties(mips_pcm_output PROPERTIES COMPILE_WARNING_AS_ERROR ON)
     target_link_libraries(mips_pcm_output PRIVATE mips_raudio)
 endfunction()
 
@@ -50,5 +53,6 @@ function(mips_add_win32_window raylib_source raylib_binary)
     add_library(mips_win32_window STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/win32_window.cpp")
     target_include_directories(mips_win32_window PUBLIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include")
     target_compile_features(mips_win32_window PUBLIC cxx_std_23)
+    set_target_properties(mips_win32_window PROPERTIES COMPILE_WARNING_AS_ERROR ON)
     target_link_libraries(mips_win32_window PUBLIC raylib)
 endfunction()
