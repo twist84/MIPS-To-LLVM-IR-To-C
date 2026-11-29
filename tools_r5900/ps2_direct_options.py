@@ -17,7 +17,7 @@ class Option:
 
 
 ELF = Option("elf", "Path to the PS2 executable.", "positional")
-WORK_DIR = Option("--work-dir", "Directory for the generated translation cache.", "directory", "generated/ee")
+WORK_DIR = Option("--work-dir", "Directory for the generated translation cache.", "directory", "generated/<ELF_ID>/ee")
 REPORT = Option("--report", "Write a JSON summary to this path.", "output")
 GS_OPTIONS = (
     Option("--gs-snapshot", "Save the configured guest display buffer as a PPM.", "output"),
@@ -81,8 +81,8 @@ TOOL_OPTIONS = {
     "Boot session": {
         "Session": (
             ELF,
-            Option("--work-dir", WORK_DIR.help, "required-directory", "generated/ee"),
-            Option("--report", REPORT.help, "required-output", "runtime/first-boot.json"),
+            Option("--work-dir", WORK_DIR.help, "required-directory", "generated/<ELF_ID>/ee"),
+            Option("--report", REPORT.help, "required-output", "runtime/<ELF_ID>/first-boot.json"),
             Option("--expansion-passes", "Maximum auto-expansion passes (1–64).", default="2"),
             Option("--expansion-per-pass", "Maximum new functions per pass (1–1024).", default="128"),
             Option("--replay-after-expand", "Legacy mode: restart the game after each cache miss rather than resuming its live state.", "flag"),

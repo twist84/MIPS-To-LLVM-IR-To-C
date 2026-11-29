@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from ps2_direct_options import TOOL_OPTIONS, tool_arguments
+from r5900_layout import game_directory, game_runtime_dir
 from resolve_ps2_boot import resolve_boot_elf
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -411,9 +412,15 @@ def default_settings():
 def batch_tool_defaults(disc):
     """Map the batch launcher's full-replay defaults to each tool's CLI."""
     numeric = default_settings()["numeric"]
-    work = Path("generated") / "ee"
-    session = Path("runtime")
     disc = Path(disc).expanduser()
+    work = Path("generated") / "<ELF_ID>" / "ee"
+    session = Path("runtime") / "<ELF_ID>"
+    try:
+        elf = resolve_boot_elf(disc)
+        work = game_directory(elf) / "ee"
+        session = game_runtime_dir(work)
+    except (OSError, ValueError):
+        pass
     common = {
         "--disc-folder": str(disc),
         "--report": str(session / "first-boot.json"),
@@ -1403,6 +1410,17 @@ class Launcher(ttk.Frame):
         disc = Path(self.disc.get()).expanduser().resolve()
         if not (disc / "SYSTEM.CNF").is_file():
             raise ValueError("Choose the extracted disc folder containing SYSTEM.CNF.")
+        game = game_directory(resolve_boot_elf(disc), claim=True)
+        runtime = {key: self.fields[key].get() for key in RUNTIME_SETTINGS}
+        canonical_paths = {
+            "iop_aot": game / "iop" / "aot" / "modules",
+            "iop_capture": game / "iop" / "capture",
+            "frame_dir": game_runtime_dir(game / "ee") / "frames",
+            "dump_ram": game_runtime_dir(game / "ee") / "ee-ram.bin",
+        }
+        for key, path in canonical_paths.items():
+            if runtime[key] == RUNTIME_SETTINGS[key][1]:
+                runtime[key] = str(path)
         args, overrides = launcher_options(
             self.mode.get(), self.pad.get(), self.accept_ir.get(), self.window.get(),
             self.snapshot.get(), {label: value.get() for label, value in self.numeric.items()},
@@ -1410,7 +1428,7 @@ class Launcher(ttk.Frame):
             precompile_all=self.precompile_all.get(),
             fast_overlays=self.fast_overlays.get(),
             diagnostics={label: var.get() for label, var in self.diagnostics.items()},
-            runtime={key: self.fields[key].get() for key in RUNTIME_SETTINGS},
+            runtime=runtime,
         )
         env.pop("MAX_DISPATCHES", None)
         for key, _, _ in NUMERIC_SETTINGS.values():

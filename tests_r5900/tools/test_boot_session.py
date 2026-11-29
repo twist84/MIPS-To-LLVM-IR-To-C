@@ -278,8 +278,10 @@ def test_windows_launcher_preserves_guest_cache():
     launcher = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     assert 'python tools_r5900\\run_boot_session.py "%GAME_ELF%" ^\n    --ll-progress ^' in launcher
     assert 'set "SESSION_ARGS=--ll-progress' not in launcher
-    assert 'set "BASE_WORK_DIR=generated\\ee"' in launcher
-    assert 'set "SESSION_DIR=runtime"' in launcher
+    assert 'set "BASE_WORK_DIR=%GENERATED_GAME%\\ee"' in launcher
+    assert 'set "GENERATED_GAME=generated\\%GAME_KEY%"' in launcher
+    assert 'r5900_layout.py" "%GAME_ELF%" --claim' in launcher
+    assert 'set "SESSION_DIR=runtime\\%GAME_KEY%"' in launcher
     assert '--session-dir "%SESSION_DIR%"' in launcher
     assert '--work-dir "%WORK_DIR%\\O' not in launcher
     assert '--work-dir "%WORK_DIR%\\IR-O2' not in launcher
@@ -859,7 +861,7 @@ def main():
         "set \"SDBZ_GIF_IMAGE_DIGEST=0\"",
         "set \"SDBZ_VU1_AOT=\"",
         "set \"SDBZ_VU1_AOT_CAPTURE=\"",
-        "set \"SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\\generated\\vu1\\capture\"",
+        "set \"SDBZ_VU1_AOT_CAPTURE_MISSES=\"",
         "set \"EE_WEBGPU_SNAPSHOT=1\"",
         "set \"EE_WEBGPU_WINDOW=1\"",
     ]

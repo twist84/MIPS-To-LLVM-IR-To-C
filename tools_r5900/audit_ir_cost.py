@@ -2,8 +2,8 @@
 """Compare static generated-code costs using the production LLVM target.
 
 Examples:
-  python tools_r5900/audit_ir_cost.py "generated/ee/ir/*1906f0*.ll"
-  python tools_r5900/audit_ir_cost.py "saved-ir/*.ll" --compare-dir generated/ee/ir
+  python tools_r5900/audit_ir_cost.py "generated/<ELF_ID>/ee/ir/*1906f0*.ll"
+  python tools_r5900/audit_ir_cost.py "saved-ir/*.ll" --compare-dir generated/<ELF_ID>/ee/ir
   python tools_r5900/audit_ir_cost.py "saved-ir/*.ll" --profile 4 --json-out audit.json
 
 Counts include internal helpers, not just the guest entry symbol. Native

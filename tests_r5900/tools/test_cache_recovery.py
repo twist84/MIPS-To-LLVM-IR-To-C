@@ -587,7 +587,7 @@ def test_launcher_recovers_before_automatic_rebuild():
     batch = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     assert 'if /I "%~1"=="--recover-cache" (' in batch
     assert 'if /I "%~1"=="--accept-new-ir" (' in batch
-    assert 'set "BASE_WORK_DIR=generated\\ee"' in batch
+    assert 'set "BASE_WORK_DIR=%GENERATED_GAME%\\ee"' in batch
     recover = batch.index('if /I "%REQUESTED_SESSION_MODE%"=="recover" (\n    python tools_r5900\\recover_translation_cache.py')
     strict = batch.index("rem Strict unattended recovery")
     cold = batch.index("rem Cold runs create one selected native cache")

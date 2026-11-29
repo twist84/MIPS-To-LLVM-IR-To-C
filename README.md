@@ -60,7 +60,8 @@ The parent workspace uses a single active generated inventory:
 
 ```text
 build/                         Host CMake/Ninja tools and dependencies
-generated/
+generated/<ELF_NAME>_<CRC>/
+    elf-identity.json          Full SHA-256 collision guard
     ee/
         ir/                    One guest LLVM IR inventory
         objects/               One native optimisation/target inventory
@@ -72,11 +73,11 @@ generated/
     iop/
         capture/               Captured linked IRX modules
         aot/                   IOP native modules and build receipts
-runtime/                       Logs, reports, GS snapshots and diagnostic archives
+runtime/<ELF_NAME>_<CRC>/      Logs, reports, GS snapshots and diagnostic archives
     recovery/                  Known-entry receipts and recovery backups
 ```
 
-The normal launcher uses `generated/ee` for all optimisation levels. Switching `SDBZ_EE_OPT` validates the existing guest IR and replaces incompatible objects in place; it never creates O0/O1/O2/O3/IR-O2/O2-native copies. A cold `--full --overwrite-ir --p40` creates the selected cache directly. Existing legacy `build/ps2-game-hle` or VU1 versioned directories are neither imported automatically nor deleted. Explicit experiment tools may still use separate output directories. Preserve old directories until a fresh run succeeds; do not move old cache metadata by hand because its paths and hashes must agree.
+The normal launcher uses `generated/<ELF_NAME>_<CRC>/ee` for all optimisation levels. The full uppercase ELF filename (including the extension) is followed by eight uppercase hexadecimal digits using PCSX2's ELF checksum: XOR all complete little-endian 32-bit words, ignoring trailing bytes. SHA-256 in `elf-identity.json` prevents collisions from sharing an inventory. Both generated code and session output are isolated by the same identity. Switching `SDBZ_EE_OPT` validates the existing guest IR and replaces incompatible objects in place; it never creates O0/O1/O2/O3/IR-O2/O2-native copies. A cold `--full --overwrite-ir --p40` creates the selected cache directly. Existing legacy `build/ps2-game-hle` or VU1 versioned directories are neither imported automatically nor deleted. Explicit experiment tools may still use separate output directories. Preserve old directories until a fresh run succeeds; do not move old cache metadata by hand because its paths and hashes must agree.
 
 To build the default static VU1 inventory from the canonical captures:
 
@@ -85,4 +86,4 @@ cmake --build build --target vu1_recomp --config Release
 python tools_r5900\build_vu1_aot.py --march native --jobs 8
 ```
 
-The next launcher configuration links the static manifest automatically. An empty capture inventory uses the interpreter until native VU1 code is built. Explicit `--package-set --match-inventory --out ...` remains available for controlled packaging experiments. Use `python tools_r5900\build_iop_aot.py --bootstrap` to publish IOP AOT from the canonical IOP capture directory. Capture IOP modules by enabling the GUI capture option or setting `SDBZ_IOP_AOT_CAPTURE` to `generated\iop\capture`.
+The next launcher configuration links the static manifest automatically. An empty capture inventory uses the interpreter until native VU1 code is built. Explicit `--package-set --match-inventory --out ...` remains available for controlled packaging experiments. Use `python tools_r5900\build_iop_aot.py --bootstrap` to publish IOP AOT from the canonical IOP capture directory. Capture IOP modules by enabling the GUI capture option or setting `SDBZ_IOP_AOT_CAPTURE` to `generated\<ELF_NAME>_<CRC>\iop\capture`.
