@@ -295,7 +295,7 @@ def test_windows_launcher_preserves_guest_cache():
     rebuild = probe.index(rebuild_text)
     assert refresh < preflight < strict < matched < rebuild
     assert "--existing-only" in probe[preflight:strict]
-    assert "--emit-opt=%SDBZ_EE_OPT%" in probe
+    assert "--emit-opt=%PS2_EE_OPT%" in probe
     assert "set \"CACHE_FLAG=--no-recompile\"" in probe
     assert 'set "DIRECT_REPLAY_ARG=--skip-headless-expansion"' in probe
     assert "call :confirm_guest_cache_rebuild" not in launcher
@@ -343,8 +343,8 @@ def test_windows_launcher_preserves_guest_cache():
         launcher.index('if not defined EE_WEBGPU_SNAPSHOT')
     )
     assert 'if /I "%REQUESTED_SESSION_MODE%"=="quick" (\n' in launcher
-    assert 'if not defined SDBZ_REPORT_SNAPSHOT_MS set "SDBZ_REPORT_SNAPSHOT_MS=2000"' in launcher
-    assert 'if not defined SDBZ_DISPATCH_TRACE_EVERY set "SDBZ_DISPATCH_TRACE_EVERY=1024"' in launcher
+    assert 'if not defined PS2_REPORT_SNAPSHOT_MS set "PS2_REPORT_SNAPSHOT_MS=2000"' in launcher
+    assert 'if not defined PS2_DISPATCH_TRACE_EVERY set "PS2_DISPATCH_TRACE_EVERY=1024"' in launcher
     assert 'if not defined LOOP_YIELD_RESUMES set "LOOP_YIELD_RESUMES=16"' in launcher
     assert 'if /I "%REPORT_NAME%"=="first-boot.json" (' in launcher
     assert 'set "BOOT_TIMEOUT_SECONDS=600"' in launcher
@@ -358,10 +358,10 @@ def test_windows_launcher_preserves_guest_cache():
     assert 'set "REQUESTED_PAD_PROFILE="' in launcher
     assert 'if /I "%~1"=="--cross" (' in launcher
     assert 'if /I "%~1"=="--neutral" (' in launcher
-    assert 'set "SDBZ_PAD0_CROSS_FIRST_POLL=200"' in launcher
-    assert 'set "SDBZ_PAD0_CROSS_POLL_COUNT=8"' in launcher
-    assert 'set "SDBZ_PAD0_CROSS_FIRST_POLL="' in launcher
-    assert 'set "SDBZ_PAD0_CROSS_POLL_COUNT="' in launcher
+    assert 'set "PS2_PAD0_CROSS_FIRST_POLL=200"' in launcher
+    assert 'set "PS2_PAD0_CROSS_POLL_COUNT=8"' in launcher
+    assert 'set "PS2_PAD0_CROSS_FIRST_POLL="' in launcher
+    assert 'set "PS2_PAD0_CROSS_POLL_COUNT="' in launcher
     assert 'set "CAPTURE_PROFILE=neutral"' in launcher
     assert 'set "CAPTURE_PROFILE=pad-custom"' in launcher
     assert 'set "CAPTURE_PROFILE=cross"' in launcher
@@ -379,7 +379,7 @@ def test_windows_launcher_preserves_guest_cache():
         assert f"'{diagnostic}'" in archive
     assert "Get-Item -LiteralPath '%WORK_DIR%\\translation-cache.json'" in archive
     assert "Get-Date -Format 'yyyyMMdd-HHmmssfff'" in archive
-    assert "sdbz-graphics-pr148-%CAPTURE_PROFILE%-" in archive
+    assert "ps2-%GAME_KEY%-%CAPTURE_PROFILE%-" in archive
     assert "Compress-Archive -LiteralPath $files.FullName" in archive
     assert "-Force" not in archive
     assert "'*.ll'" not in archive and "'*.o'" not in archive
@@ -524,7 +524,7 @@ def test_guest_rpc_snapshots_in_cached_probe():
 
 
 def test_replay_provenance():
-    env = {"SDBZ_IOP_FAST_QUIET_TURNS": "1", "SDBZ_EE_OPT": "5",
+    env = {"PS2_IOP_FAST_QUIET_TURNS": "1", "PS2_EE_OPT": "5",
            "UNRELATED_SECRET": "must-not-be-captured"}
     with patch.object(SESSION.subprocess, "run", side_effect=[
         SimpleNamespace(returncode=0, stdout="a" * 40 + "\n"),
@@ -535,8 +535,8 @@ def test_replay_provenance():
     assert record["tracked_tree_dirty"] is True
     assert record["max_replay_dispatches"] == 40
     assert record["max_expansion_dispatches"] == 10
-    assert record["environment"]["SDBZ_IOP_FAST_QUIET_TURNS"] == "1"
-    assert record["environment"]["SDBZ_IOP_COALESCE_IDLE_TURNS"] is None
+    assert record["environment"]["PS2_IOP_FAST_QUIET_TURNS"] == "1"
+    assert record["environment"]["PS2_IOP_COALESCE_IDLE_TURNS"] is None
     assert "UNRELATED_SECRET" not in record["environment"]
     assert run.call_args_list[1].args[0][-1] == "--untracked-files=no"
     with patch.object(SESSION.subprocess, "run", side_effect=OSError("no git")):
@@ -571,7 +571,7 @@ def test_replay_provenance():
     with tempfile.TemporaryDirectory(prefix="pad-replay-provenance-") as folder:
         source = Path(folder) / "recorded.log"
         source.write_bytes(b"abc")
-        replay_env = {"SDBZ_PAD0_REPLAY": str(source), "SDBZ_PAD0_RECORD": "0"}
+        replay_env = {"PS2_PAD0_REPLAY": str(source), "PS2_PAD0_RECORD": "0"}
         with patch.object(SESSION.subprocess, "run", return_value=
                           SimpleNamespace(returncode=0, stdout="")):
             replay = SESSION.capture_replay_provenance(ROOT, replay_env, 10, 40)
@@ -579,8 +579,8 @@ def test_replay_provenance():
         assert replay["pad0_replay_source_sha256"] == (
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         )
-        assert replay["environment"]["SDBZ_PAD0_RECORD"] == "0"
-        assert "SDBZ_PAD0_REPLAY" not in replay["environment"]
+        assert replay["environment"]["PS2_PAD0_RECORD"] == "0"
+        assert "PS2_PAD0_REPLAY" not in replay["environment"]
         assert str(source) not in json.dumps(replay)
 
 
@@ -894,45 +894,45 @@ def main():
     launcher_text = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     preset = launcher_text.split(':p40_apply\n', 1)[1].split(':parse_launcher_options\n', 1)[0]
     assert "git pull --ff-only\nif errorlevel 1 exit /b 1" in launcher_text
-    assert launcher_text.index("git pull --ff-only") < launcher_text.index('set "SDBZ_EE_OPT=5"')
+    assert launcher_text.index("git pull --ff-only") < launcher_text.index('set "PS2_EE_OPT=5"')
     assert [line for line in preset.splitlines() if line.startswith('set "') and not line.startswith(('set "PS2_P40_UPDATED=', 'set "P40_PRESET=', 'set "REQUESTED_'))] == [
-        "set \"SDBZ_EE_OPT=5\"",
-        "set \"SDBZ_SKIP_HEADLESS_EXPANSION=1\"",
-        "set \"SDBZ_SPEED_PERCENT=0\"",
+        "set \"PS2_EE_OPT=5\"",
+        "set \"PS2_SKIP_HEADLESS_EXPANSION=1\"",
+        "set \"PS2_SPEED_PERCENT=0\"",
         "set \"MAX_DISPATCHES=40000000\"",
         "set \"MAX_EXPANSION_DISPATCHES=40000000\"",
         "set \"MAX_REPLAY_DISPATCHES=40000000\"",
         "set \"BOOT_TIMEOUT_SECONDS=600\"",
-        "set \"SDBZ_TRACE_BUFFERED=1\"",
-        "set \"SDBZ_REPORT_SNAPSHOT_MS=2000\"",
-        "set \"SDBZ_REPORT_PROGRESS_EVERY=8192\"",
-        "set \"SDBZ_DISPATCH_TRACE_EVERY=1024\"",
-        "set \"SDBZ_WINDOW_PUMP_STRIDE=64\"",
-        "set \"SDBZ_EE_DIRECT_DISPATCH=1\"",
-        "set \"SDBZ_VU1_ASYNC=1\"",
-        "set \"SDBZ_GS_ASYNC=1\"",
-        "set \"SDBZ_GS_GPU_VRAM=1\"",
-        "set \"SDBZ_GIF_IMAGE_DIGEST=0\"",
-        "set \"SDBZ_VU1_AOT=\"",
-        "set \"SDBZ_VU1_AOT_CAPTURE=\"",
-        "set \"SDBZ_VU1_AOT_CAPTURE_MISSES=\"",
+        "set \"PS2_TRACE_BUFFERED=1\"",
+        "set \"PS2_REPORT_SNAPSHOT_MS=2000\"",
+        "set \"PS2_REPORT_PROGRESS_EVERY=8192\"",
+        "set \"PS2_DISPATCH_TRACE_EVERY=1024\"",
+        "set \"PS2_WINDOW_PUMP_STRIDE=64\"",
+        "set \"PS2_EE_DIRECT_DISPATCH=1\"",
+        "set \"PS2_VU1_ASYNC=1\"",
+        "set \"PS2_GS_ASYNC=1\"",
+        "set \"PS2_GS_GPU_VRAM=1\"",
+        "set \"PS2_GIF_IMAGE_DIGEST=0\"",
+        "set \"PS2_VU1_AOT=\"",
+        "set \"PS2_VU1_AOT_CAPTURE=\"",
+        "set \"PS2_VU1_AOT_CAPTURE_MISSES=\"",
         "set \"EE_WEBGPU_SNAPSHOT=1\"",
         "set \"EE_WEBGPU_WINDOW=1\"",
     ]
     for budget in ("MAX_DISPATCHES", "MAX_EXPANSION_DISPATCHES", "MAX_REPLAY_DISPATCHES"):
-        assert f'if defined SDBZ_P40_MAX_DISPATCHES set "{budget}=%SDBZ_P40_MAX_DISPATCHES%"' in preset
-    assert 'if "%SDBZ_P40_SYNC_VU1%"=="1" set "SDBZ_VU1_ASYNC=0"' in preset
-    assert 'if "%SDBZ_P40_SYNC_GS%"=="1" set "SDBZ_GS_ASYNC=0"' in preset
-    assert 'if defined SDBZ_P40_VU1_AOT set "SDBZ_VU1_AOT=%SDBZ_P40_VU1_AOT%"' in preset
-    diagnostic_flags = ("SDBZ_RUNTIME_PROFILE", "SDBZ_REPORT_HOTSPOTS",
-                        "SDBZ_REPORT_BOUNDARY_TIMING", "SDBZ_VU1_NATIVE_OVERLAP_PROFILE")
+        assert f'if defined PS2_P40_MAX_DISPATCHES set "{budget}=%PS2_P40_MAX_DISPATCHES%"' in preset
+    assert 'if "%PS2_P40_SYNC_VU1%"=="1" set "PS2_VU1_ASYNC=0"' in preset
+    assert 'if "%PS2_P40_SYNC_GS%"=="1" set "PS2_GS_ASYNC=0"' in preset
+    assert 'if defined PS2_P40_VU1_AOT set "PS2_VU1_AOT=%PS2_P40_VU1_AOT%"' in preset
+    diagnostic_flags = ("PS2_RUNTIME_PROFILE", "PS2_REPORT_HOTSPOTS",
+                        "PS2_REPORT_BOUNDARY_TIMING", "PS2_VU1_NATIVE_OVERLAP_PROFILE")
     for flag in diagnostic_flags:
         assert f'if not defined {flag} set "{flag}=0"' in preset
-    assert ('if "%SDBZ_P40_LISTEN%"=="1" (\n'
-            '    set "SDBZ_SPEED_PERCENT=100"\n'
-            '    if not defined SDBZ_HOST_AUDIO set "SDBZ_HOST_AUDIO=1"\n'
+    assert ('if "%PS2_P40_LISTEN%"=="1" (\n'
+            '    set "PS2_SPEED_PERCENT=100"\n'
+            '    if not defined PS2_HOST_AUDIO set "PS2_HOST_AUDIO=1"\n'
             ')\n'
-            'if not defined SDBZ_HOST_AUDIO set "SDBZ_HOST_AUDIO=0"') in preset
+            'if not defined PS2_HOST_AUDIO set "PS2_HOST_AUDIO=0"') in preset
     # The post-pull restart uses %0 after parsing has consumed the options.
     shifts = [line.strip() for line in launcher_text.splitlines()
               if line.strip().lower().startswith("shift")]
@@ -954,8 +954,8 @@ def main():
                 "BOOT2 = cdrom0:\\FIXTURE.ELF;1\n", encoding="ascii"
             )
             (disc / "FIXTURE.ELF").write_bytes(b"synthetic boot target")
-            env = dict(os.environ, SDBZ_DISC_ROOT=str(disc),
-                       PS2_GAME_RESOLVE_ONLY="1", SDBZ_EE_OPT="5")
+            env = dict(os.environ, PS2_DISC_ROOT=str(disc),
+                       PS2_GAME_RESOLVE_ONLY="1", PS2_EE_OPT="5")
             resolved = subprocess.run(
                 ["cmd.exe", "/d", "/c", r"call scripts_r5900\run_ps2_game.bat --full --neutral --overwrite-ir"],
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
@@ -964,10 +964,10 @@ def main():
             assert "Boot ELF:" in resolved.stdout and "FIXTURE.ELF" in resolved.stdout, resolved.stdout
             for option, speed, audio in (("--p40", "0", "0"), ("--p40-listen", "100", "1")):
                 preset_env = dict(env)
-                preset_env.pop("SDBZ_P40_LISTEN", None)
-                preset_env.pop("SDBZ_HOST_AUDIO", None)
-                preset_env.pop("SDBZ_P40_MAX_DISPATCHES", None)
-                preset_env.pop("SDBZ_P40_VU1_AOT", None)
+                preset_env.pop("PS2_P40_LISTEN", None)
+                preset_env.pop("PS2_HOST_AUDIO", None)
+                preset_env.pop("PS2_P40_MAX_DISPATCHES", None)
+                preset_env.pop("PS2_P40_VU1_AOT", None)
                 for flag in diagnostic_flags:
                     preset_env.pop(flag, None)
                 result = subprocess.run(
@@ -994,9 +994,9 @@ def main():
             )
             assert diagnostic.returncode == 0, diagnostic.stdout + diagnostic.stderr
             assert "P40 diagnostics: runtime=1 hotspots=1 boundary=1 overlap=1" in diagnostic.stdout
-            short_env = dict(preset_env, SDBZ_P40_MAX_DISPATCHES="7505000",
-                             SDBZ_P40_VU1_AOT="build\\vu1-test-inventory")
-            short_env.pop("SDBZ_P40_LISTEN", None)
+            short_env = dict(preset_env, PS2_P40_MAX_DISPATCHES="7505000",
+                             PS2_P40_VU1_AOT="build\\vu1-test-inventory")
+            short_env.pop("PS2_P40_LISTEN", None)
             short = subprocess.run(
                 ["cmd.exe", "/d", "/c", r"call scripts_r5900\run_ps2_game.bat --p40 --overwrite-ir"],
                 cwd=ROOT, env=short_env, capture_output=True, text=True, timeout=30,
