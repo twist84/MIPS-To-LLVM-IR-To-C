@@ -1035,7 +1035,7 @@ def test_overwrite_launcher_routes_before_preflight():
     start = launcher.index("python tools_r5900\\refresh_known_ir.py")
     end = launcher.index("=== Validating shared EE IR")
     assert start < end
-    assert "--emit-opt=%SDBZ_EE_OPT%" in launcher[start:end]
+    assert "--emit-opt=%PS2_EE_OPT%" in launcher[start:end]
     assert 'set "CACHE_FLAG=--no-recompile"' in launcher[start:end]
     assert 'if errorlevel 1 exit /b 1' in launcher[start:end]
     assert 'if not defined CACHE_FLAG if exist "%WORK_DIR%\\ir\\ee_functions.json"' in launcher[start:end]
