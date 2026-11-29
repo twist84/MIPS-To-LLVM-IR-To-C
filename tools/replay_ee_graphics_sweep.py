@@ -54,7 +54,7 @@ def architectural_report(path):
     for program in aot.get("program_profiles", []):
         for key in ("profiled_attempts", "profiled_pairs", "compiled_exclusive_ns"):
             program.pop(key, None)
-    # All arms run synchronously; worker host profiling is irrelevant.
+    # Worker timings measure host scheduling and execution.
     worker = report.get("vu1_worker", {})
     for key in list(worker):
         if key.endswith("_ns"):
