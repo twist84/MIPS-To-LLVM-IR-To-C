@@ -1467,6 +1467,39 @@ int main()
     {
         return fail("FILEIO write did not return committed byte count");
     }
+    // GET_VERSION negotiates the completion-record layout using an
+    // eight-byte request and response, as observed in the retail boot.
+    auto fileio_version = fileio_call;
+    fileio_version[0] = 0x840u;
+    fileio_version[8] = 0xffu;
+    fileio_version[9] = 8u;
+    fileio_version[11] = 8u;
+    packet(memory, call_source, fileio_version);
+    descriptor(memory, list, args_source,
+               iop::c_sif_rpc_bridge::k_rpc_data_destination, 8u);
+    constexpr uint32_t completion_area = 0x001b0000u;
+    packet(memory, args_source, {completion_area + 1u, 0u});
+    memory.write32(rpc_result, 0xabcdef01u);
+    memory.write32(rpc_result + 4u, 0xabcdef02u);
+    dmac.acknowledge(5u);
+    dmac.acknowledge(6u);
+    if (sif1.set_dma(list, 2u, &dma_id) ||
+        memory.read32(rpc_result) != 0xabcdef01u ||
+        memory.read32(rpc_result + 4u) != 0xabcdef02u ||
+        rpc.pending_replies() != 0u ||
+        (dmac.status() & ((1u << 5u) | (1u << 6u))) != 0u)
+    {
+        return fail("malformed FILEIO version negotiation mutated guest state");
+    }
+    memory.write32(args_source, completion_area);
+    if (!sif1.set_dma(list, 2u, &dma_id) ||
+        memory.read32(rpc_result) != 0x30303133u ||
+        memory.read32(rpc_result + 4u) != 2u ||
+        memory.read32(ee_receive + 32u) != iop::c_sif_rpc_bridge::k_call_cid ||
+        rpc.pending_replies() != 0u)
+    {
+        return fail("FILEIO version negotiation did not return the version and remainder mode");
+    }
     // Restore the BIND descriptor for the remaining independent tests.
     packet(memory, bind_source, bind64);
     descriptor(memory, list, bind_source,
