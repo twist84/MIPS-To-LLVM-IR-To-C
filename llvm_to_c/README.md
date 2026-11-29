@@ -279,6 +279,28 @@ cache reuse, Windows linking and ALU certificate integration are deferred.
 CI uses the actual EE ELF recompiler, object emitter and linker, loads
 the generated library, and exercises registration and bounded dispatch.
 
+## ELF-specific C23 cache preparation and recovery
+
+With a canonical, verified shared EE IR inventory already available:
+
+```sh
+python tools_r5900/prepare_c23_cache.py GAME.ELF \
+  --ee-recomp build/r5900/ee_recomp --llvm-to-c /path/to/llvm_to_c \
+  --clang clang-22 --emit-opt 2 --emit-jobs 8
+```
+
+The active generation is recorded under `generated/<ELF_CRC>/ee-c23/`,
+separate from the native `ee/` tree. The full ELF SHA-256, PCSX2 CRC,
+lowering fingerprints, metadata, object and link receipts, runtime
+source fingerprints and toolchain identities are checked before activation.
+Use `--check-active` for verification only or
+`--recover-generation generation-NAME` to activate a previously built
+generation only when it matches current source and toolchain identity.
+A failed build or recovery never changes the previous active pointer.
+This path does not reconstruct missing IR or enable game launch yet;
+native IR recovery remains responsible for the shared IR. Old C23
+generations are retained; pruning and Windows support remain deferred.
+
 Next: integrate EE build and runtime dispatch; validate IOP runtime
 integration. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.

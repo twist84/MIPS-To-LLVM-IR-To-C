@@ -468,11 +468,7 @@ def c23_compile_job(args):
     }, False)
 
 
-def emit_c23_objects(files, emit_dir, emit_opt, converter, clang,
-                     previous=None, append_only=False, jobs=1):
-    """Publish a fresh immutable generation, optionally reusing a prior one."""
-    if emit_dir.exists() or emit_dir.is_symlink():
-        raise ValueError("C23 requires a fresh output directory")
+def c23_tool_identity(emit_opt, converter, clang):
     converter = Path(converter).resolve(strict=True)
     compiler = shutil.which(clang)
     if not converter.is_file() or compiler is None:
@@ -481,9 +477,6 @@ def emit_c23_objects(files, emit_dir, emit_opt, converter, clang,
     target = llvm.get_default_triple()
     if not target.startswith("x86_64-"):
         raise ValueError("C23 EE object emission currently requires an x64 host")
-    names = [Path(filename).stem for filename in files]
-    if len(set(names)) != len(names):
-        raise ValueError("input modules have duplicate basenames")
     flags = ["-std=c23", f"--target={target}", f"-O{emit_opt}"]
     if sys.platform != "win32":
         flags.append("-fPIC")
@@ -509,6 +502,19 @@ def emit_c23_objects(files, emit_dir, emit_opt, converter, clang,
         "compiler": subprocess.check_output([str(compiler), "--version"], text=True),
         "compiler_flags": flags,
     }
+    return converter, compiler, flags, identity
+
+
+def emit_c23_objects(files, emit_dir, emit_opt, converter, clang,
+                     previous=None, append_only=False, jobs=1):
+    """Publish a fresh immutable generation, optionally reusing a prior one."""
+    if emit_dir.exists() or emit_dir.is_symlink():
+        raise ValueError("C23 requires a fresh output directory")
+    names = [Path(filename).stem for filename in files]
+    if len(set(names)) != len(names):
+        raise ValueError("input modules have duplicate basenames")
+    converter, compiler, flags, identity = c23_tool_identity(emit_opt, converter, clang)
+    source_root = Path(__file__).resolve().parents[1] / "r5900"
     emit_dir = emit_dir.absolute()
     old = {}
     previous_hash = None

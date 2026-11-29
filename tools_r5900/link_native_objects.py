@@ -611,7 +611,7 @@ def load_inputs(metadata_path, object_dir, backend="llvm", source_root=None):
 
         if backend == "c23":
             ir = (object_dir / item["input"]).resolve()
-            metadata_ir = Path(function["ir_path"]).resolve()
+            metadata_ir = shared_ir.module_path(function["ir_path"], metadata_path.parent)
             stem = Path(ir_name).stem
             if (ir != metadata_ir or item["object"] != stem + ".o" or
                     item.get("c_source") != "c/" + stem + ".c"):
