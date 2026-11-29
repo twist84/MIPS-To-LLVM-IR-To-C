@@ -38,6 +38,7 @@ if not exist "%SDBZ_WORK%\translation-cache.json" (
 
 echo === Authentic US SDBZ native VBlank instruction-PC trace ===
 echo === Using the active generated cache if current fingerprints match ===
+set "ACTIVE_OPT="
 for /f "usebackq delims=" %%I in (`python -c "import json; print(json.load(open(r'%SDBZ_WORK%\translation-cache.json'))['emit_opt'])"`) do set "ACTIVE_OPT=%%I"
 if not defined ACTIVE_OPT exit /b 1
 echo Expected guest stop: 0x00175210, LOOP_BUDGET(5); not a frame.

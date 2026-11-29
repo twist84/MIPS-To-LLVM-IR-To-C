@@ -622,8 +622,15 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
                 archive_root = RUNTIME_DIR / "recovery"
                 archive_root.mkdir(parents=True, exist_ok=True)
                 destination = archive_root / backup.name
-                backup.rename(destination)
-                backup = cache_backup.compress_backup(destination, level=1)
+                try:
+                    if destination.exists():
+                        raise ValueError(f"recovery archive already exists: {destination}")
+                    backup.rename(destination)
+                except (OSError, ValueError) as error:
+                    print(f"WARNING: recovery succeeded but backup relocation failed: {error}",
+                          flush=True)
+                else:
+                    backup = cache_backup.compress_backup(destination, level=9 if full_native_backup else 1)
             elif not full_native_backup:
                 try:
                     backup = cache_backup.partition_backup(backup, preserved_profiles)

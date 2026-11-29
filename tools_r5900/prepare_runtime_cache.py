@@ -37,7 +37,7 @@ def prepare(elf, build, config, work, opt, jobs, *, existing_only=False, functio
         inputs = run_game.translation_inputs(elf, recomp, root)
         sources = run_game.ir_generation_inputs(elf, root)
         source_opt = 0
-        if cache.is_file():
+        if cache.is_file() and not shared_ir.active(metadata):
             source_opt = shared_ir.read_json(cache).get("emit_opt", 0)
         metadata, hashes = optimized.validate_source_ir(elf, work, source_opt, sources)
         name = ("game-translated.dll" if sys.platform == "win32" else

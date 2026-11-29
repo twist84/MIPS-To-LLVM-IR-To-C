@@ -402,6 +402,7 @@ if errorlevel 1 exit /b 1
 rem One active EE cache. Existing IR is authenticated before replacing native objects.
 set "CACHE_FLAG="
 set "COLD_START="
+set "HAVE_KNOWN_MANIFEST="
 if not exist "%SESSION_DIR%" mkdir "%SESSION_DIR%"
 if errorlevel 1 exit /b 1
 if /I "%REQUESTED_SESSION_MODE%"=="recover" (
@@ -429,7 +430,6 @@ if not defined CACHE_FLAG if exist "%WORK_DIR%\ir\ee_functions.json" (
     if not errorlevel 1 set "CACHE_FLAG=--no-recompile"
 )
 if not defined CACHE_FLAG if /I not "%REQUESTED_SESSION_MODE%"=="matched" (
-    set "HAVE_KNOWN_MANIFEST="
     if exist "%WORK_DIR%\translation-cache.json" set "HAVE_KNOWN_MANIFEST=1"
     if exist "runtime\recovery\ee-known-manifests\*.json" set "HAVE_KNOWN_MANIFEST=1"
 )

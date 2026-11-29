@@ -29,7 +29,7 @@ import time
 _tools_path = str(Path(__file__).resolve().parent)
 if _tools_path not in sys.path:
     sys.path.insert(0, _tools_path)
-from r5900_layout import SOURCE_DIR, tools_dir, EE_DIR, history_dir
+from r5900_layout import SOURCE_DIR, tools_dir, EE_DIR, RUNTIME_DIR, history_dir
 import shared_ee_ir as shared_ir
 import recovery_metrics as metrics
 
@@ -1111,7 +1111,14 @@ def batch_append_functions(recomp, elf, work, metadata_path, addresses,
 
     # Only guest-proven first entries are mandatory. Later speculative
     # table siblings may be rejected, but must never block the first.
-    output_dir = work / "extra" / ("batch_" + f"{targets[0]:08x}")
+    canonical = work.resolve().is_relative_to(EE_DIR.resolve())
+    if canonical:
+        # Keep temporary and rejected lifts out of the single active IR store.
+        stage = RUNTIME_DIR / "staging"
+        stage.mkdir(parents=True, exist_ok=True)
+        output_dir = Path(tempfile.mkdtemp(prefix="ee-append-", dir=stage))
+    else:
+        output_dir = work / "extra" / ("batch_" + f"{targets[0]:08x}")
     command = [
         recomp, elf, output_dir,
         "--functions=" + ",".join(f"0x{pc:08x}" for pc in targets),
@@ -1250,6 +1257,12 @@ def batch_append_functions(recomp, elf, work, metadata_path, addresses,
         hashes = dict(shared_state["ir_hashes"])
         hashes.update({path.name: sha256_path(path) for path in committed})
         shared_ir.publish(metadata_path, shared_state["ir_sources"], hashes)
+
+    if canonical:
+        try:
+            shutil.rmtree(output_dir)
+        except OSError as error:
+            print(f"Warning: temporary lift retained at {output_dir}: {error}", file=sys.stderr)
 
     print(f"auto-expand: appended {len(pending)} function(s) in one "
           f"discovery and metadata transaction", flush=True)
