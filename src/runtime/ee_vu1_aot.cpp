@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -23,6 +24,14 @@ namespace ee
 {
 namespace
 {
+using t_load_clock = std::chrono::steady_clock;
+
+uint64_t load_elapsed_ns(t_load_clock::time_point start)
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        t_load_clock::now() - start).count());
+}
+
 // Diagnostic identity of the on-disk binary, not an authenticity check.
 bool native_file_fingerprint(const std::filesystem::path& path, uint64_t& hash)
 {
@@ -110,6 +119,7 @@ c_ee_vu1_aot::~c_ee_vu1_aot()
 
 bool c_ee_vu1_aot::open(const std::string& path, std::string* error)
 {
+    const auto load_start = t_load_clock::now();
 #if defined(_WIN32)
     void* library = LoadLibraryA(path.c_str());
     const auto symbol = [library](const char* name)
@@ -123,6 +133,7 @@ bool c_ee_vu1_aot::open(const std::string& path, std::string* error)
         return dlsym(library, name);
     };
 #endif
+    m_library_load_ns += load_elapsed_ns(load_start);
     const auto reject = [&](const char* reason)
     {
         if (error != nullptr)
@@ -139,9 +150,84 @@ bool c_ee_vu1_aot::open(const std::string& path, std::string* error)
     {
         return reject("cannot load VU1 AOT library");
     }
-    const auto info = reinterpret_cast<t_vu1_aot_info>(symbol("ee_vu1_aot_info"));
-    const auto bytes = reinterpret_cast<t_vu1_aot_code>(symbol("ee_vu1_aot_code"));
-    const auto entry = reinterpret_cast<t_vu1_aot_entry>(symbol("ee_vu1_program"));
+    const auto lookup_start = t_load_clock::now();
+    const auto table = reinterpret_cast<t_vu1_aot_table>(symbol("ee_vu1_aot_table_v1"));
+    std::string reason;
+    bool registered = false;
+    if (table != nullptr)
+    {
+        m_symbol_lookup_ns += load_elapsed_ns(lookup_start);
+        registered = register_table(table(), &reason);
+    }
+    else
+    {
+        const s_vu1_aot_exports exports{
+            reinterpret_cast<t_vu1_aot_info>(symbol("ee_vu1_aot_info")),
+            reinterpret_cast<t_vu1_aot_code>(symbol("ee_vu1_aot_code")),
+            reinterpret_cast<t_vu1_aot_entry>(symbol("ee_vu1_program")),
+            reinterpret_cast<t_vu1_aot_mul_profile>(symbol("ee_vu1_mul_profile"))
+        };
+        m_symbol_lookup_ns += load_elapsed_ns(lookup_start);
+        registered = register_programs(std::span(&exports, 1u), &reason);
+    }
+    if (!registered)
+    {
+        return reject(reason.c_str());
+    }
+    m_libraries.push_back(library);
+    return true;
+}
+
+bool c_ee_vu1_aot::register_table(const s_vu1_aot_table* table, std::string* error)
+{
+    if (table == nullptr || table->m_version != k_vu1_aot_table_version ||
+        table->m_count == 0u || table->m_programs == nullptr)
+    {
+        if (error != nullptr)
+        {
+            *error = "invalid VU1 AOT registration table";
+        }
+        return false;
+    }
+    return register_programs(std::span(table->m_programs, table->m_count), error);
+}
+
+bool c_ee_vu1_aot::register_programs(std::span<const s_vu1_aot_exports> exports,
+    std::string* error)
+{
+    const auto registration_start = t_load_clock::now();
+    std::vector<std::pair<uint32_t, s_program>> pending(exports.size());
+    for (size_t index = 0u; index < exports.size(); ++index)
+    {
+        auto& [start, program] = pending[index];
+        if (!validate_program(exports[index], start, program, error))
+        {
+            m_registration_ns += load_elapsed_ns(registration_start);
+            return false;
+        }
+        program.m_library_index = m_program_count + index;
+    }
+    for (auto& [start, program] : pending)
+    {
+        m_programs[start >> 3u].push_back(std::move(program));
+    }
+    m_program_count += pending.size();
+    m_registration_ns += load_elapsed_ns(registration_start);
+    return true;
+}
+
+bool c_ee_vu1_aot::validate_program(const s_vu1_aot_exports& exports, uint32_t& start,
+    s_program& program, std::string* error) const
+{
+    const auto reject = [error](const char* reason)
+    {
+        if (error != nullptr)
+        {
+            *error = reason;
+        }
+        return false;
+    };
+    const auto& [info, bytes, entry, mul_profile] = exports;
     if (info == nullptr || bytes == nullptr || entry == nullptr)
     {
         return reject("missing VU1 AOT exports");
@@ -151,7 +237,7 @@ bool c_ee_vu1_aot::open(const std::string& path, std::string* error)
     {
         return reject("VU1 AOT ABI mismatch");
     }
-    const uint32_t start = metadata[1];
+    start = metadata[1];
     const uint32_t steps = metadata[2];
     const uint32_t cycles = metadata[3];
     const uint32_t next_pc = metadata[4];
@@ -174,12 +260,12 @@ bool c_ee_vu1_aot::open(const std::string& path, std::string* error)
     {
         image[(start + i) & 0x3fffu] = code_bytes[i];
     }
-    s_program program{};
     program.m_steps = steps;
     program.m_cycles = cycles;
     program.m_next_pc = next_pc;
     program.m_code.assign(code_bytes, code_bytes + size);
     program.m_entry = entry;
+    program.m_mul_profile = mul_profile;
     const auto lifted = vu1_lift_program_ir(image, start);
     if (lifted.m_ir.empty() || lifted.m_steps != steps ||
         lifted.m_cycles != cycles || lifted.m_next_pc != next_pc ||
@@ -218,7 +304,6 @@ bool c_ee_vu1_aot::open(const std::string& path, std::string* error)
             return reject("empty VU1 AOT dynamic code guard");
         }
     }
-    program.m_library_index = m_libraries.size();
     // Identity of the embedded, validated code bytes (not a native
     // library hash). Stable across optimization levels and AOT ABIs.
     program.m_code_hash = UINT64_C(14695981039346656037);
@@ -227,8 +312,6 @@ bool c_ee_vu1_aot::open(const std::string& path, std::string* error)
         program.m_code_hash ^= byte;
         program.m_code_hash *= UINT64_C(1099511628211);
     }
-    m_programs[start >> 3u].push_back(std::move(program));
-    m_libraries.push_back(library);
     return true;
 }
 
@@ -262,13 +345,12 @@ size_t c_ee_vu1_aot::open_directory(const std::string& path, std::string* error)
     }
     std::sort(paths.begin(), paths.end());
     std::fprintf(stderr, "VU1 AOT directory: %s\n", path.c_str());
-    size_t loaded = 0u;
+    const size_t before = program_count();
     for (const auto& item : paths)
     {
         std::string message;
         if (open(item.string(), &message))
         {
-            ++loaded;
             uint64_t hash = 0u;
             if (native_file_fingerprint(item, hash))
             {
@@ -286,7 +368,7 @@ size_t c_ee_vu1_aot::open_directory(const std::string& path, std::string* error)
             *error += (error->empty() ? "" : "; ") + message;
         }
     }
-    return loaded;
+    return program_count() - before;
 }
 
 bool c_ee_vu1_aot::enable_capture(const std::string& path, std::string* error,
@@ -497,6 +579,17 @@ bool c_ee_vu1_aot::try_run(s_ee_vu1_state& state, const t_vu1_code& code,
     return false;
 }
 
+void c_ee_vu1_aot::write_load_profile(FILE* output) const
+{
+    std::fprintf(output,
+        "VU1 AOT startup: {\"libraries\":%zu,\"programs\":%zu,"
+        "\"load_ns\":%llu,\"symbol_lookup_ns\":%llu,\"registration_ns\":%llu}\n",
+        m_libraries.size(), program_count(),
+        static_cast<unsigned long long>(m_library_load_ns),
+        static_cast<unsigned long long>(m_symbol_lookup_ns),
+        static_cast<unsigned long long>(m_registration_ns));
+}
+
 void c_ee_vu1_aot::write_json(FILE* output) const
 {
     std::fprintf(output,
@@ -532,11 +625,16 @@ void c_ee_vu1_aot::write_json(FILE* output) const
     {
         for (const auto& program : m_programs[index])
         {
+            uint64_t mul_profile[3]{};
+            if (program.m_mul_profile != nullptr)
+            {
+                program.m_mul_profile(mul_profile);
+            }
             std::fprintf(output,
                 "%s{\"pc\":%zu,\"library_index\":%zu,\"code_fnv1a64\":\"%016llx\","
                 "\"attempts\":%llu,\"attempted_pairs\":%llu,\"native_runs\":%llu,"
                 "\"native_pairs\":%llu,\"profiled_attempts\":%llu,\"profiled_pairs\":%llu,"
-                "\"compiled_exclusive_ns\":%llu}",
+                "\"compiled_exclusive_ns\":%llu",
                 first ? "" : ",", index * 8u, program.m_library_index,
                 static_cast<unsigned long long>(program.m_code_hash),
                 static_cast<unsigned long long>(program.m_attempts),
@@ -546,6 +644,16 @@ void c_ee_vu1_aot::write_json(FILE* output) const
                 static_cast<unsigned long long>(program.m_profiled_attempts),
                 static_cast<unsigned long long>(program.m_profiled_pairs),
                 static_cast<unsigned long long>(program.m_compiled_exclusive_ns));
+            if (program.m_mul_profile != nullptr)
+            {
+                std::fprintf(output,
+                    ",\"vu_mul_profile\":{\"mul4_calls\":%llu,"
+                    "\"correction_calls\":%llu,\"correction_lanes\":%llu}",
+                    static_cast<unsigned long long>(mul_profile[0]),
+                    static_cast<unsigned long long>(mul_profile[1]),
+                    static_cast<unsigned long long>(mul_profile[2]));
+            }
+            std::fputc('}', output);
             first = false;
         }
     }

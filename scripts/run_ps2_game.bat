@@ -31,10 +31,7 @@ set "OVERWRITE_IR="
 set "CACHE_MISS_ARGS="
 set "LIVE_RELINK_ARG="
 set "P40_PRESET="
-rem P40 is a first-position preset. Re-enter the updated launcher after
-rem fast-forwarding so the actual run uses the new script on disk.
-if /I "%~1"=="--p40" goto :p40_prepare
-if /I "%~1"=="--p40-listen" goto :p40_prepare
+rem Parse all options before applying P40 and re-enter after fast-forwarding.
 goto :parse_launcher_options
 
 :p40_prepare
@@ -48,11 +45,9 @@ exit /b %ERRORLEVEL%
 
 :p40_apply
 set "PS2_P40_UPDATED="
-set "P40_PRESET=1"
-if /I "%~1"=="--p40-listen" set "SDBZ_P40_LISTEN=1"
-set "REQUESTED_SESSION_MODE=full"
-set "REQUESTED_PAD_PROFILE=neutral"
-shift
+if /I "%P40_PRESET%"=="--p40-listen" set "SDBZ_P40_LISTEN=1"
+if not defined REQUESTED_SESSION_MODE set "REQUESTED_SESSION_MODE=full"
+if not defined REQUESTED_PAD_PROFILE set "REQUESTED_PAD_PROFILE=neutral"
 set "SDBZ_EE_OPT=5"
 set "SDBZ_SKIP_HEADLESS_EXPANSION=1"
 set "SDBZ_SPEED_PERCENT=0"
@@ -72,8 +67,14 @@ if defined SDBZ_P40_MAX_DISPATCHES set "MAX_EXPANSION_DISPATCHES=%SDBZ_P40_MAX_D
 if defined SDBZ_P40_MAX_DISPATCHES set "MAX_REPLAY_DISPATCHES=%SDBZ_P40_MAX_DISPATCHES%"
 set "BOOT_TIMEOUT_SECONDS=600"
 
-rem Preserve full profiling by default, but allow a profiler-off control.
-if not defined SDBZ_RUNTIME_PROFILE set "SDBZ_RUNTIME_PROFILE=1"
+rem Lean gameplay defaults; explicit caller overrides retain diagnostics.
+rem F6/F7/F8 remain available for on-demand main-thread/GPU/PC profiles.
+rem Set collectors to 1 before launching to restore whole-session diagnostics.
+if not defined SDBZ_RUNTIME_PROFILE set "SDBZ_RUNTIME_PROFILE=0"
+if not defined SDBZ_REPORT_HOTSPOTS set "SDBZ_REPORT_HOTSPOTS=0"
+if not defined SDBZ_REPORT_BOUNDARY_TIMING set "SDBZ_REPORT_BOUNDARY_TIMING=0"
+if not defined SDBZ_VU1_NATIVE_OVERLAP_PROFILE set "SDBZ_VU1_NATIVE_OVERLAP_PROFILE=0"
+echo P40 diagnostics: runtime=%SDBZ_RUNTIME_PROFILE% hotspots=%SDBZ_REPORT_HOTSPOTS% boundary=%SDBZ_REPORT_BOUNDARY_TIMING% overlap=%SDBZ_VU1_NATIVE_OVERLAP_PROFILE%
 set "SDBZ_TRACE_BUFFERED=1"
 set "SDBZ_REPORT_SNAPSHOT_MS=2000"
 rem Progress text only; retain exact dispatch counters and periodic snapshots.
@@ -94,74 +95,90 @@ rem Disable byte-wise image hashing, retain committed event/QWC counters.
 set "SDBZ_GIF_IMAGE_DIGEST=0"
 
 set "SDBZ_VU1_AOT=%CD%\build\vu1-native-v20"
+if exist "build\vu1-package-set\static\vu1-objects.cmake" set "SDBZ_VU1_AOT=static"
+rem Compare already-built native inventories without changing other P40 settings.
+if defined SDBZ_P40_VU1_AOT set "SDBZ_VU1_AOT=%SDBZ_P40_VU1_AOT%"
+echo P40 VU1 AOT: "%SDBZ_VU1_AOT%"
 set "SDBZ_VU1_AOT_CAPTURE="
 set "SDBZ_VU1_AOT_CAPTURE_MISSES=%CD%\build\vu1-misses"
 
 set "EE_WEBGPU_SNAPSHOT=1"
 set "EE_WEBGPU_WINDOW=1"
 echo P40 preset: speed=%SDBZ_SPEED_PERCENT% audio=%SDBZ_HOST_AUDIO% opt=%SDBZ_EE_OPT% dispatches=%MAX_DISPATCHES%
+goto :validate_launcher_options
+
 :parse_launcher_options
 if "%~1"=="" goto :launcher_options_ready
+if /I "%~1"=="--p40" goto :parse_p40
+if /I "%~1"=="--p40-listen" goto :parse_p40
 if /I "%~1"=="--full" (
     set "REQUESTED_SESSION_MODE=full"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--quick" (
     set "REQUESTED_SESSION_MODE=quick"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--matched" (
     set "REQUESTED_SESSION_MODE=matched"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--recover-cache" (
     set "REQUESTED_SESSION_MODE=recover"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--overwrite-ir" (
     set "OVERWRITE_IR=1"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--full-native-backup" (
     set "FULL_NATIVE_BACKUP=--full-native-backup"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--accept-new-ir" (
     set "ACCEPT_NEW_IR=--allow-ir-changes"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--replay-after-expand" (
     set "CACHE_MISS_ARGS=--replay-after-expand"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--live-full-relink" (
     set "LIVE_RELINK_ARG=--live-full-relink"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--cross" (
     set "REQUESTED_PAD_PROFILE=cross"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 if /I "%~1"=="--neutral" (
     set "REQUESTED_PAD_PROFILE=neutral"
-    shift
+    shift /1
     goto :parse_launcher_options
 )
 echo ERROR: Unknown launcher option "%~1".
 echo Usage: scripts\run_ps2_game.bat [--p40 or --p40-listen] [--full or --quick or --matched or --recover-cache] [--cross or --neutral] [--accept-new-ir] [--full-native-backup] [--overwrite-ir] [--replay-after-expand] [--live-full-relink]
 exit /b 2
 
+:parse_p40
+set "P40_PRESET=%~1"
+shift /1
+goto :parse_launcher_options
+
 :launcher_options_ready
+if defined P40_PRESET goto :p40_prepare
+
+:validate_launcher_options
 if defined P40_PRESET if /I not "%REQUESTED_SESSION_MODE%"=="full" (
     echo ERROR: P40 requires full replay.
     exit /b 2
@@ -622,7 +639,7 @@ rem Clear only presentation outputs before a full replay, so that a
 rem cancelled run cannot accidentally archive old GS images as new ones.
 rem NEVER remove the guest IR, translated DLL, or object cache here.
 if /I "%REPORT_NAME%"=="first-boot.json" (
-    for %%F in (gs-display.ppm gs-upload.ppm gs-webgpu.ppm replay-provenance.json) do (
+    for %%F in (gs-display.ppm gs-upload.ppm gs-webgpu.ppm replay-provenance.json first-boot.json.pc-profile.csv) do (
         if exist "%WORK_DIR%\%%F" del /q "%WORK_DIR%\%%F"
     )
 )
@@ -692,7 +709,7 @@ exit /b %EXIT_CODE%
 rem Match the files formerly selected by the manual PowerShell command.
 rem Never include guest .ll/.o files in these small diagnostic archives.
 rem Distinct neutral/Cross names prevent overwriting experiment evidence.
-powershell -NoProfile -Command "$files = @(Get-ChildItem -LiteralPath '%WORK_DIR%' -File | Where-Object { $_.Name -in @('boot.log','expansion.log','first-boot.json','replay-provenance.json','translation-cache.json','iop-disc-catalog.json','gs-display.ppm','gs-webgpu.ppm','gs-upload.ppm') }); if ($files.Count -gt 0) { $archive = 'sdbz-graphics-pr148-%CAPTURE_PROFILE%-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.zip'; Compress-Archive -LiteralPath $files.FullName -DestinationPath $archive -ErrorAction Stop; Write-Output ('Diagnostic archive: ' + $archive) } else { Write-Output 'No diagnostic files to archive.' }"
+powershell -NoProfile -Command "$files = @(Get-ChildItem -LiteralPath '%WORK_DIR%' -File | Where-Object { $_.Name -in @('boot.log','expansion.log','first-boot.json','replay-provenance.json','first-boot.json.pc-profile.csv','translation-cache.json','iop-disc-catalog.json','gs-display.ppm','gs-webgpu.ppm','gs-upload.ppm') }); if ($files.Count -gt 0) { $archive = 'sdbz-graphics-pr148-%CAPTURE_PROFILE%-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.zip'; Compress-Archive -LiteralPath $files.FullName -DestinationPath $archive -ErrorAction Stop; Write-Output ('Diagnostic archive: ' + $archive) } else { Write-Output 'No diagnostic files to archive.' }"
 if errorlevel 1 (
     echo WARNING: Diagnostic archive failed; original logs remain in "%WORK_DIR%".
     exit /b 1
