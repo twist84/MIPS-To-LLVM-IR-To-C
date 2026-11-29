@@ -7,7 +7,7 @@ and PlayStation 2 recompilers.
 | --- | --- |
 | [r5900](https://github.com/twist84/R5900-LLVM-IR) | R5900 Git submodule with the PS2 recompiler, runtime, tests, tooling, and PS2 workflows |
 | [r3000a](https://github.com/twist84/R3000A-LLVM-IR) | R3000A Git submodule with the PlayStation prototype and CLI |
-| [common/](common/) | Shared instruction lowering and LLVM IR emitter used by the PS2 IOP and the PlayStation prototype |
+| [common/](common/) | Shared LLVM IR lifter, host PCM output, and Win32 window backend |
 
 Clone with both pinned submodules and build:
 
