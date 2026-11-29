@@ -1,0 +1,6 @@
+[submodule "r5900"]
+	path = r5900
+	url = https://github.com/twist84/R5900-LLVM-IR.git
+[submodule "r3000a"]
+	path = r3000a
+	url = https://github.com/twist84/R3000A-LLVM-IR.git
