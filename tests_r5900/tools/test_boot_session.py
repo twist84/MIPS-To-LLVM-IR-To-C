@@ -601,8 +601,22 @@ def test_pcsx2_elf_output_identity():
             assert game.name == "SLUS_214.42_12345678"
             assert layout.canonical_ee(elf) == game / "ee"
             assert layout.is_default_ee(game / "ee")
-            assert layout.game_runtime_dir(game / "ee") == root / "runtime" / game.name
+            runtime = root / "runtime" / game.name
+            assert layout.game_runtime_dir(game / "ee") == runtime
+            assert (runtime / "memcards").is_dir()
+            assert (runtime / "patches").is_dir()
+            assert json.loads((runtime / "elf-identity.json").read_text()) == json.loads((game / "elf-identity.json").read_text())
+            card = runtime / "memcards" / "slot1.ps2"
+            patch_file = runtime / "patches" / "12345678.pnach"
+            card.write_bytes(b"saved card")
+            patch_file.write_text("user patch", encoding="utf-8")
             assert layout.game_directory(elf, claim=True) == game
+            import shutil
+            shutil.rmtree(game)
+            assert layout.game_directory(elf, claim=True) == game
+            assert card.read_bytes() == b"saved card"
+            assert patch_file.read_text(encoding="utf-8") == "user patch"
+            shutil.rmtree(game)
             elf.write_bytes(original[:-1] + b"X")
             # The tail change deliberately leaves the PCSX2 checksum intact.
             try:
@@ -614,6 +628,8 @@ def test_pcsx2_elf_output_identity():
             elf.write_bytes(bytes.fromhex("79563412aabbcc"))
             other = layout.game_directory(elf, claim=True)
             assert other.name == "SLUS_214.42_12345679" and other != game
+            assert not (root / "runtime" / other.name / "memcards" / "slot1.ps2").exists()
+            assert card.read_bytes() == b"saved card"
 
 
 def main():

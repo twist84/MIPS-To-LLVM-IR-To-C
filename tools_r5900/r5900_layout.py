@@ -37,24 +37,40 @@ def game_identity(elf):
     }
 
 
-def game_directory(elf, *, claim=False):
-    key, identity = game_identity(elf)
-    directory = GENERATED_DIR / key
+def check_identity(directory, identity):
     marker = directory / "elf-identity.json"
-    if marker.exists():
-        if json.loads(marker.read_text(encoding="utf-8")) != identity:
-            raise ValueError(f"ELF checksum/name collision: {directory}; refusing to mix inventories")
-    elif claim:
+    if marker.exists() and json.loads(marker.read_text(encoding="utf-8")) != identity:
+        raise ValueError(f"ELF checksum/name collision: {directory}; refusing to mix inventories")
+    return marker
+
+
+def claim_identity(directory, identity):
+    marker = check_identity(directory, identity)
+    if not marker.exists():
         directory.mkdir(parents=True, exist_ok=True)
         if any(directory.iterdir()):
-            raise ValueError(f"unidentified generated inventory: {directory}")
+            raise ValueError(f"unidentified game directory: {directory}")
         try:
             with marker.open("x", encoding="utf-8") as stream:
                 json.dump(identity, stream, indent=2)
                 stream.write("\n")
         except FileExistsError:
-            if json.loads(marker.read_text(encoding="utf-8")) != identity:
-                raise ValueError(f"ELF checksum/name collision: {directory}")
+            check_identity(directory, identity)
+
+
+def game_directory(elf, *, claim=False):
+    key, identity = game_identity(elf)
+    directory = GENERATED_DIR / key
+    runtime = RUNTIME_DIR / key
+    # Both directories authenticate their owner independently: removing
+    # generated code must not make persistent saves available to a collision.
+    check_identity(directory, identity)
+    check_identity(runtime, identity)
+    if claim:
+        claim_identity(runtime, identity)
+        claim_identity(directory, identity)
+        for name in ("memcards", "patches"):
+            (runtime / name).mkdir(exist_ok=True)
     return directory
 
 

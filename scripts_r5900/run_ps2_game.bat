@@ -306,6 +306,9 @@ if not defined SDBZ_VU1_AOT if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cm
 if defined P40_PRESET echo P40 VU1 AOT: "%SDBZ_VU1_AOT%"
 if /I "%PS2_GAME_RESOLVE_ONLY%"=="1" exit /b 0
 
+rem Mount an existing per-game slot 1 card unless explicitly overridden.
+if not defined SDBZ_MEMCARD if exist "%SESSION_DIR%\memcards\slot1.ps2" set "SDBZ_MEMCARD=%CD%\%SESSION_DIR%\memcards\slot1.ps2"
+
 rem The CMake/LLVM toolchain on Windows uses the Visual Studio x64 SDK.
 if defined VCToolsInstallDir goto :toolchain_ready
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
