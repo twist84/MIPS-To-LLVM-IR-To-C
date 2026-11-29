@@ -22,7 +22,8 @@ cd MIPS-To-LLVM-IR-To-C
 In an existing checkout, run `git submodule update --init --recursive`
 after pulling. The PS2 launch scripts use the parent checkout as their
 working directory. Put `PS2_GAME` at the parent root, or set
-`SDBZ_DISC_ROOT` to the existing extracted disc directory.
+`PS2_DISC_ROOT` to an existing extracted disc directory containing
+`SYSTEM.CNF`. The launcher reads its `BOOT2` entry to choose the ELF.
 
 On Windows:
 
@@ -30,6 +31,9 @@ On Windows:
 scripts_r5900\build.bat --test
 scripts_r5900\run_ps2_game.bat --p40
 ```
+
+The `--p40` preset fast-forwards the current branch and updates its
+pinned submodules before building and launching.
 
 On POSIX, run `./scripts_r5900/build.sh`. These scripts configure the
 R5900 source submodule in the parent's `build/` directory and use the
@@ -98,4 +102,4 @@ The next launcher configuration links the static manifest automatically. An empt
 
 Generic runtime environment variables now use the `PS2_` prefix, including `PS2_EE_OPT`, `PS2_VU1_AOT`, `PS2_IOP_AOT`, `PS2_MEMCARD` and the profiling flags. The old title-prefixed variables are not supported. Normal launch selects the ELF from `SYSTEM.CNF`, not a hard-coded game serial. The native renderer has a generic PlayStation 2 window title and diagnostic archives use the ELF identity. Matched replays accept `--branch-pc` for optional title-specific branch evidence; no particular game address is sampled by default. Historical SDBZ regression scripts, fixtures and upstream source attributions retain their names because they describe actual game-specific evidence. Set `PS2_DIAGNOSTIC_PROFILE=sdbz-us` explicitly to enable the historical read-only SDBZ probes; ordinary runs leave them disabled.
 
-Run `python tools_r5900/audit_title_coupling.py` to list tracked game-specific references across the parent and its submodules. Use `--check` to reject obsolete title-prefixed configuration names in executable source and tooling.
+Run `python tools_r5900/audit_title_coupling.py` to list tracked game-specific references across the parent and its submodules. Use `--check` to reject obsolete title-prefixed configuration names in executable source, tooling, and the parent README.

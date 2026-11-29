@@ -281,7 +281,7 @@ if errorlevel 1 (
 set "GAME_ELF="
 for /f "usebackq delims=" %%I in (`python "tools_r5900\resolve_ps2_boot.py" "%DISC_ROOT%"`) do set "GAME_ELF=%%I"
 if not defined GAME_ELF (
-    echo ERROR: Could not resolve BOOT2 from PS2_GAME\SYSTEM.CNF.
+    echo ERROR: Could not resolve BOOT2 from "%DISC_ROOT%\SYSTEM.CNF".
     exit /b 1
 )
 if not exist "%GAME_ELF%" (
