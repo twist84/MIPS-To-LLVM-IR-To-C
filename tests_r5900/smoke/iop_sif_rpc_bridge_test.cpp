@@ -213,12 +213,12 @@ bool test_arkd_deferred_bind(const std::filesystem::path& disc_root)
         return false;
     }
 
-    // An unrelated unknown server still fails atomically.
+    // A malformed BIND still fails atomically while a valid bind is deferred.
     dmac.acknowledge(6u);
-    memory.write32(k_packet + 32u, 0x8000beefu);
+    memory.write32(k_packet + 12u, 2u);
     iop::s_sif1_dma_diagnostic rejected{};
     if (sif1.set_dma(k_list, 1u, &dma_id, &rejected) ||
-        rejected.m_rpc_rejection != iop::e_rpc_rejection::unknown_server ||
+        rejected.m_rpc_rejection != iop::e_rpc_rejection::invalid_envelope ||
         rpc.pending_binds() != 1u ||
         rpc.pending_replies() != 0u ||
         memory.read32(k_receive + 16u) != 0xcafef00du)
@@ -448,9 +448,10 @@ bool test_guest_rpc_lifecycle(const std::filesystem::path& disc_root)
         1u, 0x11000u, 0x1234u, 0x15000u, k_server
     };
     if (!init_sifcmd_guest(kernel) ||
-        rpc.prepare_command(bind, 36u, 0u, 0u,
-                            &preview, &rejection) ||
-        rejection != iop::e_rpc_rejection::unknown_server)
+        !rpc.prepare_command(bind, 36u, 0u, 0u,
+                             &preview, &rejection) ||
+        !preview.m_missing_bind_server ||
+        rejection != iop::e_rpc_rejection::none)
     {
         return false;
     }
@@ -1380,23 +1381,22 @@ int main()
         return fail("64-byte LOADFILE bind did not reply through SIF0");
     }
 
-    // A syntactically valid 64-byte bind is not proof that an
-    // arbitrary RPC server exists. Verify transactional rejection
-    // and preserve the last completed EE receive packet.
+    // An unregistered server returns a normal BIND completion with
+    // null server and buffer pointers, as required by retrying clients.
     dmac.acknowledge(5u);
     dmac.acknowledge(6u);
-    memory.write32(bind_source + 32u, 0x80000004u);
-    iop::s_sif1_dma_diagnostic bind_rejection{};
-    if (sif1.set_dma(list, 1u, &dma_id, &bind_rejection) ||
-        bind_rejection.m_failure !=
-            iop::e_sif1_dma_failure::unsupported_rpc_packet ||
-        bind_rejection.m_rpc_server != 0x80000004u ||
-        bind_rejection.m_rpc_client != 0x15000u ||
-        memory.read32(ee_receive + 16u) != 5u ||
+    memory.write32(bind_source + 32u, 0x00534e03u);
+    if (!sif1.set_dma(list, 1u, &dma_id) ||
+        memory.read32(ee_receive + 8u) != iop::c_sif_rpc_bridge::k_reply_cid ||
+        memory.read32(ee_receive + 28u) != 0x15000u ||
+        memory.read32(ee_receive + 32u) != iop::c_sif_rpc_bridge::k_bind_cid ||
+        memory.read32(ee_receive + 36u) != 0u ||
+        memory.read32(ee_receive + 40u) != 0u ||
+        memory.read32(ee_receive + 44u) != 0u ||
         rpc.pending_replies() != 0u ||
-        (dmac.status() & ((1u << 5u) | (1u << 6u))) != 0u)
+        (dmac.status() & (1u << 5u)) == 0u)
     {
-        return fail("unknown 64-byte RPC bind mutated guest state");
+        return fail("unknown 64-byte RPC bind did not return null pointers");
     }
 
     // FILEIO is a bounded console service, not an arbitrary RPC
