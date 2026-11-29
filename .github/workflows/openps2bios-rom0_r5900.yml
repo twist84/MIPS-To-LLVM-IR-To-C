@@ -366,7 +366,7 @@ jobs:
           python3 - <<'PY'
           import sys
           from pathlib import Path
-          sys.path.insert(0, "tools")
+          sys.path.insert(0, "tools_r5900")
           from ensure_openps2bios import ROM0_SIZE, parse_sha256, sha256_file
           image = Path("OpenPS2BIOS-0.7.bin")
           expected = parse_sha256(Path(str(image) + ".sha256").read_bytes(), image.name)

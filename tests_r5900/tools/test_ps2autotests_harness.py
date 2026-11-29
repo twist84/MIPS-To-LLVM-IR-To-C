@@ -121,8 +121,8 @@ class AutotestsHarness(unittest.TestCase):
 
     def test_ci_full_matrix_covers_inventory(self):
         import re
-        workflow = (at.ROOT / ".github/workflows/ps2autotests.yml").read_text()
-        ctest_workflow = (at.ROOT / ".github/workflows/ci.yml").read_text()
+        workflow = (at.ROOT / ".github/workflows/ps2autotests_r5900.yml").read_text()
+        ctest_workflow = (at.ROOT / ".github/workflows/ci_r5900.yml").read_text()
         self.assertNotIn("autotests_full", ctest_workflow)
         self.assertNotIn("ee-ctest-build", workflow)
         self.assertIn("--target ee_recomp ee_game_runner", workflow)

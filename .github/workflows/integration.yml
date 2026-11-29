@@ -48,5 +48,6 @@ jobs:
       - name: Build both architectures
         run: cmake --build build-integrated --parallel 2
       - name: Integrated CTest smoke check
-        run: ctest --test-dir build-integrated --output-on-failure --no-tests=error -R '^(smoke|decoder|iop_cpu)
+        run: |
+          ctest --test-dir build-integrated --output-on-failure --no-tests=error -R '^(smoke|decoder|iop_cpu)$'
 
