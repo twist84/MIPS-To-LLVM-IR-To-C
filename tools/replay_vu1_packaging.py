@@ -71,8 +71,11 @@ def main():
     parser.add_argument("--timeout-seconds", type=int, default=600)
     parser.add_argument("--repeats", type=int, default=6,
                         help="1 for a correctness pilot, 6 for every mode ordering")
-    parser.add_argument("--async", dest="async_workers", action="store_true",
-                        help="enable both VU1 and GS workers for every arm")
+    workers = parser.add_mutually_exclusive_group()
+    workers.add_argument("--async", dest="async_workers", action="store_true",
+                         help="enable both VU1 and GS workers for every arm")
+    workers.add_argument("--async-vu1", action="store_true", help="enable only the VU1 worker")
+    workers.add_argument("--async-gs", action="store_true", help="enable only the GS worker")
     parser.add_argument("--control-only", action="store_true",
                         help="repeat the individual-DLL arm to test replay stability")
     args = parser.parse_args()
@@ -93,8 +96,9 @@ def main():
             raise ValueError("use a fresh output directory outside protected inputs")
         polls = record_count(args.recording)
         env = replay_environment(Path(__file__).resolve().parents[1])
-        worker_mode = "1" if args.async_workers else "0"
-        env.update(SDBZ_VU1_ASYNC=worker_mode, SDBZ_GS_ASYNC=worker_mode,
+        async_vu1 = args.async_workers or args.async_vu1
+        async_gs = args.async_workers or args.async_gs
+        env.update(SDBZ_VU1_ASYNC=str(int(async_vu1)), SDBZ_GS_ASYNC=str(int(async_gs)),
                    SDBZ_RUNTIME_PROFILE="0",
                    SDBZ_PROFILE_PCS="0", SDBZ_REPORT_BOUNDARY_TIMING="0",
                    SDBZ_REPORT_HOTSPOTS="0", SDBZ_PAD0_REPLAY=str(args.recording))
@@ -112,7 +116,7 @@ def main():
         orders = list(itertools.permutations(arms))
         runs = {name: [] for name in arms}
         result = {
-            "schema": "vu1-packaging-async-v1" if args.async_workers else "vu1-packaging-sync-v1",
+            "schema": "vu1-packaging-async-v1" if async_vu1 or async_gs else "vu1-packaging-sync-v1",
             "inputs": inputs, "packages": packages,
             "environment": {key: value for key, value in sorted(env.items())
                             if key.startswith(("SDBZ_", "EE_WEBGPU_")) or key == "PS2_SCALE"},
