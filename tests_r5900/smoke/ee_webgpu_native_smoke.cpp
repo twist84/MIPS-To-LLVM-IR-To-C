@@ -2,6 +2,7 @@
 // Uses the original wgpu-native GS compute transfer/display passes.
 #include "ps2_webgpu/gs/gpu/gpu.hpp"
 #include "ps2_webgpu/gs/gpu/ordered_tile_bins.hpp"
+#include "ps2_webgpu/gs/gpu/vram_block_mask.hpp"
 #include "ee_gs.h"
 #include "ee_webgpu_bridge.h"
 #include "ee_runtime_profile.h"
@@ -603,6 +604,117 @@ bool test_capture_replay(ee::c_ee_webgpu_bridge& bridge)
 }
 }
 
+namespace
+{
+bool test_vram_block_mask()
+{
+    using namespace ps2::gs;
+    using gpu::c_vram_block_mask;
+    std::vector<uint32_t> tables;
+    swizzle_tables(tables);
+    struct s_format
+    {
+        uint32_t psm, pw, ph, offset, nibble;
+    };
+    constexpr s_format formats[] = {
+        {PSMCT32, 64u, 32u, 0u, 0u},
+        {PSMCT24, 64u, 32u, 0u, 0u},
+        {PSMZ32, 64u, 32u, 2048u, 0u},
+        {PSMZ24, 64u, 32u, 2048u, 0u},
+        {PSMCT16, 64u, 64u, 4096u, 0u},
+        {PSMCT16S, 64u, 64u, 8192u, 0u},
+        {PSMZ16, 64u, 64u, 12288u, 0u},
+        {PSMZ16S, 64u, 64u, 16384u, 0u},
+        {PSMT8, 128u, 64u, 20480u, 0u},
+        {PSMT4, 128u, 128u, 28672u, 1u},
+        {PSMT8H, 64u, 32u, 0u, 0u},
+        {PSMT4HL, 64u, 32u, 0u, 0u},
+        {PSMT4HH, 64u, 32u, 0u, 0u}
+    };
+
+    // Exhaustive pixel-to-block reference over rectangles with partial
+    // blocks, nonaligned base, narrow stride, and coordinate/VRAM wrap.
+    for (const auto& f : formats)
+    {
+        for (uint32_t bp : {0u, 31u, 0x3fffu})
+        {
+            for (uint32_t bw : {0u, 1u, 5u})
+            {
+                for (uint32_t origin : {3u, 61u, 2039u})
+                {
+                    const uint32_t x0 = origin, y0 = origin;
+                    const uint32_t x1 = x0 + 79u, y1 = y0 + 67u;
+                    c_vram_block_mask actual;
+                    if (!actual.add_upload_rect(tables, bp, bw, f.psm, x0, y0, x1, y1))
+                    {
+                        return false;
+                    }
+                    std::array<bool, c_vram_block_mask::k_blocks> expected{};
+                    const auto stride = std::max(1u, bw * 64u / f.pw);
+                    for (uint32_t y = y0; y <= y1; ++y)
+                    {
+                        for (uint32_t x = x0; x <= x1; ++x)
+                        {
+                            const auto sx = x & 2047u, sy = y & 2047u;
+                            const auto page = sx / f.pw + sy / f.ph * stride;
+                            const auto offset = tables[f.offset +
+                                (sy % f.ph) * f.pw + sx % f.pw] >> f.nibble;
+                            const auto address = (bp * 256u + page * 8192u + offset) &
+                                (kMemorySize - 1u);
+                            expected[address / 256u] = true;
+                        }
+                    }
+                    for (uint32_t block = 0u; block < expected.size(); ++block)
+                    {
+                        if (actual.contains(block) != expected[block])
+                        {
+                            std::fprintf(stderr, "GS block mask mismatch PSM=%u block=%u\n",
+                                f.psm, block);
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    c_vram_block_mask first, second, alias, wrapped;
+    return first.add_upload_rect(tables, 0u, 1u, PSMCT32, 0u, 0u, 0u, 0u) &&
+        second.add_upload_rect(tables, 1u, 1u, PSMCT32, 0u, 0u, 0u, 0u) &&
+        alias.add_upload_rect(tables, 0u, 1u, PSMCT32, 8u, 0u, 8u, 0u) &&
+        wrapped.add_upload_rect(tables, 0x3fffu, 1u, PSMCT32, 8u, 0u, 8u, 0u) &&
+        !first.intersects(second) && second.intersects(alias) &&
+        first.intersects(wrapped);
+}
+
+bool test_upload_block_order()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t bp = 0x3000u;
+    const auto upload = [](uint32_t base, uint32_t x, uint8_t color)
+    {
+        State state{};
+        state.bitbltbuf = (uint64_t{base} << 32u) | (uint64_t{1} << 48u);
+        state.trxpos = uint64_t{x} << 32u;
+        state.trxreg = 1u | (uint64_t{1} << 32u);
+        std::array<uint8_t, 16> bytes{};
+        bytes[0] = color;
+        bytes[3] = 0x80u;
+        gpu::image_begin(state);
+        gpu::image_data(bytes.data(), bytes.size());
+    };
+    // Distinct base pointers can describe disjoint blocks or the same
+    // physical block. Only the latter requires ordering.
+    upload(bp, 0u, 0x11u);
+    upload(bp + 1u, 0u, 0x22u);
+    upload(bp, 8u, 0x33u);
+    std::vector<uint8_t> vram(kMemorySize);
+    return gpu::download_checked(vram.data()) &&
+        vram[bp * 256u] == 0x11u &&
+        vram[(bp + 1u) * 256u] == 0x33u;
+}
+}
+
 int main(int argc, char** argv)
 {
     if (!test_ordered_tile_bins())
@@ -617,6 +729,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS capture codec: PASS");
+    if (!test_vram_block_mask())
+    {
+        std::fprintf(stderr, "GS physical VRAM block mask failed\n");
+        return 1;
+    }
+    std::puts("GS physical VRAM block mask: PASS");
     if (argc != 1 && (argc != 3 || std::strcmp(argv[1], "--replay") != 0))
     {
         std::fprintf(stderr, "usage: ee_webgpu_native_smoke [--replay FILE]\n");
@@ -648,6 +766,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS capture round-trip replay: PASS");
+    if (!test_upload_block_order())
+    {
+        std::fprintf(stderr, "GS upload block ordering failed\n");
+        return 1;
+    }
+    std::puts("GS upload block ordering: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
