@@ -56,36 +56,37 @@ jobs:
         with:
           path: ${{ runner.tool_cache }}/cmake/4.5.1
           key: ${{ steps.cmake-cache.outputs.cache-primary-key }}
-      - name: Resolve LLVM SDK package versions
-        id: apt-key
+      - name: Resolve installed LLVM SDK cache key
+        id: sdk-key
         run: |
-          sudo install -d -m 0755 /etc/apt/keyrings
-          curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm-archive.asc >/dev/null
-          echo 'deb [signed-by=/etc/apt/keyrings/llvm-archive.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' | sudo tee /etc/apt/sources.list.d/llvm-22.list
-          sudo apt-get update
-          packages=(llvm-22-dev clang-22 lld-22 ninja-build ccache)
-          # Include the resolved transitive package versions in the cache key.
-          apt-get -s install "${packages[@]}" > "$RUNNER_TEMP/foundation-apt-plan"
-          digest=$( { apt-cache policy "${packages[@]}"; awk '/^Inst /' "$RUNNER_TEMP/foundation-apt-plan" | sort; } | sha256sum | cut -d' ' -f1 )
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          mkdir -p "$RUNNER_TEMP/foundation-apt"
-      - name: Restore LLVM SDK package archives
-        id: apt-cache
+          # The snapshot contains only newly installed package files.
+          # Never restore it onto a different hosted runner image.
+          echo "image=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+      - name: Restore installed LLVM SDK
+        id: sdk-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/foundation-apt/*.deb
-          key: foundation-apt-v1-noble-${{ runner.arch }}-${{ steps.apt-key.outputs.digest }}
-      - name: Install LLVM 22 SDK and Clang 22
+          path: ${{ runner.temp }}/foundation-sdk.tar.zst
+          key: foundation-installed-sdk-22-v1-${{ runner.arch }}-${{ steps.sdk-key.outputs.image }}-${{ hashFiles('tools_r5900/ci/foundation_sdk.sh') }}
+      - name: Install LLVM SDK and capture installation
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        id: sdk-install
         run: |
-          # Always install through APT, even on a hit, so dependencies,
-          # repository checksums and package configuration are not bypassed.
-          archives="$RUNNER_TEMP/foundation-apt"
-          sudo apt-get -o Dir::Cache::archives="$archives" -o APT::Keep-Downloaded-Packages=true -o Binary::apt-get::APT::Keep-Downloaded-Packages=true install -y llvm-22-dev clang-22 lld-22 ninja-build ccache
-          sudo chown -R "$(id -u):$(id -g)" "$archives"
-          llvm-config-22 --version
-          clang-22 --version
-          ccache --version
-          du -sh "$archives"
+          bash tools_r5900/ci/foundation_sdk.sh install "$RUNNER_TEMP/foundation-sdk.tar.zst"
+          if [[ -s "$RUNNER_TEMP/foundation-sdk.tar.zst" ]]; then
+            echo "snapshot=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Activate cached LLVM SDK
+        if: steps.sdk-cache.outputs.cache-hit == 'true'
+        run: bash tools_r5900/ci/foundation_sdk.sh restore "$RUNNER_TEMP/foundation-sdk.tar.zst"
+      - name: Verify LLVM SDK installation
+        run: bash tools_r5900/ci/foundation_sdk.sh verify
+      - name: Save installed LLVM SDK
+        if: steps.sdk-install.outputs.snapshot == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/foundation-sdk.tar.zst
+          key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
       - name: Resolve Python wheel cache key
         id: python-key
         run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"
@@ -100,12 +101,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/foundation-wheels"
           python3 -m pip download --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
-      - name: Save LLVM SDK package archives
-        if: steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/foundation-apt/*.deb
-          key: ${{ steps.apt-cache.outputs.cache-primary-key }}
       - name: Save llvmlite wheel
         if: steps.wheel-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -274,36 +269,31 @@ jobs:
         uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3
         with:
           cmake-version: '4.5.1'
-      - name: Resolve LLVM SDK package versions
-        id: apt-key
+      - name: Resolve installed LLVM SDK cache key
+        id: sdk-key
         run: |
-          sudo install -d -m 0755 /etc/apt/keyrings
-          curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm-archive.asc >/dev/null
-          echo 'deb [signed-by=/etc/apt/keyrings/llvm-archive.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' | sudo tee /etc/apt/sources.list.d/llvm-22.list
-          sudo apt-get update
-          packages=(llvm-22-dev clang-22 lld-22 ninja-build ccache)
-          # Include the resolved transitive package versions in the cache key.
-          apt-get -s install "${packages[@]}" > "$RUNNER_TEMP/foundation-apt-plan"
-          digest=$( { apt-cache policy "${packages[@]}"; awk '/^Inst /' "$RUNNER_TEMP/foundation-apt-plan" | sort; } | sha256sum | cut -d' ' -f1 )
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          mkdir -p "$RUNNER_TEMP/foundation-apt"
-      - name: Restore LLVM SDK package archives
-        id: apt-cache
+          # The snapshot contains only newly installed package files.
+          # Never restore it onto a different hosted runner image.
+          echo "image=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+      - name: Restore installed LLVM SDK
+        id: sdk-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/foundation-apt/*.deb
-          key: foundation-apt-v1-noble-${{ runner.arch }}-${{ steps.apt-key.outputs.digest }}
-      - name: Install LLVM 22 SDK and Clang 22
+          path: ${{ runner.temp }}/foundation-sdk.tar.zst
+          key: foundation-installed-sdk-22-v1-${{ runner.arch }}-${{ steps.sdk-key.outputs.image }}-${{ hashFiles('tools_r5900/ci/foundation_sdk.sh') }}
+      - name: Install LLVM SDK and capture installation
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        id: sdk-install
         run: |
-          # Always install through APT, even on a hit, so dependencies,
-          # repository checksums and package configuration are not bypassed.
-          archives="$RUNNER_TEMP/foundation-apt"
-          sudo apt-get -o Dir::Cache::archives="$archives" -o APT::Keep-Downloaded-Packages=true -o Binary::apt-get::APT::Keep-Downloaded-Packages=true install -y llvm-22-dev clang-22 lld-22 ninja-build ccache
-          sudo chown -R "$(id -u):$(id -g)" "$archives"
-          llvm-config-22 --version
-          clang-22 --version
-          ccache --version
-          du -sh "$archives"
+          bash tools_r5900/ci/foundation_sdk.sh install "$RUNNER_TEMP/foundation-sdk.tar.zst"
+          if [[ -s "$RUNNER_TEMP/foundation-sdk.tar.zst" ]]; then
+            echo "snapshot=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Activate cached LLVM SDK
+        if: steps.sdk-cache.outputs.cache-hit == 'true'
+        run: bash tools_r5900/ci/foundation_sdk.sh restore "$RUNNER_TEMP/foundation-sdk.tar.zst"
+      - name: Verify LLVM SDK installation
+        run: bash tools_r5900/ci/foundation_sdk.sh verify
       - name: Resolve Python wheel cache key
         if: matrix.python
         id: python-key

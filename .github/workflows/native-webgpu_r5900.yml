@@ -28,16 +28,30 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Cache installed CMake 4.5.1
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/cmake/4.5.1
+          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
+
       - name: Set up CMake 4.5.1
         uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
         with:
           cmake-version: '4.5.1'
+      - name: Cache pinned native WebGPU release archive
+        id: wgpu-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wgpu-native.zip
+          key: wgpu-native-v29.0.1.1-linux-x86_64-95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
       - name: Download pinned native WebGPU SDK
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build/_deps/wgpu-native
-          curl --fail --location --retry 3 https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o "$RUNNER_TEMP/wgpu-native.zip"
+          if [[ ! -f "$RUNNER_TEMP/wgpu-native.zip" ]]; then
+            curl --fail --location --retry 3 https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o "$RUNNER_TEMP/wgpu-native.zip"
+          fi
           echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu-native.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/wgpu-native.zip" -d build/_deps/wgpu-native
       - name: Configure native-only WebGPU
@@ -142,6 +156,12 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Cache installed CMake 4.5.1
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/cmake/4.5.1
+          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
+
       - name: Set up CMake 4.5.1
         uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
         with:
@@ -186,6 +206,12 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Cache installed CMake 4.5.1
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/cmake/4.5.1
+          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
+
       - name: Set up CMake 4.5.1
         uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
         with:
@@ -197,7 +223,14 @@ jobs:
       # The GitHub image can have LLVM 20 under Program Files while
       # VS 2026's MSVC STL requires Clang 22 or newer (STL1000).
       # Pin the compiler instead of suppressing the version check.
+      - name: Cache installed Windows LLVM 22.1.8
+        id: windows-llvm-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llvm-22
+          key: windows-installed-llvm-v1-${{ runner.arch }}-22.1.8-16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c
       - name: Install pinned Windows Clang 22 for the VS 2026 STL
+        if: steps.windows-llvm-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -215,12 +248,20 @@ jobs:
           if ($process.ExitCode -ne 0) {
             throw "LLVM 22 installer returned $($process.ExitCode)"
           }
+      - name: Verify installed Windows Clang 22
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'llvm-22'
           $clangxx = Join-Path $root 'bin/clang++.exe'
           if (!(Test-Path $clangxx)) {
             throw "Pinned Clang 22 missing: $clangxx"
           }
-          & $clangxx --version
+          $versionText = & $clangxx --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $versionText
+          if (($versionText -join "`n") -notmatch 'clang version 22\.1\.8\b') {
+            throw 'Cached LLVM version does not match 22.1.8'
+          }
       # Keep the explicit clang++/lld-link developer configuration
       # covered alongside MSVC; the pinned native WebGPU SDK needs
       # its existing Windows system-library link configuration.

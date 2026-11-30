@@ -40,6 +40,12 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Cache installed CMake 4.5.1
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/cmake/4.5.1
+          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
+
       - name: Set up CMake 4.5.1
         uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
         with:
@@ -52,10 +58,25 @@ jobs:
           c++ --version
           python3 --version
 
+      - name: Resolve Python wheel cache key
+        id: python-key
+        run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"
+      - name: Cache pinned llvmlite wheel
+        id: wheel-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/foundation-wheels
+          key: foundation-wheel-v1-noble-${{ runner.arch }}-${{ steps.python-key.outputs.abi }}-llvmlite-0.50.0
+      - name: Prepare pinned llvmlite wheel
+        if: steps.wheel-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/foundation-wheels"
+          python3 -m pip download --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
+
       - name: Install Python LLVM binding
         run: |
           python3 -m venv .venv
-          .venv/bin/python -m pip install llvmlite
+          .venv/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
 
       - name: Validate isolated EE counter tail experiment
         run: .venv/bin/python tests_r5900/tools/test_ee_counter_tail.py
@@ -133,6 +154,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Cache installed CMake 4.5.1
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/cmake/4.5.1
+          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
 
       - name: Set up CMake 4.5.1
         uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2

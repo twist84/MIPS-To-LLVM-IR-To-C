@@ -26,6 +26,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Cache installed CMake 4.5.1
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/cmake/4.5.1
+          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
+
       - name: Set up CMake 4.5.1
         uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3
         with:
