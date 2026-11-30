@@ -1,6 +1,7 @@
 // Native GPU execution test; no browser, SDL, display server, or game ELF.
 // Uses the original wgpu-native GS compute transfer/display passes.
 #include "ps2_webgpu/gs/gpu/gpu.hpp"
+#include "ps2_webgpu/gs/gpu/ordered_tile_bins.hpp"
 #include "ee_gs.h"
 #include "ee_webgpu_bridge.h"
 #include "ee_runtime_profile.h"
@@ -307,8 +308,75 @@ bool test_gpu_only_transactions(ee::c_ee_webgpu_bridge& bridge)
     return true;
 }
 
+// No GPU required for the packed ABI reference checks.
+static bool test_ordered_tile_bins()
+{
+    ps2::gs::gpu::c_ordered_tile_bins bins{4u};
+    bins.begin();
+    bins.count_span(1, 1, 2); // Primitive 0
+    bins.count_span(0, 0, 1); // Primitive 1, two spans
+    bins.count_span(1, 2, 3);
+    bins.count_span(1, 1, 2); // Primitive 2
+
+    if (bins.tile_count() != 5u || bins.entry_count() != 8u ||
+        bins.header_words() != 12u || bins.storage_words() != 16u)
+    {
+        return false;
+    }
+    std::vector<uint32_t> words(bins.storage_words(), 0xdeadbeefu);
+    bins.write_headers(words.data());
+    auto* list = words.data() + bins.header_words();
+    bins.write_span(list, 1, 1, 2, 0u);
+    bins.write_span(list, 0, 0, 1, 1u);
+    bins.write_span(list, 1, 2, 3, 1u);
+    bins.write_span(list, 1, 1, 2, 2u);
+    const std::vector<uint32_t> expected{
+        0x00010001u, 0u, 0x00010002u, 2u,
+        0x00000000u, 5u, 0x00000001u, 6u,
+        0x00010003u, 7u, 0u, 8u,
+        0x00020000u, 0x00010000u, 0x00010002u, 0x00010001u
+    };
+    if (words != expected)
+    {
+        return false;
+    }
+
+    // Reuse a previously touched tile; odd entry count must zero padding.
+    bins.begin();
+    bins.count_span(1, 2, 2);
+    words.assign(bins.storage_words(), 0xdeadbeefu);
+    bins.write_headers(words.data());
+    bins.write_span(words.data() + bins.header_words(), 1, 2, 2, 0x1234u);
+    if (words != std::vector<uint32_t>{0x00010002u, 0u, 0u, 1u, 0x1234u})
+    {
+        return false;
+    }
+
+    bins.begin();
+    words.assign(bins.storage_words(), 0xdeadbeefu);
+    bins.write_headers(words.data());
+    if (words != std::vector<uint32_t>{0u, 0u})
+    {
+        return false;
+    }
+
+    bins.reset_grid(2u);
+    bins.begin();
+    bins.count_span(1, 1, 1);
+    words.assign(bins.storage_words(), 0xdeadbeefu);
+    bins.write_headers(words.data());
+    bins.write_span(words.data() + bins.header_words(), 1, 1, 1, 7u);
+    return words == std::vector<uint32_t>{0x00010001u, 0u, 0u, 1u, 7u};
+}
+
 int main()
 {
+    if (!test_ordered_tile_bins())
+    {
+        std::fprintf(stderr, "GS ordered tile-list ABI mismatch\n");
+        return 1;
+    }
+    std::puts("GS ordered tile-list ABI: PASS");
     using ps2::gs::gpu::DisplaySource;
     ee::c_ee_webgpu_bridge bridge{};
     if (!bridge.init())
@@ -410,6 +478,34 @@ int main()
         }
         std::puts("GPU raster -> guest reverse DMA: PASS");
     }
+
+    // Interleave overlapping opaque draws in separate tile columns.
+    // Both pixels must contain the final submitted primitive's color.
+    for (uint32_t i = 0u; i < 4u; ++i)
+    {
+        vertex.x = (i & 1u) != 0u ? 17u * 16u : 2u * 16u;
+        vertex.r = static_cast<uint8_t>(0x20u + i);
+        vertex.g = 0x55u;
+        vertex.b = 0xaau;
+        ps2::gs::gpu::draw(state, &vertex, 1);
+    }
+    ps2::gs::gpu::flush();
+    const DisplaySource ordered_source{
+        0u, 1u, ps2::gs::PSMCT32, 0u, 0u, 20u, 4u, false
+    };
+    std::vector<uint32_t> ordered_pixels;
+    uint32_t ordered_width = 0u, ordered_height = 0u;
+    if (!ps2::gs::gpu::display(ordered_source, ordered_pixels,
+            ordered_width, ordered_height) ||
+        ordered_width != 20u || ordered_height != 4u ||
+        ordered_pixels.size() != 80u ||
+        (ordered_pixels[42u] & 0x00ffffffu) != 0x00aa5522u ||
+        (ordered_pixels[57u] & 0x00ffffffu) != 0x00aa5523u)
+    {
+        std::fprintf(stderr, "GS overlapping draw order mismatch\n");
+        return 1;
+    }
+    std::puts("GS overlapping draw order: PASS");
 
     if (!compare_transfer_formats(bridge) ||
         !compare_transfer_formats(bridge, true) || !compare_clut(bridge) ||
