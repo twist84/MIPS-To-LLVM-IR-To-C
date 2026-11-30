@@ -544,8 +544,10 @@ jobs:
               json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
           PY
           read -r -a patterns <<< "$AUTOTEST_PATTERNS"
-          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-native --jobs 2 --emit-jobs 1 --report-only
-          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-c23 --jobs 2 --emit-jobs 1 --report-only --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22
+          # Heavy original transcripts can exceed 60s under hosted-runner contention.
+          # Apply the same bounded host timeout to both arms; guest budgets stay fixed.
+          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-native --jobs 2 --emit-jobs 1 --timeout-seconds 180 --report-only
+          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-c23 --jobs 2 --emit-jobs 1 --timeout-seconds 180 --report-only --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22
           "$python" tools_r5900/compare_ps2autotests.py --failure-log-lines 40 --native build-ee-inventory/autotests-native --c23 build-ee-inventory/autotests-c23 --expect "$AUTOTEST_EXPECT" --output build-ee-inventory/autotest-comparison.json
         env:
           AUTOTEST_PATTERNS: ${{ matrix.patterns }}

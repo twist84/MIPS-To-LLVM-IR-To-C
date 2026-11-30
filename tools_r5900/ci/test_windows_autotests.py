@@ -38,7 +38,7 @@ def main():
         raise ValueError('Invalid autotest shard selection')
     common = [python, "tools_r5900/run_ps2autotests.py",
               "--build-dir", tools, "--prebuilt-manifest", receipt,
-              "--jobs", "2", "--emit-jobs", "1", "--report-only", *patterns]
+              "--jobs", "2", "--emit-jobs", "1", "--timeout-seconds", "180", "--report-only", *patterns]
     run(*common, "--output", native)
     run(*common, "--output", c23, "--llvm-to-c", converter, "--clang", clang)
     run(python, "tools_r5900/compare_ps2autotests.py",
