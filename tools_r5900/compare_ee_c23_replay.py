@@ -63,6 +63,9 @@ def main():
             raise ValueError("fixed-inventory comparison currently requires Linux")
         if min(args.max_dispatches, args.timeout, args.trace_every) <= 0:
             raise ValueError("limits must be positive")
+        if (max(args.max_dispatches, args.trace_every) > 0xffffffff or
+                (args.max_dispatches - 1) // args.trace_every >= 100000):
+            raise ValueError("state trace exceeds runner limits; increase --trace-every (at most 100000 samples)")
         inputs = {}
         for key in ("elf", "runner", "ee_recomp", "llvm_to_c", "disc",
                     "memcard", "recording", "iop_aot", "vu1_aot"):
@@ -90,6 +93,7 @@ def main():
                    PS2_SPEED_PERCENT="0", PS2_VU1_ASYNC="0", PS2_GS_ASYNC="0",
                    PS2_NATIVE_ALU_CERTIFICATES="0", PS2_TRACE_BUFFERED="1",
                    PS2_DISPATCH_TRACE_EVERY=str(args.trace_every),
+                   PS2_STATE_TRACE_FIRST="1", PS2_STATE_TRACE_LAST=str(args.max_dispatches),
                    PS2_STATE_TRACE_EVERY=str(args.trace_every),
                    PS2_REPORT_SNAPSHOT_MS="0", PS2_RUNTIME_PROFILE="0",
                    PS2_REPORT_HOTSPOTS="0", PS2_REPORT_BOUNDARY_TIMING="0")
@@ -164,10 +168,12 @@ def main():
         ca = checkpoints(left / "stdout.log") + checkpoints(left / "stderr.log")
         cb = checkpoints(right / "stdout.log") + checkpoints(right / "stderr.log")
         report["checkpoint_counts"] = [len(ca), len(cb)]
+        expected_samples = (args.max_dispatches - 1) // args.trace_every + 1
+        report["expected_checkpoint_count"] = expected_samples
         report["checkpoints_equal"] = ca == cb
         if args.webgpu:
             report["graphics_sha256"] = {arm.name: sha(arm / "gs.ppm") for arm in (left, right)}
-        if (differences or not ca or ca != cb or not trace["common_samples"] or
+        if (differences or len(ca) != expected_samples or ca != cb or not trace["common_samples"] or
                 trace["different_common_samples"] or trace["unpaired_samples"] or
                 report["runs"]["llvm"]["exit"] != report["runs"]["c23"]["exit"] or
                 (args.webgpu and len(set(report["graphics_sha256"].values())) != 1)):

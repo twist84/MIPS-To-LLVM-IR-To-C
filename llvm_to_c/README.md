@@ -427,3 +427,11 @@ reports, trace and checkpoint comparisons, and retains logs. Both arms
 must reach the requested dispatch budget. Dynamic cache-miss expansion,
 backend-specific IOP/VU1 capture compilation and audio/pacing validation
 are separate follow-up gates. No retail game data is distributed by CI.
+
+For long replays select a larger `--trace-every` (for example 1024). The
+runner supports at most 100000 architectural samples per trace window; the
+harness requires the expected nonempty checkpoint count and never treats
+missing state observations as equality. A separate live-expansion CI test
+starts both backends with only the entry module, forces a genuine cache miss,
+and checks one same-process relink, immutable C23 generations and resumed
+execution parity before retail use.

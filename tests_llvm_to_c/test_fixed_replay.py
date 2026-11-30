@@ -37,7 +37,8 @@ with tempfile.TemporaryDirectory(prefix="c23-fixed-replay-") as temporary:
     assert report["complete"] and report["module_count"] > 0
     assert report["trace"]["common_samples"] > 0
     assert report["different_report_fields"] == []
-    assert report["checkpoint_counts"][0] > 0
+    assert report["checkpoint_counts"] == [64, 64]
+    assert report["expected_checkpoint_count"] == 64
     assert report["runs"]["llvm"]["dispatches"] == report["runs"]["c23"]["dispatches"] == 64
     before = (output / "replay-comparison.json").read_bytes()
     failed = subprocess.run([str(arg) for arg in command], capture_output=True, text=True)
