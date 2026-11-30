@@ -1551,6 +1551,7 @@ bool test_persistent_clut()
     upload(direct, 0x72u, 0x80u);
     const uint64_t clut_tex0 = (uint64_t{PSMT8H} << 20u) | (uint64_t{palette} << 37u);
     gpu::load_clut(clut_tex0, 0u);
+    gpu::load_clut(clut_tex0, 0u);
     gpu::flush();
     State state{};
     state.prmodecont = 1u;
@@ -1593,7 +1594,9 @@ bool test_persistent_clut()
     {
         for (uint32_t i = 0u; i < 2048u; ++i)
         {
-            gpu::load_clut(clut_tex0, 0u);
+            // Alternate descriptors without changing CSM1 eight-bit output,
+            // so the test still physically wraps the ring with reuse enabled.
+            gpu::load_clut(clut_tex0 | (uint64_t{i & 1u} << 56u), 0u);
         }
     }
     else
@@ -1617,6 +1620,132 @@ bool test_persistent_clut()
     }
     ++g_setup_generation;
     return true;
+}
+
+bool test_clut_load_reuse()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t palette = 0x1600u, other = 0x1700u;
+    const char* pilot = std::getenv("PS2_GS_CLUT_LOAD_REUSE");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto upload = [](uint32_t bp, uint8_t red)
+    {
+        State image{};
+        image.bitbltbuf = (uint64_t{bp} << 32u) | (uint64_t{1} << 48u);
+        image.trxreg = 1u | (uint64_t{1} << 32u);
+        const std::array<uint8_t, 16> bytes{red, 0u, 0u, 0x80u};
+        gpu::image_begin(image);
+        gpu::image_data(bytes.data(), bytes.size());
+    };
+    const uint64_t full = (uint64_t{PSMT8H} << 20u) | (uint64_t{palette} << 37u);
+    const uint64_t partial = (uint64_t{PSMT4} << 20u) |
+        (uint64_t{other} << 37u) | (uint64_t{3} << 56u);
+    std::array<uint32_t, 512> actual{}, previous{};
+    const auto load = [&](uint64_t tex0, uint64_t texclut, bool reuse)
+    {
+        const auto before = gpu::clut_load_stats();
+        gpu::load_clut(tex0, texclut);
+        const auto after = gpu::clut_load_stats();
+        const uint64_t hit = enabled && reuse ? 1u : 0u;
+        return after.m_requested == before.m_requested + 1u &&
+            after.m_executed == before.m_executed + 1u - hit &&
+            after.m_eliminated == before.m_eliminated + hit;
+    };
+    const auto read = [&]()
+    {
+        return gpu::read_clut_checked(actual.data(), actual.size());
+    };
+    gpu::texflush();
+    upload(palette, 0x31u);
+    // Two requests in the same submission, then an independent readback.
+    if (!load(full, 0u, false) || !load(full, 0u, true) ||
+        !read() || actual[0] != 0x80000031u)
+    {
+        return false;
+    }
+    previous = actual;
+    upload(other, 0x52u);
+    if (!load(full, 0u, true) || !read() || actual != previous)
+    {
+        return false;
+    }
+    const auto before_write = gpu::clut_load_stats();
+    upload(palette, 0x63u);
+    if (!load(full, 0u, false) || !read() || actual[0] != 0x80000063u ||
+        (enabled && gpu::clut_load_stats().m_invalidations <= before_write.m_invalidations))
+    {
+        return false;
+    }
+    // Four-bit load changes only its selected entries; all inherited
+    // values must survive both the original and repeated requests.
+    previous = actual;
+    if (!load(partial, 0u, false) || !read() || actual[0] != previous[0] ||
+        actual[48] != 0x80000052u)
+    {
+        return false;
+    }
+    for (uint32_t i = 0u; i < actual.size(); ++i)
+    {
+        if ((i < 48u || i >= 64u) && actual[i] != previous[i])
+        {
+            return false;
+        }
+    }
+    previous = actual;
+    if (!load(partial, 0u, true) || !read() || actual != previous ||
+        !load(partial ^ (uint64_t{1} << 56u), 0u, false) || !read() ||
+        actual[32] != 0x80000052u)
+    {
+        return false;
+    }
+    // CSM2 addresses a horizontal source span; TEXCLUT selects width.
+    const uint64_t csm2 = full | (uint64_t{1} << 55u);
+    if (!load(csm2, 1u, false) || !read() || actual[0] != 0x80000063u)
+    {
+        return false;
+    }
+    previous = actual;
+    if (!load(csm2, 1u, true) || !read() || actual != previous)
+    {
+        return false;
+    }
+    // A local copy into the palette invalidates the proof.
+    State copy{};
+    copy.bitbltbuf = uint64_t{other} | (uint64_t{1} << 16u) |
+        (uint64_t{palette} << 32u) | (uint64_t{1} << 48u);
+    copy.trxreg = 1u | (uint64_t{1} << 32u);
+    gpu::local_copy(copy);
+    if (!load(csm2, 1u, false) || !read() || actual[0] != 0x80000052u)
+    {
+        return false;
+    }
+    State raster{};
+    raster.prmodecont = 1u;
+    raster.colclamp = 1u;
+    raster.ctx[0].frame = (palette / 32u) | (uint64_t{1} << 16u);
+    raster.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    Vertex v{};
+    v.r = 0x74u;
+    v.a = 0x80u;
+    ++g_setup_generation;
+    gpu::draw(raster, &v, 1);
+    gpu::flush();
+    if (!load(csm2, 1u, false) || !read() || actual[0] != 0x80000074u)
+    {
+        return false;
+    }
+    std::vector<uint32_t> vram, clut;
+    uint32_t scale = 1u;
+    gpu::read_state(vram, scale, clut);
+    gpu::write_state(vram, scale, clut);
+    if (!load(csm2, 1u, false) || !read() || actual[0] != 0x80000074u)
+    {
+        return false;
+    }
+    previous = actual;
+    const bool ok = load(csm2, 1u, true) && read() && actual == previous;
+    ++g_setup_generation;
+    return ok;
 }
 }
 
@@ -1686,6 +1815,12 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(decode.m_misses),
             static_cast<unsigned long long>(decode.m_invalidations),
             static_cast<unsigned long long>(decode.m_clut_invalidations));
+        const auto clut = ps2::gs::gpu::clut_load_stats();
+        std::fprintf(stderr, "GS CLUT loads requested=%llu executed=%llu eliminated=%llu invalidations=%llu\n",
+            static_cast<unsigned long long>(clut.m_requested),
+            static_cast<unsigned long long>(clut.m_executed),
+            static_cast<unsigned long long>(clut.m_eliminated),
+            static_cast<unsigned long long>(clut.m_invalidations));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -1754,6 +1889,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS persistent CLUT: PASS");
+    if (!test_clut_load_reuse())
+    {
+        std::fprintf(stderr, "GS redundant CLUT load reuse failed\n");
+        return 1;
+    }
+    std::puts("GS redundant CLUT load reuse: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
