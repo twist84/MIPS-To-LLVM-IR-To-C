@@ -2117,6 +2117,147 @@ bool test_vertex_triplets(ee::c_ee_webgpu_bridge& bridge)
     std::vector<uint32_t> reference, candidate;
     return run(false, reference) && run(true, candidate) && reference == candidate;
 }
+
+bool test_bulk_positions(ee::c_ee_webgpu_bridge& bridge)
+{
+    using namespace ps2::gs;
+    using type = ee::e_ee_gif_event_type;
+    using event = ee::s_ee_gif_event;
+    constexpr uint32_t fb = 0x1800u;
+    const char* pilot = std::getenv("PS2_GS_BULK_POSITIONS");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto send = [&](const event* events, size_t count)
+    {
+        const std::array<uint8_t, 16> bytes{};
+        bridge.consume(events, count, bytes.data(), 1u);
+    };
+    const auto write = [&](uint32_t reg, uint64_t value)
+    {
+        event e{};
+        e.m_type = type::packed;
+        e.m_register = 0xeu;
+        e.m_word0 = value;
+        e.m_word1 = reg;
+        send(&e, 1u);
+    };
+    const auto run = [&](bool grouped, std::vector<uint32_t>& result,
+        std::array<uint64_t, 8>& draw_counts)
+    {
+        if (!bridge.flush_committed())
+        {
+            return false;
+        }
+        gpu::write_state(std::vector<uint32_t>(kMemorySize / 4u, 0u), 1u,
+            std::vector<uint32_t>(512u, 0u));
+        write(0x1au, 1u);
+        write(0x18u, 0u);
+        write(0x22u, 0u);
+        write(0x40u, (uint64_t{63} << 16u) | (uint64_t{63} << 48u));
+        write(0x46u, 1u);
+        write(0x47u, 0u);
+        write(0x4au, 0u);
+        write(0x4cu, fb / 32u | (uint64_t{1} << 16u));
+        write(0x4eu, uint64_t{1} << 32u);
+        write(0x0au, uint64_t{0x79} << 56u);
+        if (!bridge.flush_committed())
+        {
+            return false;
+        }
+        const auto before = bridge.bulk_position_stats();
+        for (uint32_t prim = 0u; prim < 8u; ++prim)
+        {
+            write(0u, prim);
+            write(1u, (0x80674520u + prim) | (uint64_t{0x3f800000} << 32u));
+            if (!bridge.flush_committed())
+            {
+                return false;
+            }
+            const auto draws = bridge.rendered_primitives();
+            const auto position = [&](bool packed, uint32_t i)
+            {
+                event e{};
+                e.m_type = packed ? type::packed : type::reglist;
+                e.m_register = i % 7u == 3u ? 12u : i % 7u == 4u ? 13u :
+                    i % 2u == 0u ? 4u : 5u;
+                const bool fog = e.m_register == 4u || e.m_register == 12u;
+                const uint32_t x = (4u + (i % 3u) * 4u) * 16u;
+                const uint32_t y = (prim * 8u + (i % 3u == 2u ? 5u : 1u)) * 16u;
+                const uint32_t z = 0x1234u + i;
+                if (packed)
+                {
+                    e.m_word0 = x | (uint64_t{y} << 32u);
+                    e.m_word1 = (fog ? z << 4u : z) |
+                        (uint64_t{0x790} << 32u) |
+                        (i % 11u == 6u ? uint64_t{1} << 47u : 0u);
+                }
+                else
+                {
+                    e.m_word0 = x | (uint64_t{y} << 16u) |
+                        (uint64_t{z} << 32u) | (fog ? uint64_t{0x79} << 56u : 0u);
+                }
+                return e;
+            };
+            // Start with a partial primitive. The two 70-event spans
+            // exercise the 64-event cap and encoding transition without
+            // resetting the existing strip/fan or independent queue.
+            const auto prefix = position(true, 0u);
+            send(&prefix, 1u);
+            std::vector<event> events;
+            for (uint32_t i = 1u; i <= 70u; ++i)
+            {
+                events.push_back(position(true, i));
+            }
+            for (uint32_t i = 71u; i <= 140u; ++i)
+            {
+                events.push_back(position(false, i));
+            }
+            event tag{};
+            tag.m_type = type::tag;
+            events.push_back(tag);
+            events.push_back(position(false, 141u));
+            events.push_back(position(false, 142u));
+            if (grouped)
+            {
+                send(events.data(), events.size());
+            }
+            else
+            {
+                for (const auto& e : events)
+                {
+                    send(&e, 1u);
+                }
+            }
+            if (!bridge.flush_committed())
+            {
+                return false;
+            }
+            draw_counts[prim] = bridge.rendered_primitives() - draws;
+            if ((prim == 7u && draw_counts[prim] != 0u) ||
+                (prim != 7u && draw_counts[prim] == 0u))
+            {
+                return false;
+            }
+        }
+        const auto after = bridge.bulk_position_stats();
+        const bool hits = enabled && grouped;
+        if (after.m_runs - before.m_runs != (hits ? 40u : 0u) ||
+            after.m_vertices - before.m_vertices != (hits ? 1136u : 0u))
+        {
+            return false;
+        }
+        std::vector<uint32_t> clut;
+        uint32_t scale = 1u;
+        gpu::read_state(result, scale, clut);
+        return scale == 1u && result.size() == kMemorySize / 4u &&
+            std::any_of(result.begin(), result.end(),
+                [](uint32_t value) { return value != 0u; });
+    };
+    std::vector<uint32_t> reference, candidate;
+    std::array<uint64_t, 8> reference_draws{}, candidate_draws{};
+    return run(false, reference, reference_draws) &&
+        run(true, candidate, candidate_draws) &&
+        reference == candidate && reference_draws == candidate_draws;
+}
 }
 
 int main(int argc, char** argv)
@@ -2203,6 +2344,10 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "GS fused vertex triplets packed=%llu reglist=%llu\n",
             static_cast<unsigned long long>(triplets.m_packed),
             static_cast<unsigned long long>(triplets.m_reglist));
+        const auto bulk = bridge.bulk_position_stats();
+        std::fprintf(stderr, "GS bulk position runs=%llu vertices=%llu\n",
+            static_cast<unsigned long long>(bulk.m_runs),
+            static_cast<unsigned long long>(bulk.m_vertices));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -2423,6 +2568,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS fused textured vertex triplet parity: PASS");
+    if (!test_bulk_positions(bridge))
+    {
+        std::fprintf(stderr, "GS bulk position parity failed\n");
+        return 1;
+    }
+    std::puts("GS bulk position parity: PASS");
 
     std::printf("native GS WebGPU compute: PASS "
                 "(upload=%08x point=%08x)\n", rgba[0], rgba[10u]);
@@ -2443,6 +2594,11 @@ int main(int argc, char** argv)
     if (!test_vertex_triplets(bridge))
     {
         std::fprintf(stderr, "deferred GS fused textured vertex triplet parity failed\n");
+        return 1;
+    }
+    if (!test_bulk_positions(bridge))
+    {
+        std::fprintf(stderr, "deferred GS bulk position parity failed\n");
         return 1;
     }
     bridge.write_worker_statistics(stderr);
