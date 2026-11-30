@@ -486,7 +486,13 @@ def c23_tool_identity(emit_opt, converter, clang):
     if not target.startswith("x86_64-"):
         raise ValueError("C23 EE object emission currently requires an x64 host")
     flags = ["-std=c23", f"--target={target}", f"-O{emit_opt}"]
-    if sys.platform != "win32":
+    if sys.platform == "win32":
+        if "windows-msvc" not in target:
+            raise ValueError("C23 Windows EE objects require the x64 MSVC target")
+        # Match the production Windows runtime and avoid conflicting CRT
+        # directives when the generated COFF objects are linked with it.
+        flags.append("-fms-runtime-lib=dll")
+    else:
         flags.append("-fPIC")
     source_root = Path(__file__).resolve().parents[1] / "r5900"
     identity = {

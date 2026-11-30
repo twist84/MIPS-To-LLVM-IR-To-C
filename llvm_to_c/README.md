@@ -493,3 +493,16 @@ registration test also builds PE/COFF DLLs, loads them through Win32 and
 checks the real table and relocated entry pointers. This gate is separate
 from the Linux foundation aggregate. Windows production EE object/cache
 emission, runner integration and retail execution remain separate gates.
+
+### Windows production EE object gate (Stage 18D.2)
+
+The Windows foundation job builds the real EE lowering fixtures and runtime
+static library, audits seven emitted modules (six directed execution cases
+and one append-only expansion input), then runs the existing production
+object-emission regression. Both backends must publish AMD64 COFF objects;
+C23 objects use the Windows MSVC ABI and dynamic CRT, and the test driver
+links matching Clang compiler-rt builtins. The 6,144 execution cases compare
+raw transcripts, including callback and architectural state. Serial/parallel
+byte identity, reuse, corruption repair, append-only failure isolation and
+compiler-header invalidation remain mandatory. Production DLL linking and
+game-runner selection are not enabled by this object-only gate.

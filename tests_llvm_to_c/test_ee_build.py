@@ -9,7 +9,13 @@ import tempfile
 
 inventory, runtime, converter = (Path(value).resolve() for value in sys.argv[1:4])
 clang = sys.argv[4]
+windows = sys.platform == "win32"
+cxx = str(Path(clang).resolve().with_name("clang++.exe")) if windows else "c++"
+link_flags = (["--rtlib=compiler-rt", "-fms-runtime-lib=dll", "-fuse-ld=lld",
+               "-Wl,/STACK:8388608"] if windows else ["-pthread", "-ldl"])
 root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / "tools_r5900"))
+from ee_ownership_binary import coff_file_payload
 emitter = root / "tools_r5900" / "verify_ir.py"
 driver = Path(__file__).with_name("ee_driver.cpp")
 include = root / "r5900" / "include"
@@ -51,6 +57,10 @@ with tempfile.TemporaryDirectory(prefix="ee-production-c23-") as temp:
     assert a["object_count"] == b["object_count"] == len(cases)
     assert b["converter_sha256"] == digest(converter)
     assert b["workers"] == 2 and b["target_data_layout"]
+    assert a["target_triple"] == b["target_triple"]
+    if windows:
+        assert "windows-msvc" in b["target_triple"], b["target_triple"]
+        assert "-fms-runtime-lib=dll" in b["compiler_flags"]
     assert len(b["runtime_abi_sha256"]) == len(b["compiler_headers_sha256"]) == 64
     serial = work / "serial"
     run(*common, f"--emit-dir={serial}", *options)
@@ -64,14 +74,18 @@ with tempfile.TemporaryDirectory(prefix="ee-production-c23-") as temp:
         assert digest(c23 / row_b["c_source"]) == row_b["c_sha256"]
         assert digest(c23 / row_b["object"]) == row_b["sha256"]
         assert digest(c23 / row_b["input"]) == row_b["ir_sha256"]
+        if windows:
+            for folder in (native, c23):
+                sections = coff_file_payload((folder / row_b["object"]).read_bytes())
+                assert sections["executable_payload"] > 0, row_b["object"]
         name = Path(row_b["object"]).stem
         transcripts = []
         for label, folder in (("llvm", native), ("c23", c23)):
-            exe = work / f"{name}-{label}"
-            run("c++", "-std=c++23", "-O2", "-I", include, "-I", include / "ee",
+            exe = work / (f"{name}-{label}" + (".exe" if windows else ""))
+            run(cxx, "-std=c++23", "-O2", "-I", include, "-I", include / "ee",
                 "-I", root / "r5900" / "src" / "runtime",
                 f"-DLLVM_TO_C_GUEST={cases[name]}", driver, folder / row_b["object"],
-                runtime, "-pthread", "-ldl", "-o", exe)
+                runtime, *link_flags, "-o", exe)
             transcripts.append(subprocess.check_output([str(exe), name], timeout=60))
         assert len(transcripts[0].splitlines()) == 1024
         assert transcripts[0] == transcripts[1], name
@@ -83,9 +97,10 @@ with tempfile.TemporaryDirectory(prefix="ee-production-c23-") as temp:
     assert digest(receipt) == before
     assert not (c23 / "objects.json").exists()
     failed = work / "failed"
-    refuse(*common, f"--emit-dir={failed}", "--llvm-to-c=/usr/bin/false", f"--clang={clang}")
+    bad_tool = str(work / "missing-tool.exe") if windows else "/usr/bin/false"
+    refuse(*common, f"--emit-dir={failed}", f"--llvm-to-c={bad_tool}", f"--clang={clang}")
     assert not failed.exists()
-    refuse(*common, f"--emit-dir={failed}", f"--llvm-to-c={converter}", "--clang=/usr/bin/false")
+    refuse(*common, f"--emit-dir={failed}", f"--llvm-to-c={converter}", f"--clang={bad_tool}")
     assert not failed.exists()
     refuse(*common, f"--emit-dir={failed}", *options, "--incremental")
     assert not failed.exists()

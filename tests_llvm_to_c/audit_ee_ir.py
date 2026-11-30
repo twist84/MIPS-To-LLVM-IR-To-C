@@ -7,6 +7,9 @@ import sys
 
 converter, fixtures, output = map(Path, sys.argv[1:4])
 clang = sys.argv[4]
+pilot = sys.argv[5:] == ["--ee-object-pilot"]
+if sys.argv[5:] and not pilot:
+    raise SystemExit("unknown inventory option")
 output.mkdir(parents=True, exist_ok=False)
 converter = converter.resolve()
 fixtures = fixtures.resolve()
@@ -57,11 +60,20 @@ for mode in (
 ):
     cases.append((f"vu1-{mode}", "ee_vu1_ir_fixture", ["{ir}", mode]))
 
+if pilot:
+    selected = {"scalar", "control", "checked-add", "checked-dadd-delay",
+                "mmi-o0", "cop1-matrix_chain", "vu0-lqc2_vf6"}
+    cases = [case for case in cases if case[0] in selected]
+    assert {case[0] for case in cases} == selected
+    required = tuple(name for name, _, _ in cases if not name.startswith("vu0-"))
+
 summary = Counter()
 results = {}
 for name, executable, arguments in cases:
     ir = output / f"{name}.ll"
     c = ir.with_suffix(".c")
+    if sys.platform == "win32":
+        executable += ".exe"
     emitted = subprocess.run([str(fixtures / executable),
                               *[arg.format(ir=ir) for arg in arguments]],
                              check=True, capture_output=True, text=True)
@@ -112,8 +124,12 @@ report = {"modules": len(cases), "converted": sum(row["converted"] for row in re
 print(json.dumps(report, indent=2))
 # All 106 measured modules must translate and compile. Keep the
 # detailed first-blocker report even when a newly required case fails.
-assert groups["ee"]["modules"] == 43
-assert groups["vu0"]["modules"] == 50
-assert groups["vu1"]["modules"] == 13
+if pilot:
+    assert groups["ee"]["modules"] == 6 and groups["vu0"]["modules"] == 1
+    assert groups["vu1"]["modules"] == 0
+else:
+    assert groups["ee"]["modules"] == 43
+    assert groups["vu0"]["modules"] == 50
+    assert groups["vu1"]["modules"] == 13
 for name, row in results.items():
     assert row["converted"], (name, row["first_blocker"])
