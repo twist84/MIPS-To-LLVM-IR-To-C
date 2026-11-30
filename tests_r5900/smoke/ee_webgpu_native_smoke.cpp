@@ -1313,7 +1313,7 @@ bool test_register_resident_raster()
     gpu::draw(state, &v, 1);
     gpu::flush();
     state.prim = (1u << 4u) | (1u << 8u);
-    state.ctx[0].tex0 = 0x1b00u | (uint64_t{1} << 14u) |
+    state.ctx[0].tex0 = fb | (uint64_t{1} << 14u) |
         (uint64_t{1} << 34u) | (uint64_t{1} << 35u);
     ++g_setup_generation;
     v.x = 0u;
@@ -1322,6 +1322,104 @@ bool test_register_resident_raster()
     gpu::flush();
     ++g_setup_generation;
     return gpu::register_resident_batches() == after;
+}
+
+bool test_textured_resident_raster()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t fb = 0x1800u, tex = 0x1900u, zb = 0x1a00u;
+    const char* pilot = std::getenv("PS2_GS_RASTER_RESIDENT_TEXTURED");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto upload = [](uint32_t bp, uint8_t red)
+    {
+        State image{};
+        image.bitbltbuf = (uint64_t{bp} << 32u) | (uint64_t{1} << 48u);
+        image.trxreg = 1u | (uint64_t{1} << 32u);
+        const std::array<uint8_t, 16> bytes{red, 0u, 0u, 0x80u};
+        gpu::image_begin(image);
+        gpu::image_data(bytes.data(), bytes.size());
+        gpu::flush();
+    };
+    upload(tex, 0x20u);
+    upload(tex + 1u, 0x60u);
+    upload(fb + 1u, 0x35u);
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].zbuf = zb / 32u;
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    const auto texture = [&](uint32_t bp)
+    {
+        state.prim = (1u << 4u) | (1u << 8u);
+        state.ctx[0].tex0 = bp | (uint64_t{1} << 14u) |
+            (uint64_t{1} << 34u) | (uint64_t{1} << 35u);
+        ++g_setup_generation;
+    };
+    Vertex v{};
+    v.a = 0x80u;
+    const auto before = gpu::register_resident_textured_batches();
+    texture(tex);
+    gpu::draw(state, &v, 1);
+    texture(tex + 1u);
+    state.prim |= 1u << 6u;
+    state.ctx[0].alpha = uint64_t{0x68u} | (uint64_t{128u} << 32u);
+    gpu::draw(state, &v, 1);
+    std::vector<uint8_t> vram(kMemorySize);
+    if (!gpu::download_checked(vram.data()) || vram[fb * 256u] != 0x80u ||
+        gpu::register_resident_textured_batches() != before + (enabled ? 1u : 0u))
+    {
+        std::fprintf(stderr, "GS disjoint textured resident blend mismatch\n");
+        return false;
+    }
+
+    // Same legacy page, different physical blocks. Draw the textured
+    // primitive first so admission is independent of feedback-flush flags.
+    texture(fb + 1u);
+    gpu::draw(state, &v, 1);
+    state.prim = 1u << 6u;
+    ++g_setup_generation;
+    v.r = 0x10u;
+    gpu::draw(state, &v, 1);
+    if (!gpu::download_checked(vram.data()) || vram[fb * 256u] != 0x45u ||
+        gpu::register_resident_textured_batches() != before + (enabled ? 2u : 0u))
+    {
+        std::fprintf(stderr, "GS same-page disjoint textured resident mismatch\n");
+        return false;
+    }
+
+    // The texture reads the exact framebuffer word subsequently written
+    // by the untextured primitive in the same batch. It must fail closed.
+    const auto after = gpu::register_resident_textured_batches();
+    texture(fb);
+    v.x = 16u;
+    gpu::draw(state, &v, 1);
+    state.prim = 0u;
+    ++g_setup_generation;
+    v.x = 0u;
+    v.r = 0x77u;
+    gpu::draw(state, &v, 1);
+    if (!gpu::download_checked(vram.data()) ||
+        vram[fb * 256u] != 0x77u || vram[fb * 256u + 4u] != 0x45u ||
+        gpu::register_resident_textured_batches() != after)
+    {
+        std::fprintf(stderr, "GS textured resident framebuffer alias fallback mismatch\n");
+        return false;
+    }
+
+    // PSMZ32's first swizzle block is 24. A colour texture at that
+    // physical block aliases the depth destination even with Z masked.
+    upload(zb + 24u, 0x53u);
+    state.ctx[0].zbuf = (zb / 32u) | (uint64_t{1} << 32u);
+    state.ctx[0].test = (1u << 16u) | (1u << 17u);
+    texture(zb + 24u);
+    gpu::draw(state, &v, 1);
+    state.prim = 0u;
+    ++g_setup_generation;
+    gpu::draw(state, &v, 1);
+    gpu::flush();
+    ++g_setup_generation;
+    return gpu::register_resident_textured_batches() == after;
 }
 }
 
@@ -1383,6 +1481,8 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_triangle_setup_dispatches()));
         std::fprintf(stderr, "GS register-resident batches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::register_resident_batches()));
+        std::fprintf(stderr, "GS textured register-resident batches=%llu\n",
+            static_cast<unsigned long long>(ps2::gs::gpu::register_resident_textured_batches()));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -1433,6 +1533,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS register-resident raster: PASS");
+    if (!test_textured_resident_raster())
+    {
+        std::fprintf(stderr, "GS textured register-resident raster failed\n");
+        return 1;
+    }
+    std::puts("GS textured register-resident raster: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
