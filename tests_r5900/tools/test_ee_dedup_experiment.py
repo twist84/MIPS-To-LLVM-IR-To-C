@@ -499,7 +499,43 @@ def report_clock_validation():
             path.write_bytes(original)
 
 
+def async_report_clock_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_report_clock_outputs
+    from replay_ee_graphics_profile import WORKER_TIMING_FIELDS, PROGRAM_PROFILE_FIELDS
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for index, arm in enumerate(("baseline", "control", "dedup")):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"EE report clock stride: {256 if arm == 'dedup' else 1}\n")
+            report = {"dispatches": 40,
+                      "runtime_profile": {"schema": "ee-runtime-profile-v1", "enabled": False},
+                      "vu1_aot": {"program_profiles": [
+                          dict.fromkeys(PROGRAM_PROFILE_FIELDS, 0)]},
+                      "vu1_worker": dict(dict.fromkeys(WORKER_TIMING_FIELDS, index),
+                                         enabled=True, collected_jobs=10)}
+            (folder / "report.json").write_text(json.dumps(report))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_report_clock_outputs(root, asynchronous=True)["host_timing_normalized"]
+        path = root / "dedup" / "report.json"
+        original = json.loads(path.read_text())
+        for key, value in (("collected_jobs", 11), ("enabled", False)):
+            changed = json.loads(json.dumps(original))
+            changed["vu1_worker"][key] = value
+            path.write_text(json.dumps(changed))
+            try:
+                validate_report_clock_outputs(root, asynchronous=True)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect async worker evidence accepted: " + key)
+
+
 if __name__ == "__main__":
+    async_report_clock_validation()
     report_clock_validation()
     trace_stride_validation()
     run()

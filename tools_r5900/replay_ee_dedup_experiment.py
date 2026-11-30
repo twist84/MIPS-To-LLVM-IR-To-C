@@ -36,7 +36,7 @@ def validate_raster_library(profile, elf):
     return library, library, {"baseline": digest, "dedup": digest}
 
 
-def validate_cadence_outputs(directory, marker, baseline_value, candidate_value):
+def validate_cadence_outputs(directory, marker, baseline_value, candidate_value, asynchronous=False):
     """A host-only cadence change must retain the full terminal report and image."""
     reports, images = {}, {}
     pattern = rb"(?m)^" + re.escape(marker) + rb"([0-9]+)\r?$"
@@ -46,21 +46,30 @@ def validate_cadence_outputs(directory, marker, baseline_value, candidate_value)
         markers = re.findall(pattern, (folder / "stdout.log").read_bytes())
         if markers != [expected]:
             raise ValueError("missing or incorrect cadence marker: " + arm)
-        reports[arm] = read_json(folder / "report.json")
+        report = read_json(folder / "report.json")
+        if asynchronous:
+            from replay_ee_graphics_profile import normalize
+            if report["vu1_worker"]["enabled"] is not True or not report["vu1_worker"]["collected_jobs"]:
+                raise ValueError("asynchronous VU1 worker not exercised: " + arm)
+            reports[arm] = normalize(report)
+        else:
+            reports[arm] = report
         images[arm] = sha(folder / "gs-webgpu.ppm")
     if any(report != reports["baseline"] for report in reports.values()):
         raise ValueError("cadence changed terminal report")
     if len(set(images.values())) != 1:
         raise ValueError("cadence changed terminal image")
-    return {"terminal_reports_match": True, "image_sha256": images["baseline"]}
+    return {"terminal_reports_match": True, "host_timing_normalized": asynchronous,
+            "image_sha256": images["baseline"]}
 
 
 def validate_trace_stride_outputs(directory):
     return validate_cadence_outputs(directory, b"EE dispatch trace stride mask: ", b"0", b"1")
 
 
-def validate_report_clock_outputs(directory):
-    return validate_cadence_outputs(directory, b"EE report clock stride: ", b"1", b"256")
+def validate_report_clock_outputs(directory, asynchronous=False):
+    return validate_cadence_outputs(directory, b"EE report clock stride: ", b"1", b"256",
+                                    asynchronous=asynchronous)
 
 
 def validate_raster_outputs(directory, tile8=False, async_raster=False, lean=False, early_depth=False, bilinear_coords=False, plot_address_cache=False, gpu_regular_timestamps_off=False, raster_dense_workgroup=False, gs_packed_direct=False):
@@ -532,6 +541,8 @@ def main():
                          help="strict matched validation of EE report diagnostics off")
     parser.add_argument("--recording", type=Path,
                         help="replay an existing complete PAD0 record for every arm")
+    parser.add_argument("--async-report-clock", action="store_true",
+                        help="strict asynchronous report-clock replay; record baseline if no recording supplied")
     parser.add_argument("--async-raster", action="store_true",
                         help="diagnostic tile8 comparison using asynchronous GS and VU1")
     parser.add_argument("--lean-component", choices=("all", "hotspots", "boundary", "overlap"),
@@ -559,11 +570,14 @@ def main():
     try:
         prior_dir = args.prior_experiment.resolve() if args.prior_experiment else None
         cadence_mode = args.trace_stride_mask or args.report_clock_stride
-        if cadence_mode and (not args.sync or not args.control or
-                not args.recording or args.async_raster or prior_dir is not None or
+        if args.async_report_clock and (not args.report_clock_stride or args.sync):
+            raise ValueError("--async-report-clock requires --report-clock-stride without --sync")
+        if cadence_mode and (not args.control or
+                (not args.async_report_clock and (not args.sync or not args.recording)) or
+                args.async_raster or prior_dir is not None or
                 args.source_comparison is not None or
                 args.prior_source_comparison is not None or args.reference_sha256):
-            raise ValueError("cadence comparison requires --control --sync --recording, no other candidate")
+            raise ValueError("cadence comparison requires --control and --sync --recording or --async-report-clock")
         lean_mode = args.async_lean or args.sync_lean
         strict_raster = (args.raster_early_depth or args.raster_bilinear_coords or
                          args.raster_plot_address_cache or args.gpu_regular_timestamps_off or
@@ -630,8 +644,10 @@ def main():
         env = replay_environment(Path(__file__).resolve().parents[1])
         if args.sync:
             env.update(PS2_VU1_ASYNC="0", PS2_GS_ASYNC="0")
-        elif async_mode:
+        elif async_mode or args.async_report_clock:
             env.update(PS2_VU1_ASYNC="1", PS2_GS_ASYNC="1")
+        if args.async_report_clock and env["PS2_VU1_AOT"] != "static":
+            raise ValueError("asynchronous report-clock comparison requires PS2_VU1_AOT=static (inventory embedded in runner)")
         if raster_mode:
             env.update(PS2_RASTER_LAZY_SETUP="0", PS2_RASTER_EARLY_DEPTH="0",
                        PS2_RASTER_BILINEAR_COORDS="0", PS2_RASTER_PLOT_ADDRESS_CACHE="0",
@@ -726,8 +742,10 @@ def main():
         if cadence_mode:
             receipt["experiment_mode"] = ("report_clock_stride" if args.report_clock_stride
                                           else "trace_stride_mask")
+            receipt["asynchronous"] = args.async_report_clock
             receipt["environment"].update({
-                key: env[key] for key in ("PS2_REPORT_CLOCK_STRIDE", "PS2_REPORT_SNAPSHOT_MS",
+                key: env[key] for key in ("PS2_VU1_AOT", "PS2_VU1_ASYNC", "PS2_GS_ASYNC",
+                                         "PS2_REPORT_CLOCK_STRIDE", "PS2_REPORT_SNAPSHOT_MS",
                                          "PS2_TRACE_STRIDE_MASK", "PS2_DISPATCH_TRACE_EVERY",
                                          "PS2_RUNTIME_PROFILE", "PS2_PROFILE_EE_PHASES",
                                          "PS2_REPORT_HOTSPOTS", "PS2_REPORT_BOUNDARY_TIMING",
@@ -810,6 +828,9 @@ def main():
                         info["diagnostic_options"] = observed
                         if observed != expected or info["hotspots_enabled"] is not expected["hotspots"]:
                             raise ValueError("host diagnostic settings not confirmed: " + arm)
+            if args.async_report_clock and all(terminal_budget(args.output / arm, args.max_dispatches)
+                                               for arm in ("baseline", "control", "dedup")):
+                receipt["async_workload"] = async_workload_evidence(args.output)
             if args.control:
                 control = receipt["control_pad_replay"]
                 if (not control or not control["valid"] or
@@ -845,7 +866,8 @@ def main():
             if args.trace_stride_mask:
                 receipt["trace_stride_outputs"] = validate_trace_stride_outputs(args.output)
             if args.report_clock_stride:
-                receipt["report_clock_outputs"] = validate_report_clock_outputs(args.output)
+                receipt["report_clock_outputs"] = validate_report_clock_outputs(
+                    args.output, asynchronous=args.async_report_clock)
             if raster_mode:
                 receipt["raster_outputs"] = validate_raster_outputs(
                     args.output, tile8=args.raster_tile8, async_raster=async_mode,
