@@ -1506,8 +1506,10 @@ bool test_persistent_decode()
     {
         return false;
     }
-    // CLUT loads conservatively invalidate all decoded entries,
-    // even those which are not indexed.
+    // The original pilot invalidates everything; CLUT-aware mode
+    // preserves direct-colour entries across unrelated palette loads.
+    const char* clut_pilot = std::getenv("PS2_GS_PERSISTENT_CLUT");
+    const bool clut_enabled = clut_pilot != nullptr && std::strcmp(clut_pilot, "1") == 0;
     gpu::load_clut((uint64_t{PSMT8} << 20u) | (uint64_t{tex} << 37u), 0u);
     gpu::flush();
     if (!draw_batch(0x63u))
@@ -1515,11 +1517,102 @@ bool test_persistent_decode()
         return false;
     }
     stats = gpu::persistent_decode_stats();
-    if (stats.m_misses != before.m_misses + (enabled ? 5u : 0u) ||
-        stats.m_hits != before.m_hits + (enabled ? 2u : 0u) ||
-        stats.m_invalidations != before.m_invalidations + (enabled ? 4u : 0u))
+    if (stats.m_misses != before.m_misses + (enabled ? (clut_enabled ? 4u : 5u) : 0u) ||
+        stats.m_hits != before.m_hits + (enabled ? (clut_enabled ? 3u : 2u) : 0u) ||
+        stats.m_invalidations != before.m_invalidations + (enabled ? (clut_enabled ? 3u : 4u) : 0u))
     {
         std::fprintf(stderr, "GS persistent decode invalidation mismatch\n");
+        return false;
+    }
+    ++g_setup_generation;
+    return true;
+}
+
+bool test_persistent_clut()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t fb = 0x1000u, tex = 0x1100u, palette = 0x1200u, direct = 0x1300u;
+    const char* pilot = std::getenv("PS2_GS_PERSISTENT_CLUT");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto upload = [](uint32_t bp, uint8_t red, uint8_t alpha)
+    {
+        State image{};
+        image.bitbltbuf = (uint64_t{bp} << 32u) | (uint64_t{1} << 48u);
+        image.trxreg = 1u | (uint64_t{1} << 32u);
+        const std::array<uint8_t, 16> bytes{red, 0u, 0u, alpha};
+        gpu::image_begin(image);
+        gpu::image_data(bytes.data(), bytes.size());
+        gpu::flush();
+    };
+    gpu::texflush();
+    // PSMT8H samples the high byte of a 32-bit word: index zero.
+    upload(tex, 0u, 0u);
+    upload(palette, 0x31u, 0x80u);
+    upload(direct, 0x72u, 0x80u);
+    const uint64_t clut_tex0 = (uint64_t{PSMT8H} << 20u) | (uint64_t{palette} << 37u);
+    gpu::load_clut(clut_tex0, 0u);
+    gpu::flush();
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.prim = (1u << 4u) | (1u << 8u);
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    Vertex v{};
+    v.a = 0x80u;
+    const gpu::DisplaySource source{fb, 1u, PSMCT32, 0u, 0u, 1u, 1u, false};
+    std::vector<uint32_t> pixels;
+    uint32_t width = 0u, height = 0u;
+    const auto draw_batch = [&](uint32_t bp, uint32_t psm, uint8_t expected)
+    {
+        state.ctx[0].tex0 = bp | (uint64_t{1} << 14u) |
+            (uint64_t{psm} << 20u) | (uint64_t{1} << 34u) | (uint64_t{1} << 35u);
+        ++g_setup_generation;
+        for (uint32_t i = 0u; i < 65u; ++i)
+        {
+            gpu::draw(state, &v, 1);
+        }
+        return gpu::display(source, pixels, width, height) &&
+            pixels.size() == 1u && (pixels[0] & 0xffu) == expected;
+    };
+    if (!draw_batch(tex, PSMT8H, 0x31u) ||
+        !draw_batch(direct, PSMCT32, 0x72u))
+    {
+        return false;
+    }
+    const auto before = gpu::persistent_decode_stats();
+    upload(palette, 0x52u, 0x80u);
+    // A VRAM palette upload alone must not alter the already latched CLUT.
+    if (!draw_batch(tex, PSMT8H, 0x31u))
+    {
+        return false;
+    }
+    // A full CLUT ring cycle overwrites the original indexed cache key.
+    // The direct-colour cache should remain usable throughout the cycle.
+    if (enabled)
+    {
+        for (uint32_t i = 0u; i < 2048u; ++i)
+        {
+            gpu::load_clut(clut_tex0, 0u);
+        }
+    }
+    else
+    {
+        gpu::load_clut(clut_tex0, 0u);
+    }
+    gpu::flush();
+    if (!draw_batch(tex, PSMT8H, 0x52u) ||
+        !draw_batch(direct, PSMCT32, 0x72u))
+    {
+        return false;
+    }
+    const auto after = gpu::persistent_decode_stats();
+    if (enabled && (after.m_clut_invalidations != before.m_clut_invalidations + 1u ||
+        after.m_invalidations != before.m_invalidations + 1u ||
+        after.m_misses != before.m_misses + 1u ||
+        after.m_hits != before.m_hits + 2u))
+    {
+        std::fprintf(stderr, "GS persistent CLUT ring invalidation mismatch\n");
         return false;
     }
     ++g_setup_generation;
@@ -1588,10 +1681,11 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "GS textured register-resident batches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::register_resident_textured_batches()));
         const auto decode = ps2::gs::gpu::persistent_decode_stats();
-        std::fprintf(stderr, "GS persistent decode hits=%llu misses=%llu invalidations=%llu\n",
+        std::fprintf(stderr, "GS persistent decode hits=%llu misses=%llu invalidations=%llu clut_invalidations=%llu\n",
             static_cast<unsigned long long>(decode.m_hits),
             static_cast<unsigned long long>(decode.m_misses),
-            static_cast<unsigned long long>(decode.m_invalidations));
+            static_cast<unsigned long long>(decode.m_invalidations),
+            static_cast<unsigned long long>(decode.m_clut_invalidations));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -1654,6 +1748,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS persistent decode: PASS");
+    if (!test_persistent_clut())
+    {
+        std::fprintf(stderr, "GS persistent CLUT failed\n");
+        return 1;
+    }
+    std::puts("GS persistent CLUT: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
