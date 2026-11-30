@@ -866,6 +866,78 @@ bool test_block_feedback()
     return ok && final.m_draw_candidates_skipped == after.m_draw_candidates_skipped &&
         final.m_snapshot_candidates_skipped == after.m_snapshot_candidates_skipped;
 }
+
+bool test_gpu_binning()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t fb = 0x2400u;
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    Vertex vertex{};
+    vertex.a = 0x80u;
+    ++g_setup_generation;
+    const auto before = gpu::gpu_binning_dispatches();
+    for (uint32_t i = 0u; i < 64u; ++i)
+    {
+        vertex.x = (i & 1u) ? 48u * 16u : 0u;
+        vertex.r = static_cast<uint8_t>(i + 1u);
+        gpu::draw(state, &vertex, 1);
+    }
+    std::vector<uint32_t> pixels;
+    uint32_t width = 0u, height = 0u;
+    const gpu::DisplaySource source{fb, 1u, PSMCT32, 0u, 0u, 64u, 16u, false};
+    if (!gpu::display(source, pixels, width, height) ||
+        width != 64u || height != 16u || pixels.size() != 1024u ||
+        (pixels[0] & 0xffu) != 63u ||
+        (pixels[48] & 0xffu) != 64u ||
+        (pixels[24] & 0xffffffu) != 0u)
+    {
+        return false;
+    }
+    const auto after = gpu::gpu_binning_dispatches();
+    const char* pilot = std::getenv("PS2_GS_GPU_BINNING");
+    if (pilot != nullptr && std::strcmp(pilot, "1") == 0 && after != before + 1u)
+    {
+        std::fprintf(stderr, "GS bounded GPU binning path not exercised\n");
+        return false;
+    }
+
+    // Above the pilot primitive limit, preserve the original CPU path.
+    for (uint32_t i = 0u; i < 65u; ++i)
+    {
+        vertex.x = 0u;
+        vertex.r = static_cast<uint8_t>(0x80u + i);
+        gpu::draw(state, &vertex, 1);
+    }
+    if (!gpu::display(source, pixels, width, height) ||
+        (pixels[0] & 0xffu) != 0xc0u || gpu::gpu_binning_dispatches() != after)
+    {
+        return false;
+    }
+
+    // The bounding-box binning pilot may include extra triangle tiles;
+    // the original raster coverage test must reject uncovered pixels.
+    state.prim = 3u;
+    ++g_setup_generation;
+    std::array<Vertex, 3> tri{};
+    tri[0].x = 0u; tri[0].y = 0u;
+    tri[1].x = 32u * 16u; tri[1].y = 0u;
+    tri[2].x = 0u; tri[2].y = 16u * 16u;
+    for (auto& v : tri)
+    {
+        v.r = 0x45u;
+        v.a = 0x80u;
+    }
+    gpu::draw(state, tri.data(), 3);
+    const bool ok = gpu::display(source, pixels, width, height) &&
+        (pixels[2u + 2u * 64u] & 0xffu) == 0x45u &&
+        (pixels[31u + 15u * 64u] & 0xffffffu) == 0u;
+    ++g_setup_generation;
+    return ok;
+}
 }
 
 int main(int argc, char** argv)
@@ -915,6 +987,8 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "GS feedback candidates skipped: draw=%llu snapshot=%llu\n",
             static_cast<unsigned long long>(stats.m_draw_candidates_skipped),
             static_cast<unsigned long long>(stats.m_snapshot_candidates_skipped));
+        std::fprintf(stderr, "GS GPU binning dispatches=%llu\n",
+            static_cast<unsigned long long>(ps2::gs::gpu::gpu_binning_dispatches()));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -941,6 +1015,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS block feedback: PASS");
+    if (!test_gpu_binning())
+    {
+        std::fprintf(stderr, "GS GPU binning failed\n");
+        return 1;
+    }
+    std::puts("GS GPU binning: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
