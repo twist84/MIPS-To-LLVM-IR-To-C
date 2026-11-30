@@ -1421,6 +1421,110 @@ bool test_textured_resident_raster()
     ++g_setup_generation;
     return gpu::register_resident_textured_batches() == after;
 }
+
+bool test_persistent_decode()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t fb = 0x1400u, tex = 0x1500u;
+    const char* pilot = std::getenv("PS2_GS_PERSISTENT_DECODE");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto upload = [](uint32_t bp, uint8_t red)
+    {
+        State image{};
+        image.bitbltbuf = (uint64_t{bp} << 32u) | (uint64_t{1} << 48u);
+        image.trxreg = 1u | (uint64_t{1} << 32u);
+        const std::array<uint8_t, 16> bytes{red, 0u, 0u, 0x80u};
+        gpu::image_begin(image);
+        gpu::image_data(bytes.data(), bytes.size());
+        gpu::flush();
+    };
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.prim = (1u << 4u) | (1u << 8u);
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    state.ctx[0].tex0 = tex | (uint64_t{1} << 14u) |
+        (uint64_t{1} << 34u) | (uint64_t{1} << 35u);
+    Vertex v{};
+    v.a = 0x80u;
+    const gpu::DisplaySource source{fb, 1u, PSMCT32, 0u, 0u, 1u, 1u, false};
+    std::vector<uint32_t> pixels;
+    uint32_t width = 0u, height = 0u;
+    const auto draw_batch = [&](uint8_t red)
+    {
+        ++g_setup_generation;
+        for (uint32_t i = 0u; i < 65u; ++i)
+        {
+            gpu::draw(state, &v, 1);
+        }
+        return gpu::display(source, pixels, width, height) &&
+            pixels.size() == 1u && (pixels[0] & 0xffu) == red;
+    };
+    gpu::texflush();
+    upload(tex, 0x21u);
+    const auto before = gpu::persistent_decode_stats();
+    if (!draw_batch(0x21u) || !draw_batch(0x21u))
+    {
+        return false;
+    }
+    // A write in another physical block of the same legacy page does
+    // not invalidate the cached one-texel image.
+    upload(tex + 1u, 0x91u);
+    if (!draw_batch(0x21u))
+    {
+        return false;
+    }
+    auto stats = gpu::persistent_decode_stats();
+    if (stats.m_misses != before.m_misses + (enabled ? 1u : 0u) ||
+        stats.m_hits != before.m_hits + (enabled ? 2u : 0u) ||
+        stats.m_invalidations != before.m_invalidations)
+    {
+        std::fprintf(stderr, "GS persistent decode reuse mismatch\n");
+        return false;
+    }
+    upload(tex, 0x42u);
+    if (!draw_batch(0x42u))
+    {
+        return false;
+    }
+    gpu::texflush();
+    if (!draw_batch(0x42u))
+    {
+        return false;
+    }
+    // Rendering to the source invalidates the decoded texture too.
+    state.prim = 0u;
+    state.ctx[0].frame = (tex / 32u) | (uint64_t{1} << 16u);
+    ++g_setup_generation;
+    v.r = 0x63u;
+    gpu::draw(state, &v, 1);
+    gpu::flush();
+    state.prim = (1u << 4u) | (1u << 8u);
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    if (!draw_batch(0x63u))
+    {
+        return false;
+    }
+    // CLUT loads conservatively invalidate all decoded entries,
+    // even those which are not indexed.
+    gpu::load_clut((uint64_t{PSMT8} << 20u) | (uint64_t{tex} << 37u), 0u);
+    gpu::flush();
+    if (!draw_batch(0x63u))
+    {
+        return false;
+    }
+    stats = gpu::persistent_decode_stats();
+    if (stats.m_misses != before.m_misses + (enabled ? 5u : 0u) ||
+        stats.m_hits != before.m_hits + (enabled ? 2u : 0u) ||
+        stats.m_invalidations != before.m_invalidations + (enabled ? 4u : 0u))
+    {
+        std::fprintf(stderr, "GS persistent decode invalidation mismatch\n");
+        return false;
+    }
+    ++g_setup_generation;
+    return true;
+}
 }
 
 int main(int argc, char** argv)
@@ -1483,6 +1587,11 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(ps2::gs::gpu::register_resident_batches()));
         std::fprintf(stderr, "GS textured register-resident batches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::register_resident_textured_batches()));
+        const auto decode = ps2::gs::gpu::persistent_decode_stats();
+        std::fprintf(stderr, "GS persistent decode hits=%llu misses=%llu invalidations=%llu\n",
+            static_cast<unsigned long long>(decode.m_hits),
+            static_cast<unsigned long long>(decode.m_misses),
+            static_cast<unsigned long long>(decode.m_invalidations));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -1539,6 +1648,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS textured register-resident raster: PASS");
+    if (!test_persistent_decode())
+    {
+        std::fprintf(stderr, "GS persistent decode failed\n");
+        return 1;
+    }
+    std::puts("GS persistent decode: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
