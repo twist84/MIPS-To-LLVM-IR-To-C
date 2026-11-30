@@ -1955,6 +1955,168 @@ bool test_vertex_pairs(ee::c_ee_webgpu_bridge& bridge)
     };
     return run(false, reference) && run(true, candidate) && reference == candidate;
 }
+
+bool test_vertex_triplets(ee::c_ee_webgpu_bridge& bridge)
+{
+    using namespace ps2::gs;
+    using type = ee::e_ee_gif_event_type;
+    using event = ee::s_ee_gif_event;
+    constexpr uint32_t fb = 0x1800u, tex = 0x1900u;
+    const char* pilot = std::getenv("PS2_GS_VERTEX_TRIPLETS");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto make = [](type kind, uint32_t reg, uint64_t low, uint64_t high = 0u)
+    {
+        event e{};
+        e.m_type = kind;
+        e.m_register = reg;
+        e.m_word0 = low;
+        e.m_word1 = high;
+        return e;
+    };
+    const auto send = [&](const event* events, size_t count)
+    {
+        const std::array<uint8_t, 16> bytes{};
+        bridge.consume(events, count, bytes.data(), 1u);
+    };
+    const auto write = [&](uint32_t reg, uint64_t value)
+    {
+        const auto e = make(type::packed, 0xeu, value, reg);
+        send(&e, 1u);
+    };
+    const auto run = [&](bool fused, std::vector<uint32_t>& result)
+    {
+        if (!bridge.flush_committed())
+        {
+            return false;
+        }
+        gpu::write_state(std::vector<uint32_t>(kMemorySize / 4u, 0u), 1u,
+            std::vector<uint32_t>(512u, 0u));
+        State image{};
+        image.bitbltbuf = (uint64_t{tex} << 32u) | (uint64_t{1} << 48u);
+        image.trxreg = 2u | (uint64_t{2} << 32u);
+        const std::array<uint8_t, 16> texture{
+            0x11u, 0u, 0u, 0x80u, 0x22u, 0u, 0u, 0x80u,
+            0x33u, 0u, 0u, 0x80u, 0x44u, 0u, 0u, 0x80u};
+        gpu::image_begin(image);
+        gpu::image_data(texture.data(), texture.size());
+        gpu::flush();
+        write(0x1au, 1u);
+        write(0x18u, 0u);
+        write(0x22u, 0u);
+        write(0x40u, (uint64_t{63} << 16u) | (uint64_t{63} << 48u));
+        write(0x46u, 1u);
+        write(0x47u, 0u);
+        write(0x4au, 0u);
+        write(0x4cu, fb / 32u | (uint64_t{1} << 16u));
+        write(0x4eu, uint64_t{1} << 32u);
+        write(0x08u, 0u);
+        write(0x14u, 0u);
+        write(0x06u, tex | (uint64_t{1} << 14u) | (uint64_t{1} << 26u) |
+            (uint64_t{1} << 30u) | (uint64_t{1} << 34u) | (uint64_t{1} << 35u));
+        const auto tag = make(type::tag, 0u, 0u);
+        send(&tag, 1u);
+        if (!bridge.flush_committed())
+        {
+            return false;
+        }
+        const auto before = bridge.vertex_triplet_stats();
+        const auto draws = bridge.rendered_primitives();
+        const auto submit = [&](const event& coordinate, const event& color,
+            const event& position, bool color_first)
+        {
+            const std::array<event, 3> triplet{
+                color_first ? color : coordinate,
+                color_first ? coordinate : color, position};
+            if (fused)
+            {
+                send(triplet.data(), triplet.size());
+            }
+            else
+            {
+                for (const auto& e : triplet)
+                {
+                    send(&e, 1u);
+                }
+            }
+        };
+        const auto packed_color = make(type::packed, 1u,
+            0x80u | (uint64_t{0x80} << 32u), 0x80u | (uint64_t{0x80} << 32u));
+        const auto reglist_color = make(type::reglist, 1u,
+            0x80808080u | (uint64_t{0x3f800000} << 32u));
+        const auto packed_xyz = [&](uint32_t x)
+        {
+            return make(type::packed, 5u, uint64_t{x * 16u}, 0u);
+        };
+        const auto reglist_xyz = [&](uint32_t x)
+        {
+            return make(type::reglist, 5u, uint64_t{x * 16u});
+        };
+        // STQ before RGBAQ captures the new Q=2. STQ after RGBAQ
+        // changes the latch to Q=1 but must retain Q=2 in the vertex.
+        write(0u, 1u << 4u);
+        submit(make(type::packed, 2u, 0x3f800000u, 0x40000000u),
+            packed_color, packed_xyz(0u), false);
+        submit(make(type::packed, 2u, 0x3f800000u |
+            (uint64_t{0x3f800000} << 32u), 0x3f800000u),
+            packed_color, packed_xyz(1u), true);
+        write(0u, (1u << 4u) | (1u << 8u));
+        submit(make(type::packed, 3u, uint64_t{16} << 32u),
+            packed_color, packed_xyz(2u), false);
+        submit(make(type::packed, 3u, 16u),
+            packed_color, packed_xyz(3u), true);
+        write(0u, 1u << 4u);
+        submit(make(type::reglist, 2u, uint64_t{0x3f000000} << 32u),
+            reglist_color, reglist_xyz(4u), false);
+        submit(make(type::reglist, 2u, 0x3f000000u |
+            (uint64_t{0x3f000000} << 32u)),
+            reglist_color, reglist_xyz(5u), true);
+        write(0u, (1u << 4u) | (1u << 8u));
+        submit(make(type::reglist, 3u, 16u | (uint64_t{16} << 16u)),
+            reglist_color, reglist_xyz(6u), false);
+        submit(make(type::reglist, 3u, 0u),
+            reglist_color, reglist_xyz(7u), true);
+        // A tag interrupts the triplet. A non-kicking vertex still
+        // consumes its attributes, but cannot draw or count as fusion.
+        const std::array<event, 4> boundary{
+            make(type::packed, 3u, 0u), tag, packed_color,
+            make(type::packed, 13u, 0u)};
+        send(boundary.data(), boundary.size());
+        if (!bridge.flush_committed())
+        {
+            return false;
+        }
+        const auto after = bridge.vertex_triplet_stats();
+        const uint64_t hits = enabled && fused ? 4u : 0u;
+        if (after.m_packed - before.m_packed != hits ||
+            after.m_reglist - before.m_reglist != hits ||
+            bridge.rendered_primitives() - draws != 8u)
+        {
+            return false;
+        }
+        std::vector<uint32_t> pixels, clut;
+        uint32_t width = 0u, height = 0u, scale = 1u;
+        const gpu::DisplaySource source{fb, 1u, PSMCT32, 0u, 0u, 8u, 1u, false};
+        constexpr std::array<uint32_t, 8> expected{
+            0x22u, 0x44u, 0x33u, 0x22u, 0x33u, 0x44u, 0x44u, 0x11u};
+        if (!gpu::display(source, pixels, width, height) || pixels.size() != expected.size())
+        {
+            return false;
+        }
+        for (size_t i = 0u; i < expected.size(); ++i)
+        {
+            if ((pixels[i] & 0xffffffu) != expected[i])
+            {
+                std::fprintf(stderr, "GS textured vertex sample mismatch at %zu: %08x expected %08x\n",
+                    i, pixels[i], expected[i]);
+                return false;
+            }
+        }
+        gpu::read_state(result, scale, clut);
+        return scale == 1u && result.size() == kMemorySize / 4u;
+    };
+    std::vector<uint32_t> reference, candidate;
+    return run(false, reference) && run(true, candidate) && reference == candidate;
+}
 }
 
 int main(int argc, char** argv)
@@ -2037,6 +2199,10 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "GS fused vertex pairs packed=%llu reglist=%llu\n",
             static_cast<unsigned long long>(pairs.m_packed),
             static_cast<unsigned long long>(pairs.m_reglist));
+        const auto triplets = bridge.vertex_triplet_stats();
+        std::fprintf(stderr, "GS fused vertex triplets packed=%llu reglist=%llu\n",
+            static_cast<unsigned long long>(triplets.m_packed),
+            static_cast<unsigned long long>(triplets.m_reglist));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -2251,6 +2417,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS fused vertex pair parity: PASS");
+    if (!test_vertex_triplets(bridge))
+    {
+        std::fprintf(stderr, "GS fused textured vertex triplet parity failed\n");
+        return 1;
+    }
+    std::puts("GS fused textured vertex triplet parity: PASS");
 
     std::printf("native GS WebGPU compute: PASS "
                 "(upload=%08x point=%08x)\n", rgba[0], rgba[10u]);
@@ -2266,6 +2438,11 @@ int main(int argc, char** argv)
     if (!test_vertex_pairs(bridge))
     {
         std::fprintf(stderr, "deferred GS fused vertex pair parity failed\n");
+        return 1;
+    }
+    if (!test_vertex_triplets(bridge))
+    {
+        std::fprintf(stderr, "deferred GS fused textured vertex triplet parity failed\n");
         return 1;
     }
     bridge.write_worker_statistics(stderr);
