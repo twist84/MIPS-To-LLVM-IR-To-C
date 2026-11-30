@@ -240,21 +240,86 @@ jobs:
           - shard: production-inventory
             python: true
             fixture: false
-          - shard: autotest-ee
+          - shard: autotest-ee-alu-branch
             python: true
             fixture: false
-            patterns: 'cpu/ee/alu cpu/ee_cop0/performance'
-            expect: 2
-          - shard: autotest-coprocessors
-            python: true
-            fixture: false
-            patterns: 'cpu/ee_fpu/arithmetic cpu/ee_simd/arithmetic cpu/vu0_macro/integer'
+            patterns: 'cpu/ee/alu cpu/ee/branch cpu/ee/branchdelay'
             expect: 3
-          - shard: autotest-vu1
+          - shard: autotest-ee-memory-muldiv
             python: true
             fixture: false
-            patterns: 'vu/lower/branch'
-            expect: 1
+            patterns: 'cpu/ee/lsu cpu/ee/lsudelay cpu/ee/muldiv cpu/ee_cop0/performance'
+            expect: 4
+          - shard: autotest-fpu-arithmetic
+            python: true
+            fixture: false
+            patterns: 'cpu/ee_fpu/arithmetic cpu/ee_fpu/muldiv cpu/ee_fpu/sqrt'
+            expect: 3
+          - shard: autotest-fpu-control
+            python: true
+            fixture: false
+            patterns: 'cpu/ee_fpu/branch cpu/ee_fpu/branchdelay cpu/ee_fpu/compare'
+            expect: 3
+          - shard: autotest-fpu-convert-transfer
+            python: true
+            fixture: false
+            patterns: 'cpu/ee_fpu/convert cpu/ee_fpu/fcr cpu/ee_fpu/transfer'
+            expect: 3
+          - shard: autotest-simd
+            python: true
+            fixture: false
+            patterns: 'cpu/ee_simd/*'
+            expect: 6
+          - shard: autotest-dma-dmac-spr
+            python: true
+            fixture: false
+            patterns: 'dma/dmac/* dma/spr/*'
+            expect: 5
+          - shard: autotest-dma-vif-a
+            python: true
+            fixture: false
+            patterns: 'dma/vif/basic dma/vif/intstall dma/vif/mskpath3'
+            expect: 3
+          - shard: autotest-dma-vif-b
+            python: true
+            fixture: false
+            patterns: 'dma/vif/stcycl dma/vif/stmod dma/vif/unpack'
+            expect: 3
+          - shard: autotest-gs-interrupts
+            python: true
+            fixture: false
+            patterns: 'gs/* kernel/ee/interrupt/*'
+            expect: 4
+          - shard: autotest-kernel-threads-a
+            python: true
+            fixture: false
+            patterns: 'kernel/ee/thread/delete kernel/ee/thread/exit kernel/ee/thread/resume kernel/ee/thread/sleep'
+            expect: 4
+          - shard: autotest-kernel-threads-b
+            python: true
+            fixture: false
+            patterns: 'kernel/ee/thread/stat kernel/ee/thread/suspend kernel/ee/thread/terminate kernel/ee/thread/wakeup memory/ee/default'
+            expect: 5
+          - shard: autotest-vu0-macro
+            python: true
+            fixture: false
+            patterns: 'cpu/vu0_macro/*'
+            expect: 2
+          - shard: autotest-vu1-triace-branch
+            python: true
+            fixture: false
+            patterns: 'vu/games/triace vu/lower/branch'
+            expect: 2
+          - shard: autotest-vu1-efu-div
+            python: true
+            fixture: false
+            patterns: 'vu/lower/efu vu/lower/fdivdelay'
+            expect: 2
+          - shard: autotest-vu1-integer-random-clip
+            python: true
+            fixture: false
+            patterns: 'vu/lower/integer vu/lower/random vu/upper/clip'
+            expect: 3
     steps:
       - uses: actions/checkout@v4
       - name: Checkout IOP tool sources
@@ -406,7 +471,7 @@ jobs:
       - name: Test original autotest comparison infrastructure
         if: matrix.shard == 'converter'
         run: python3 tests_llvm_to_c/test_autotest_comparison.py
-      - name: Compare original ps2autotests C23 pilot
+      - name: Compare original ps2autotests native and C23
         if: startsWith(matrix.shard, 'autotest-')
         run: |
           python=build-llvm-to-c/ee-venv/bin/python
@@ -433,7 +498,7 @@ jobs:
           read -r -a patterns <<< "$AUTOTEST_PATTERNS"
           "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-native --jobs 2 --emit-jobs 1 --report-only
           "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-c23 --jobs 2 --emit-jobs 1 --report-only --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22
-          "$python" tools_r5900/compare_ps2autotests.py --native build-ee-inventory/autotests-native --c23 build-ee-inventory/autotests-c23 --expect "$AUTOTEST_EXPECT" --output build-ee-inventory/autotest-comparison.json
+          "$python" tools_r5900/compare_ps2autotests.py --failure-log-lines 40 --native build-ee-inventory/autotests-native --c23 build-ee-inventory/autotests-c23 --expect "$AUTOTEST_EXPECT" --output build-ee-inventory/autotest-comparison.json
         env:
           AUTOTEST_PATTERNS: ${{ matrix.patterns }}
           AUTOTEST_EXPECT: ${{ matrix.expect }}
@@ -467,11 +532,25 @@ jobs:
         with:
           pattern: llvm-to-c-autotest-*
           path: foundation-autotest-reports
-      - name: Require exact pilot coverage across all shards
+      - name: Require exact coverage of all 55 original tests
         run: |
           python3 tools_r5900/ci/summarize_c23_autotests.py foundation-autotest-reports \
-            --expect 6 --output foundation-autotest-summary.json \
-            cpu/ee/alu cpu/ee_cop0/performance cpu/ee_fpu/arithmetic cpu/ee_simd/arithmetic cpu/vu0_macro/integer vu/lower/branch
+            --expect 55 --output foundation-autotest-summary.json
+      - name: Publish full autotest totals
+        if: always() && hashFiles('foundation-autotest-summary.json') != ''
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          report = json.loads(Path('foundation-autotest-summary.json').read_text())
+          print('## Original ps2autotests: native vs C23')
+          for key, count in report['counts'].items():
+              print(f'- {key}: {count}/{report["selected"]}')
+          print('\n| Test | Native | C23 | Stage | Parity |')
+          print('|---|---|---|---|---|')
+          for row in report['results']:
+              print(f'| {row["name"]} | {row["native_status"]} | {row["c23_status"]} | {row["c23_failure_stage"] or "-"} | {row["backend_equal"]} |')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

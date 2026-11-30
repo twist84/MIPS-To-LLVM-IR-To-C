@@ -46,7 +46,8 @@ class ComparisonTests(unittest.TestCase):
     def test_shard_aggregation(self):
         def report(name, passed=True):
             row = {"name": name, **dict.fromkeys(COUNT_KEYS, passed)}
-            return {"selected": 1, "counts": dict.fromkeys(COUNT_KEYS, int(passed)),
+            return {"identity": {"runtime_revision": "runtime"},
+                    "selected": 1, "counts": dict.fromkeys(COUNT_KEYS, int(passed)),
                     "results": [row]}
 
         a, b = report("a"), report("b")
@@ -54,12 +55,30 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in result["results"]], ["a", "b"])
         self.assertEqual(set(result["counts"].values()), {2})
         self.assertEqual(set(combine([a, report("b", False)], ["a", "b"])["counts"].values()), {1})
+        with self.assertRaisesRegex(ValueError, "inconsistent shard identity"):
+            combine([a, dict(b, identity={"runtime_revision": "other"})], ["a", "b"])
         with self.assertRaisesRegex(ValueError, "duplicate"):
             combine([a, a], ["a", "b"])
         with self.assertRaisesRegex(ValueError, "inventory mismatch"):
             combine([a], ["a", "b"])
         with self.assertRaisesRegex(ValueError, "inconsistent shard count"):
             combine([dict(a, counts=dict.fromkeys(COUNT_KEYS, 0)), b], ["a", "b"])
+
+    def test_foundation_matrix_covers_all_original_tests(self):
+        import re
+        from run_ps2autotests import MANIFEST, select_tests
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/ci_llvm_to_c.yml").read_text(encoding="utf-8")
+        groups = re.findall(r"patterns: '([^']+)'\n\s+expect: (\d+)", workflow)
+        actual = []
+        for patterns, count in groups:
+            selected = select_tests(manifest["tests"], patterns.split())
+            self.assertEqual(len(selected), int(count), patterns)
+            actual.extend(case["name"] for case in selected)
+        self.assertEqual(len(actual), 55)
+        self.assertEqual(len(set(actual)), 55)
+        self.assertEqual(set(actual), {case["name"] for case in manifest["tests"]})
 
     def test_failure_stage(self):
         self.assertEqual(failure_stage(b"C23 failure stage: translation\n", "PASS",
