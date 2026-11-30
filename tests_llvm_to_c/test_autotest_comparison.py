@@ -83,6 +83,37 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(len(set(actual)), 55)
             self.assertEqual(set(actual), {case["name"] for case in manifest["tests"]})
 
+    def test_cold_ir_lock_stabilizes_parent_before_resolution(self):
+        from unittest.mock import patch
+        import shared_ee_ir as shared
+
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary) / "cold" / "nested" / "case"
+            original = shared.ir_directory
+            calls = []
+
+            def resolve(path):
+                self.assertTrue(path.parent.is_dir())
+                calls.append(path)
+                return original(path)
+
+            with patch.object(shared, "ir_directory", side_effect=resolve):
+                with shared.ir_lock(work):
+                    self.assertFalse(work.exists())
+                    self.assertTrue(work.with_name(work.name + ".ee-ir.lock").is_file())
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0], calls[1])
+
+            # A real redirection during lock acquisition must still fail.
+            other = work.parent / "other" / "ir"
+            with patch.object(shared, "ir_directory",
+                              side_effect=[work.resolve() / "ir", other]):
+                with self.assertRaisesRegex(ValueError, "location changed"):
+                    with shared.ir_lock(work):
+                        self.fail("IR location change was accepted")
+            with shared.ir_lock(work):
+                pass
+
     def test_failure_stage(self):
         self.assertEqual(failure_stage(b"C23 failure stage: translation\n", "PASS",
                                        True, True), "translation")

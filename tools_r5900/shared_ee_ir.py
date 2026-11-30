@@ -158,6 +158,14 @@ def ir_directory(work):
 @contextmanager
 def ir_lock(work):
     """Exclusive, OS-released lock for the lifetime of a translation/replay."""
+    # Windows non-strict resolution of a missing nested directory can
+    # change as another worker creates its ancestors. Materialize the
+    # lock's parent before taking the first canonical path snapshot.
+    # Do not create the work directory itself: recovery may require it
+    # to remain absent until publication.
+    work = Path(work).absolute()
+    work.parent.mkdir(parents=True, exist_ok=True)
+    work = work.parent.resolve(strict=True) / work.name
     directory = ir_directory(work)
     root = directory.parent
     key = root.parent / (root.name + ".ee-ir.lock")
