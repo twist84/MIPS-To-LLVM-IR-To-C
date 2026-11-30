@@ -38,6 +38,102 @@ bool write_image(ee::c_ee_gs_state& gs, const uint8_t* bytes, uint32_t qwc)
     return gs.consume(&event, 1u, bytes, qwc);
 }
 
+bool test_uniform_sample_copy()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t uniform_bp = 0x100u, divergent_bp = 0x120u;
+    constexpr uint32_t uniform_dst = 0x140u, divergent_dst = 0x160u;
+    constexpr uint32_t propagated_dst = 0x180u, raster_dst = 0x1a0u;
+    std::vector<uint32_t> raw, clut, actual;
+    uint32_t scale = 0u;
+    gpu::read_state(raw, scale, clut);
+    if (scale < 2u || raw.size() != (kMemorySize / 4u) * scale * scale)
+    {
+        return false;
+    }
+    const uint32_t samples = scale * scale;
+    std::fill(raw.begin(), raw.end(), 0u);
+    for (uint32_t word = 0u; word < 64u; ++word)
+    {
+        for (uint32_t k = 0u; k < samples; ++k)
+        {
+            raw[(uniform_bp * 64u + word) * samples + k] = 0x80001000u + word;
+            raw[(divergent_bp * 64u + word) * samples + k] = 0x80002000u + word * 16u + k;
+        }
+    }
+    gpu::write_state(raw, scale, clut);
+    State state{};
+    state.trxreg = 8u | (uint64_t{8} << 32u);
+    const auto copy = [&](uint32_t src, uint32_t dst)
+    {
+        state.bitbltbuf = src | (uint64_t{1} << 16u) |
+            (uint64_t{dst} << 32u) | (uint64_t{1} << 48u);
+        gpu::local_copy(state);
+    };
+    const auto equal_block = [&](const std::vector<uint32_t>& expected, uint32_t src, uint32_t dst)
+    {
+        return std::equal(expected.begin() + src * 64u * samples,
+            expected.begin() + (src + 1u) * 64u * samples,
+            actual.begin() + dst * 64u * samples);
+    };
+    const auto before = gpu::uniform_copy_stats();
+    copy(uniform_bp, uniform_dst);
+    copy(divergent_bp, divergent_dst);
+    copy(divergent_dst, propagated_dst);
+    gpu::read_state(actual, scale, clut);
+    if (!equal_block(raw, uniform_bp, uniform_dst) ||
+        !equal_block(raw, divergent_bp, divergent_dst) ||
+        !equal_block(raw, divergent_bp, propagated_dst))
+    {
+        std::fprintf(stderr, "GS uniform/divergent copy sample mismatch\n");
+        return false;
+    }
+    // Raster writes invalidate the complete physical block, including
+    // pending draws flushed by the following local copy.
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.ctx[0].frame = (uniform_dst / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    state.ctx[0].zbuf = uint64_t{1} << 32u;
+    Vertex point{};
+    point.r = 0x66u;
+    point.a = 0x80u;
+    ++g_setup_generation;
+    gpu::draw(state, &point, 1);
+    copy(uniform_dst, raster_dst);
+    gpu::read_state(actual, scale, clut);
+    if (actual[uniform_dst * 64u * samples] != 0x80000066u ||
+        !equal_block(actual, uniform_dst, raster_dst))
+    {
+        std::fprintf(stderr, "GS raster invalidation copy sample mismatch\n");
+        return false;
+    }
+    // A fresh restore rebuilds the proof and permits uniform reuse again.
+    gpu::write_state(raw, scale, clut);
+    copy(uniform_bp, uniform_dst);
+    gpu::read_state(actual, scale, clut);
+    if (!equal_block(raw, uniform_bp, uniform_dst))
+    {
+        return false;
+    }
+    const auto after = gpu::uniform_copy_stats();
+    const char* option = std::getenv("PS2_GS_UNIFORM_COPY");
+    const bool enabled = option != nullptr && std::strcmp(option, "1") == 0;
+    if (after.m_candidates - before.m_candidates != (enabled ? 5u : 0u) ||
+        after.m_admitted - before.m_admitted != (enabled ? 2u : 0u) ||
+        after.m_source_words_saved - before.m_source_words_saved !=
+            (enabled ? 128u * (samples - 1u) : 0u))
+    {
+        std::fprintf(stderr, "GS uniform copy counters candidates=%llu admitted=%llu saved=%llu\n",
+            static_cast<unsigned long long>(after.m_candidates - before.m_candidates),
+            static_cast<unsigned long long>(after.m_admitted - before.m_admitted),
+            static_cast<unsigned long long>(after.m_source_words_saved - before.m_source_words_saved));
+        return false;
+    }
+    std::puts("GS uniform and divergent sample copy: PASS");
+    return true;
+}
+
 bool test_scaled_resolve()
 {
     using namespace ps2::gs;
@@ -2545,6 +2641,11 @@ int main(int argc, char** argv)
         // CTest may report this as skipped; strict CI can require one.
         std::fprintf(stderr, "native WebGPU initialization failed\n");
         return std::getenv("EE_WEBGPU_REQUIRE_ADAPTER") ? 1 : 77;
+    }
+
+    if (argc == 1 && std::getenv("PS2_GS_TEST_UNIFORM_COPY") != nullptr)
+    {
+        return test_uniform_sample_copy() ? 0 : 1;
     }
 
     if (argc == 1 && std::getenv("PS2_GS_TEST_SCALED_RESOLVE") != nullptr)
