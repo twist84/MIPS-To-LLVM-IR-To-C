@@ -1060,6 +1060,92 @@ bool test_gpu_binning()
     ++g_setup_generation;
     return ok;
 }
+
+bool test_gpu_triangle_setup()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t fb = 0x2000u, zb = 0x2100u;
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.prim = 3u;
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].zbuf = zb / 32u;
+    state.ctx[0].test = (1u << 16u) | (1u << 17u); // ZTE / ALWAYS
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    std::array<Vertex, 3> tri{};
+    tri[1].x = 8u * 16u;
+    tri[2].y = 8u * 16u;
+    tri[0].z = 0x80000000u;
+    tri[1].z = 0xffffffffu;
+    tri[2].z = 0u;
+    for (auto& v : tri)
+    {
+        v.r = 0x55u;
+        v.a = 0x80u;
+    }
+    const char* pilot = std::getenv("PS2_GS_GPU_TRIANGLE_SETUP");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto before = gpu::gpu_triangle_setup_dispatches();
+    ++g_setup_generation;
+    gpu::draw(state, tri.data(), 3);
+    // A degenerate triangle must not create an additional primitive.
+    const std::array<Vertex, 3> degenerate{tri[0], tri[0], tri[0]};
+    gpu::draw(state, degenerate.data(), 3);
+    // Reverse winding, including the order of signed depth deltas.
+    std::swap(tri[1], tri[2]);
+    for (auto& v : tri)
+    {
+        v.x += 16u * 16u;
+    }
+    gpu::draw(state, tri.data(), 3);
+    std::vector<uint8_t> vram(kMemorySize);
+    std::vector<uint32_t> tables;
+    swizzle_tables(tables);
+    const auto read = [&](uint32_t base, uint32_t table, uint32_t x, uint32_t y)
+    {
+        uint32_t value = 0u;
+        std::memcpy(&value, vram.data() + base * 256u +
+            tables[table + y * 64u + x], sizeof(value));
+        return value;
+    };
+    if (!gpu::download_checked(vram.data()) ||
+        gpu::gpu_triangle_setup_dispatches() != before + (enabled ? 1u : 0u))
+    {
+        return false;
+    }
+    for (const uint32_t x : {0u, 16u})
+    {
+        // Exact barycentrics at (2,1) are 5/8, 1/4, 1/8.
+        // Both large signed deltas round to +/-2^31 before interpolation.
+        if (read(fb, 0u, x + 2u, 1u) != 0x80000055u ||
+            read(zb, 2048u, x + 2u, 1u) != 0x90000000u ||
+            read(fb, 0u, x, 0u) != 0x80000055u ||
+            read(fb, 0u, x + 4u, 4u) != 0u)
+        {
+            std::fprintf(stderr, "GS triangle winding/depth/edge mismatch\n");
+            return false;
+        }
+    }
+
+    // Exceed the deferred setup budget: CPU finalizes every record before
+    // upload, with exactly the same raster result and no setup dispatch.
+    const auto after = gpu::gpu_triangle_setup_dispatches();
+    for (auto& v : tri)
+    {
+        v.r = 0x66u;
+    }
+    for (uint32_t i = 0u; i < 513u; ++i)
+    {
+        gpu::draw(state, tri.data(), 3);
+    }
+    const bool ok = gpu::download_checked(vram.data()) &&
+        gpu::gpu_triangle_setup_dispatches() == after &&
+        read(fb, 0u, 18u, 1u) == 0x80000066u &&
+        read(zb, 2048u, 18u, 1u) == 0x90000000u;
+    ++g_setup_generation;
+    return ok;
+}
 }
 
 int main(int argc, char** argv)
@@ -1116,6 +1202,8 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "GS GPU coarse binning dispatches=%llu parallel compaction dispatches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_coarse_binning_dispatches()),
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_parallel_compaction_dispatches()));
+        std::fprintf(stderr, "GS GPU triangle setup dispatches=%llu\n",
+            static_cast<unsigned long long>(ps2::gs::gpu::gpu_triangle_setup_dispatches()));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -1148,6 +1236,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS GPU binning: PASS");
+    if (!test_gpu_triangle_setup())
+    {
+        std::fprintf(stderr, "GS GPU triangle setup failed\n");
+        return 1;
+    }
+    std::puts("GS GPU triangle setup: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
