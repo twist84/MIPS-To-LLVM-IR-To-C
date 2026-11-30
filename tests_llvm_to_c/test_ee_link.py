@@ -149,9 +149,53 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
     assert reused.returncode == actual.returncode, reused.stdout + reused.stderr
     assert digest(active) == saved_pointer
     assert digest(cold / "ir" / "ee_functions.json") == saved_metadata
-    assert "no auto-expansion" in refuse(*launch, "--auto-expand=1")
+    assert "no replay expansion" in refuse(*launch, "--auto-expand=1", "--replay-after-expand")
     assert digest(active) == saved_pointer
     print("EE C23 production runner: cold source, native parity and warm reuse PASS")
+
+    # Real live miss: entry-only caller, then JAL to the undiscovered callee.
+    import os
+    from test_game_runner import make_call_elf
+    miss_elf = work / "live-miss.elf"
+    make_call_elf(miss_elf)
+    live_work = work / "live-ee"
+    native_work = work / "live-native"
+    live_report = work / "live-c23.json"
+    native_live_report = work / "live-native.json"
+    base = [sys.executable, root / "tools_r5900" / "run_game.py", miss_elf,
+            "--build-dir", recomp.parent, "--emit-opt=2", "--emit-jobs=2",
+            "--max-dispatches=8", "--auto-expand=1", "--auto-expand-table=0",
+            "--trace-entry=0x00100008", "--ee-clock=off", "--live-full-relink"]
+    env = dict(os.environ, PS2_EE_DIRECT_DISPATCH="1")
+    def execute(command):
+        result = subprocess.run([str(arg) for arg in command], capture_output=True,
+                                text=True, timeout=240, env=env)
+        assert "EE hot-expand: resumed guest pc=0x00100030" in result.stdout, (
+            result.stdout + result.stderr)
+        assert result.stdout.count("EE ELF entry") == 1
+        assert result.stdout.count("EE trace-entry:") == 1
+        assert "with replacement=" in result.stdout
+        return result
+    native_live = execute(base + ["--work-dir", native_work, "--report", native_live_report])
+    live = execute(base + ["--work-dir", live_work, "--report", live_report,
+                           "--llvm-to-c", converter, "--clang", clang])
+    assert live.returncode == native_live.returncode
+    assert "C23 live cache-miss: 1 new guest module(s)" in live.stdout
+    actual_state = json.loads(live_report.read_text())
+    native_state = json.loads(native_live_report.read_text())
+    for field in ("final_pc", "dispatches", "exit_reason", "dispatch_status",
+                  "guest_instruction_attempts", "gpr_lo"):
+        assert actual_state[field] == native_state[field], field
+    assert actual_state["dispatches"] == 3
+    cache_root = live_work.with_name(live_work.name + "-c23")
+    generation = cache_root / json.loads((cache_root / "active.json").read_text())["generation"]
+    live_objects = json.loads((generation / "objects" / "objects-c23.json").read_text())
+    assert live_objects["object_count"] == 2 and live_objects["reused_objects"] == 1
+    assert len(list(cache_root.glob("generation-*"))) == 2
+    assert not (live_work / "objects").exists()
+    assert not (live_work / "translation-cache.json").exists()
+    assert not (live_work / "libgame-translated.so").exists()
+    print("EE C23 live expansion: one process, 1 reused object, 1 new object, native parity PASS")
 
     # Canonical relative metadata, authenticated shared IR and ELF-specific
     # C23 generations use the same production linker, not a copied IR tree.

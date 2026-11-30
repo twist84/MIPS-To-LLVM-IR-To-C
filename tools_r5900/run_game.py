@@ -1653,10 +1653,9 @@ def main(argv=None):
 
     if args.llvm_to_c is not None:
         if (sys.platform != "linux" or not args.clang or args.emit_opt > 3 or
-                args.pdb or args.auto_expand or args.extra_functions or
-                args.live_full_relink or args.replay_after_expand):
+                args.pdb or args.extra_functions or args.replay_after_expand):
             parser.error("C23 EE runner requires Linux, --clang, O0..O3 and "
-                         "no auto-expansion, extra functions or PDB")
+                         "no replay expansion, extra functions or PDB")
     elif args.clang is not None:
         parser.error("--clang requires --llvm-to-c")
     if not 1 <= args.emit_jobs <= 32:
@@ -1780,6 +1779,8 @@ def main(argv=None):
             library = prepare_c23_cache.prepare(
                 elf, work, recomp, args.llvm_to_c, args.clang,
                 "c++", args.emit_opt, args.emit_jobs, check=args.no_recompile)
+            c23_session_identity = shared_ir.read_json(
+                library.parent.parent / "generation.json")["identity"]
             print(f"run_game: EE backend=c23, library={library}", flush=True)
         elif not (args.no_recompile or args.relink_existing):
             if shared_ir.active(metadata_path):
@@ -2012,7 +2013,8 @@ def main(argv=None):
             ranges = executable_segments(elf)
             expanded_count = 0
             overlay_count = 0
-            use_overlays = not args.live_full_relink
+            c23_live = args.llvm_to_c is not None
+            use_overlays = not (args.live_full_relink or c23_live)
             last_library = None
             with tempfile.TemporaryDirectory(
                 prefix="ee-live-expand-", dir=work
@@ -2083,7 +2085,14 @@ def main(argv=None):
                     replacement = session / f"game-translated-live-{sequence:04d}{suffix}"
                     # Never overwrite the DLL loaded by a running Windows
                     # process. Each new generation is a unique host library.
-                    if use_overlays:
+                    if c23_live:
+                        # The existing live replacement protocol loads a new
+                        # immutable generation, never a native LLVM overlay.
+                        replacement = prepare_c23_cache.prepare(
+                            elf, work, recomp, args.llvm_to_c, args.clang,
+                            "c++", args.emit_opt, args.emit_jobs,
+                            live_identity=c23_session_identity)
+                    elif use_overlays:
                         # Emit only the new objects, then link them alone.
                         build_linked_library(
                             source_root, work, metadata_path, object_dir,
@@ -2126,6 +2135,13 @@ def main(argv=None):
                 execution_finished = time.monotonic()
                 print(f"EE native process wall: {execution_finished - execution_started:.3f}s",
                       flush=True)
+                if c23_live:
+                    # Each complete generation has already been validated
+                    # and activated. Do not overwrite loaded libraries or
+                    # create a native translation-cache.json.
+                    print(f"C23 live cache-miss: {expanded_count} new guest module(s)",
+                          flush=True)
+                    return result.returncode
                 if overlay_count and result.returncode != 1:
                     # The runner has exited and unloaded every module. Fold
                     # the overlays into one full library exactly once; all of

@@ -313,13 +313,20 @@ cold directory publishes shared IR without emitting native LLVM objects;
 an authenticated existing inventory is reused. `--no-recompile` verifies
 the active C23 generation without building it. `--link-only` prepares the
 library without executing it. Native LLVM remains the default. Linux,
-O0–O3 and bounded execution are the first supported path; automatic
-discovery expansion, explicit extra functions, Windows and profiles 4/5
-are intentionally refused in this mode until separately integrated.
+O0–O3 and bounded execution are the first supported path. Live discovery
+with `--auto-expand=N` reuses the existing hot replacement protocol,
+strictly appends C23 objects, and publishes a complete immutable library
+generation before resuming the existing process. Native LLVM overlays
+are never used in this mode. The original toolchain identity and existing
+IR hashes must stay fixed. A failed conversion retains the prior active
+pointer, but the newly discovered authenticated IR may be ahead of it;
+a subsequent successful preparation is required before warm reuse.
+Explicit extra functions, replay expansion, Windows and profiles 4/5
+are intentionally refused until separately integrated.
 The foundation gate runs the actual game runner and compares architectural
 stop reports from both backends.
 
-Next: integrate EE discovery expansion and validate IOP runtime
+Next: integrate C23 IOP and VU1 runtime orchestration and validate IOP runtime
 integration. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.

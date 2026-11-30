@@ -105,7 +105,7 @@ def activate(cache, generation):
 
 
 def prepare(elf, work, recomp, converter, clang, cxx, opt, jobs,
-            *, check=False, recover=None):
+            *, check=False, recover=None, live_identity=None):
     if sys.platform != "linux":
         raise ValueError("C23 cache preparation currently requires Linux")
     elf = elf.resolve(strict=True)
@@ -115,6 +115,15 @@ def prepare(elf, work, recomp, converter, clang, cxx, opt, jobs,
         raise ValueError("C23 cache directory cannot be a symlink")
     with shared_ir.ir_lock(work):
         metadata, identity = source_identity(elf, work, recomp, opt, converter, clang, cxx)
+        if live_identity is not None:
+            # Only metadata and the exact IR inventory may advance during
+            # live discovery; all ELF, ABI, compiler and linker inputs stay fixed.
+            if any(identity[key] != value for key, value in live_identity.items()
+                   if key not in ("metadata_sha256", "ir_hashes")):
+                raise ValueError("C23 live toolchain or source identity changed")
+            if any(identity["ir_hashes"].get(name) != digest
+                   for name, digest in live_identity["ir_hashes"].items()):
+                raise ValueError("C23 live discovery changed existing IR")
         if recover is not None:
             if not re.fullmatch(r"generation-[a-z0-9_]+", recover):
                 raise ValueError("invalid recovery generation name")
@@ -155,11 +164,22 @@ def prepare(elf, work, recomp, converter, clang, cxx, opt, jobs,
                         reuse = previous / "objects"
             except (OSError, ValueError, KeyError, TypeError):
                 pass
+        append_only = live_identity is not None
+        if append_only and reuse is None:
+            raise ValueError("C23 live expansion requires a verified previous object inventory")
         generation = Path(tempfile.mkdtemp(prefix="generation-", dir=cache))
         try:
             files = sorted(str(metadata.parent / name) for name in identity["ir_hashes"])
+            if append_only:
+                prior, _ = verify_ir.c23_cache_rows(reuse, identity["object_identity"])
+                if any(identity["ir_hashes"].get(Path(path).name) != row["ir_sha256"]
+                       for path, row in prior.items()):
+                    raise ValueError("C23 live prior object inventory is not a verified prefix")
+                files = [path for path in files if path not in prior]
+                if not files:
+                    raise ValueError("C23 live expansion produced no new objects")
             verify_ir.emit_c23_objects(files, generation / "objects", opt, converter, clang,
-                                      previous=reuse, jobs=jobs)
+                                      previous=reuse, append_only=append_only, jobs=jobs)
             library = generation / "link" / "game.so"
             subprocess.run([sys.executable, str(Path(__file__).with_name("link_native_objects.py")),
                             str(metadata), str(generation / "objects"), str(library),
