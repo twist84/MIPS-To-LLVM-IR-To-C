@@ -88,6 +88,8 @@ jobs:
           ctest --test-dir build -R ee_webgpu_native_smoke --output-on-failure
           # Repeat the previously intermittent early-depth case; any failure is fatal.
           ctest --test-dir build -R '^ee_webgpu_native_smoke_early_depth$' --repeat until-fail:5 --output-on-failure
+          PS2_SCALE=2 PS2_GS_TEST_SCALED_RESOLVE=1 PS2_GS_RESOLVE_REUSE=0 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_SCALE=2 PS2_GS_TEST_SCALED_RESOLVE=1 PS2_GS_RESOLVE_REUSE=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
           PS2_GS_BLOCK_UPLOAD_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
           PS2_GS_BLOCK_BATCH_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
           PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure

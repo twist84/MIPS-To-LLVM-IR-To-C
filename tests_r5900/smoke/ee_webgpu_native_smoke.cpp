@@ -38,6 +38,128 @@ bool write_image(ee::c_ee_gs_state& gs, const uint8_t* bytes, uint32_t qwc)
     return gs.consume(&event, 1u, bytes, qwc);
 }
 
+bool test_scaled_resolve()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t bp = 0x100u, dst = 0x120u;
+    constexpr uint32_t offset = bp * 256u, target = dst * 256u;
+    std::vector<uint32_t> raw, clut;
+    uint32_t scale = 0u;
+    gpu::read_state(raw, scale, clut);
+    if (scale < 2u || raw.size() != (kMemorySize / 4u) * scale * scale)
+    {
+        return false;
+    }
+    std::fill(raw.begin(), raw.end(), 0u);
+    const uint32_t samples = scale * scale;
+    for (uint32_t word = 0u; word < 4u; ++word)
+    {
+        for (uint32_t k = 0u; k < samples; ++k)
+        {
+            raw[(offset / 4u + word) * samples + k] = 0x80001000u + word * 32u + k;
+        }
+    }
+    gpu::write_state(raw, scale, clut);
+    std::vector<uint32_t> output(kMemorySize / 4u, 0u);
+    auto* bytes = reinterpret_cast<uint8_t*>(output.data());
+    const auto read = [&](uint32_t at, uint32_t count)
+    {
+        return gpu::download_checked(bytes, at, count);
+    };
+    const auto before = gpu::resolve_reuse_stats();
+    if (!read(offset, 16u) || output[offset / 4u] != 0x80001000u ||
+        output[offset / 4u + 3u] != 0x80001060u)
+    {
+        return false;
+    }
+    output[offset / 4u + 1u] = 0u;
+    if (!read(offset + 4u, 4u) || output[offset / 4u + 1u] != 0x80001020u)
+    {
+        return false;
+    }
+    // Display writes shared scratch, but cannot modify the host cache.
+    std::vector<uint32_t> pixels;
+    uint32_t width = 0u, height = 0u;
+    const gpu::DisplaySource source{bp, 1u, PSMCT32, 0u, 0u, 1u, 1u, false};
+    if (!gpu::display(source, pixels, width, height) || width != scale ||
+        height != scale || pixels.size() != samples)
+    {
+        return false;
+    }
+    for (uint32_t k = 0u; k < samples; ++k)
+    {
+        if (pixels[k] != (0xff001000u + k))
+        {
+            return false;
+        }
+    }
+    if (!read(offset, 16u) ||
+        !gpu::download_async(bytes, offset + 8u, 4u, 1u) ||
+        !gpu::finish_download(1u) || output[offset / 4u + 2u] != 0x80001040u ||
+        !read(offset, 16u))
+    {
+        return false;
+    }
+    State state{};
+    state.bitbltbuf = (uint64_t{bp} << 32u) | (uint64_t{1} << 48u);
+    state.trxreg = 1u | (uint64_t{1} << 32u);
+    const uint32_t uploaded = 0x80000055u;
+    gpu::image_begin(state);
+    gpu::image_data(reinterpret_cast<const uint8_t*>(&uploaded), sizeof(uploaded));
+    if (!read(offset, 4u) || output[offset / 4u] != uploaded)
+    {
+        return false;
+    }
+    // A local copy invalidates even when its source is cached.
+    if (!read(target, 4u) || output[target / 4u] != 0u)
+    {
+        return false;
+    }
+    state.bitbltbuf = bp | (uint64_t{1} << 16u) |
+        (uint64_t{dst} << 32u) | (uint64_t{1} << 48u);
+    gpu::local_copy(state);
+    if (!read(target, 4u) || output[target / 4u] != uploaded)
+    {
+        return false;
+    }
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.ctx[0].frame = (dst / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    state.ctx[0].zbuf = uint64_t{1} << 32u;
+    Vertex point{};
+    point.r = 0x66u;
+    point.a = 0x80u;
+    ++g_setup_generation;
+    gpu::draw(state, &point, 1);
+    if (!read(target, 4u) || output[target / 4u] != 0x80000066u)
+    {
+        return false;
+    }
+    gpu::write_state(raw, scale, clut);
+    if (!read(target, 4u) || output[target / 4u] != 0u)
+    {
+        return false;
+    }
+    const auto after = gpu::resolve_reuse_stats();
+    const char* option = std::getenv("PS2_GS_RESOLVE_REUSE");
+    const bool enabled = option != nullptr && std::strcmp(option, "1") == 0;
+    if (after.m_requested - before.m_requested != (enabled ? 9u : 0u) ||
+        after.m_hits - before.m_hits != (enabled ? 3u : 0u) ||
+        after.m_misses - before.m_misses != (enabled ? 6u : 0u) ||
+        after.m_invalidations - before.m_invalidations != (enabled ? 4u : 0u))
+    {
+        std::fprintf(stderr, "GS scaled resolve counters requested=%llu hits=%llu misses=%llu invalidations=%llu\n",
+            static_cast<unsigned long long>(after.m_requested - before.m_requested),
+            static_cast<unsigned long long>(after.m_hits - before.m_hits),
+            static_cast<unsigned long long>(after.m_misses - before.m_misses),
+            static_cast<unsigned long long>(after.m_invalidations - before.m_invalidations));
+        return false;
+    }
+    std::puts("GS scaled resolve and sample preservation: PASS");
+    return true;
+}
+
 bool compare_clut(ee::c_ee_webgpu_bridge& bridge, bool gpu_only = false)
 {
     using namespace ps2::gs;
@@ -2423,6 +2545,11 @@ int main(int argc, char** argv)
         // CTest may report this as skipped; strict CI can require one.
         std::fprintf(stderr, "native WebGPU initialization failed\n");
         return std::getenv("EE_WEBGPU_REQUIRE_ADAPTER") ? 1 : 77;
+    }
+
+    if (argc == 1 && std::getenv("PS2_GS_TEST_SCALED_RESOLVE") != nullptr)
+    {
+        return test_scaled_resolve() ? 0 : 1;
     }
 
     if (argc == 3)
