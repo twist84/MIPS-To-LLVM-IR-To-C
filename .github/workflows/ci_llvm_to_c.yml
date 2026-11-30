@@ -12,6 +12,7 @@ on:
       - 'r5900'
       - 'CMakeLists.txt'
       - '.github/actions/setup-cmake/**'
+      - '.github/actions/setup-msvc/**'
       - '.github/workflows/ci_llvm_to_c.yml'
   pull_request:
     branches: [main]
@@ -24,6 +25,7 @@ on:
       - 'r5900'
       - 'CMakeLists.txt'
       - '.github/actions/setup-cmake/**'
+      - '.github/actions/setup-msvc/**'
       - '.github/workflows/ci_llvm_to_c.yml'
   workflow_dispatch:
 
@@ -39,7 +41,7 @@ jobs:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Checkout IOP tool sources
         run: git submodule update --init r5900
       - name: Set up CMake 4.5.1 (cache-first)
@@ -52,7 +54,7 @@ jobs:
           echo "image=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_OUTPUT"
       - name: Restore installed LLVM SDK
         id: sdk-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-sdk.tar.zst
           key: foundation-installed-sdk-22-v1-${{ runner.arch }}-${{ steps.sdk-key.outputs.image }}-${{ hashFiles('tools_r5900/ci/foundation_sdk.sh') }}
@@ -71,7 +73,7 @@ jobs:
         run: bash tools_r5900/ci/foundation_sdk.sh verify
       - name: Save installed LLVM SDK
         if: steps.sdk-install.outputs.snapshot == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-sdk.tar.zst
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
@@ -80,7 +82,7 @@ jobs:
         run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"
       - name: Restore llvmlite wheel
         id: wheel-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-wheels
           key: foundation-wheel-v1-noble-${{ runner.arch }}-${{ steps.python-key.outputs.abi }}-llvmlite-0.50.0
@@ -91,7 +93,7 @@ jobs:
           python3 -m pip download --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
       - name: Save llvmlite wheel
         if: steps.wheel-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-wheels
           key: ${{ steps.wheel-cache.outputs.cache-primary-key }}
@@ -102,7 +104,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Restore C and C++ compiler cache
         id: compiler-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-ccache
           key: foundation-ccache-v1-noble-${{ runner.arch }}-${{ steps.compiler-key.outputs.digest }}-${{ github.sha }}
@@ -143,7 +145,7 @@ jobs:
         run: ccache --show-stats
       - name: Save C and C++ compiler cache
         if: steps.compiler-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
@@ -169,7 +171,7 @@ jobs:
           )
           sha256sum foundation-revision.txt "${files[@]}" > foundation-sha256.txt
           tar -czf "$RUNNER_TEMP/foundation-inputs.tar.gz" foundation-revision.txt foundation-sha256.txt "${files[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: foundation-inputs
           path: ${{ runner.temp }}/foundation-inputs.tar.gz
@@ -318,7 +320,7 @@ jobs:
             patterns: 'vu/lower/integer vu/lower/random vu/upper/clip'
             expect: 3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Checkout IOP tool sources
         run: git submodule update --init r5900
       - name: Set up CMake 4.5.1 (cache-first)
@@ -331,7 +333,7 @@ jobs:
           echo "image=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_OUTPUT"
       - name: Restore installed LLVM SDK
         id: sdk-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-sdk.tar.zst
           key: foundation-installed-sdk-22-v1-${{ runner.arch }}-${{ steps.sdk-key.outputs.image }}-${{ hashFiles('tools_r5900/ci/foundation_sdk.sh') }}
@@ -355,7 +357,7 @@ jobs:
       - name: Restore llvmlite wheel
         if: matrix.python
         id: wheel-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-wheels
           key: foundation-wheel-v1-noble-${{ runner.arch }}-${{ steps.python-key.outputs.abi }}-llvmlite-0.50.0
@@ -364,7 +366,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/foundation-wheels"
           python3 -m pip download --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: foundation-inputs
           path: ${{ runner.temp }}
@@ -475,7 +477,7 @@ jobs:
             c23-retail-kit-smoke bash /kit/tools_r5900/ci/run_retail_kit.sh --self-test
       - name: Publish tested retail validation kit
         if: matrix.shard == 'retail-kit'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: retail-kit-linux-x64
           path: ${{ runner.temp }}/retail-kit-linux-x64.tar.gz
@@ -485,7 +487,7 @@ jobs:
       - name: Restore original ps2autotests reference cache
         if: startsWith(matrix.shard, 'autotest-')
         id: reference-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: build/autotests-reference
           key: foundation-autotest-references-v1-${{ hashFiles('tools_r5900/ps2autotests_manifest.json') }}-${{ matrix.shard }}
@@ -527,11 +529,11 @@ jobs:
           AUTOTEST_EXPECT: ${{ matrix.expect }}
       - name: Save original ps2autotests reference cache
         if: always() && startsWith(matrix.shard, 'autotest-') && steps.reference-cache.outcome == 'success' && steps.reference-cache.outputs.cache-hit != 'true' && hashFiles('build/autotests-reference/**') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6.1.0
         with:
           path: build/autotests-reference
           key: ${{ steps.reference-cache.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always() && (matrix.fixture || startsWith(matrix.shard, 'autotest-'))
         with:
           name: llvm-to-c-${{ matrix.shard }}
@@ -547,18 +549,16 @@ jobs:
     name: Windows x64 converter and DLL ABI
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Checkout R5900 tool sources
         run: git submodule update --init r5900
       - name: Set up CMake 4.5.1 (cache-first)
         uses: ./.github/actions/setup-cmake
       - name: Activate x64 MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+        uses: ./.github/actions/setup-msvc
       - name: Restore installed Windows LLVM development SDK
         id: windows-sdk
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ runner.temp }}/llvm-sdk-22
           key: foundation-windows-sdk-v1-${{ runner.arch }}-22.1.8-d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234
@@ -585,7 +585,7 @@ jobs:
           "FOUNDATION_LLVM_SDK=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Save installed Windows LLVM development SDK
         if: steps.windows-sdk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/llvm-sdk-22
           key: ${{ steps.windows-sdk.outputs.cache-primary-key }}
@@ -603,7 +603,7 @@ jobs:
       - name: Execute Windows x64 differential tests and IOP DLL registration
         run: ctest --test-dir build-llvm-to-c-windows -C Release --output-on-failure --verbose
       - name: Upload validated Windows converter
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: llvm-to-c-windows-x64
           path: build-llvm-to-c-windows/llvm_to_c/llvm_to_c.exe
@@ -611,7 +611,7 @@ jobs:
           retention-days: 14
       - name: Restore pinned Windows llvmlite wheel
         id: windows-wheel
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-wheels-win
           key: foundation-wheel-v1-Windows-${{ runner.arch }}-cpython-312-llvmlite-0.50.0
@@ -620,13 +620,13 @@ jobs:
         run: python tools_r5900/ci/test_windows_ee_objects.py
       - name: Save Windows llvmlite wheel
         if: always() && steps.windows-wheel.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-wheels-win
           key: ${{ steps.windows-wheel.outputs.cache-primary-key }}
       - name: Upload Windows EE inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: llvm-to-c-windows-ee-inventory
           path: build-ee-windows/llvm-to-c-inventory/
@@ -638,9 +638,9 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Download autotest comparison reports
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: llvm-to-c-autotest-*
           path: foundation-autotest-reports
@@ -663,7 +663,7 @@ jobs:
           for row in report['results']:
               print(f'| {row["name"]} | {row["native_status"]} | {row["c23_status"]} | {row["c23_failure_stage"] or "-"} | {row["backend_equal"]} |')
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: llvm-to-c-autotest-summary

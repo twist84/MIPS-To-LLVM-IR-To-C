@@ -5,7 +5,7 @@ runs:
   steps:
     - name: Restore installed CMake
       id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6.1.0
       with:
         path: ${{ runner.tool_cache }}/cmake/4.5.1
         key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
@@ -16,7 +16,7 @@ runs:
       run: python "$env:CMAKE_SETUP_SCRIPT"
     - name: Save installed CMake immediately
       if: steps.restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6.1.0
       with:
         path: ${{ runner.tool_cache }}/cmake/4.5.1
         key: ${{ steps.restore.outputs.cache-primary-key }}

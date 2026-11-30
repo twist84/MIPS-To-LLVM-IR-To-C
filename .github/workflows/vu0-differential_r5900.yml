@@ -20,12 +20,12 @@ jobs:
 
     steps:
       - name: Checkout recompiler
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
       - name: Checkout pinned PCSX2 source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           repository: PCSX2/pcsx2
           ref: 82cac38b2af19d593dedfd9ddaa63448e7ec493c
@@ -61,7 +61,7 @@ jobs:
 
       - name: Cache PCSX2 third-party dependencies
         id: pcsx2-deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: ~/deps
           key: ubuntu-22.04-pcsx2-${{ env.PCSX2_REVISION }}-${{ hashFiles('pcsx2/.github/workflows/scripts/linux/build-dependencies-qt.sh', 'pcsx2/.github/workflows/scripts/common/*.patch') }}
@@ -75,14 +75,14 @@ jobs:
 
       - name: Save PCSX2 dependency cache before configure
         if: steps.pcsx2-deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6.1.0
         with:
           path: ~/deps
           key: ubuntu-22.04-pcsx2-${{ env.PCSX2_REVISION }}-${{ hashFiles('pcsx2/.github/workflows/scripts/linux/build-dependencies-qt.sh', 'pcsx2/.github/workflows/scripts/common/*.patch') }}
 
       - name: Restore PCSX2 compiler cache
         id: pcsx2-ccache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .ccache
           key: ubuntu-22.04-pcsx2-ccache-${{ env.PCSX2_REVISION }}-clang17-${{ hashFiles('.github/workflows/vu0-differential_r5900.yml', 'tools_r5900/vu0_diff/integrate_pcsx2_test.py', 'tools_r5900/vu0_diff/pcsx2_issue_order_test.cpp', 'tools_r5900/vu0_diff/vu0_trace_fixture.h') }}
@@ -151,7 +151,7 @@ jobs:
 
       - name: Save PCSX2 compiler cache
         if: always() && steps.pcsx2-ccache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6.1.0
         with:
           path: .ccache
           key: ubuntu-22.04-pcsx2-ccache-${{ env.PCSX2_REVISION }}-clang17-${{ hashFiles('.github/workflows/vu0-differential_r5900.yml', 'tools_r5900/vu0_diff/integrate_pcsx2_test.py', 'tools_r5900/vu0_diff/pcsx2_issue_order_test.cpp', 'tools_r5900/vu0_diff/vu0_trace_fixture.h') }}
@@ -184,7 +184,7 @@ jobs:
 
       - name: Upload differential traces
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: vu0-differential-traces
           path: |

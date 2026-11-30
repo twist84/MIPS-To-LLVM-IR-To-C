@@ -38,7 +38,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
@@ -57,7 +57,7 @@ jobs:
         run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"
       - name: Cache pinned llvmlite wheel
         id: wheel-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-wheels
           key: foundation-wheel-v1-noble-${{ runner.arch }}-${{ steps.python-key.outputs.abi }}-llvmlite-0.50.0
@@ -108,7 +108,7 @@ jobs:
       # translation inputs from src/{ee,elf,lift,llvm,tools}, not just
       # the runtime used to link the translated host objects.
       - name: Upload real-game validation tools
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ee-recomp-linux
           path: |
@@ -128,7 +128,7 @@ jobs:
         run: tar -czf "$RUNNER_TEMP/ee-ctest-build.tar.gz" build .venv
 
       - name: Upload CTest build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ee-ctest-build
           path: ${{ runner.temp }}/ee-ctest-build.tar.gz
@@ -145,7 +145,7 @@ jobs:
       matrix:
         shard: [game-0, game-1, game-2, game-3, fast-0, fast-1, fast-2]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
@@ -153,7 +153,7 @@ jobs:
         uses: ./.github/actions/setup-cmake
 
       - name: Download configured CTest build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8.0.2
         with:
           name: ee-ctest-build
           path: .
@@ -166,7 +166,7 @@ jobs:
 
       - name: Upload CTest failure reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: "ee-ctest-${{ matrix.shard }}"
           path: |

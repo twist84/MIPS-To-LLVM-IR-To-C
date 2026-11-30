@@ -32,7 +32,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: Audit generic runtime configuration
@@ -44,7 +44,7 @@ jobs:
         run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"
       - name: Cache pinned llvmlite wheel
         id: wheel-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-wheels
           key: foundation-wheel-v1-noble-${{ runner.arch }}-${{ steps.python-key.outputs.abi }}-llvmlite-0.50.0

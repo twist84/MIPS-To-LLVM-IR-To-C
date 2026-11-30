@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
@@ -60,7 +60,7 @@ jobs:
           sha256sum OpenPS2BIOS.bin > OpenPS2BIOS.bin.sha256
 
       - name: Upload the patched ROM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: openps2bios-v07-patched-rom
           path: build-rom0-source/_deps/openps2bios-build/OpenPS2BIOS.bin*
@@ -71,7 +71,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
@@ -97,7 +97,7 @@ jobs:
         run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"
       - name: Cache pinned llvmlite wheel
         id: wheel-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-wheels
           key: foundation-wheel-v1-noble-${{ runner.arch }}-${{ steps.python-key.outputs.abi }}-llvmlite-0.50.0
@@ -320,7 +320,7 @@ jobs:
       # execution outside the CI runner, without storing firmware in git.
       - name: Preserve verified official ROM0 for native boot diagnostics
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: openps2bios-v06-verified-rom0
           path: OpenPS2BIOS-0.6.bin
@@ -329,7 +329,7 @@ jobs:
 
       - name: Preserve actual guest execution evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: openps2bios-v06-rom0-execution
           path: |
@@ -353,7 +353,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
@@ -508,7 +508,7 @@ jobs:
 
       - name: Preserve v0.7 execution evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: openps2bios-v07-rom0-execution
           path: |

@@ -39,7 +39,7 @@ jobs:
     name: Build autotest tools
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
@@ -59,7 +59,7 @@ jobs:
           python3 tools_r5900/probe_vu_efu.py --probe build/ee_vu1_efu_probe --report-only | tee build/efu-direct-probe.txt
 
       - name: Upload direct EFU report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: efu-direct-probe
           path: build/efu-direct-probe.txt
@@ -90,7 +90,7 @@ jobs:
             build/ee_recomp build/ee_game_runner build/autotest-tools.json
 
       - name: Upload autotest tools
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ee-autotest-tools
           path: ${{ runner.temp }}/ee-autotest-tools.tar.gz
@@ -108,11 +108,11 @@ jobs:
       matrix:
         include: ${{ fromJSON('[{"group":"ee","patterns":"cpu/ee/* cpu/ee_cop0/*"},{"group":"fpu","patterns":"cpu/ee_fpu/*"},{"group":"simd","patterns":"cpu/ee_simd/*"},{"group":"dma","patterns":"dma/*"},{"group":"kernel","patterns":"kernel/* gs/* memory/*"},{"group":"vu","patterns":"cpu/vu0_macro/* vu/*"}]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: ee-autotest-tools
           path: .
@@ -125,7 +125,7 @@ jobs:
         run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"
       - name: Cache pinned llvmlite wheel
         id: wheel-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: ${{ runner.temp }}/foundation-wheels
           key: foundation-wheel-v1-noble-${{ runner.arch }}-${{ steps.python-key.outputs.abi }}-llvmlite-0.50.0
@@ -141,7 +141,7 @@ jobs:
           .venv/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
 
       - name: Cache verified upstream autotest references
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: build/autotests-reference
           key: native-autotest-references-v1-${{ hashFiles('tools_r5900/ps2autotests_manifest.json') }}-${{ matrix.group }}
@@ -158,7 +158,7 @@ jobs:
 
       - name: Upload transcripts and stop reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ps2autotests-${{ matrix.group }}
           path: build/autotests/runs/
@@ -171,12 +171,12 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
       - name: Download shard reports
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: ps2autotests-*
           path: reports
@@ -188,7 +188,7 @@ jobs:
 
       - name: Upload combined summary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ps2autotests-summary
           path: combined/
