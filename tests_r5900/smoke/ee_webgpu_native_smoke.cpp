@@ -1146,6 +1146,88 @@ bool test_gpu_triangle_setup()
     ++g_setup_generation;
     return ok;
 }
+
+bool test_gpu_triangle_cull()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t fb = 0x1e00u;
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.prim = 3u;
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    const char* pilot = std::getenv("PS2_GS_GPU_TRIANGLE_CULL");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    std::array<Vertex, 3> tri{};
+    tri[1].x = 64u * 16u;
+    tri[2].y = 64u * 16u;
+    for (auto& v : tri)
+    {
+        v.r = 0x49u;
+        v.a = 0x80u;
+    }
+    std::vector<uint32_t> pixels, counts;
+    uint32_t width = 0u, height = 0u;
+    const gpu::DisplaySource source{fb, 1u, PSMCT32, 0u, 0u, 64u, 64u, false};
+    for (uint32_t winding = 0u; winding < 2u; ++winding)
+    {
+        ++g_setup_generation;
+        gpu::draw(state, tri.data(), 3);
+        if (!gpu::display(source, pixels, width, height) ||
+            width != 64u || height != 64u ||
+            (pixels[2u + 2u * 64u] & 0xffu) != 0x49u ||
+            (pixels[63u + 63u * 64u] & 0xffffffu) != 0u)
+        {
+            return false;
+        }
+        if (enabled)
+        {
+            // 4x4 tiles: reject exactly the three whose nearest corner
+            // is strictly outside x+y=64; keep the tile touching the edge.
+            if (!gpu::read_gpu_bin_counts(counts) || counts.size() != 16u)
+            {
+                return false;
+            }
+            for (uint32_t i = 0u; i < counts.size(); ++i)
+            {
+                const uint32_t expected = i % 4u + i / 4u <= 4u ? 1u : 0u;
+                if (counts[i] != expected)
+                {
+                    std::fprintf(stderr, "GS triangle cull tile %u expected=%u actual=%u\n",
+                        i, expected, counts[i]);
+                    return false;
+                }
+            }
+        }
+        std::swap(tri[1], tri[2]);
+    }
+    // Shift XYOFFSET so the original triangle has negative X/Y.
+    // The bounded edge path must retain every bounding-box candidate.
+    state.ctx[0].xyoffset = uint64_t{16} | (uint64_t{16} << 32u);
+    ++g_setup_generation;
+    gpu::draw(state, tri.data(), 3);
+    if (!gpu::display(source, pixels, width, height))
+    {
+        return false;
+    }
+    if (enabled)
+    {
+        if (!gpu::read_gpu_bin_counts(counts) || counts.size() != 16u)
+        {
+            return false;
+        }
+        for (const auto count : counts)
+        {
+            if (count != 1u)
+            {
+                return false;
+            }
+        }
+    }
+    ++g_setup_generation;
+    return true;
+}
 }
 
 int main(int argc, char** argv)
@@ -1242,6 +1324,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS GPU triangle setup: PASS");
+    if (!test_gpu_triangle_cull())
+    {
+        std::fprintf(stderr, "GS GPU triangle cull failed\n");
+        return 1;
+    }
+    std::puts("GS GPU triangle cull: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
