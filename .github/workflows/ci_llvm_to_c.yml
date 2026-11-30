@@ -465,16 +465,39 @@ jobs:
         run: |
           bash tools_r5900/ci/package_retail_kit.sh "$RUNNER_TEMP/retail-kit" "$RUNNER_TEMP/foundation-wheels"
           tar -czf "$RUNNER_TEMP/retail-kit-linux-x64.tar.gz" -C "$RUNNER_TEMP" retail-kit
+      - name: Restore installed retail-kit compiler/runtime image
+        if: matrix.shard == 'retail-kit'
+        id: retail-image-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/foundation-retail-image.tar.zst
+          key: foundation-retail-image-v1-${{ runner.arch }}-${{ hashFiles('tools_r5900/ci/retail_kit.Dockerfile') }}
+      - name: Load cached retail-kit compiler/runtime image
+        if: matrix.shard == 'retail-kit' && steps.retail-image-cache.outputs.cache-hit == 'true'
+        run: |
+          zstd -dc "$RUNNER_TEMP/foundation-retail-image.tar.zst" | docker load
+          docker image inspect c23-retail-kit-smoke >/dev/null
+      - name: Build retail-kit compiler/runtime image
+        if: matrix.shard == 'retail-kit' && steps.retail-image-cache.outputs.cache-hit != 'true'
+        run: docker build --network host -f tools_r5900/ci/retail_kit.Dockerfile -t c23-retail-kit-smoke tools_r5900/ci
       - name: Test extracted kit without LLVM development SDK
         if: matrix.shard == 'retail-kit'
         run: |
           mkdir -p "$RUNNER_TEMP/retail-kit-smoke"
           tar -xzf "$RUNNER_TEMP/retail-kit-linux-x64.tar.gz" -C "$RUNNER_TEMP/retail-kit-smoke"
-          docker build -f tools_r5900/ci/retail_kit.Dockerfile -t c23-retail-kit-smoke tools_r5900/ci
           docker run --rm --network none --read-only --tmpfs /tmp:exec,mode=1777 \
             --mount "type=bind,src=$RUNNER_TEMP/retail-kit-smoke/retail-kit,dst=/kit,readonly" \
             -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
-            c23-retail-kit-smoke bash /kit/tools_r5900/ci/run_retail_kit.sh --self-test
+            c23-retail-kit-smoke bash -ec 'if dpkg-query -W -f="\${db:Status-Status}" llvm-22-dev 2>/dev/null | grep -qx installed; then exit 1; fi; exec bash /kit/tools_r5900/ci/run_retail_kit.sh --self-test'
+      - name: Capture tested retail-kit compiler/runtime image
+        if: matrix.shard == 'retail-kit' && steps.retail-image-cache.outputs.cache-hit != 'true'
+        run: docker save c23-retail-kit-smoke | zstd -T2 -3 -o "$RUNNER_TEMP/foundation-retail-image.tar.zst"
+      - name: Save tested retail-kit compiler/runtime image
+        if: matrix.shard == 'retail-kit' && steps.retail-image-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/foundation-retail-image.tar.zst
+          key: ${{ steps.retail-image-cache.outputs.cache-primary-key }}
       - name: Publish tested retail validation kit
         if: matrix.shard == 'retail-kit'
         uses: actions/upload-artifact@v7.0.2
