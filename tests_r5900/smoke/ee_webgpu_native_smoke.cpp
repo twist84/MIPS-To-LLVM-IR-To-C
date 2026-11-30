@@ -1824,6 +1824,137 @@ bool test_state_write_reuse(ee::c_ee_webgpu_bridge& bridge)
     gpu::flush();
     return g_setup_generation == side_effect_generation + 5u;
 }
+
+bool test_vertex_pairs(ee::c_ee_webgpu_bridge& bridge)
+{
+    using namespace ps2::gs;
+    using type = ee::e_ee_gif_event_type;
+    using event = ee::s_ee_gif_event;
+    constexpr uint32_t fb = 0x1800u;
+    const char* pilot = std::getenv("PS2_GS_VERTEX_PAIRS");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto make = [](type kind, uint32_t reg, uint64_t low, uint64_t high = 0u)
+    {
+        event e{};
+        e.m_type = kind;
+        e.m_register = reg;
+        e.m_word0 = low;
+        e.m_word1 = high;
+        return e;
+    };
+    const auto send = [&](const event* events, size_t count)
+    {
+        const std::array<uint8_t, 16> bytes{};
+        bridge.consume(events, count, bytes.data(), 1u);
+    };
+    const auto write = [&](uint32_t reg, uint64_t value)
+    {
+        const auto e = make(type::packed, 0xeu, value, reg);
+        send(&e, 1u);
+    };
+    std::vector<uint32_t> reference, candidate;
+    const auto run = [&](bool fused, std::vector<uint32_t>& result)
+    {
+        if (!bridge.flush_committed())
+        {
+            return false;
+        }
+        gpu::write_state(std::vector<uint32_t>(kMemorySize / 4u, 0u), 1u,
+            std::vector<uint32_t>(512u, 0u));
+        write(0u, 0u);
+        write(0x1au, 1u);
+        write(0x18u, 0u);
+        write(0x22u, 0u);
+        write(0x40u, (uint64_t{63} << 16u) | (uint64_t{63} << 48u));
+        write(0x46u, 1u);
+        write(0x47u, 0u);
+        write(0x4au, 0u);
+        write(0x4cu, fb / 32u | (uint64_t{1} << 16u));
+        write(0x4eu, uint64_t{1} << 32u);
+        write(0x0au, uint64_t{0x79} << 56u);
+        if (!bridge.flush_committed())
+        {
+            return false;
+        }
+        const auto before = bridge.vertex_pair_stats();
+        const auto draws = bridge.rendered_primitives();
+        const auto submit_pair = [&](const event& a, const event& b)
+        {
+            const std::array<event, 2> pair{a, b};
+            if (fused)
+            {
+                send(pair.data(), pair.size());
+            }
+            else
+            {
+                send(pair.data(), 1u);
+                send(pair.data() + 1u, 1u);
+            }
+        };
+        // STQ changes the packed Q latch; REGLIST RGBAQ carries its own Q.
+        const auto stq = make(type::packed, 2u, 0u, 0x3f000000u);
+        send(&stq, 1u);
+        for (uint32_t i = 0u; i < 5u; ++i)
+        {
+            const uint32_t reg = i == 0u ? 4u : i == 1u ? 5u :
+                i == 2u ? 12u : i == 3u ? 13u : 5u;
+            const uint64_t color = uint64_t{0x23u + i} | (uint64_t{0x45} << 32u);
+            const uint64_t color_hi = 0x67u | (uint64_t{0x80} << 32u);
+            const uint64_t xy = uint64_t{(i + 1u) * 16u} | (uint64_t{16} << 32u);
+            const uint64_t z = uint64_t{0x12340u} | (uint64_t{0x790} << 32u) |
+                (i == 4u ? uint64_t{1} << 47u : 0u);
+            submit_pair(make(type::packed, 1u, color, color_hi),
+                make(type::packed, reg, xy, z));
+        }
+        for (uint32_t i = 0u; i < 4u; ++i)
+        {
+            const uint32_t reg = i == 0u ? 4u : i == 1u ? 5u : i == 2u ? 12u : 13u;
+            const uint64_t color = 0x80674530u + i | (uint64_t{0x3f800000} << 32u);
+            const uint64_t xyz = uint64_t{(i + 1u) * 16u} | (uint64_t{32} << 16u) |
+                (uint64_t{0x1234} << 32u) | (uint64_t{0x79} << 56u);
+            submit_pair(make(type::reglist, 1u, color), make(type::reglist, reg, xyz));
+        }
+        // A tag between colour and XYZ must not be fused.
+        const std::array<event, 3> boundary{
+            make(type::packed, 1u, 0x55u | (uint64_t{0x45} << 32u),
+                0x67u | (uint64_t{0x80} << 32u)),
+            make(type::tag, 0u, 0u),
+            make(type::packed, 5u, uint64_t{96} | (uint64_t{16} << 32u), 0u)};
+        send(boundary.data(), boundary.size());
+        if (!bridge.flush_committed())
+        {
+            return false;
+        }
+        const auto after = bridge.vertex_pair_stats();
+        const bool hits = enabled && fused;
+        if (after.m_packed - before.m_packed != (hits ? 5u : 0u) ||
+            after.m_reglist - before.m_reglist != (hits ? 4u : 0u) ||
+            bridge.rendered_primitives() - draws != 5u)
+        {
+            return false;
+        }
+        std::vector<uint32_t> pixels, clut;
+        uint32_t width = 0u, height = 0u, scale = 1u;
+        const gpu::DisplaySource source{fb, 1u, PSMCT32, 0u, 0u, 8u, 4u, false};
+        if (!gpu::display(source, pixels, width, height) || pixels.size() != 32u ||
+            (pixels[9u] & 0xffffffu) != 0x674523u ||
+            (pixels[10u] & 0xffffffu) != 0x674524u ||
+            (pixels[11u] & 0xffffffu) != 0u ||
+            (pixels[12u] & 0xffffffu) != 0u ||
+            (pixels[13u] & 0xffffffu) != 0u ||
+            (pixels[14u] & 0xffffffu) != 0x674555u ||
+            (pixels[17u] & 0xffffffu) != 0x674530u ||
+            (pixels[18u] & 0xffffffu) != 0x674531u ||
+            (pixels[19u] & 0xffffffu) != 0u ||
+            (pixels[20u] & 0xffffffu) != 0u)
+        {
+            return false;
+        }
+        gpu::read_state(result, scale, clut);
+        return scale == 1u && result.size() == kMemorySize / 4u;
+    };
+    return run(false, reference) && run(true, candidate) && reference == candidate;
+}
 }
 
 int main(int argc, char** argv)
@@ -1902,6 +2033,10 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "GS state writes candidates=%llu eliminated=%llu\n",
             static_cast<unsigned long long>(writes.m_candidates),
             static_cast<unsigned long long>(writes.m_eliminated));
+        const auto pairs = bridge.vertex_pair_stats();
+        std::fprintf(stderr, "GS fused vertex pairs packed=%llu reglist=%llu\n",
+            static_cast<unsigned long long>(pairs.m_packed),
+            static_cast<unsigned long long>(pairs.m_reglist));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -2110,6 +2245,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS redundant state write reuse: PASS");
+    if (!test_vertex_pairs(bridge))
+    {
+        std::fprintf(stderr, "GS fused vertex pair parity failed\n");
+        return 1;
+    }
+    std::puts("GS fused vertex pair parity: PASS");
 
     std::printf("native GS WebGPU compute: PASS "
                 "(upload=%08x point=%08x)\n", rgba[0], rgba[10u]);
@@ -2120,6 +2261,11 @@ int main(int argc, char** argv)
         !bridge.flush_committed() || !bridge.worker_healthy())
     {
         std::fprintf(stderr, "deferred WebGPU transaction parity failed\n");
+        return 1;
+    }
+    if (!test_vertex_pairs(bridge))
+    {
+        std::fprintf(stderr, "deferred GS fused vertex pair parity failed\n");
         return 1;
     }
     bridge.write_worker_statistics(stderr);
