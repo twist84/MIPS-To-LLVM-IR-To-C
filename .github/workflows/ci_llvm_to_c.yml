@@ -121,6 +121,15 @@ jobs:
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_production_inventory.py \
             build-ee-inventory/r5900/ee_recomp build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
+      - name: Test original autotest comparison infrastructure
+        run: python3 tests_llvm_to_c/test_autotest_comparison.py
+      - name: Compare original ps2autotests C23 pilot
+        run: |
+          python=build-llvm-to-c/ee-venv/bin/python
+          patterns=(cpu/ee/alu cpu/ee_cop0/performance cpu/ee_fpu/arithmetic cpu/ee_simd/arithmetic cpu/vu0_macro/integer vu/lower/branch)
+          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory --output build-ee-inventory/autotests-native --jobs 2 --emit-jobs 1 --report-only
+          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory --output build-ee-inventory/autotests-c23 --jobs 2 --emit-jobs 1 --report-only --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22
+          "$python" tools_r5900/compare_ps2autotests.py --native build-ee-inventory/autotests-native --c23 build-ee-inventory/autotests-c23 --expect 6 --output build-ee-inventory/autotest-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -128,4 +137,7 @@ jobs:
           path: |
             build-ee-inventory/llvm-to-c-inventory/
             build-ee-inventory/c23-complete-audit/
+            build-ee-inventory/autotests-native/runs/
+            build-ee-inventory/autotests-c23/runs/
+            build-ee-inventory/autotest-comparison.json
           if-no-files-found: warn

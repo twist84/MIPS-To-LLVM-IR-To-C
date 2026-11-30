@@ -1787,7 +1787,12 @@ def main(argv=None):
                     raise ValueError("C23 reuse requires authenticated shared IR")
                 if shared_ir.ir_directory(work) != work / "ir":
                     raise ValueError("C23 requires a canonical shared IR directory")
-                prepare_c23_source(elf, work, recomp, entry, functions, ir_sources)
+                try:
+                    prepare_c23_source(elf, work, recomp, entry, functions, ir_sources)
+                except (OSError, ValueError, KeyError, TypeError, RuntimeError,
+                        subprocess.SubprocessError):
+                    print("C23 failure stage: discovery", file=sys.stderr, flush=True)
+                    raise
             metadata = shared_ir.read_json(metadata_path)
             if entry not in covered_pcs(metadata):
                 raise ValueError(f"C23 entry 0x{entry:08x} has no translated block")

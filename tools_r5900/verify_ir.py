@@ -449,9 +449,17 @@ def c23_compile_job(args):
         symbols = [fn.name for fn in module.functions if not fn.is_declaration]
     c_source = stage / "c" / (ir.stem + ".c")
     obj = stage / (ir.stem + ".o")
-    subprocess.run([str(converter), str(ir), str(c_source)], check=True)
-    subprocess.run([str(compiler), *flags, "-c", str(c_source), "-o", str(obj)],
-                   check=True)
+    try:
+        subprocess.run([str(converter), str(ir), str(c_source)], check=True)
+    except (OSError, subprocess.SubprocessError):
+        print("C23 failure stage: translation", file=sys.stderr, flush=True)
+        raise
+    try:
+        subprocess.run([str(compiler), *flags, "-c", str(c_source), "-o", str(obj)],
+                       check=True)
+    except (OSError, subprocess.SubprocessError):
+        print("C23 failure stage: compilation", file=sys.stderr, flush=True)
+        raise
     if file_digest(ir) != ir_hash:
         raise ValueError(f"IR changed during compilation: {ir}")
     if not obj.stat().st_size:

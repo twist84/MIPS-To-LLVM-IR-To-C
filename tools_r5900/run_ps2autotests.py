@@ -193,11 +193,22 @@ def prepare_disc(elf, directory):
     return directory
 
 
+def failure_stage(log, status, backend_started, has_report):
+    for line in log.splitlines():
+        if line.startswith(b"C23 failure stage: "):
+            return line.split(b": ", 1)[1].decode("ascii")
+    if status == "PASS":
+        return None
+    if status == "DIFF":
+        return "transcript"
+    return "execution" if backend_started or has_report else "preparation"
+
+
 def run_case(case, args, manifest, run_dir, reference):
     name = case["name"]
     out = run_dir / name
     out.mkdir(parents=True)
-    result = {"name": name, "reference_revision": manifest["revision"],
+    result = {"name": name, "backend": args.backend, "reference_revision": manifest["revision"],
               "elf_blob": case["elf"]["git_blob"],
               "expected_blob": case["expected"]["git_blob"]}
     start = time.monotonic()
@@ -207,7 +218,8 @@ def run_case(case, args, manifest, run_dir, reference):
             raise ValueError(error)
         if elf.read_bytes()[:4] != b"\x7fELF":
             raise ValueError("reference ELF signature is invalid")
-        work = args.output / "work" / name
+        (out / "expected.out").write_bytes(expected.read_bytes())
+        work = args.output / ("work-c23" if args.backend == "c23" else "work") / name
         report = out / "runner.json"
         disc = prepare_disc(elf, out / "disc")
         command = [sys.executable, str(ROOT / "tools_r5900/run_game.py"), str(elf),
@@ -221,6 +233,8 @@ def run_case(case, args, manifest, run_dir, reference):
                    "--hle-startup", "--kseg-ram", "--memcard-discard-writes",
                    "--disc-folder", str(disc), "--sif-poll-limit=1024",
                    "--report", str(report)]
+        if args.backend == "c23":
+            command.extend(["--llvm-to-c", str(args.llvm_to_c), "--clang", args.clang])
         if args.trace:
             command.append("--trace")
         result["command"] = command
@@ -233,18 +247,28 @@ def run_case(case, args, manifest, run_dir, reference):
             for key in ("snapshot_kind", "exit_name", "dispatches", "final_pc",
                         "cop0_cause", "cop0_epc", "timing_observer_failed"):
                 result[key] = report_data.get(key)
-        guest = extract_guest((out / "run.log").read_bytes())
+        log_data = (out / "run.log").read_bytes()
+        backend_started = any(line.startswith(b"run_game: EE backend=c23, library=")
+                              for line in log_data.splitlines())
+        result["c23_backend_started"] = backend_started
+        guest = extract_guest(log_data)
         (out / "guest.raw").write_bytes(guest)
         status, got, diff = judge(expected.read_bytes(), guest)
         if status == "NO_OUTPUT" and completed.returncode == 1 and not report.is_file():
             status = "ERROR"
+        if args.backend == "c23" and not backend_started:
+            status = "ERROR"
+        stage = failure_stage(log_data, status, backend_started, report.is_file())
+        if args.backend == "c23" and stage is not None and status == "PASS":
+            status = "ERROR"
+        result["failure_stage"] = stage
         result["status"] = status
         result["output_lines"] = len(got)
         (out / "test.out").write_bytes(b"\n".join(got) + (b"\n" if got else b""))
         if diff:
             (out / "test.diff").write_bytes(diff.encode("latin-1"))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        result.update(status="ERROR", error=str(error))
+        result.update(status="ERROR", error=str(error), failure_stage="harness")
     result["seconds"] = round(time.monotonic() - start, 3)
     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result
@@ -258,6 +282,8 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "build/autotests")
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build")
     parser.add_argument("--config", default="Release")
+    parser.add_argument("--llvm-to-c", type=Path, help="opt in to C23 EE compilation")
+    parser.add_argument("--clang", help="C23 compiler; requires --llvm-to-c")
     parser.add_argument("--prebuilt-manifest", type=Path,
                         help="use prebuilt native tools only if revision and SHA-256 match")
     parser.add_argument("--max-dispatches", type=int, default=2000000,
@@ -277,6 +303,17 @@ def main():
     if (min(args.max_dispatches, args.timeout_seconds) <= 0 or args.auto_expand < 0
             or not 1 <= args.jobs <= 32 or not 1 <= args.emit_jobs <= 32):
         parser.error("invalid execution budget; --jobs and --emit-jobs must be in [1, 32]")
+    args.backend = "c23" if args.llvm_to_c is not None else "native"
+    if args.backend == "c23":
+        if sys.platform != "linux" or not args.clang or args.emit_opt > 3:
+            parser.error("C23 requires Linux, --clang and O0..O3")
+        args.llvm_to_c = args.llvm_to_c.resolve()
+        compiler = shutil.which(args.clang)
+        if not args.llvm_to_c.is_file() or compiler is None:
+            parser.error("C23 converter or compiler not found")
+        args.clang = str(Path(compiler).resolve())
+    elif args.clang is not None:
+        parser.error("--clang requires --llvm-to-c")
     for attr in ("cache", "output", "build_dir"):
         setattr(args, attr, getattr(args, attr).resolve())
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
@@ -334,6 +371,11 @@ def execute_suite(args, manifest, cases):
         (run_dir / "native-build.log").write_text(
             "Verified prebuilt tools against the exact source revision and SHA-256.\n",
             encoding="utf-8")
+    backend_identity = {"backend": args.backend, "optimization_level": args.emit_opt}
+    if args.backend == "c23":
+        from verify_ir import c23_tool_identity
+        _, _, _, backend_identity = c23_tool_identity(
+            args.emit_opt, args.llvm_to_c, args.clang)
     prepared = prepare_references(cases, args, manifest)
     execution_start = time.monotonic()
     workers = min(args.jobs, len(cases))
@@ -346,6 +388,7 @@ def execute_suite(args, manifest, cases):
     counts = {status: sum(r["status"] == status for r in results)
               for status in ("PASS", "DIFF", "INCOMPLETE", "NO_OUTPUT", "ERROR")}
     summary = {"runtime_revision": revision, "native_tool_sha256": tool_hashes,
+               "backend": args.backend, "backend_identity": backend_identity,
                "reference_revision": manifest["revision"],
                "suite_total": len(manifest["tests"]), "selected": len(cases),
                "jobs": args.jobs, "effective_jobs": workers, "emit_jobs": args.emit_jobs,
@@ -355,6 +398,7 @@ def execute_suite(args, manifest, cases):
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     rows = ["# ps2autotests output comparison", "",
             f"Runtime: {revision}; reference: {manifest['revision']}.",
+            f"EE backend: {args.backend}; optimization: O{args.emit_opt}.",
             f"Selected {len(cases)}/{len(manifest['tests'])}; exact output matches: {counts['PASS']}.",
             f"Test workers: {workers}; emit workers/test: {args.emit_jobs}.",
             f"Suite wall: {suite_wall}s; execution wall: {execution_wall}s; "

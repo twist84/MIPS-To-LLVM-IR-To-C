@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Regression for original-autotest comparison and failure attribution."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools_r5900"))
+from compare_ps2autotests import compare
+from run_ps2autotests import blob_hash, failure_stage
+
+
+class ComparisonTests(unittest.TestCase):
+    def test_backend_receipts(self):
+        expected = b"-- TEST BEGIN\nvalue\n-- TEST END\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for backend in ("native", "c23"):
+                run = root / backend / "runs" / "one"
+                case = run / "cpu/ee/alu"
+                case.mkdir(parents=True)
+                (case / "expected.out").write_bytes(expected)
+                (case / "test.out").write_bytes(expected)
+                row = {"name": "cpu/ee/alu", "status": "PASS", "elf_blob": "elf",
+                       "expected_blob": blob_hash(expected), "reference_revision": "ref",
+                       "c23_backend_started": backend == "c23"}
+                receipt = {"backend": backend, "runtime_revision": "runtime",
+                           "native_tool_sha256": {}, "reference_revision": "ref",
+                           "suite_total": 55, "selected": 1, "results": [row],
+                           "backend_identity": {"optimization_level": 0}}
+                (run / "summary.json").write_text(json.dumps(receipt), encoding="utf-8")
+            result = compare(root / "native", root / "c23", 1)
+            self.assertEqual(set(result["counts"].values()), {1})
+            case = root / "c23/runs/one/cpu/ee/alu"
+            (case / "test.out").write_bytes(expected.replace(b"value", b"other"))
+            result = compare(root / "native", root / "c23", 1)
+            self.assertEqual(result["counts"], {"native_expected": 1,
+                                               "c23_expected": 0, "backend_equal": 0})
+            self.assertIsNotNone(result["results"][0]["first_different_byte"])
+            (case / "expected.out").write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                compare(root / "native", root / "c23", 1)
+
+    def test_failure_stage(self):
+        self.assertEqual(failure_stage(b"C23 failure stage: translation\n", "PASS",
+                                       True, True), "translation")
+        self.assertEqual(failure_stage(b"", "DIFF", True, True), "transcript")
+        self.assertEqual(failure_stage(b"", "NO_OUTPUT", True, True), "execution")
+        self.assertIsNone(failure_stage(b"", "PASS", True, True))
+
+
+if __name__ == "__main__":
+    unittest.main()

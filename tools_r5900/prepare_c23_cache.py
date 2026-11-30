@@ -181,9 +181,13 @@ def prepare(elf, work, recomp, converter, clang, cxx, opt, jobs,
             verify_ir.emit_c23_objects(files, generation / "objects", opt, converter, clang,
                                       previous=reuse, append_only=append_only, jobs=jobs)
             library = generation / "link" / "game.so"
-            subprocess.run([sys.executable, str(Path(__file__).with_name("link_native_objects.py")),
-                            str(metadata), str(generation / "objects"), str(library),
-                            "--backend=c23", "--cxx", cxx], check=True)
+            try:
+                subprocess.run([sys.executable, str(Path(__file__).with_name("link_native_objects.py")),
+                                str(metadata), str(generation / "objects"), str(library),
+                                "--backend=c23", "--cxx", cxx], check=True)
+            except (OSError, subprocess.SubprocessError):
+                print("C23 failure stage: linking", file=sys.stderr, flush=True)
+                raise
             receipt = {
                 "identity": identity,
                 "objects_sha256": verify_ir.file_digest(generation / "objects" / "objects-c23.json"),
