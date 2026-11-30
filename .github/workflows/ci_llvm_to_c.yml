@@ -609,53 +609,29 @@ jobs:
           path: build-llvm-to-c-windows/llvm_to_c/llvm_to_c.exe
           if-no-files-found: error
           retention-days: 14
-      - name: Set up Python 3.12 for production EE emitter
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          architecture: x64
       - name: Restore pinned Windows llvmlite wheel
         id: windows-wheel
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/foundation-wheels-win
           key: foundation-wheel-v1-Windows-${{ runner.arch }}-cpython-312-llvmlite-0.50.0
-      - name: Download pinned Windows llvmlite wheel
-        if: steps.windows-wheel.outputs.cache-hit != 'true'
-        run: python -m pip download --only-binary=:all: --no-deps --dest "$env:RUNNER_TEMP/foundation-wheels-win" llvmlite==0.50.0
+      - name: Run Windows EE production object gate
+        shell: pwsh
+        run: |
+          & ./tools_r5900/ci/test_windows_ee_objects.ps1
       - name: Save Windows llvmlite wheel
-        if: steps.windows-wheel.outputs.cache-hit != 'true'
+        if: always() && steps.windows-wheel.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/foundation-wheels-win
           key: ${{ steps.windows-wheel.outputs.cache-primary-key }}
-      - name: Install pinned llvmlite
-        run: python -m pip install --no-index --find-links "$env:RUNNER_TEMP/foundation-wheels-win" llvmlite==0.50.0
-      - name: Configure production EE fixture build on Windows
-        shell: pwsh
-        run: |
-          cmake -S . -B build-ee-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            "-DCMAKE_C_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang.exe" `
-            "-DCMAKE_CXX_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL `
-            -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=OFF
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build Windows EE object fixtures
-        run: |
-          cmake --build build-ee-windows --parallel 2 --target ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_checked_ir_fixture ee_mmi_ir_fixture ee_fpu_compare_ir_fixture ee_vu0_transfer_ir_fixture
-      - name: Inventory production Windows EE IR
-        run: |
-          python tests_llvm_to_c/audit_ee_ir.py build-llvm-to-c-windows/llvm_to_c/llvm_to_c.exe build-ee-windows/r5900 build-ee-windows/llvm-to-c-inventory "$env:FOUNDATION_LLVM_SDK/bin/clang.exe" --ee-object-pilot
-      - name: Test Windows EE COFF emission, execution and immutable reuse
-        run: |
-          python tests_llvm_to_c/test_ee_build.py build-ee-windows/llvm-to-c-inventory build-ee-windows/r5900/ee_core.lib build-llvm-to-c-windows/llvm_to_c/llvm_to_c.exe "$env:FOUNDATION_LLVM_SDK/bin/clang.exe"
       - name: Upload Windows EE inventory
-        if: always() && hashFiles('build-ee-windows/llvm-to-c-inventory/inventory.json') != ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: llvm-to-c-windows-ee-inventory
           path: build-ee-windows/llvm-to-c-inventory/
-          if-no-files-found: error
+          if-no-files-found: warn
 
   linux:
     name: linux
