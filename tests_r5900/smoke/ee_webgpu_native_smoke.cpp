@@ -1228,6 +1228,101 @@ bool test_gpu_triangle_cull()
     ++g_setup_generation;
     return true;
 }
+
+bool test_register_resident_raster()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t fb = 0x1c00u, zb = 0x1d00u;
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].zbuf = zb / 32u;
+    state.ctx[0].test = (1u << 16u) | (1u << 17u); // ZTE / ALWAYS
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    Vertex v{};
+    v.r = 10u;
+    v.g = 0x22u;
+    v.a = 0x80u;
+    v.z = 100u;
+    const char* pilot = std::getenv("PS2_GS_RASTER_RESIDENT");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto before = gpu::register_resident_batches();
+    ++g_setup_generation;
+    gpu::draw(state, &v, 1);
+
+    // Reuse the same destination across setup changes. First reject
+    // a smaller Z, then blend with the stored colour and preserve G.
+    state.prim = 1u << 6u;
+    state.ctx[0].frame |= uint64_t{0x0000ff00u} << 32u;
+    state.ctx[0].alpha = uint64_t{0x68u} | (uint64_t{128u} << 32u);
+    state.ctx[0].test = (1u << 16u) | (3u << 17u) | (1u << 14u) | (1u << 15u);
+    ++g_setup_generation;
+    v.r = 100u;
+    v.g = 0x10u;
+    v.a = 0x40u;
+    v.z = 90u;
+    gpu::draw(state, &v, 1);
+    v.r = 20u;
+    v.z = 110u;
+    gpu::draw(state, &v, 1);
+    // DATE must now reject this primitive: the resident alpha is 0x40.
+    v.r = 100u;
+    v.z = 120u;
+    gpu::draw(state, &v, 1);
+
+    std::vector<uint8_t> vram(kMemorySize);
+    std::vector<uint32_t> tables;
+    swizzle_tables(tables);
+    const auto read = [&](uint32_t base, uint32_t table)
+    {
+        uint32_t value = 0u;
+        std::memcpy(&value, vram.data() + base * 256u + tables[table], sizeof(value));
+        return value;
+    };
+    if (!gpu::download_checked(vram.data()) ||
+        read(fb, 0u) != 0x4000221eu || read(zb, 2048u) != 110u ||
+        gpu::register_resident_batches() != before + (enabled ? 1u : 0u))
+    {
+        std::fprintf(stderr, "GS resident blend/mask/DATE/Z mismatch fb=%08x z=%u\n",
+            read(fb, 0u), read(zb, 2048u));
+        return false;
+    }
+
+    // Unsupported ownership cases must use ordinary immediate stores.
+    const auto after = gpu::register_resident_batches();
+    state.prim = 0u;
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].zbuf = fb / 32u;
+    state.ctx[0].test = (1u << 16u) | (1u << 17u);
+    ++g_setup_generation;
+    gpu::draw(state, &v, 1);
+    gpu::draw(state, &v, 1);
+    gpu::flush();
+    state.ctx[0].frame |= uint64_t{PSMCT16} << 24u;
+    state.ctx[0].test = 0u;
+    ++g_setup_generation;
+    gpu::draw(state, &v, 1);
+    gpu::draw(state, &v, 1);
+    gpu::flush();
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{127} << 16u) | (uint64_t{63} << 48u);
+    ++g_setup_generation;
+    gpu::draw(state, &v, 1);
+    v.x = 64u * 16u;
+    gpu::draw(state, &v, 1);
+    gpu::flush();
+    state.prim = (1u << 4u) | (1u << 8u);
+    state.ctx[0].tex0 = 0x1b00u | (uint64_t{1} << 14u) |
+        (uint64_t{1} << 34u) | (uint64_t{1} << 35u);
+    ++g_setup_generation;
+    v.x = 0u;
+    gpu::draw(state, &v, 1);
+    gpu::draw(state, &v, 1);
+    gpu::flush();
+    ++g_setup_generation;
+    return gpu::register_resident_batches() == after;
+}
 }
 
 int main(int argc, char** argv)
@@ -1286,6 +1381,8 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_parallel_compaction_dispatches()));
         std::fprintf(stderr, "GS GPU triangle setup dispatches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_triangle_setup_dispatches()));
+        std::fprintf(stderr, "GS register-resident batches=%llu\n",
+            static_cast<unsigned long long>(ps2::gs::gpu::register_resident_batches()));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -1330,6 +1427,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS GPU triangle cull: PASS");
+    if (!test_register_resident_raster())
+    {
+        std::fprintf(stderr, "GS register-resident raster failed\n");
+        return 1;
+    }
+    std::puts("GS register-resident raster: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
