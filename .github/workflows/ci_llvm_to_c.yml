@@ -109,9 +109,19 @@ jobs:
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_runtime_bundle.py \
             build-ee-inventory/r5900 build-llvm-to-c/iop-tool \
             build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
+      - name: Audit complete emitted fixture inventory
+        run: |
+          python3 tests_llvm_to_c/test_inventory_audit.py \
+            build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
+          python3 tools_r5900/audit_c23_inventory.py \
+            --inventory fixtures=build-ee-inventory/llvm-to-c-inventory \
+            --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22 \
+            --out build-ee-inventory/c23-complete-audit --opt 2 --jobs 2 --expect-modules 106
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: llvm-to-c-ee-inventory
-          path: build-ee-inventory/llvm-to-c-inventory/
+          path: |
+            build-ee-inventory/llvm-to-c-inventory/
+            build-ee-inventory/c23-complete-audit/
           if-no-files-found: warn

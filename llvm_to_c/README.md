@@ -353,7 +353,28 @@ counts and architectural stop state. The existing boot-session wrapper
 accepts the same explicit C23 flags and records backend and bundle digests
 when replay provenance is requested. Graphics and Windows remain deferred.
 
-Next: expand complete inventory and retail validation. Evaluate JuliaHubOSS
+## Complete emitted IR audit
+
+```sh
+python tools_r5900/audit_c23_inventory.py \
+  --inventory ee=generated/GAME_CRC/ee/ir \
+  --inventory iop=generated/GAME_CRC/aot-c23/iop/ir \
+  --inventory vu1=generated/GAME_CRC/aot-c23/vu1/ir \
+  --llvm-to-c /path/to/llvm_to_c --clang clang-22 \
+  --out audit-c23 --opt 2 --jobs 8
+```
+
+This Linux diagnostic enumerates every .ll and .bc in the explicitly supplied
+directories, retains source hashes, verified instruction/type counts, first
+converter rejection, stage logs, timings, per-process peak RSS (GNU time),
+generated C and comparable native/C23 object sizes. The native reference uses
+the same Clang on original LLVM IR; it is not the llvmlite production profile.
+Matched byte totals exclude failed modules. A failure is reported even when
+other modules succeed; no failed conversion is compiled or used for dispatch.
+The audit never publishes runtime caches. The workflow audits the complete
+106-module emitted fixture inventory, not a retail ELF inventory.
+
+Next: expand production ELF inventory and retail validation. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
 MSVC's native C frontend is not a baseline requirement; clang-cl or Clang
