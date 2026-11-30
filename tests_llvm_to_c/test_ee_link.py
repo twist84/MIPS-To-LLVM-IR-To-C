@@ -11,8 +11,8 @@ recomp, converter = (Path(value).resolve() for value in sys.argv[1:3])
 clang = sys.argv[3]
 windows = sys.platform == "win32"
 link_only = sys.argv[4:] == ["--link-only"]
-if (sys.argv[4:] and not link_only) or (windows and not link_only):
-    raise SystemExit("Windows currently requires --link-only; runner and live-expansion gates remain separate")
+if sys.argv[4:] and not link_only:
+    raise SystemExit("optional test mode must be --link-only")
 cxx = str(Path(clang).resolve().with_name("clang++.exe")) if windows else "c++"
 link_flags = (["--rtlib=compiler-rt", "-fms-runtime-lib=dll", "-fuse-ld=lld",
                "-Wl,/STACK:8388608"] if windows else ["-ldl"])
@@ -213,8 +213,8 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
     # Cold C23 orchestration may not create any native LLVM guest artifacts.
     cold = work / "cold-ee"
     native_report, c23_report = work / "native-run.json", work / "c23-run.json"
-    runner = recomp.with_name("ee_game_runner")
-    native_command = [runner, elf, work / "llvm-chunked" / "game.so",
+    runner = recomp.with_name("ee_game_runner.exe" if windows else "ee_game_runner")
+    native_command = [runner, elf, work / "llvm-chunked" / lib_name,
                       "--max-dispatches=16", "--entry=0x00100008", "--ee-clock=off",
                       "--kseg-ram", "--memcard-discard-writes", f"--report={native_report}"]
     baseline = subprocess.run([str(arg) for arg in native_command], capture_output=True,
@@ -237,7 +237,8 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
     assert c_state["dispatches"] >= 2
     assert not (cold / "objects").exists()
     assert not (cold / "translation-cache.json").exists()
-    assert not (cold / "libgame-translated.so").exists()
+    translated_library = "game-translated.dll" if windows else "libgame-translated.so"
+    assert not (cold / translated_library).exists()
     active = cold.with_name(cold.name + "-c23") / "active.json"
     saved_pointer = digest(active)
     saved_metadata = digest(cold / "ir" / "ee_functions.json")
@@ -291,7 +292,7 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
     assert len(list(cache_root.glob("generation-*"))) == 2
     assert not (live_work / "objects").exists()
     assert not (live_work / "translation-cache.json").exists()
-    assert not (live_work / "libgame-translated.so").exists()
+    assert not (live_work / translated_library).exists()
     print("EE C23 live expansion: one process, 1 reused object, 1 new object, native parity PASS")
 
     # Canonical relative metadata, authenticated shared IR and ELF-specific

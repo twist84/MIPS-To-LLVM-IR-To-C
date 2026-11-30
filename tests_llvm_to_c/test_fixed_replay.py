@@ -1,5 +1,6 @@
 """Real fixed-inventory native/C23 differential replay on a synthetic ELF."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -18,9 +19,10 @@ with tempfile.TemporaryDirectory(prefix="c23-fixed-replay-") as temporary:
     make_repeated_dispatch_elf(elf)
     (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\TEST.ELF;1\nVER = 1.00\nVMODE = NTSC\n")
     output = work / "comparison"
+    executable_suffix = ".exe" if os.name == "nt" else ""
     command = [sys.executable, root / "tools_r5900/compare_ee_c23_replay.py", elf,
-               "--runner", Path(build) / "ee_game_runner",
-               "--ee-recomp", Path(build) / "ee_recomp",
+               "--runner", Path(build) / f"ee_game_runner{executable_suffix}",
+               "--ee-recomp", Path(build) / f"ee_recomp{executable_suffix}",
                "--llvm-to-c", converter, "--clang", clang, "--disc", disc,
                "--out", output, "--max-dispatches", "64"]
     result = subprocess.run([str(arg) for arg in command], timeout=240)

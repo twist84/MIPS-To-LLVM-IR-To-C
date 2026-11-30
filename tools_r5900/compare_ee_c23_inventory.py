@@ -4,10 +4,11 @@ import argparse
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import time
 
-from audit_c23_inventory import digest, measure
+from audit_c23_inventory import digest, measure as gnu_measure
 import link_native_objects as linker
 import run_game
 import shared_ee_ir as shared_ir
@@ -15,6 +16,24 @@ from r5900_layout import game_identity
 from ee_ownership_binary import native_executable_sections
 
 TOOLS = Path(__file__).resolve().parent
+
+
+def measure_stage(command, log, timeout):
+    if sys.platform == "linux":
+        return gnu_measure(command, log, timeout)
+    started = time.monotonic()
+    try:
+        result = subprocess.run(command, capture_output=True, text=True,
+                                errors="replace", timeout=timeout, check=False)
+        code, stdout, stderr = result.returncode, result.stdout, result.stderr
+    except subprocess.TimeoutExpired as exc:
+        code = 124
+        stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        stderr = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        stderr += "\nComparison stage timed out"
+    elapsed = time.monotonic() - started
+    log.write_text(stdout + "\n--- stderr ---\n" + stderr, encoding="utf-8")
+    return {"exit_code": code, "seconds": elapsed, "peak_rss_kib": None}, stdout, stderr
 
 
 def main():
@@ -30,8 +49,10 @@ def main():
     args = parser.parse_args()
     report = None
     try:
-        if sys.platform != "linux" or not Path("/usr/bin/time").is_file():
-            raise ValueError("production comparison currently requires Linux and GNU time")
+        if sys.platform not in ("linux", "win32"):
+            raise ValueError("production comparison currently supports Linux and Windows x64")
+        if sys.platform == "linux" and not Path("/usr/bin/time").is_file():
+            raise ValueError("Linux production comparison requires GNU time")
         if args.timeout < 1:
             raise ValueError("timeout must be positive")
         elf, recomp, converter = (p.resolve(strict=True) for p in
@@ -57,7 +78,7 @@ def main():
         start = time.monotonic()
 
         def stage(name, command):
-            metrics, _, stderr = measure(command, out / (name + ".log"), args.timeout)
+            metrics, _, stderr = measure_stage(command, out / (name + ".log"), args.timeout)
             report["stages"][name] = metrics
             if metrics["exit_code"]:
                 raise ValueError(f"{name} failed: {stderr.strip()}; see {name}.log")
@@ -100,10 +121,11 @@ def main():
                 raise ValueError(f"incomplete or changed {backend} object inventory")
             manifests[backend] = rows
             linker.load_inputs(meta_path, objects, backend)
-            library = out / backend / "link" / "game.so"
+            library = out / backend / "link" / ("game.dll" if sys.platform == "win32" else "game.so")
             stage(backend + "_link", [sys.executable, TOOLS / "link_native_objects.py",
                                       meta_path, objects, library, f"--backend={backend}"])
-            linked = shared_ir.read_json(library.with_suffix(".so.link.json"))
+            linked = shared_ir.read_json(
+                library.with_suffix(library.suffix + ".link.json"))
             if (not linked["complete"] or linked["backend"] != backend or
                     linked["function_count"] != count or linked["object_count"] != count or
                     linked["library_sha256"] != digest(library) or

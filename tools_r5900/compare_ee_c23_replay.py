@@ -61,8 +61,8 @@ def main():
     args = parser.parse_args()
     report = None
     try:
-        if sys.platform != "linux":
-            raise ValueError("fixed-inventory comparison currently requires Linux")
+        if sys.platform not in ("linux", "win32"):
+            raise ValueError("fixed-inventory comparison currently supports Linux and Windows x64")
         if min(args.max_dispatches, args.timeout, args.trace_every, args.compile_timeout) <= 0:
             raise ValueError("limits must be positive")
         if (max(args.max_dispatches, args.trace_every) > 0xffffffff or
@@ -130,7 +130,8 @@ def main():
         for backend in ("llvm", "c23"):
             arm = out / backend
             arm.mkdir()
-            library = inventory / backend / "link/game.so"
+            library = inventory / backend / "link" / (
+                "game.dll" if sys.platform == "win32" else "game.so")
             if sha(library) != receipt["backends"][backend]["library_sha256"]:
                 raise ValueError(f"{backend} library receipt mismatch")
             command = [str(inputs["runner"]), str(inputs["elf"]), str(library),
