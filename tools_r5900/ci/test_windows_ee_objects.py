@@ -50,13 +50,15 @@ def main():
     run("cmake", "--build", build, "--parallel", "2", "--target",
         "ee_scalar_specialize_ir_fixture", "ee_control_flow_ir_fixture",
         "ee_checked_ir_fixture", "ee_mmi_ir_fixture", "ee_fpu_compare_ir_fixture",
-        "ee_vu0_transfer_ir_fixture")
+        "ee_vu0_transfer_ir_fixture", "ee_recomp")
     fixtures = build / "r5900"
     inventory = build / "llvm-to-c-inventory"
     run(python, "tests_llvm_to_c/audit_ee_ir.py", converter, fixtures, inventory,
         clang, "--ee-object-pilot")
     run(python, "tests_llvm_to_c/test_ee_build.py", inventory,
         fixtures / "ee_core.lib", converter, clang)
+    run(python, "tests_llvm_to_c/test_ee_link.py", fixtures / "ee_recomp.exe",
+        converter, clang, "--link-only")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,14 @@ import tempfile
 
 recomp, converter = (Path(value).resolve() for value in sys.argv[1:3])
 clang = sys.argv[3]
+windows = sys.platform == "win32"
+link_only = sys.argv[4:] == ["--link-only"]
+if (sys.argv[4:] and not link_only) or (windows and not link_only):
+    raise SystemExit("Windows currently requires --link-only; runner/cache gates are separate")
+cxx = str(Path(clang).resolve().with_name("clang++.exe")) if windows else "c++"
+link_flags = (["--rtlib=compiler-rt", "-fms-runtime-lib=dll", "-fuse-ld=lld",
+               "-Wl,/STACK:8388608"] if windows else ["-ldl"])
+lib_name = "game.dll" if windows else "game.so"
 root = Path(__file__).resolve().parents[1]
 emitter = root / "tools_r5900" / "verify_ir.py"
 linker = root / "tools_r5900" / "link_native_objects.py"
@@ -68,22 +76,30 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
     assert a["object_count"] == b["object_count"] == len(functions)
     for x, y in zip(a["objects"], b["objects"], strict=True):
         assert all(x[k] == y[k] for k in ("input", "ir_sha256", "defined_symbols"))
-    exe = work / "dispatch"
-    run("c++", "-std=c++23", "-O2", "-I", include, "-I", include / "ee",
-        "-I", root / "r5900" / "src" / "runtime", driver, "-ldl", "-o", exe)
+    exe = work / ("dispatch.exe" if windows else "dispatch")
+    run(cxx, "-std=c++23", "-O2", "-I", include, "-I", include / "ee",
+        "-I", root / "r5900" / "src" / "runtime", driver, *link_flags, "-o", exe)
     for dispatch in ("chunked", "data"):
         outputs = []
         for backend, objects in (("llvm", native), ("c23", c23)):
-            library = work / f"{backend}-{dispatch}" / "game.so"
+            library = work / f"{backend}-{dispatch}" / lib_name
             args = [sys.executable, linker, metadata, objects, library,
-                    f"--backend={backend}"]
+                    f"--backend={backend}", f"--cxx={cxx}"]
             if dispatch == "data":
                 args.append("--data-dispatch")
             run(*args)
-            linked = json.loads(library.with_suffix(".so.link.json").read_text())
+            linked = json.loads(library.with_suffix(library.suffix + ".link.json").read_text())
             assert linked["complete"] and linked["backend"] == backend
             assert linked["library_sha256"] == digest(library)
             assert linked["function_count"] == len(functions)
+            if windows:
+                data = library.read_bytes()
+                assert data[:2] == b"MZ"
+                pe = struct.unpack_from("<I", data, 0x3c)[0]
+                assert data[pe:pe+4] == b"PE\0\0"
+                machine, = struct.unpack_from("<H", data, pe + 4)
+                characteristics, = struct.unpack_from("<H", data, pe + 22)
+                assert machine == 0x8664 and characteristics & 0x2000
             if backend == "c23":
                 assert linked["object_manifest_sha256"] == digest(receipt)
                 before = digest(library)
@@ -92,7 +108,7 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
             outputs.append(subprocess.check_output([str(exe), str(library)], timeout=60))
         assert outputs[0] == outputs[1], dispatch
         assert len(outputs[0].splitlines()) == 64
-    failed = work / "failed" / "game.so"
+    failed = work / "failed" / lib_name
     assert "manifest not found" in refuse(sys.executable, linker, metadata, c23, failed)
     assert not failed.parent.exists()
     assert "manifest not found" in refuse(sys.executable, linker, metadata, native, failed,
@@ -111,6 +127,8 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
     assert not failed.parent.exists()
     print(f"EE production linker: {len(functions)} discovered modules, "
           "128 dispatcher comparisons, atomic refusal PASS")
+    if link_only:
+        sys.exit(0)
 
     # The real game runner must load the same C23 library ABI as native LLVM.
     # Cold C23 orchestration may not create any native LLVM guest artifacts.

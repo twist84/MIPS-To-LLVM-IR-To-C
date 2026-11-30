@@ -4,7 +4,51 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
+
+namespace
+{
+#if defined(_WIN32)
+using t_library = HMODULE;
+
+t_library open_library(const char* path)
+{
+    return LoadLibraryA(path);
+}
+
+FARPROC load_symbol(t_library library, const char* name)
+{
+    return GetProcAddress(library, name);
+}
+
+bool close_library(t_library library)
+{
+    return FreeLibrary(library) != 0;
+}
+#else
+using t_library = void*;
+
+t_library open_library(const char* path)
+{
+    return dlopen(path, RTLD_NOW | RTLD_LOCAL);
+}
+
+void* load_symbol(t_library library, const char* name)
+{
+    return dlsym(library, name);
+}
+
+bool close_library(t_library library)
+{
+    return dlclose(library) == 0;
+}
+#endif
+}
 
 int main(int argc, char** argv)
 {
@@ -12,19 +56,23 @@ int main(int argc, char** argv)
     {
         return 1;
     }
-    void* library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    const t_library library = open_library(argv[1]);
     if (library == nullptr)
     {
+#if defined(_WIN32)
+        std::fprintf(stderr, "LoadLibrary failed: %lu\n", static_cast<unsigned long>(GetLastError()));
+#else
         std::fprintf(stderr, "%s\n", dlerror());
+#endif
         return 1;
     }
     using t_run = uint32_t (*)(ee::s_ee_cpu_state*, ee::s_ee_runtime*,
         uint32_t, uint32_t*, uint32_t*, uint32_t*);
     using t_resolve = ee::t_ee_translated_entry (*)(uint32_t);
     using t_owner = uint32_t (*)(uint32_t, ee::t_ee_translated_entry);
-    const auto run = reinterpret_cast<t_run>(dlsym(library, "ee_game_run"));
-    const auto resolve = reinterpret_cast<t_resolve>(dlsym(library, "ee_game_resolve_entry"));
-    const auto owner = reinterpret_cast<t_owner>(dlsym(library, "ee_game_resolve_owner"));
+    const auto run = reinterpret_cast<t_run>(load_symbol(library, "ee_game_run"));
+    const auto resolve = reinterpret_cast<t_resolve>(load_symbol(library, "ee_game_resolve_entry"));
+    const auto owner = reinterpret_cast<t_owner>(load_symbol(library, "ee_game_resolve_owner"));
     if (!run || !resolve || !owner || !resolve(0x100008u) || !resolve(0x100040u) ||
         owner(0x100008u, resolve(0x100008u)) != 0x100008u ||
         owner(0x100040u, resolve(0x100040u)) != 0x100040u)
@@ -58,6 +106,5 @@ int main(int argc, char** argv)
         }
         std::puts("");
     }
-    dlclose(library);
-    return 0;
+    return close_library(library) ? 0 : 1;
 }

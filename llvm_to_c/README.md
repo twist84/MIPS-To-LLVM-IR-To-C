@@ -506,3 +506,15 @@ raw transcripts, including callback and architectural state. Serial/parallel
 byte identity, reuse, corruption repair, append-only failure isolation and
 compiler-header invalidation remain mandatory. Production DLL linking and
 game-runner selection are not enabled by this object-only gate.
+
+### Windows production EE DLL gate (Stage 18D.3)
+
+The production linker accepts an explicitly selected C23 backend on Windows
+x64 with fresh DLL output only. Its C++ runtime and dispatch glue and C data
+table use the same dynamic CRT as generated guest objects. Clang compiler-rt
+builtins are linked explicitly. The existing ELF-discovery regression tests
+both chunked and data dispatch, validates AMD64 PE DLL headers, loads the
+actual exports through Win32, and compares 128 dispatcher cases including
+ownership and relocated function pointers. Native output is still the default.
+The Windows test stops at the DLL gate; active cache publication, game runner
+selection and live expansion remain separate guarded stages.

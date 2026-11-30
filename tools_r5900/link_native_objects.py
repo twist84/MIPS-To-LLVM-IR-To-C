@@ -871,9 +871,11 @@ def main():
     # C23 linking is intentionally isolated until runtime-cache integration.
     # Publish the shared library, receipt and host glue as one directory.
     try:
-        if (sys.platform != "linux" or args.cache_base or args.pdb or
+        if (sys.platform not in ("linux", "win32") or args.cache_base or args.pdb or
                 args.record_link_identity or os.environ.get("PS2_NATIVE_ALU_CERTIFICATES") == "1"):
-            raise ValueError("C23 link currently requires Linux and isolated fresh output")
+            raise ValueError("C23 link requires Linux or Windows x64 and isolated fresh output")
+        if sys.platform == "win32" and args.output.suffix.lower() != ".dll":
+            raise ValueError("C23 Windows link requires a DLL output")
         destination = args.output.absolute().parent
         if destination.exists() or destination.is_symlink():
             raise ValueError("C23 link requires a fresh output directory")
@@ -961,6 +963,8 @@ def link(args):
         compile_flags = ["-std=c++23", f"-O{args.dispatcher_opt}"]
         if sys.platform in ("linux", "darwin"):
             compile_flags.append("-fPIC")
+        if sys.platform == "win32" and args.backend == "c23":
+            compile_flags += ["-fms-runtime-lib=dll", "-mno-incremental-linker-compatible"]
         if args.pdb:
             compile_flags += ["-g", "-gcodeview"]
         cache_base = args.cache_base.resolve() if args.cache_base else args.output
@@ -971,6 +975,8 @@ def link(args):
         runtime_flags = ["-std=c++23", "-O2"]
         if sys.platform in ("linux", "darwin"):
             runtime_flags.append("-fPIC")
+        if sys.platform == "win32" and args.backend == "c23":
+            runtime_flags += ["-fms-runtime-lib=dll", "-mno-incremental-linker-compatible"]
         if args.pdb:
             runtime_flags += ["-g", "-gcodeview"]
 
@@ -984,6 +990,8 @@ def link(args):
                 build_dispatch_data_source(metadata, functions), encoding="utf-8"
             )
             data_flags = ["-x", "c", "-O0"]
+            if sys.platform == "win32" and args.backend == "c23":
+                data_flags += ["-fms-runtime-lib=dll", "-mno-incremental-linker-compatible"]
             if sys.platform in ("linux", "darwin"):
                 data_flags.append("-fPIC")
             subprocess.run(
@@ -1046,6 +1054,8 @@ def link(args):
             command += ["-dynamiclib", "-fPIC"]
         elif sys.platform == "win32":
             command += ["-shared"]
+            if args.backend == "c23":
+                command += ["-fms-runtime-lib=dll", "--rtlib=compiler-rt", "-fuse-ld=lld"]
             if args.pdb:
                 command += windows_pdb_link_flags(pdb_path)
         else:
