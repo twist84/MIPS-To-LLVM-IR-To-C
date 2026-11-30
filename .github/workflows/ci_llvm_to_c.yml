@@ -104,6 +104,11 @@ jobs:
         run: |
           python3 tests_llvm_to_c/test_vu1_build.py \
             build-ee-inventory/r5900 build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
+      - name: Test unified C23 runtime bundle
+        run: |
+          build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_runtime_bundle.py \
+            build-ee-inventory/r5900 build-llvm-to-c/iop-tool \
+            build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

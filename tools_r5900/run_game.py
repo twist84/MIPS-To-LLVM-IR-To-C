@@ -1562,6 +1562,8 @@ def main(argv=None):
     parser.add_argument("--llvm-to-c", type=Path,
                         help="opt in to the C23 EE backend using this converter")
     parser.add_argument("--clang", help="explicit C23 compiler executable")
+    parser.add_argument("--c23-aot-bundle", type=Path,
+                        help="verified C23 IOP libraries and statically linked VU1 runner")
     parser.add_argument("--emit-jobs", type=int, default=2,
                         help="parallel LLVM object-emission processes (default: 2)")
     parser.add_argument("--max-dispatches", type=int, default=10000)
@@ -1656,8 +1658,10 @@ def main(argv=None):
                 args.pdb or args.extra_functions or args.replay_after_expand):
             parser.error("C23 EE runner requires Linux, --clang, O0..O3 and "
                          "no replay expansion, extra functions or PDB")
-    elif args.clang is not None:
-        parser.error("--clang requires --llvm-to-c")
+    elif args.clang is not None or args.c23_aot_bundle is not None:
+        parser.error("--clang and --c23-aot-bundle require --llvm-to-c")
+    if args.c23_aot_bundle is not None and (args.gs_webgpu_window or args.gs_webgpu_snapshot):
+        parser.error("C23 AOT bundle runner is headless without WebGPU")
     if not 1 <= args.emit_jobs <= 32:
         parser.error("--emit-jobs must be between 1 and 32")
     if args.max_dispatches <= 0 or args.max_dispatches > 0xFFFFFFFF:
@@ -1717,6 +1721,7 @@ def main(argv=None):
     if args.link_only and args.auto_expand:
         parser.error("--link-only cannot be combined with --auto-expand")
     lock = None
+    saved_aot_env = {}
     try:
         functions = args.functions
         if functions not in ("entry", "all") and (
@@ -1741,7 +1746,17 @@ def main(argv=None):
             parser.error("--stack must fit uint32")
 
         source_root = SOURCE_DIR
-        runner = native_executable(build, "ee_game_runner", args.config)
+        if args.c23_aot_bundle is not None:
+            from prepare_c23_aot import verify_bundle
+            runner, iop_modules = verify_bundle(
+                args.c23_aot_bundle, elf, args.llvm_to_c, args.clang,
+                native_executable(build, "ee_recomp", args.config))
+            for key, value in (("PS2_IOP_AOT", str(iop_modules)), ("PS2_VU1_AOT", "static")):
+                saved_aot_env[key] = os.environ.get(key)
+                os.environ[key] = value
+            print(f"run_game: C23 IOP/VU1 bundle={args.c23_aot_bundle}", flush=True)
+        else:
+            runner = native_executable(build, "ee_game_runner", args.config)
         metadata_path = shared_ir.ir_directory(work) / "ee_functions.json"
         object_dir = work / "objects"
         library_name = "game-translated.dll" if os.name == "nt" else (
@@ -2319,6 +2334,11 @@ def main(argv=None):
         print(f"run_game: {error}", file=sys.stderr)
         return 1
     finally:
+        for key, value in saved_aot_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         if lock is not None:
             lock.__exit__(None, None, None)
 

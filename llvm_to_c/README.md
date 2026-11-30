@@ -326,7 +326,30 @@ are intentionally refused until separately integrated.
 The foundation gate runs the actual game runner and compares architectural
 stop reports from both backends.
 
-Next: integrate C23 IOP and VU1 runtime orchestration and validate IOP runtime
+## Unified C23 AOT runtime bundle
+
+Build from explicit IOP and VU1 capture directories using the same converter
+and Clang as EE. Use a fresh output separate from captures and builds:
+
+```sh
+python tools_r5900/prepare_c23_aot.py GAME.ELF \
+  --iop-build build/r5900 --vu1-build build/r5900 \
+  --iop-capture CAPTURE_IOP --vu1-capture CAPTURE_VU1 \
+  --out generated/GAME_CRC/aot-c23 \
+  --llvm-to-c /path/to/llvm_to_c --clang clang-22
+```
+
+Pass `--c23-aot-bundle generated/GAME_CRC/aot-c23` to `run_game.py`
+alongside its C23 flags. The bundle includes a separately built headless
+runner with static C23 VU1 programs and explicit C23 IOP libraries.
+It authenticates ELF, toolchain, capture receipts and every published
+artifact; incompatible or damaged bundles are refused before guest launch.
+The existing runtime retains interpreter fallback for unmatched IOP/VU1
+captures. EE-only selection does not automatically select an AOT bundle.
+Full IOP execution parity in the combined runner and graphics/Windows
+support remain separate validation tasks.
+
+Next: validate IOP runtime
 integration. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
