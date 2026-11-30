@@ -1747,6 +1747,83 @@ bool test_clut_load_reuse()
     ++g_setup_generation;
     return ok;
 }
+
+bool test_state_write_reuse(ee::c_ee_webgpu_bridge& bridge)
+{
+    using namespace ps2::gs;
+    const char* pilot = std::getenv("PS2_GS_STATE_WRITE_REUSE");
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const auto write = [&](uint32_t reg, uint64_t value, bool packed)
+    {
+        ee::s_ee_gif_event event{};
+        event.m_type = packed ? ee::e_ee_gif_event_type::packed :
+            ee::e_ee_gif_event_type::reglist;
+        event.m_register = packed ? 0xeu : reg;
+        event.m_word0 = value;
+        event.m_word1 = packed ? reg : 0u;
+        const std::array<uint8_t, 16> bytes{};
+        bridge.consume(&event, 1u, bytes.data(), 1u);
+    };
+    const auto before = bridge.state_write_stats();
+    constexpr std::array<uint32_t, 32> regs{
+        0x08u, 0x09u, 0x14u, 0x15u, 0x18u, 0x19u, 0x1au, 0x1bu,
+        0x1cu, 0x22u, 0x34u, 0x35u, 0x36u, 0x37u, 0x3bu, 0x3du,
+        0x40u, 0x41u, 0x42u, 0x43u, 0x44u, 0x45u, 0x46u, 0x47u,
+        0x48u, 0x49u, 0x4au, 0x4bu, 0x4cu, 0x4du, 0x4eu, 0x4fu};
+    // Establish known values first; then exercise unchanged and changed
+    // assignments through both event formats, including both contexts.
+    for (const auto reg : regs)
+    {
+        write(reg, 0u, true);
+    }
+    const auto established = bridge.state_write_stats();
+    const auto generation = g_setup_generation;
+    for (const auto reg : regs)
+    {
+        write(reg, 0u, false);
+        write(reg, 1u, true);
+        write(reg, 1u, false);
+        write(reg, 0u, true);
+    }
+    const auto after = bridge.state_write_stats();
+    if (g_setup_generation - generation != regs.size() * (enabled ? 2u : 4u) ||
+        after.m_candidates - established.m_candidates != (enabled ? regs.size() * 4u : 0u) ||
+        after.m_eliminated - established.m_eliminated != (enabled ? regs.size() * 2u : 0u) ||
+        established.m_candidates - before.m_candidates != (enabled ? regs.size() : 0u))
+    {
+        return false;
+    }
+    // Repeated PRIM must still reset incomplete triangle assembly.
+    const auto draws = bridge.rendered_primitives();
+    write(0u, 3u, true);
+    write(5u, 0u, true);
+    write(5u, 16u, true);
+    const auto prim_generation = g_setup_generation;
+    write(0u, 3u, true);
+    write(5u, 32u, true);
+    if (g_setup_generation != prim_generation + 1u ||
+        bridge.rendered_primitives() != draws)
+    {
+        return false;
+    }
+    // CLD=1 TEX0 reloads are requests even when the descriptor repeats.
+    const uint64_t tex0 = (uint64_t{PSMT8} << 20u) | (uint64_t{1} << 61u);
+    const auto clut = gpu::clut_load_stats();
+    write(6u, tex0, true);
+    write(6u, tex0, true);
+    if (gpu::clut_load_stats().m_requested != clut.m_requested + 2u)
+    {
+        return false;
+    }
+    const auto side_effect_generation = g_setup_generation;
+    write(0x3fu, 0u, true);
+    write(0x3fu, 0u, true);
+    write(0x53u, 1u, true);
+    write(0x53u, 1u, true);
+    write(0u, 0u, true);
+    gpu::flush();
+    return g_setup_generation == side_effect_generation + 5u;
+}
 }
 
 int main(int argc, char** argv)
@@ -1821,6 +1898,10 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(clut.m_executed),
             static_cast<unsigned long long>(clut.m_eliminated),
             static_cast<unsigned long long>(clut.m_invalidations));
+        const auto writes = bridge.state_write_stats();
+        std::fprintf(stderr, "GS state writes candidates=%llu eliminated=%llu\n",
+            static_cast<unsigned long long>(writes.m_candidates),
+            static_cast<unsigned long long>(writes.m_eliminated));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -2022,6 +2103,13 @@ int main(int argc, char** argv)
     {
         return 1;
     }
+
+    if (!test_state_write_reuse(bridge))
+    {
+        std::fprintf(stderr, "GS redundant state write reuse failed\n");
+        return 1;
+    }
+    std::puts("GS redundant state write reuse: PASS");
 
     std::printf("native GS WebGPU compute: PASS "
                 "(upload=%08x point=%08x)\n", rgba[0], rgba[10u]);
