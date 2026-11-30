@@ -201,7 +201,65 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, ee, vu1, runtime, inventory, autotests]
+        include:
+          - shard: converter
+            python: false
+            fixture: false
+          - shard: iop-aot
+            python: false
+            fixture: false
+          - shard: ee-scalar
+            python: false
+            fixture: true
+            ee_group: scalar
+          - shard: ee-cop1
+            python: false
+            fixture: true
+            ee_group: cop1
+          - shard: ee-vu0-a
+            python: false
+            fixture: true
+            ee_group: vu0-a
+          - shard: ee-vu0-b
+            python: false
+            fixture: true
+            ee_group: vu0-b
+          - shard: ee-object
+            python: true
+            fixture: true
+          - shard: ee-link
+            python: true
+            fixture: false
+          - shard: vu1-execution
+            python: false
+            fixture: true
+          - shard: vu1-aot
+            python: false
+            fixture: false
+          - shard: runtime
+            python: true
+            fixture: false
+          - shard: fixture-inventory
+            python: false
+            fixture: true
+          - shard: production-inventory
+            python: true
+            fixture: false
+          - shard: autotest-ee
+            python: true
+            fixture: false
+            patterns: 'cpu/ee/alu cpu/ee_cop0/performance'
+            expect: 2
+          - shard: autotest-coprocessors
+            python: true
+            fixture: false
+            patterns: 'cpu/ee_fpu/arithmetic cpu/ee_simd/arithmetic cpu/vu0_macro/integer'
+            expect: 3
+          - shard: autotest-vu1
+            python: true
+            fixture: false
+            patterns: 'vu/lower/branch'
+            expect: 1
     steps:
       - uses: actions/checkout@v4
       - name: Checkout IOP tool sources
@@ -247,18 +305,18 @@ jobs:
           ccache --version
           du -sh "$archives"
       - name: Resolve Python wheel cache key
-        if: matrix.shard != 'core' && matrix.shard != 'vu1'
+        if: matrix.python
         id: python-key
         run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"
       - name: Restore llvmlite wheel
-        if: matrix.shard != 'core' && matrix.shard != 'vu1'
+        if: matrix.python
         id: wheel-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/foundation-wheels
           key: foundation-wheel-v1-noble-${{ runner.arch }}-${{ steps.python-key.outputs.abi }}-llvmlite-0.50.0
       - name: Prepare pinned llvmlite wheel
-        if: matrix.shard != 'core' && matrix.shard != 'vu1' && steps.wheel-cache.outputs.cache-hit != 'true'
+        if: matrix.python && steps.wheel-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/foundation-wheels"
           python3 -m pip download --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
@@ -272,54 +330,57 @@ jobs:
           test "$(cat foundation-revision.txt)" = "$(git rev-parse HEAD)"
           sha256sum --check foundation-sha256.txt
       - name: Install Python LLVM binding
-        if: matrix.shard != 'core' && matrix.shard != 'vu1'
+        if: matrix.python
         run: |
           python3 -m venv build-llvm-to-c/ee-venv
           build-llvm-to-c/ee-venv/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
       - name: Configure standalone backend
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'converter'
         run: |
           cmake -S . -B build-llvm-to-c -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=ON \
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)" -DLLVM_TO_C_REFERENCE_CLANG="$(command -v clang-22)" \
             -DMIPS_LLVM_TO_C_TESTS=ON
       - name: Test
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'converter'
         run: ctest --test-dir build-llvm-to-c --output-on-failure --no-tests=error -R '^llvm_to_c_'
       - name: Test IOP AOT build integration
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'iop-aot'
         run: |
           python3 tests_llvm_to_c/test_iop_build.py \
             build-llvm-to-c/iop-tool build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Inventory real EE lowering output
-        if: matrix.shard == 'ee' || matrix.shard == 'vu1' || matrix.shard == 'inventory'
+        if: matrix.fixture
         run: |
           python3 tests_llvm_to_c/audit_ee_ir.py build-llvm-to-c/llvm_to_c/llvm_to_c \
             build-ee-inventory/r5900 build-ee-inventory/llvm-to-c-inventory "$(command -v clang-22)"
       - name: Test generated EE C against native LLVM
-        if: matrix.shard == 'ee'
+        if: matrix.ee_group
         run: |
           python3 tests_llvm_to_c/test_ee_execution.py \
-            build-ee-inventory/llvm-to-c-inventory build-ee-inventory/r5900/libee_core.a "$(command -v clang-22)"
+            build-ee-inventory/llvm-to-c-inventory build-ee-inventory/r5900/libee_core.a "$(command -v clang-22)" \
+            --group "$EE_GROUP"
+        env:
+          EE_GROUP: ${{ matrix.ee_group }}
       - name: Test EE production object emission
-        if: matrix.shard == 'ee'
+        if: matrix.shard == 'ee-object'
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_ee_build.py \
             build-ee-inventory/llvm-to-c-inventory build-ee-inventory/r5900/libee_core.a \
             build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Test EE production C23 linker and dispatch
-        if: matrix.shard == 'ee'
+        if: matrix.shard == 'ee-link'
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_ee_link.py \
             build-ee-inventory/r5900/ee_recomp build-llvm-to-c/llvm_to_c/llvm_to_c \
             "$(command -v clang-22)"
       - name: Test generated VU1 C against native LLVM and interpreter
-        if: matrix.shard == 'vu1'
+        if: matrix.shard == 'vu1-execution'
         run: |
           python3 tests_llvm_to_c/test_vu1_execution.py \
             build-ee-inventory/llvm-to-c-inventory "$(command -v clang-22)"
       - name: Test VU1 static C23 AOT build integration
-        if: matrix.shard == 'vu1'
+        if: matrix.shard == 'vu1-aot'
         run: |
           python3 tests_llvm_to_c/test_vu1_build.py \
             build-ee-inventory/r5900 build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
@@ -330,7 +391,7 @@ jobs:
             build-ee-inventory/r5900 build-llvm-to-c/iop-tool \
             build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Audit complete emitted fixture inventory
-        if: matrix.shard == 'inventory'
+        if: matrix.shard == 'fixture-inventory'
         run: |
           python3 tests_llvm_to_c/test_inventory_audit.py \
             build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
@@ -339,22 +400,24 @@ jobs:
             --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22 \
             --out build-ee-inventory/c23-complete-audit --opt 2 --jobs 2 --expect-modules 106
       - name: Compare production ELF inventory and linked binary sizes
-        if: matrix.shard == 'inventory'
+        if: matrix.shard == 'production-inventory'
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_production_inventory.py \
             build-ee-inventory/r5900/ee_recomp build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Restore original ps2autotests reference cache
-        if: matrix.shard == 'autotests'
+        if: startsWith(matrix.shard, 'autotest-')
         id: reference-cache
         uses: actions/cache/restore@v4
         with:
           path: build/autotests-reference
-          key: foundation-autotest-references-v1-${{ hashFiles('tools_r5900/ps2autotests_manifest.json') }}
+          key: foundation-autotest-references-v1-${{ hashFiles('tools_r5900/ps2autotests_manifest.json') }}-${{ matrix.shard }}
+          restore-keys: |
+            foundation-autotest-references-v1-${{ hashFiles('tools_r5900/ps2autotests_manifest.json') }}
       - name: Test original autotest comparison infrastructure
-        if: matrix.shard == 'autotests'
+        if: matrix.shard == 'converter'
         run: python3 tests_llvm_to_c/test_autotest_comparison.py
       - name: Compare original ps2autotests C23 pilot
-        if: matrix.shard == 'autotests'
+        if: startsWith(matrix.shard, 'autotest-')
         run: |
           python=build-llvm-to-c/ee-venv/bin/python
           # The parent CMake build places R5900 tools in its subdirectory.
@@ -377,18 +440,21 @@ jobs:
           (build / "autotest-tools.json").write_text(
               json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
           PY
-          patterns=(cpu/ee/alu cpu/ee_cop0/performance cpu/ee_fpu/arithmetic cpu/ee_simd/arithmetic cpu/vu0_macro/integer vu/lower/branch)
+          read -r -a patterns <<< "$AUTOTEST_PATTERNS"
           "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-native --jobs 2 --emit-jobs 1 --report-only
           "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-c23 --jobs 2 --emit-jobs 1 --report-only --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22
-          "$python" tools_r5900/compare_ps2autotests.py --native build-ee-inventory/autotests-native --c23 build-ee-inventory/autotests-c23 --expect 6 --output build-ee-inventory/autotest-comparison.json
+          "$python" tools_r5900/compare_ps2autotests.py --native build-ee-inventory/autotests-native --c23 build-ee-inventory/autotests-c23 --expect "$AUTOTEST_EXPECT" --output build-ee-inventory/autotest-comparison.json
+        env:
+          AUTOTEST_PATTERNS: ${{ matrix.patterns }}
+          AUTOTEST_EXPECT: ${{ matrix.expect }}
       - name: Save original ps2autotests reference cache
-        if: always() && matrix.shard == 'autotests' && steps.reference-cache.outcome == 'success' && steps.reference-cache.outputs.cache-hit != 'true' && hashFiles('build/autotests-reference/**') != ''
+        if: always() && startsWith(matrix.shard, 'autotest-') && steps.reference-cache.outcome == 'success' && steps.reference-cache.outputs.cache-hit != 'true' && hashFiles('build/autotests-reference/**') != ''
         uses: actions/cache/save@v4
         with:
           path: build/autotests-reference
           key: ${{ steps.reference-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
-        if: always() && (matrix.shard == 'ee' || matrix.shard == 'vu1' || matrix.shard == 'inventory' || matrix.shard == 'autotests')
+        if: always() && (matrix.fixture || startsWith(matrix.shard, 'autotest-'))
         with:
           name: llvm-to-c-${{ matrix.shard }}
           path: |
@@ -405,7 +471,25 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+      - name: Download autotest comparison reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: llvm-to-c-autotest-*
+          path: foundation-autotest-reports
+      - name: Require exact pilot coverage across all shards
+        run: |
+          python3 tools_r5900/ci/summarize_c23_autotests.py foundation-autotest-reports \
+            --expect 6 --output foundation-autotest-summary.json \
+            cpu/ee/alu cpu/ee_cop0/performance cpu/ee_fpu/arithmetic cpu/ee_simd/arithmetic cpu/vu0_macro/integer vu/lower/branch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: llvm-to-c-autotest-summary
+          path: foundation-autotest-summary.json
+          if-no-files-found: error
       - name: Require every foundation shard
+        if: always()
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           TEST_RESULT: ${{ needs.test.result }}

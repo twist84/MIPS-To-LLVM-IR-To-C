@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools_r5900"))
 from compare_ps2autotests import compare
+from ci.summarize_c23_autotests import combine, COUNT_KEYS
 from run_ps2autotests import blob_hash, failure_stage
 
 
@@ -41,6 +42,24 @@ class ComparisonTests(unittest.TestCase):
             (case / "expected.out").write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 compare(root / "native", root / "c23", 1)
+
+    def test_shard_aggregation(self):
+        def report(name, passed=True):
+            row = {"name": name, **dict.fromkeys(COUNT_KEYS, passed)}
+            return {"selected": 1, "counts": dict.fromkeys(COUNT_KEYS, int(passed)),
+                    "results": [row]}
+
+        a, b = report("a"), report("b")
+        result = combine([b, a], ["a", "b"])
+        self.assertEqual([row["name"] for row in result["results"]], ["a", "b"])
+        self.assertEqual(set(result["counts"].values()), {2})
+        self.assertEqual(set(combine([a, report("b", False)], ["a", "b"])["counts"].values()), {1})
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            combine([a, a], ["a", "b"])
+        with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+            combine([a], ["a", "b"])
+        with self.assertRaisesRegex(ValueError, "inconsistent shard count"):
+            combine([dict(a, counts=dict.fromkeys(COUNT_KEYS, 0)), b], ["a", "b"])
 
     def test_failure_stage(self):
         self.assertEqual(failure_stage(b"C23 failure stage: translation\n", "PASS",
