@@ -665,6 +665,7 @@ jobs:
           - shard: vu1-execution
           - shard: vu1-aot
           - shard: runtime
+          - shard: retail-kit
           - shard: autotest-ee-alu-branch
             patterns: 'cpu/ee/alu cpu/ee/branch cpu/ee/branchdelay'
             expect: 3
@@ -776,11 +777,24 @@ jobs:
           path: ${{ runner.temp }}/foundation-wheels-win
           key: ${{ steps.windows-wheel.outputs.cache-primary-key }}
       - name: Run Windows converter, object, linker or replay gate
-        if: "!startsWith(matrix.shard, 'autotest-')"
+        if: "!startsWith(matrix.shard, 'autotest-') && matrix.shard != 'retail-kit'"
         shell: cmd
         run: python tools_r5900/ci/test_windows_ee_objects.py %FOUNDATION_SHARD%
         env:
           FOUNDATION_SHARD: ${{ matrix.shard }}
+      - name: Package and test extracted Windows retail kit without LLVM development SDK
+        if: matrix.shard == 'retail-kit'
+        shell: cmd
+        run: build-ee-windows\ee-venv\Scripts\python.exe tools_r5900/ci/package_windows_retail_kit.py
+      - name: Publish tested Windows retail validation kit
+        if: matrix.shard == 'retail-kit'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: retail-kit-windows-x64
+          path: ${{ runner.temp }}/retail-kit-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
       - name: Upload validated Windows converter
         if: matrix.shard == 'converter'
         uses: actions/upload-artifact@v7.0.2
