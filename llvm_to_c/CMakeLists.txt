@@ -28,6 +28,16 @@ if(MIPS_LLVM_TO_C_TESTS)
     endif()
     add_executable(llvm_to_c_iop_fixture ../tests_llvm_to_c/iop_fixture.cpp)
     target_link_libraries(llvm_to_c_iop_fixture PRIVATE mips_ir_lifter)
+    # LLVM's SDK can set a directory-local static CRT preference. The
+    # fixture links our parent-owned lifter, not LLVM, so inherit that
+    # target's runtime selection (or CMake's default dynamic CRT).
+    if(MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        get_target_property(fixture_crt mips_ir_lifter MSVC_RUNTIME_LIBRARY)
+        if(NOT DEFINED fixture_crt OR fixture_crt STREQUAL "fixture_crt-NOTFOUND")
+            set(fixture_crt "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+        endif()
+        set_property(TARGET llvm_to_c_iop_fixture PROPERTY MSVC_RUNTIME_LIBRARY "${fixture_crt}")
+    endif()
     add_test(NAME llvm_to_c_differential COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests_llvm_to_c/test_backend.py"
         "$<TARGET_FILE:llvm_to_c>" "${LLVM_TO_C_REFERENCE_CLANG}"
