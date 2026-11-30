@@ -534,7 +534,37 @@ def async_report_clock_validation():
                 raise AssertionError("incorrect async worker evidence accepted: " + key)
 
 
+def disabled_scope_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_disabled_scope_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"EE skip disabled profile scopes: {int(arm == 'dedup')}\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_disabled_scope_outputs(root)["terminal_reports_match"]
+        for name, changed in (("stdout.log", b"EE skip disabled profile scopes: 0\n"),
+                              ("report.json", b'{"dispatches": 41}'),
+                              ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / name
+            original = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_disabled_scope_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect disabled scope evidence accepted: " + name)
+            path.write_bytes(original)
+
+
 if __name__ == "__main__":
+    disabled_scope_validation()
     async_report_clock_validation()
     report_clock_validation()
     trace_stride_validation()
