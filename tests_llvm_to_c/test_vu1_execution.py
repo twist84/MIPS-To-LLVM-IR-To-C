@@ -124,11 +124,15 @@ def main(inventory, clang):
         native = None
         for opt in ("-O0", "-O3"):
             for backend, suffix in (("llvm", ".ll"), ("c", ".c")):
-                library = inventory / f"{name}-{backend}-{opt[2:]}.so"
+                windows = sys.platform == "win32"
+                extension = ".dll" if windows else ".so"
+                library = inventory / f"{name}-{backend}-{opt[2:]}{extension}"
                 source = inventory / f"{name}{suffix}"
                 flags = ["-std=c23"] if backend == "c" else ["-Wno-override-module"]
-                subprocess.run([clang, *flags, opt, "-shared", "-fPIC",
-                                "-Wl,-z,defs", str(source), "-o", str(library)],
+                link_flags = (["-fuse-ld=lld", "-fms-runtime-lib=dll",
+                               "-Wl,/export:ee_vu1_program"] if windows else ["-fPIC", "-Wl,-z,defs"])
+                subprocess.run([clang, *flags, opt, "-shared", *link_flags,
+                                str(source), "-o", str(library)],
                                check=True, timeout=180)
                 label = f"{name} {backend} {opt}"
                 # Isolate generated code crashes and nonterminating loops.

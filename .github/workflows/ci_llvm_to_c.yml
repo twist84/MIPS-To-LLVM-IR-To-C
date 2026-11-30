@@ -661,6 +661,9 @@ jobs:
           - shard: ee-link
           - shard: fixed-inventory-replay
           - shard: live-expansion-replay
+          - shard: iop-aot
+          - shard: vu1-execution
+          - shard: vu1-aot
           - shard: autotest-ee-alu-branch
             patterns: 'cpu/ee/alu cpu/ee/branch cpu/ee/branchdelay'
             expect: 3

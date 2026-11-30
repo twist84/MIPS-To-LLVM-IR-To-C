@@ -15,7 +15,8 @@ def run(*args):
 def main():
     mode = sys.argv[1] if len(sys.argv) == 2 else None
     if mode not in ('build', 'setup', 'converter', 'ee-object', 'ee-link',
-                    'fixed-inventory-replay', 'live-expansion-replay'):
+                    'fixed-inventory-replay', 'live-expansion-replay', 'iop-aot',
+                    'vu1-execution', 'vu1-aot'):
         raise SystemExit('Select a Windows foundation build or test mode')
     root = Path(__file__).resolve().parents[2]
     os.chdir(root)
@@ -58,7 +59,8 @@ def main():
         run("cmake", "--build", build, "--parallel", "2", "--target",
             "ee_scalar_specialize_ir_fixture", "ee_control_flow_ir_fixture",
             "ee_checked_ir_fixture", "ee_mmi_ir_fixture", "ee_fpu_compare_ir_fixture",
-            "ee_vu0_transfer_ir_fixture", "ee_recomp", "ee_game_runner")
+            "ee_vu0_transfer_ir_fixture", "ee_recomp", "ee_game_runner",
+            "iop_recomp", "vu1_recomp", "ee_vu1_ir_fixture", "ee_vu1_aot_fixture")
         return
     fixtures = build / "r5900"
     inventory = build / "llvm-to-c-inventory"
@@ -78,6 +80,14 @@ def main():
         run(python, "tests_llvm_to_c/test_fixed_replay.py", fixtures, converter, clang)
     elif mode == "live-expansion-replay":
         run(python, "tests_llvm_to_c/test_live_expansion.py", fixtures, converter, clang)
+    elif mode == "iop-aot":
+        run(python, "tests_llvm_to_c/test_iop_build.py", fixtures, converter, clang)
+    elif mode == "vu1-execution":
+        run(python, "tests_llvm_to_c/audit_ee_ir.py", converter, fixtures, inventory,
+            clang, "--vu1-only")
+        run(python, "tests_llvm_to_c/test_vu1_execution.py", inventory, clang)
+    elif mode == "vu1-aot":
+        run(python, "tests_llvm_to_c/test_vu1_build.py", fixtures, converter, clang)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,8 @@ import sys
 converter, fixtures, output = map(Path, sys.argv[1:4])
 clang = sys.argv[4]
 pilot = sys.argv[5:] == ["--ee-object-pilot"]
-if sys.argv[5:] and not pilot:
+vu1_only = sys.argv[5:] == ["--vu1-only"]
+if sys.argv[5:] and not (pilot or vu1_only):
     raise SystemExit("unknown inventory option")
 output.mkdir(parents=True, exist_ok=False)
 converter = converter.resolve()
@@ -66,6 +67,9 @@ if pilot:
     cases = [case for case in cases if case[0] in selected]
     assert {case[0] for case in cases} == selected
     required = tuple(name for name, _, _ in cases if not name.startswith("vu0-"))
+if vu1_only:
+    cases = [case for case in cases if case[0].startswith("vu1-")]
+    required = ()
 
 summary = Counter()
 results = {}
@@ -104,8 +108,9 @@ for name, executable, arguments in cases:
     }
     print(name, "converted" if result.returncode == 0 else results[name]["first_blocker"])
 assert summary["modules"] == len(cases)
-assert summary["gep.source.struct"] > 0 and summary["opcode.getelementptr"] > 0
-assert any(key.startswith("result.v") and key != "result.void" for key in results["mmi-o0"]["counts"])
+if not vu1_only:
+    assert summary["gep.source.struct"] > 0 and summary["opcode.getelementptr"] > 0
+    assert any(key.startswith("result.v") and key != "result.void" for key in results["mmi-o0"]["counts"])
 groups = {}
 for group, names in (
     ("ee", required),
@@ -127,6 +132,9 @@ print(json.dumps(report, indent=2))
 if pilot:
     assert groups["ee"]["modules"] == 6 and groups["vu0"]["modules"] == 1
     assert groups["vu1"]["modules"] == 0
+elif vu1_only:
+    assert groups["ee"]["modules"] == groups["vu0"]["modules"] == 0
+    assert groups["vu1"]["modules"] == 13
 else:
     assert groups["ee"]["modules"] == 43
     assert groups["vu0"]["modules"] == 50

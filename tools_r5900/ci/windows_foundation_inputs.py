@@ -16,7 +16,9 @@ FILES = (
         "ee_core.lib", "ee_recomp.exe", "ee_game_runner.exe",
         "ee_scalar_specialize_ir_fixture.exe", "ee_control_flow_ir_fixture.exe",
         "ee_checked_ir_fixture.exe", "ee_mmi_ir_fixture.exe",
-        "ee_fpu_compare_ir_fixture.exe", "ee_vu0_transfer_ir_fixture.exe")),
+        "ee_fpu_compare_ir_fixture.exe", "ee_vu0_transfer_ir_fixture.exe",
+        "iop_recomp.exe", "vu1_recomp.exe", "ee_vu1_ir_fixture.exe",
+        "ee_vu1_aot_fixture.exe")),
 )
 
 

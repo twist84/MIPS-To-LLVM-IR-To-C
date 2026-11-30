@@ -333,6 +333,8 @@ def build_static(args, clang, recomp, captures, out):
                 compile_source = c_dir / f"program_{index}.c"
                 subprocess.run([str(converter), str(ir), str(compile_source)], check=True)
                 compile_flags = [*flags, "-std=c23"]
+                if os.name == "nt":
+                    compile_flags += ["-fms-runtime-lib=dll"]
                 row["c_sha256"] = digest(compile_source)
             subprocess.run([clang, *compile_flags, "-c", str(compile_source), "-o", str(obj)], check=True)
             return {"capture": capture, "capture_sha256": capture_hash, "entry_pc": start,
@@ -359,7 +361,9 @@ def build_static(args, clang, recomp, captures, out):
             "matched_static_receipt_sha256": digest(args.match_static_receipt) if args.match_static_receipt else None,
             "backend": "c23" if converter else "llvm",
             "converter_sha256": digest(converter) if converter else None,
-            "program_compiler_flags": [*flags, "-std=c23"] if converter else flags,
+            "program_compiler_flags": ([*flags, "-std=c23",
+                                       *(["-fms-runtime-lib=dll"] if os.name == "nt" else [])]
+                                       if converter else flags),
             "table_backend": "llvm",
             "programs": inventory, "table_sha256": digest(stage / ("table" + ext)),
             "interpreter_only": [capture.name for capture, row in zip(captures, lifted) if row is None],

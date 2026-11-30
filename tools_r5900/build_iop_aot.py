@@ -587,7 +587,9 @@ def compile_iop_object(args, clang, source, obj):
         except subprocess.CalledProcessError as error:
             raise ValueError(f"C conversion failed for {source.name} (exit {error.returncode})") from error
         command += ["-std=c23"]
-        if os.name != "nt":
+        if os.name == "nt":
+            command += ["-fms-runtime-lib=dll"]
+        else:
             command += ["-fPIC"]
         source = generated
     subprocess.run([*command, str(source), "-o", str(obj)], check=True)
@@ -595,8 +597,11 @@ def compile_iop_object(args, clang, source, obj):
 
 def link_iop_library(args, clang, library, objects):
     command = [clang, "-shared", "-fuse-ld=lld", "-o", str(library), *map(str, objects)]
-    if os.name == "nt" and getattr(args, "llvm_to_c", None) is None:
-        command += ["-nostdlib", "-Wl,/noentry", "-Wl,/timestamp:0"]
+    if os.name == "nt":
+        if getattr(args, "llvm_to_c", None) is None:
+            command += ["-nostdlib", "-Wl,/noentry", "-Wl,/timestamp:0"]
+        else:
+            command += ["-fms-runtime-lib=dll"]
     # Generated C may call memcpy even at O0: use the normal host C runtime
     # when linking it rather than the existing freestanding LLVM DLL path.
     subprocess.run(command, check=True)
