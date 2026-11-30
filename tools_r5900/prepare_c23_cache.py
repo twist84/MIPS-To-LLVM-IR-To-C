@@ -21,6 +21,16 @@ from r5900_layout import canonical_ee, game_identity
 SCHEMA = "ee-c23-active-v1"
 
 
+def library_name(platform=None):
+    """Return the isolated C23 runtime library name for the current host."""
+    platform = sys.platform if platform is None else platform
+    if platform == "win32":
+        return "game.dll"
+    if platform == "linux":
+        return "game.so"
+    raise ValueError(f"unsupported C23 cache platform: {platform}")
+
+
 def cache_directory(work):
     # A sibling survives native recovery's replacement of the EE directory.
     return work.with_name(work.name + "-c23")
@@ -85,8 +95,8 @@ def validate_generation(generation, metadata, identity):
     linker.load_inputs(metadata, objects, "c23")
     if {Path(path).name: row["ir_sha256"] for path, row in rows.items()} != identity["ir_hashes"]:
         raise ValueError("C23 generation IR inventory mismatch")
-    library = generation / "link" / "game.so"
-    link_receipt = library.with_suffix(".so.link.json")
+    library = generation / "link" / library_name()
+    link_receipt = library.with_suffix(library.suffix + ".link.json")
     linked = shared_ir.read_json(link_receipt)
     if (verify_ir.file_digest(link_receipt) != receipt.get("link_sha256") or
             linked.get("complete") is not True or linked.get("backend") != "c23" or
@@ -106,8 +116,7 @@ def activate(cache, generation):
 
 def prepare(elf, work, recomp, converter, clang, cxx, opt, jobs,
             *, check=False, recover=None, live_identity=None):
-    if sys.platform != "linux":
-        raise ValueError("C23 cache preparation currently requires Linux")
+    library = library_name()
     elf = elf.resolve(strict=True)
     work = canonical_ee(elf, work, claim=not check)
     cache = cache_directory(work)
@@ -180,10 +189,10 @@ def prepare(elf, work, recomp, converter, clang, cxx, opt, jobs,
                     raise ValueError("C23 live expansion produced no new objects")
             verify_ir.emit_c23_objects(files, generation / "objects", opt, converter, clang,
                                       previous=reuse, append_only=append_only, jobs=jobs)
-            library = generation / "link" / "game.so"
+            library_path = generation / "link" / library
             try:
                 subprocess.run([sys.executable, str(Path(__file__).with_name("link_native_objects.py")),
-                                str(metadata), str(generation / "objects"), str(library),
+                                str(metadata), str(generation / "objects"), str(library_path),
                                 "--backend=c23", "--cxx", cxx], check=True)
             except (OSError, subprocess.SubprocessError):
                 print("C23 failure stage: linking", file=sys.stderr, flush=True)
@@ -191,7 +200,8 @@ def prepare(elf, work, recomp, converter, clang, cxx, opt, jobs,
             receipt = {
                 "identity": identity,
                 "objects_sha256": verify_ir.file_digest(generation / "objects" / "objects-c23.json"),
-                "link_sha256": verify_ir.file_digest(library.with_suffix(".so.link.json")),
+                "link_sha256": verify_ir.file_digest(
+                    library_path.with_suffix(library_path.suffix + ".link.json")),
             }
             shared_ir.write_json(generation / "generation.json", receipt)
             # Reauthenticate source and tool inputs before the single pointer commit.
@@ -209,7 +219,7 @@ def prepare(elf, work, recomp, converter, clang, cxx, opt, jobs,
             if not published:
                 shutil.rmtree(generation, ignore_errors=True)
             raise
-        return library
+        return generation / "link" / library
 
 
 def main():

@@ -12,7 +12,7 @@ clang = sys.argv[3]
 windows = sys.platform == "win32"
 link_only = sys.argv[4:] == ["--link-only"]
 if (sys.argv[4:] and not link_only) or (windows and not link_only):
-    raise SystemExit("Windows currently requires --link-only; runner/cache gates are separate")
+    raise SystemExit("Windows currently requires --link-only; runner and live-expansion gates remain separate")
 cxx = str(Path(clang).resolve().with_name("clang++.exe")) if windows else "c++"
 link_flags = (["--rtlib=compiler-rt", "-fms-runtime-lib=dll", "-fuse-ld=lld",
                "-Wl,/STACK:8388608"] if windows else ["-ldl"])
@@ -39,6 +39,84 @@ def refuse(*args):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_cache_generations(work, elf, metadata, ir, recomp, converter, clang, cxx, exe):
+    """Exercise authenticated active-generation recovery on Linux and Windows."""
+    sys.path.insert(0, str(root / "tools_r5900"))
+    import run_game
+    import shared_ee_ir as shared_ir
+    import prepare_c23_cache as cache
+
+    shared_ir.normalize_metadata(metadata, elf)
+    meta = shared_ir.read_json(metadata)
+    hashes = run_game.hash_ir_modules(ir, meta["functions"], require_owned_directory=True)
+    sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+    shared_ir.publish(metadata, sources, hashes)
+    original_metadata = metadata.read_bytes()
+    module = ir / meta["functions"][0]["ir_path"]
+    original_module = module.read_bytes()
+    native_marker = work / "translation-cache.json"
+    native_marker.write_text("native sentinel", encoding="utf-8")
+    native_library = work / f"llvm-chunked" / lib_name
+    native_library_digest = digest(native_library)
+    cache_dir = cache.cache_directory(work)
+    command = [sys.executable, root / "tools_r5900" / "prepare_c23_cache.py", elf,
+               "--work-dir", work, "--ee-recomp", recomp, "--llvm-to-c", converter,
+               "--clang", clang, "--cxx", cxx, "--emit-jobs", "2"]
+    try:
+        run(*command)
+        first = cache.active_generation(cache_dir)
+        assert first is not None
+        pointer = cache_dir / "active.json"
+        saved = digest(pointer)
+        run(*command, "--check-active")
+        run(*command)
+        assert digest(pointer) == saved
+        assert metadata.read_bytes() == original_metadata
+        assert native_marker.read_text(encoding="utf-8") == "native sentinel"
+        assert digest(native_library) == native_library_digest
+        first_library = first / "link" / cache.library_name()
+        assert len(subprocess.check_output([str(exe), str(first_library)]).splitlines()) == 64
+
+        # Preserve two complete generations and switch the active pointer
+        # before exercising recovery of the earlier authenticated generation.
+        import shutil
+        second = cache_dir / "generation-recovery_copy"
+        shutil.copytree(first, second)
+        cache.activate(cache_dir, second)
+        assert cache.active_generation(cache_dir) == second
+        run(*command, "--recover-generation", first.name)
+        assert cache.active_generation(cache_dir) == first
+        assert len(subprocess.check_output([str(exe), str(first_library)]).splitlines()) == 64
+
+        # DLL corruption must not disturb the active pointer; the next normal
+        # preparation repairs it in a fresh generation using unchanged objects.
+        first_library.write_bytes(b"broken DLL")
+        recovered_pointer = digest(pointer)
+        assert "mismatch" in refuse(*command, "--check-active")
+        assert digest(pointer) == recovered_pointer
+        run(*command)
+        repaired = cache.active_generation(cache_dir)
+        assert repaired is not None and repaired != first
+        repaired_objects = shared_ir.read_json(repaired / "objects" / "objects-c23.json")
+        assert repaired_objects["reused_objects"] == len(meta["functions"])
+        repaired_pointer = digest(pointer)
+        assert "mismatch" in refuse(*command, "--recover-generation", first.name)
+        assert digest(pointer) == repaired_pointer
+
+        # A failed source reauthentication cannot move the published pointer.
+        module.write_bytes(original_module + b"\n; stale source\n")
+        assert "changed" in refuse(*command)
+        assert digest(pointer) == repaired_pointer
+        module.write_bytes(original_module)
+        assert native_marker.read_text(encoding="utf-8") == "native sentinel"
+        assert digest(native_library) == native_library_digest
+        print(f"EE C23 {sys.platform} cache: active reuse, recovery, DLL repair, "
+              "stale IR refusal and native isolation PASS")
+    finally:
+        import shutil
+        shutil.rmtree(cache_dir, ignore_errors=True)
 
 
 with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
@@ -128,6 +206,7 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
     print(f"EE production linker: {len(functions)} discovered modules, "
           "128 dispatcher comparisons, atomic refusal PASS")
     if link_only:
+        test_cache_generations(work, elf, metadata, ir, recomp, converter, clang, cxx, exe)
         sys.exit(0)
 
     # The real game runner must load the same C23 library ABI as native LLVM.
@@ -217,56 +296,4 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
 
     # Canonical relative metadata, authenticated shared IR and ELF-specific
     # C23 generations use the same production linker, not a copied IR tree.
-    sys.path.insert(0, str(root / "tools_r5900"))
-    import run_game
-    import shared_ee_ir as shared_ir
-    import prepare_c23_cache as cache
-    shared_ir.normalize_metadata(metadata, elf)
-    meta = shared_ir.read_json(metadata)
-    hashes = run_game.hash_ir_modules(ir, meta["functions"], require_owned_directory=True)
-    shared_ir.publish(metadata, run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR), hashes)
-    original = digest(metadata)
-    native_marker = work / "translation-cache.json"
-    native_marker.write_text("native sentinel")
-    command = [sys.executable, root / "tools_r5900" / "prepare_c23_cache.py", elf,
-               "--work-dir", work, "--ee-recomp", recomp, "--llvm-to-c", converter,
-               "--clang", clang, "--emit-jobs", "2"]
-    # The cache sibling is outside the fixture's temporary directory.
-    cache_dir = cache.cache_directory(work)
-    try:
-        run(*command)
-        first = cache.active_generation(cache_dir)
-        assert first is not None
-        pointer = cache_dir / "active.json"
-        saved = digest(pointer)
-        run(*command, "--check-active")
-        run(*command)
-        assert digest(pointer) == saved
-        assert digest(metadata) == original
-        assert native_marker.read_text() == "native sentinel"
-        library = first / "link" / "game.so"
-        assert len(subprocess.check_output([str(exe), str(library)]).splitlines()) == 64
-        # A failed check cannot change the active pointer. A normal prepare
-        # rebuilds the library from the verified objects in a fresh generation.
-        library.write_bytes(b"broken")
-        assert "mismatch" in refuse(*command, "--check-active")
-        assert digest(pointer) == saved
-        run(*command)
-        second = cache.active_generation(cache_dir)
-        assert second != first
-        assert json.loads((second / "objects" / "objects-c23.json").read_text())["reused_objects"] == len(functions)
-        saved = digest(pointer)
-        assert "mismatch" in refuse(*command, "--recover-generation", first.name)
-        assert digest(pointer) == saved
-        run(*command, "--recover-generation", second.name)
-        assert digest(pointer) == saved
-        # Stale source is not reauthenticated by a new native library.
-        module = ir / meta["functions"][0]["ir_path"]
-        module.write_bytes(module.read_bytes() + b"\n; changed\n")
-        assert "guest module hashes changed" in refuse(*command)
-        assert digest(pointer) == saved
-        assert native_marker.read_text() == "native sentinel"
-    finally:
-        import shutil
-        shutil.rmtree(cache_dir, ignore_errors=True)
-    print("EE C23 ELF cache: active reuse, recovery, stale IR and native isolation PASS")
+    test_cache_generations(work, elf, metadata, ir, recomp, converter, clang, cxx, exe)
