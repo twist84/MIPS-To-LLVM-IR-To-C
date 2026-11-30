@@ -29,7 +29,8 @@ permissions:
   contents: read
 
 jobs:
-  linux:
+  build:
+    name: Build foundation tools and fixtures
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -56,9 +57,7 @@ jobs:
             -DMIPS_LLVM_TO_C_TESTS=ON
       - name: Build
         run: cmake --build build-llvm-to-c --parallel 2
-      - name: Test
-        run: ctest --test-dir build-llvm-to-c --output-on-failure --no-tests=error -R '^llvm_to_c_'
-      - name: Test IOP AOT build integration
+      - name: Build IOP fixture tool
         run: |
           mkdir -p build-llvm-to-c/iop-tool
           c++ -std=c++23 -O2 -ffunction-sections -fdata-sections \
@@ -66,8 +65,6 @@ jobs:
             r5900/src/tools/iop_recomp_main.cpp r5900/src/iop/iop_ir_lifter.cpp \
             tests_llvm_to_c/iop_hash_fixture.cpp common/src/ir_lifter.cpp \
             -o build-llvm-to-c/iop-tool/iop_recomp
-          python3 tests_llvm_to_c/test_iop_build.py \
-            build-llvm-to-c/iop-tool build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Build representative EE IR fixtures
         run: |
           cmake -S . -B build-ee-inventory -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -76,40 +73,130 @@ jobs:
             ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_checked_ir_fixture \
             ee_mmi_ir_fixture ee_fpu_compare_ir_fixture \
             ee_vu0_transfer_ir_fixture ee_vu1_ir_fixture ee_vu1_aot_fixture vu1_recomp ee_recomp ee_game_runner
+      - name: Package revision-pinned foundation inputs
+        run: |
+          git rev-parse HEAD > foundation-revision.txt
+          files=(
+            build-llvm-to-c/llvm_to_c/llvm_to_c
+            build-llvm-to-c/llvm_to_c/llvm_to_c_iop_fixture
+            build-llvm-to-c/iop-tool/iop_recomp
+            build-ee-inventory/r5900/libee_core.a
+            build-ee-inventory/r5900/ee_scalar_specialize_ir_fixture
+            build-ee-inventory/r5900/ee_control_flow_ir_fixture
+            build-ee-inventory/r5900/ee_checked_ir_fixture
+            build-ee-inventory/r5900/ee_mmi_ir_fixture
+            build-ee-inventory/r5900/ee_fpu_compare_ir_fixture
+            build-ee-inventory/r5900/ee_vu0_transfer_ir_fixture
+            build-ee-inventory/r5900/ee_vu1_ir_fixture
+            build-ee-inventory/r5900/ee_vu1_aot_fixture
+            build-ee-inventory/r5900/vu1_recomp
+            build-ee-inventory/r5900/ee_recomp
+            build-ee-inventory/r5900/ee_game_runner
+          )
+          sha256sum foundation-revision.txt "${files[@]}" > foundation-sha256.txt
+          tar -czf "$RUNNER_TEMP/foundation-inputs.tar.gz" foundation-revision.txt foundation-sha256.txt "${files[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foundation-inputs
+          path: ${{ runner.temp }}/foundation-inputs.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  test:
+    name: Foundation (${{ matrix.shard }})
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, ee, vu1, runtime, inventory, autotests]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout IOP tool sources
+        run: git submodule update --init r5900
+      - name: Set up CMake 4.5.1
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3
+        with:
+          cmake-version: '4.5.1'
+      - name: Install LLVM 22 SDK and Clang 22
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm-archive.asc >/dev/null
+          echo 'deb [signed-by=/etc/apt/keyrings/llvm-archive.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' | sudo tee /etc/apt/sources.list.d/llvm-22.list
+          sudo apt-get update
+          sudo apt-get install -y llvm-22-dev clang-22 lld-22 ninja-build
+          llvm-config-22 --version
+          clang-22 --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: foundation-inputs
+          path: ${{ runner.temp }}
+      - name: Restore and verify foundation inputs
+        run: |
+          tar -xzf "$RUNNER_TEMP/foundation-inputs.tar.gz"
+          test "$(cat foundation-revision.txt)" = "$(git rev-parse HEAD)"
+          sha256sum --check foundation-sha256.txt
+      - name: Install Python LLVM binding
+        if: matrix.shard != 'core' && matrix.shard != 'vu1'
+        run: |
+          python3 -m venv build-llvm-to-c/ee-venv
+          build-llvm-to-c/ee-venv/bin/python -m pip install llvmlite
+      - name: Configure standalone backend
+        if: matrix.shard == 'core'
+        run: |
+          cmake -S . -B build-llvm-to-c -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=ON \
+            -DLLVM_DIR="$(llvm-config-22 --cmakedir)" -DLLVM_TO_C_REFERENCE_CLANG="$(command -v clang-22)" \
+            -DMIPS_LLVM_TO_C_TESTS=ON
+      - name: Test
+        if: matrix.shard == 'core'
+        run: ctest --test-dir build-llvm-to-c --output-on-failure --no-tests=error -R '^llvm_to_c_'
+      - name: Test IOP AOT build integration
+        if: matrix.shard == 'core'
+        run: |
+          python3 tests_llvm_to_c/test_iop_build.py \
+            build-llvm-to-c/iop-tool build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Inventory real EE lowering output
+        if: matrix.shard == 'ee' || matrix.shard == 'vu1' || matrix.shard == 'inventory'
         run: |
           python3 tests_llvm_to_c/audit_ee_ir.py build-llvm-to-c/llvm_to_c/llvm_to_c \
             build-ee-inventory/r5900 build-ee-inventory/llvm-to-c-inventory "$(command -v clang-22)"
       - name: Test generated EE C against native LLVM
+        if: matrix.shard == 'ee'
         run: |
           python3 tests_llvm_to_c/test_ee_execution.py \
             build-ee-inventory/llvm-to-c-inventory build-ee-inventory/r5900/libee_core.a "$(command -v clang-22)"
       - name: Test EE production object emission
+        if: matrix.shard == 'ee'
         run: |
-          python3 -m venv build-llvm-to-c/ee-venv
-          build-llvm-to-c/ee-venv/bin/python -m pip install llvmlite
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_ee_build.py \
             build-ee-inventory/llvm-to-c-inventory build-ee-inventory/r5900/libee_core.a \
             build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Test EE production C23 linker and dispatch
+        if: matrix.shard == 'ee'
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_ee_link.py \
             build-ee-inventory/r5900/ee_recomp build-llvm-to-c/llvm_to_c/llvm_to_c \
             "$(command -v clang-22)"
       - name: Test generated VU1 C against native LLVM and interpreter
+        if: matrix.shard == 'vu1'
         run: |
           python3 tests_llvm_to_c/test_vu1_execution.py \
             build-ee-inventory/llvm-to-c-inventory "$(command -v clang-22)"
       - name: Test VU1 static C23 AOT build integration
+        if: matrix.shard == 'vu1'
         run: |
           python3 tests_llvm_to_c/test_vu1_build.py \
             build-ee-inventory/r5900 build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Test unified C23 runtime bundle
+        if: matrix.shard == 'runtime'
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_runtime_bundle.py \
             build-ee-inventory/r5900 build-llvm-to-c/iop-tool \
             build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Audit complete emitted fixture inventory
+        if: matrix.shard == 'inventory'
         run: |
           python3 tests_llvm_to_c/test_inventory_audit.py \
             build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
@@ -118,12 +205,15 @@ jobs:
             --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22 \
             --out build-ee-inventory/c23-complete-audit --opt 2 --jobs 2 --expect-modules 106
       - name: Compare production ELF inventory and linked binary sizes
+        if: matrix.shard == 'inventory'
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_production_inventory.py \
             build-ee-inventory/r5900/ee_recomp build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Test original autotest comparison infrastructure
+        if: matrix.shard == 'autotests'
         run: python3 tests_llvm_to_c/test_autotest_comparison.py
       - name: Compare original ps2autotests C23 pilot
+        if: matrix.shard == 'autotests'
         run: |
           python=build-llvm-to-c/ee-venv/bin/python
           # The parent CMake build places R5900 tools in its subdirectory.
@@ -151,9 +241,9 @@ jobs:
           "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-c23 --jobs 2 --emit-jobs 1 --report-only --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22
           "$python" tools_r5900/compare_ps2autotests.py --native build-ee-inventory/autotests-native --c23 build-ee-inventory/autotests-c23 --expect 6 --output build-ee-inventory/autotest-comparison.json
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && (matrix.shard == 'ee' || matrix.shard == 'vu1' || matrix.shard == 'inventory' || matrix.shard == 'autotests')
         with:
-          name: llvm-to-c-ee-inventory
+          name: llvm-to-c-${{ matrix.shard }}
           path: |
             build-ee-inventory/llvm-to-c-inventory/
             build-ee-inventory/c23-complete-audit/
@@ -161,3 +251,17 @@ jobs:
             build-ee-inventory/autotests-c23/runs/
             build-ee-inventory/autotest-comparison.json
           if-no-files-found: warn
+
+  linux:
+    name: linux
+    needs: [build, test]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every foundation shard
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "Build: $BUILD_RESULT; test matrix: $TEST_RESULT"
+          test "$BUILD_RESULT" = success && test "$TEST_RESULT" = success
