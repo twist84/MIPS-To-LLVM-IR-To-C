@@ -32,22 +32,31 @@ def main():
         "native_tool_sha256": hashes,
     }, indent=2) + "\n", encoding="utf-8")
 
+    patterns = os.environ['AUTOTEST_PATTERNS'].split()
+    expected = int(os.environ['AUTOTEST_EXPECT'])
+    if not patterns or expected <= 0:
+        raise ValueError('Invalid autotest shard selection')
     common = [python, "tools_r5900/run_ps2autotests.py",
               "--build-dir", tools, "--prebuilt-manifest", receipt,
-              "--jobs", "2", "--emit-jobs", "1", "--report-only"]
+              "--jobs", "2", "--emit-jobs", "1", "--report-only", *patterns]
     run(*common, "--output", native)
     run(*common, "--output", c23, "--llvm-to-c", converter, "--clang", clang)
     run(python, "tools_r5900/compare_ps2autotests.py",
-        "--native", native, "--c23", c23, "--expect", "55",
+        "--native", native, "--c23", c23, "--expect", str(expected),
         "--failure-log-lines", "40",
         "--output", comparison / "autotest-comparison.json")
-    run(python, "tools_r5900/ci/summarize_c23_autotests.py",
-        comparison, "--expect", "55", "--output", comparison / "summary.json")
+
 
     # The fresh C23 work root must never contain native guest artifacts.
     manifest = json.loads((root / "tools_r5900/ps2autotests_manifest.json").read_text(
         encoding="utf-8"))
-    for case in manifest["tests"]:
+    import sys
+    sys.path.insert(0, str(root / "tools_r5900"))
+    from run_ps2autotests import select_tests
+    cases = select_tests(manifest["tests"], patterns)
+    if len(cases) != expected:
+        raise RuntimeError("Windows autotest shard count differs from manifest")
+    for case in cases:
         work = c23 / "work-c23" / case["name"]
         if not work.is_dir():
             raise RuntimeError(f"Missing C23 work directory: {work}")

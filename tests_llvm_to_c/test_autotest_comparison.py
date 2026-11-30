@@ -70,15 +70,18 @@ class ComparisonTests(unittest.TestCase):
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
         workflow = (Path(__file__).resolve().parents[1] /
                     ".github/workflows/ci_llvm_to_c.yml").read_text(encoding="utf-8")
-        groups = re.findall(r"patterns: '([^']+)'\n\s+expect: (\d+)", workflow)
-        actual = []
-        for patterns, count in groups:
-            selected = select_tests(manifest["tests"], patterns.split())
-            self.assertEqual(len(selected), int(count), patterns)
-            actual.extend(case["name"] for case in selected)
-        self.assertEqual(len(actual), 55)
-        self.assertEqual(len(set(actual)), 55)
-        self.assertEqual(set(actual), {case["name"] for case in manifest["tests"]})
+        for job, end in (("  test:\n", "  windows-build:\n"),
+                         ("  windows-test:\n", "  windows:\n")):
+            section = workflow.split(job, 1)[1].split(end, 1)[0]
+            groups = re.findall(r"patterns: '([^']+)'\n\s+expect: (\d+)", section)
+            actual = []
+            for patterns, count in groups:
+                selected = select_tests(manifest["tests"], patterns.split())
+                self.assertEqual(len(selected), int(count), patterns)
+                actual.extend(case["name"] for case in selected)
+            self.assertEqual(len(actual), 55)
+            self.assertEqual(len(set(actual)), 55)
+            self.assertEqual(set(actual), {case["name"] for case in manifest["tests"]})
 
     def test_failure_stage(self):
         self.assertEqual(failure_stage(b"C23 failure stage: translation\n", "PASS",
