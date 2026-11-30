@@ -899,6 +899,7 @@ bool test_gpu_binning()
     const auto indirect_before = gpu::gpu_indirect_dispatches();
     const auto coarse_before = gpu::gpu_coarse_binning_dispatches();
     const auto compact_before = gpu::gpu_parallel_compaction_dispatches();
+    const auto subgroup_before = gpu::gpu_subgroup_compactions();
     for (uint32_t i = 0u; i < 64u; ++i)
     {
         vertex.x = (i & 1u) ? 48u * 16u : 0u;
@@ -940,6 +941,23 @@ bool test_gpu_binning()
         std::fprintf(stderr, "GS indirect raster path mismatch\n");
         return false;
     }
+    const char* subgroup = std::getenv("PS2_GS_SUBGROUP_COMPACT");
+    const bool requested = subgroup != nullptr && std::strcmp(subgroup, "1") == 0;
+    const bool subgroup_active = gpu::subgroup_compaction_active();
+    if ((!requested && subgroup_active) ||
+        (std::getenv("PS2_GS_REQUIRE_SUBGROUP_COMPACT") != nullptr && !subgroup_active) ||
+        gpu::gpu_subgroup_compactions() != subgroup_before + (subgroup_active ? 1u : 0u))
+    {
+        std::fprintf(stderr, "GS subgroup compaction admission mismatch\n");
+        return false;
+    }
+    std::vector<uint32_t> active;
+    if (indirect_enabled && (!gpu::read_gpu_active_tiles(active) ||
+            active != std::vector<uint32_t>{0u, 3u}))
+    {
+        std::fprintf(stderr, "GS ordered compacted active tile map mismatch\n");
+        return false;
+    }
     // Partial final chunk, full eight chunks, then CPU fallback. Sparse
     // and dense hit patterns preserve order across chunk boundaries.
     auto last_dispatches = after;
@@ -964,6 +982,11 @@ bool test_gpu_binning()
         if (gpu::gpu_binning_dispatches() != expected)
         {
             std::fprintf(stderr, "GS GPU binning chunk/fallback mismatch count=%u\n", count);
+            return false;
+        }
+        if (indirect_enabled && count <= 512u &&
+            (!gpu::read_gpu_active_tiles(active) || active != std::vector<uint32_t>{0u, 3u}))
+        {
             return false;
         }
         last_dispatches = expected;
@@ -993,6 +1016,12 @@ bool test_gpu_binning()
         if (gpu::gpu_binning_dispatches() != expected)
         {
             std::fprintf(stderr, "GS GPU binning storage-budget mismatch count=%u\n", count);
+            return false;
+        }
+        if (indirect_enabled && count == 2u &&
+            (!gpu::read_gpu_active_tiles(active) || active != std::vector<uint32_t>{0u, 1023u}))
+        {
+            std::fprintf(stderr, "GS full-width active tile compaction mismatch\n");
             return false;
         }
         last_dispatches = expected;
@@ -2330,6 +2359,9 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "GS GPU coarse binning dispatches=%llu parallel compaction dispatches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_coarse_binning_dispatches()),
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_parallel_compaction_dispatches()));
+        std::fprintf(stderr, "GS subgroup compact active=%u runs=%llu\n",
+            ps2::gs::gpu::subgroup_compaction_active() ? 1u : 0u,
+            static_cast<unsigned long long>(ps2::gs::gpu::gpu_subgroup_compactions()));
         std::fprintf(stderr, "GS GPU triangle setup dispatches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_triangle_setup_dispatches()));
         std::fprintf(stderr, "GS register-resident batches=%llu\n",
