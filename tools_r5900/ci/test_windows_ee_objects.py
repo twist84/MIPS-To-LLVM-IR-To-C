@@ -16,7 +16,7 @@ def main():
     mode = sys.argv[1] if len(sys.argv) == 2 else None
     if mode not in ('build', 'setup', 'converter', 'ee-object', 'ee-link',
                     'fixed-inventory-replay', 'live-expansion-replay', 'iop-aot',
-                    'vu1-execution', 'vu1-aot'):
+                    'vu1-execution', 'vu1-aot', 'runtime'):
         raise SystemExit('Select a Windows foundation build or test mode')
     root = Path(__file__).resolve().parents[2]
     os.chdir(root)
@@ -88,6 +88,9 @@ def main():
         run(python, "tests_llvm_to_c/test_vu1_execution.py", inventory, clang)
     elif mode == "vu1-aot":
         run(python, "tests_llvm_to_c/test_vu1_build.py", fixtures, converter, clang)
+    elif mode == "runtime":
+        run(python, "tests_llvm_to_c/test_runtime_bundle.py", fixtures, fixtures,
+            converter, clang)
 
 
 if __name__ == "__main__":

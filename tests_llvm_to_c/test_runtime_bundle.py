@@ -10,6 +10,9 @@ import tempfile
 
 build, iop_build, converter = (Path(arg).resolve() for arg in sys.argv[1:4])
 clang = sys.argv[4]
+windows = sys.platform == "win32"
+exe_suffix = ".exe" if windows else ""
+lib_suffix = ".dll" if windows else ".so"
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tests_r5900" / "tools"))
 from test_game_runner import make_sif_handshake_elf, make_sif_guest_irx
@@ -72,13 +75,15 @@ with tempfile.TemporaryDirectory(prefix="c23-runtime-bundle-") as temp:
     native_counts = counters(native_output)
 
     vu1_capture = work / "vu1"
-    run(build / "ee_vu1_aot_fixture", "capture", vu1_capture)
+    run(build / ("ee_vu1_aot_fixture" + exe_suffix), "capture", vu1_capture)
     bundle = work / "bundle"
     run(sys.executable, root / "tools_r5900" / "prepare_c23_aot.py", elf,
         "--iop-build", iop_build, "--vu1-build", build,
         "--iop-capture", iop_capture, "--vu1-capture", vu1_capture,
         "--out", bundle, "--llvm-to-c", converter, "--clang", clang, "--jobs", "2")
     assert original == {p.name: p.read_bytes() for p in iop_capture.iterdir()}
+    assert (bundle / ("ee_game_runner" + exe_suffix)).is_file()
+    assert list((bundle / "iop" / "modules").glob("*" + lib_suffix))
     report = work / "report.json"
     c23_work = work / "ee"
     flags = ["--llvm-to-c", converter, "--clang", clang, "--c23-aot-bundle", bundle]
@@ -134,7 +139,7 @@ with tempfile.TemporaryDirectory(prefix="c23-runtime-bundle-") as temp:
     assert not (c23_work / "objects").exists()
     assert not (c23_work / "translation-cache.json").exists()
 
-    library = next((bundle / "iop" / "modules").glob("*.so"))
+    library = next((bundle / "iop" / "modules").glob("*" + lib_suffix))
     library.write_bytes(b"tampered")
     failed = subprocess.run([str(arg) for arg in command], capture_output=True, text=True, env=env)
     assert failed.returncode == 1 and "artifact inventory mismatch" in failed.stderr

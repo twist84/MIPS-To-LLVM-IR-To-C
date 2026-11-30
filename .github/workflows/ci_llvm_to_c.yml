@@ -664,6 +664,7 @@ jobs:
           - shard: iop-aot
           - shard: vu1-execution
           - shard: vu1-aot
+          - shard: runtime
           - shard: autotest-ee-alu-branch
             patterns: 'cpu/ee/alu cpu/ee/branch cpu/ee/branchdelay'
             expect: 3
