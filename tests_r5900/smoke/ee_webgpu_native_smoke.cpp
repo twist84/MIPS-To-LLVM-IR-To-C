@@ -38,6 +38,72 @@ bool write_image(ee::c_ee_gs_state& gs, const uint8_t* bytes, uint32_t qwc)
     return gs.consume(&event, 1u, bytes, qwc);
 }
 
+bool test_uniform_feedback_snapshot()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t fb = 0x200u;
+    constexpr uint32_t word = fb * 64u;
+    std::vector<uint32_t> raw, clut, actual;
+    uint32_t scale = 0u;
+    gpu::read_state(raw, scale, clut);
+    if (scale < 2u || raw.size() != (kMemorySize / 4u) * scale * scale)
+    {
+        return false;
+    }
+    const uint32_t samples = scale * scale;
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.prim = (1u << 4u) | (1u << 8u);
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{31} << 48u);
+    state.ctx[0].zbuf = uint64_t{1} << 32u;
+    state.ctx[0].tex0 = fb | (uint64_t{1} << 14u) |
+        (uint64_t{1} << 34u) | (uint64_t{1} << 35u);
+    Vertex point{};
+    point.x = 16u;
+    point.a = 0x80u;
+    const auto before = gpu::uniform_snapshot_stats();
+    for (const bool divergent : {false, true})
+    {
+        std::fill(raw.begin(), raw.end(), 0u);
+        for (uint32_t k = 0u; k < samples; ++k)
+        {
+            raw[word * samples + k] = 0x80000050u + (divergent ? k : 0u);
+        }
+        gpu::write_state(raw, scale, clut);
+        ++g_setup_generation;
+        gpu::draw(state, &point, 1);
+        gpu::read_state(actual, scale, clut);
+        for (uint32_t k = 0u; k < samples; ++k)
+        {
+            if (actual[word * samples + k] != raw[word * samples + k] ||
+                actual[(word + 1u) * samples + k] != raw[word * samples + k])
+            {
+                std::fprintf(stderr, "GS feedback snapshot sample mismatch divergent=%u sample=%u source=%08x dest=%08x expected=%08x\n",
+                    divergent ? 1u : 0u, k, actual[word * samples + k],
+                    actual[(word + 1u) * samples + k], raw[word * samples + k]);
+                return false;
+            }
+        }
+    }
+    const auto after = gpu::uniform_snapshot_stats();
+    const char* option = std::getenv("PS2_GS_UNIFORM_SNAPSHOT");
+    const bool enabled = option != nullptr && std::strcmp(option, "1") == 0;
+    if (after.m_candidates - before.m_candidates != (enabled ? 2u : 0u) ||
+        after.m_admitted - before.m_admitted != (enabled ? 1u : 0u) ||
+        after.m_words_saved - before.m_words_saved != (enabled ? 2048u * (samples - 1u) : 0u))
+    {
+        std::fprintf(stderr, "GS uniform snapshot counters candidates=%llu admitted=%llu saved=%llu\n",
+            static_cast<unsigned long long>(after.m_candidates - before.m_candidates),
+            static_cast<unsigned long long>(after.m_admitted - before.m_admitted),
+            static_cast<unsigned long long>(after.m_words_saved - before.m_words_saved));
+        return false;
+    }
+    std::puts("GS uniform feedback snapshot and divergent coverage: PASS");
+    return true;
+}
+
 bool test_uniform_sample_copy()
 {
     using namespace ps2::gs;
@@ -2641,6 +2707,11 @@ int main(int argc, char** argv)
         // CTest may report this as skipped; strict CI can require one.
         std::fprintf(stderr, "native WebGPU initialization failed\n");
         return std::getenv("EE_WEBGPU_REQUIRE_ADAPTER") ? 1 : 77;
+    }
+
+    if (argc == 1 && std::getenv("PS2_GS_TEST_UNIFORM_SNAPSHOT") != nullptr)
+    {
+        return test_uniform_feedback_snapshot() ? 0 : 1;
     }
 
     if (argc == 1 && std::getenv("PS2_GS_TEST_UNIFORM_COPY") != nullptr)
