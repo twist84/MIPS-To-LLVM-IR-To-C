@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -11,6 +12,35 @@ WORKSPACE_DIR = TOOLS_DIR.parent
 SOURCE_DIR = WORKSPACE_DIR / "r5900"
 GENERATED_DIR = WORKSPACE_DIR / "generated"
 RUNTIME_DIR = WORKSPACE_DIR / "runtime"
+
+
+def ordinary_windows_path(value):
+    """Remove equivalent Win32 extended prefixes from ordinary short paths."""
+    prefix = "\\\\?\\"
+    if not value.startswith(prefix):
+        return value
+    tail = value[len(prefix):]
+    if tail[:4].upper() == "UNC\\":
+        candidate = "\\\\" + tail[4:]
+    elif re.match(r"^[A-Za-z]:\\", tail):
+        candidate = tail
+    else:
+        return value
+    # Keep extended semantics for genuinely long paths or special names.
+    if len(candidate) >= 260 or any(
+            part.endswith((" ", ".")) for part in candidate.split("\\") if part):
+        return value
+    if any(re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])",
+                        part.split(".")[0]) for part in candidate.split("\\")):
+        return value
+    return candidate
+
+
+def resolve_host_path(path, *, strict=False):
+    resolved = Path(path).resolve(strict=strict)
+    if os.name == "nt":
+        return Path(ordinary_windows_path(str(resolved)))
+    return resolved
 
 
 def pcsx2_crc(data):
@@ -82,16 +112,16 @@ def default_game_directory(elf=None, *, claim=False):
 
 
 def is_default_ee(work):
-    work = Path(work).resolve()
-    return (work.name == "ee" and work.parent.parent == GENERATED_DIR.resolve()
+    work = resolve_host_path(work)
+    return (work.name == "ee" and work.parent.parent == resolve_host_path(GENERATED_DIR)
             and re.fullmatch(r".+_[0-9A-F]{8}", work.parent.name) is not None)
 
 
 def canonical_ee(elf, work=None, *, claim=True):
     if work is not None and not is_default_ee(work):
-        return Path(work).resolve()
+        return resolve_host_path(work)
     expected = game_directory(elf, claim=False) / "ee"
-    if work is not None and Path(work).resolve() != expected.resolve():
+    if work is not None and resolve_host_path(work) != resolve_host_path(expected):
         raise ValueError(f"EE directory does not match ELF identity: {work}")
     if claim:
         game_directory(elf, claim=True)
@@ -99,7 +129,7 @@ def canonical_ee(elf, work=None, *, claim=True):
 
 
 def game_runtime_dir(work):
-    work = Path(work).resolve()
+    work = resolve_host_path(work)
     for path in (work, *work.parents):
         if is_default_ee(path):
             return RUNTIME_DIR / path.parent.name

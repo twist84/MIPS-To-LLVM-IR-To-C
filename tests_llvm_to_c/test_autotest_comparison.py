@@ -83,6 +83,17 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(len(set(actual)), 55)
             self.assertEqual(set(actual), {case["name"] for case in manifest["tests"]})
 
+    def test_windows_extended_path_aliases(self):
+        from r5900_layout import ordinary_windows_path
+        drive = r"D:\a\repo\cold\case"
+        self.assertEqual(ordinary_windows_path("\\\\?\\" + drive), drive)
+        self.assertEqual(ordinary_windows_path(drive), drive)
+        self.assertEqual(ordinary_windows_path(r"\\?\UNC\server\share\case"),
+                         r"\\server\share\case")
+        for special in (r"\\?\Volume{abc}\case", r"\\?\D:\case.",
+                        r"\\?\D:\NUL", "\\\\?\\D:\\" + "a" * 260):
+            self.assertEqual(ordinary_windows_path(special), special)
+
     def test_cold_ir_lock_stabilizes_parent_before_resolution(self):
         from unittest.mock import patch
         import shared_ee_ir as shared

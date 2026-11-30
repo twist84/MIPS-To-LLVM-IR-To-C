@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import recovery_metrics as metrics
+from r5900_layout import resolve_host_path
 
 MARKER = "shared-ir.json"
 PROVENANCE = ".shared-ir-provenance.json"
@@ -95,18 +96,18 @@ def write_json(path, value):
 def relative_path(path, directory):
     """Manifest-relative path, retaining an absolute path only across volumes."""
     try:
-        return Path(os.path.relpath(Path(path).resolve(), Path(directory).resolve())).as_posix()
+        return Path(os.path.relpath(resolve_host_path(path), resolve_host_path(directory))).as_posix()
     except ValueError:
-        return str(Path(path).resolve())
+        return str(resolve_host_path(path))
 
 
 def resolve_path(value, directory, *, legacy_cwd=False):
     path = Path(value)
     if path.is_absolute():
-        return path.resolve()
+        return resolve_host_path(path)
     if legacy_cwd and len(path.parts) > 1 and path.exists():
-        return path.resolve()
-    return (Path(directory) / path).resolve()
+        return resolve_host_path(path)
+    return resolve_host_path(Path(directory) / path)
 
 
 def module_path(value, directory):
@@ -122,7 +123,7 @@ def elf_path(metadata, directory):
 def normalize_metadata(metadata_path, elf):
     """Convert freshly generated or independently verified metadata only."""
     metadata = read_json(metadata_path)
-    directory = metadata_path.parent.resolve()
+    directory = resolve_host_path(metadata_path.parent)
     for function in metadata["functions"]:
         module = module_path(function["ir_path"], directory)
         if module.parent != directory or module.suffix != ".ll" or not module.is_file():
@@ -134,7 +135,7 @@ def normalize_metadata(metadata_path, elf):
 
 
 def ir_directory(work):
-    work = Path(work).resolve()
+    work = resolve_host_path(work)
     marker = work / MARKER
     if not marker.is_file():
         return work / "ir"
@@ -148,7 +149,7 @@ def ir_directory(work):
         path = work / path
     elif schema != SCHEMA or not path.is_absolute():
         raise ValueError("invalid shared EE IR directory marker")
-    path = path.resolve()
+    path = resolve_host_path(path)
     if (path.name != "ir" or path == work / "ir" or
             not (path / PROVENANCE).is_file()):
         raise ValueError("invalid shared EE IR directory marker")
@@ -165,7 +166,7 @@ def ir_lock(work):
     # to remain absent until publication.
     work = Path(work).absolute()
     work.parent.mkdir(parents=True, exist_ok=True)
-    work = work.parent.resolve(strict=True) / work.name
+    work = resolve_host_path(work.parent, strict=True) / work.name
     directory = ir_directory(work)
     root = directory.parent
     key = root.parent / (root.name + ".ee-ir.lock")

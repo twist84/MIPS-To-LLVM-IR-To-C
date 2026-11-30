@@ -479,7 +479,7 @@ jobs:
           docker image inspect c23-retail-kit-smoke >/dev/null
       - name: Build retail-kit compiler/runtime image
         if: matrix.shard == 'retail-kit' && steps.retail-image-cache.outputs.cache-hit != 'true'
-        run: docker build --network host -f tools_r5900/ci/retail_kit.Dockerfile -t c23-retail-kit-smoke tools_r5900/ci
+        run: docker build --network host --secret id=bootstrap_ca,src=/etc/ssl/certs/ca-certificates.crt -f tools_r5900/ci/retail_kit.Dockerfile -t c23-retail-kit-smoke tools_r5900/ci
       - name: Test extracted kit without LLVM development SDK
         if: matrix.shard == 'retail-kit'
         run: |

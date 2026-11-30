@@ -17,6 +17,8 @@ import sys
 import time
 import urllib.request
 
+from r5900_layout import resolve_host_path
+
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = Path(__file__).with_name("ps2autotests_manifest.json")
 BEGIN = b"-- TEST BEGIN"
@@ -315,7 +317,7 @@ def main():
     elif args.clang is not None:
         parser.error("--clang requires --llvm-to-c")
     for attr in ("cache", "output", "build_dir"):
-        setattr(args, attr, getattr(args, attr).resolve())
+        setattr(args, attr, resolve_host_path(getattr(args, attr)))
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     cases = select_tests(manifest["tests"], args.patterns)
     if not cases:

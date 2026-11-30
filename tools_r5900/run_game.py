@@ -29,7 +29,7 @@ import time
 _tools_path = str(Path(__file__).resolve().parent)
 if _tools_path not in sys.path:
     sys.path.insert(0, _tools_path)
-from r5900_layout import SOURCE_DIR, tools_dir, canonical_ee, is_default_ee, game_runtime_dir, history_dir
+from r5900_layout import SOURCE_DIR, tools_dir, canonical_ee, is_default_ee, game_runtime_dir, history_dir, resolve_host_path
 import shared_ee_ir as shared_ir
 import recovery_metrics as metrics
 
@@ -140,7 +140,7 @@ def hash_ir_modules(ir_dir, functions, *, require_owned_directory=False):
     """
     if not isinstance(functions, list) or not functions:
         raise ValueError("cached translation has no functions")
-    ir_dir = Path(ir_dir).resolve(strict=True)
+    ir_dir = resolve_host_path(ir_dir, strict=True)
     with os.scandir(ir_dir) as scan:
         entries = {entry.name: entry for entry in scan
                    if entry.name.endswith(".ll")}
@@ -156,11 +156,11 @@ def hash_ir_modules(ir_dir, functions, *, require_owned_directory=False):
             # ordinary files. Resolve any reparse point conservatively.
             if os.name == "nt" and (
                     entry.stat(follow_symlinks=False).st_file_attributes & 0x400):
-                module = module.resolve(strict=True)
+                module = resolve_host_path(module, strict=True)
             else:
                 module = ir_dir / entry.name
         else:
-            module = shared_ir.module_path(str(module), ir_dir).resolve(strict=True)
+            module = resolve_host_path(shared_ir.module_path(str(module), ir_dir), strict=True)
         if require_owned_directory and (
                 module.parent != ir_dir or module.suffix != ".ll"):
             raise ValueError("function references an unexpected IR path")
@@ -246,7 +246,7 @@ def verify_recovered_append(recomp, elf, work, metadata_path, suffix):
     owned = covered_pcs({"functions": metadata["functions"][:count]})
     expected_addresses = []
     expected_symbols = set()
-    destination_dir = metadata_path.parent.resolve()
+    destination_dir = resolve_host_path(metadata_path.parent)
     for function in suffix:
         address = int(function["vaddr"], 0)
         if (address == 0 or address & 3 or address in owned or
@@ -933,8 +933,10 @@ def parse_trace_v0(value):
 
 
 def run(command, capture=False, timeout_seconds=None):
-    print("+ " + subprocess.list2cmdline([str(item) for item in command]), flush=True)
-    argv = [str(item) for item in command]
+    # Native file APIs may reject extended Win32 prefixes with mixed separators.
+    argv = [str(resolve_host_path(item)) if isinstance(item, Path) and os.name == "nt"
+            and item.is_absolute() else str(item) for item in command]
+    print("+ " + subprocess.list2cmdline(argv), flush=True)
     kind = Path(argv[0]).stem
     if kind.startswith("python") and len(argv) > 1:
         kind = Path(argv[1]).stem
@@ -1744,8 +1746,8 @@ def main(argv=None):
             parse_address(item.strip())
             for item in args.extra_functions.split(",") if item.strip()
         ]
-        elf = args.elf.resolve(strict=True)
-        build = args.build_dir.resolve()
+        elf = resolve_host_path(args.elf, strict=True)
+        build = resolve_host_path(args.build_dir)
         work = canonical_ee(elf, args.work_dir)
         acquired_lock = shared_ir.ir_lock(work)
         acquired_lock.__enter__()
