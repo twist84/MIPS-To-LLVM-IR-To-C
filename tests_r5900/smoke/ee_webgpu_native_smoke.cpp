@@ -767,11 +767,19 @@ bool test_upload_raster_dependencies()
     gpu::draw(state, &vertex, 1);
     upload(zb + 24u, 0x11223344u);
     std::vector<uint8_t> vram(kMemorySize);
-    if (!gpu::download_checked(vram.data()) ||
-        vram[(fb + 1u) * 256u] != 0x55u ||
-        vram[(zb + 24u) * 256u] != 0x44u ||
-        vram[(zb + 24u) * 256u + 3u] != 0x11u)
+    const auto word = [&](size_t offset)
     {
+        return uint32_t{vram[offset]} | (uint32_t{vram[offset + 1u]} << 8u) |
+            (uint32_t{vram[offset + 2u]} << 16u) | (uint32_t{vram[offset + 3u]} << 24u);
+    };
+    const bool first_read = gpu::download_checked(vram.data());
+    const auto frame_word = word((fb + 1u) * 256u);
+    const auto depth_word = word((zb + 24u) * 256u);
+    if (!first_read || frame_word != 0x80000055u || depth_word != 0x11223344u)
+    {
+        std::fprintf(stderr,
+            "GS upload after raster: read=%u frame=%08x expected=80000055 depth=%08x expected=11223344\n",
+            first_read ? 1u : 0u, frame_word, depth_word);
         return false;
     }
 
@@ -790,9 +798,17 @@ bool test_upload_raster_dependencies()
     upload(tex, 0x80000077u);
     vertex.x = 16u;
     gpu::draw(state, &vertex, 1);
-    const bool ok = gpu::download_checked(vram.data()) &&
-        vram[fb * 256u] == 0x66u &&
-        vram[fb * 256u + 4u] == 0x77u;
+    const bool second_read = gpu::download_checked(vram.data());
+    const auto old_sample = word(fb * 256u);
+    const auto new_sample = word(fb * 256u + 4u);
+    const bool ok = second_read && old_sample == 0x80000066u &&
+        new_sample == 0x80000077u;
+    if (!ok)
+    {
+        std::fprintf(stderr,
+            "GS raster across texture upload: read=%u old=%08x expected=80000066 new=%08x expected=80000077 texture=%08x\n",
+            second_read ? 1u : 0u, old_sample, new_sample, word(tex * 256u));
+    }
     ++g_setup_generation;
     return ok;
 }
