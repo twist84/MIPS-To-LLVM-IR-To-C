@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <vector>
 
 namespace
@@ -369,7 +371,228 @@ static bool test_ordered_tile_bins()
     return words == std::vector<uint32_t>{0x00010001u, 0u, 0u, 1u, 7u};
 }
 
-int main()
+namespace
+{
+using t_file = std::unique_ptr<FILE, decltype(&std::fclose)>;
+
+bool make_capture_fixture(FILE* file)
+{
+    ee::c_ee_gs_capture_writer writer;
+    if (!writer.begin(file))
+    {
+        return false;
+    }
+    std::array<ee::s_ee_gif_event, 5> events{};
+    const auto reg = [&](size_t i, uint32_t address, uint64_t value)
+    {
+        events[i].m_type = ee::e_ee_gif_event_type::packed;
+        events[i].m_register = 0xeu;
+        events[i].m_word0 = value;
+        events[i].m_word1 = address;
+    };
+    reg(0u, 0x50u, uint64_t{1} << 48u);
+    reg(1u, 0x51u, 0u);
+    reg(2u, 0x52u, 1u | (uint64_t{1} << 32u));
+    reg(3u, 0x53u, 0u);
+    events[4].m_type = ee::e_ee_gif_event_type::image;
+    events[4].m_byte_offset = 16u;
+    events[4].m_qwc = 1u;
+    std::array<uint8_t, 32> bytes{};
+    bytes[16] = 0x34u;
+    bytes[17] = 0x56u;
+    bytes[18] = 0x78u;
+    bytes[19] = 0x80u;
+
+    ee::s_ee_gs_display_registers display{};
+    display.m_pmode = 1u;
+    display.m_dispfb[0] = 1u << 9u;
+    return writer.batch(events.data(), events.size(), bytes.data(), 2u) &&
+        writer.boundary(ee::e_gs_capture_record::read_vram, ps2::gs::kMemorySize) &&
+        writer.display(ee::e_gs_capture_record::scanout, display, 2u, 9u) &&
+        writer.finish();
+}
+
+bool test_capture_codec()
+{
+    t_file file(std::tmpfile(), &std::fclose);
+    if (!file || !make_capture_fixture(file.get()))
+    {
+        return false;
+    }
+    std::rewind(file.get());
+    ee::c_ee_gs_capture_reader reader;
+    ee::s_ee_gs_capture_record record;
+    using type = ee::e_gs_capture_record;
+    if (!reader.begin(file.get()) || !reader.next(record) ||
+        record.m_type != type::batch || record.m_events.size() != 5u ||
+        record.m_qwc != 2u || record.m_data.size() != 32u ||
+        record.m_events[0].m_word0 != (uint64_t{1} << 48u) ||
+        record.m_events[4].m_type != ee::e_ee_gif_event_type::image ||
+        record.m_events[4].m_byte_offset != 16u ||
+        record.m_events[4].m_qwc != 1u || record.m_data[16] != 0x34u ||
+        !reader.next(record) || record.m_type != type::read_vram ||
+        record.m_argument != ps2::gs::kMemorySize ||
+        !reader.next(record) || record.m_type != type::scanout ||
+        record.m_argument != 9u || record.m_crt_mode != 2u ||
+        record.m_display.m_dispfb[0] != (1u << 9u) ||
+        !reader.next(record) || record.m_type != type::end ||
+        reader.next(record))
+    {
+        return false;
+    }
+
+    // A valid prefix without its terminator must never be accepted.
+    t_file truncated(std::tmpfile(), &std::fclose);
+    if (!truncated)
+    {
+        return false;
+    }
+    const auto& magic = ee::gs_capture::k_magic;
+    if (std::fwrite(magic.data(), 1u, magic.size(), truncated.get()) != magic.size())
+    {
+        return false;
+    }
+    std::rewind(truncated.get());
+    if (!reader.begin(truncated.get()) || reader.next(record))
+    {
+        return false;
+    }
+
+    // An oversized event count is rejected before allocating a vector.
+    t_file oversized(std::tmpfile(), &std::fclose);
+    if (!oversized ||
+        std::fwrite(magic.data(), 1u, magic.size(), oversized.get()) != magic.size() ||
+        !ee::gs_capture::write_scalar(oversized.get(), static_cast<uint32_t>(type::batch), 4u) ||
+        !ee::gs_capture::write_scalar(oversized.get(), ee::gs_capture::k_max_events + 1u, 4u) ||
+        !ee::gs_capture::write_scalar(oversized.get(), 0u, 4u))
+    {
+        return false;
+    }
+    std::rewind(oversized.get());
+    if (!reader.begin(oversized.get()) || reader.next(record))
+    {
+        return false;
+    }
+
+    // Image bytes outside the owned batch are refused by the writer.
+    t_file invalid(std::tmpfile(), &std::fclose);
+    ee::c_ee_gs_capture_writer writer;
+    ee::s_ee_gif_event event{};
+    event.m_type = ee::e_ee_gif_event_type::image;
+    event.m_qwc = 1u;
+    return invalid && writer.begin(invalid.get()) &&
+        !writer.batch(&event, 1u, nullptr, 0u) && !writer.finish();
+}
+
+uint64_t hash_bytes(const uint8_t* data, size_t size)
+{
+    uint64_t hash = 14695981039346656037ull;
+    for (size_t i = 0u; i < size; ++i)
+    {
+        hash = (hash ^ data[i]) * 1099511628211ull;
+    }
+    return hash;
+}
+
+bool replay_capture(FILE* file, ee::c_ee_webgpu_bridge& bridge)
+{
+    ee::c_ee_gs_capture_reader reader;
+    ee::s_ee_gs_capture_record record;
+    using type = ee::e_gs_capture_record;
+    if (!reader.begin(file))
+    {
+        return false;
+    }
+    std::vector<uint8_t> vram(ps2::gs::kMemorySize);
+    uint64_t ordinal = 0u;
+    for (; reader.next(record); ++ordinal)
+    {
+        switch (record.m_type)
+        {
+        case type::batch:
+            bridge.consume(record.m_events.data(), record.m_events.size(),
+                record.m_data.data(), record.m_qwc);
+            break;
+        case type::read_vram:
+        case type::end:
+            if ((record.m_type == type::read_vram &&
+                 record.m_argument != vram.size()) ||
+                !ee::c_ee_webgpu_bridge::read_vram(&bridge, vram.data(), vram.size()))
+            {
+                return false;
+            }
+            std::printf("GS replay record=%llu %s vram=%016llx draws=%llu\n",
+                static_cast<unsigned long long>(ordinal),
+                record.m_type == type::end ? "end" : "read",
+                static_cast<unsigned long long>(hash_bytes(vram.data(), vram.size())),
+                static_cast<unsigned long long>(bridge.rendered_primitives()));
+            if (record.m_type == type::end)
+            {
+                return true;
+            }
+            break;
+        case type::read_clut:
+        {
+            std::array<uint32_t, 512> entries{};
+            if (record.m_argument > entries.size() ||
+                !ee::c_ee_webgpu_bridge::read_clut(&bridge, entries.data(),
+                    static_cast<size_t>(record.m_argument)))
+            {
+                return false;
+            }
+            std::printf("GS replay record=%llu clut=%016llx\n",
+                static_cast<unsigned long long>(ordinal),
+                static_cast<unsigned long long>(hash_bytes(
+                    reinterpret_cast<const uint8_t*>(entries.data()),
+                    static_cast<size_t>(record.m_argument) * sizeof(uint32_t))));
+            break;
+        }
+        case type::scanout:
+        case type::display_readback:
+        case type::frame_readback:
+        {
+            std::vector<uint32_t> pixels;
+            uint32_t width = 0u, height = 0u;
+            // Scanouts are replayed as headless display readbacks, not
+            // synthetic guest VBlank events or host surface presentation.
+            const bool ok = record.m_type == type::frame_readback ?
+                bridge.readback_frame(record.m_argument, record.m_display,
+                    record.m_crt_mode, pixels, width, height) :
+                bridge.readback(record.m_display, record.m_crt_mode, pixels, width, height);
+            if (!ok)
+            {
+                return false;
+            }
+            std::printf("GS replay record=%llu display=%ux%u field=%llu hash=%016llx\n",
+                static_cast<unsigned long long>(ordinal), width, height,
+                static_cast<unsigned long long>(record.m_argument),
+                static_cast<unsigned long long>(hash_bytes(
+                    reinterpret_cast<const uint8_t*>(pixels.data()),
+                    pixels.size() * sizeof(uint32_t))));
+            break;
+        }
+        }
+    }
+    return false; // Missing terminator, malformed record or failed read.
+}
+
+bool test_capture_replay(ee::c_ee_webgpu_bridge& bridge)
+{
+    t_file file(std::tmpfile(), &std::fclose);
+    if (!file || !make_capture_fixture(file.get()))
+    {
+        return false;
+    }
+    std::rewind(file.get());
+    std::vector<uint8_t> vram(ps2::gs::kMemorySize);
+    return replay_capture(file.get(), bridge) &&
+        ee::c_ee_webgpu_bridge::read_vram(&bridge, vram.data(), vram.size()) &&
+        vram[0] == 0x34u && vram[1] == 0x56u &&
+        vram[2] == 0x78u && vram[3] == 0x80u;
+}
+}
+
+int main(int argc, char** argv)
 {
     if (!test_ordered_tile_bins())
     {
@@ -377,6 +600,17 @@ int main()
         return 1;
     }
     std::puts("GS ordered tile-list ABI: PASS");
+    if (!test_capture_codec())
+    {
+        std::fprintf(stderr, "GS capture codec failed\n");
+        return 1;
+    }
+    std::puts("GS capture codec: PASS");
+    if (argc != 1 && (argc != 3 || std::strcmp(argv[1], "--replay") != 0))
+    {
+        std::fprintf(stderr, "usage: ee_webgpu_native_smoke [--replay FILE]\n");
+        return 1;
+    }
     using ps2::gs::gpu::DisplaySource;
     ee::c_ee_webgpu_bridge bridge{};
     if (!bridge.init())
@@ -386,6 +620,23 @@ int main()
         std::fprintf(stderr, "native WebGPU initialization failed\n");
         return std::getenv("EE_WEBGPU_REQUIRE_ADAPTER") ? 1 : 77;
     }
+
+    if (argc == 3)
+    {
+        t_file file(std::fopen(argv[2], "rb"), &std::fclose);
+        if (!file || !replay_capture(file.get(), bridge))
+        {
+            std::fprintf(stderr, "GS capture replay failed\n");
+            return 1;
+        }
+        return 0;
+    }
+    if (!test_capture_replay(bridge))
+    {
+        std::fprintf(stderr, "GS capture round-trip replay failed\n");
+        return 1;
+    }
+    std::puts("GS capture round-trip replay: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
