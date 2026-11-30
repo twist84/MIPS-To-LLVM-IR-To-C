@@ -469,7 +469,38 @@ def trace_stride_validation():
             path.write_bytes(original)
 
 
+def report_clock_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_report_clock_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"EE report clock stride: {256 if arm == 'dedup' else 1}\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_report_clock_outputs(root)["terminal_reports_match"]
+        for name, changed in (("stdout.log", b"EE report clock stride: 1\n"),
+                              ("stdout.log", b"EE report clock stride: 256\nEE report clock stride: 256\n"),
+                              ("report.json", b'{"dispatches": 41}'),
+                              ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / name
+            original = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_report_clock_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect report clock evidence accepted: " + name)
+            path.write_bytes(original)
+
+
 if __name__ == "__main__":
+    report_clock_validation()
     trace_stride_validation()
     run()
     staging()

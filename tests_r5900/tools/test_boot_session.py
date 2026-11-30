@@ -527,7 +527,7 @@ def test_replay_provenance():
     env = {"PS2_IOP_FAST_QUIET_TURNS": "1", "PS2_EE_OPT": "5",
            "PS2_PROFILE_EE_PHASES": "1", "PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP": "0",
            "PS2_PROFILE_IOP_SERVICE": "1", "PS2_PROFILE_IOP_KERNEL": "0",
-           "PS2_TRACE_STRIDE_MASK": "1",
+           "PS2_TRACE_STRIDE_MASK": "1", "PS2_REPORT_CLOCK_STRIDE": "256",
            "UNRELATED_SECRET": "must-not-be-captured"}
     with patch.object(SESSION.subprocess, "run", side_effect=[
         SimpleNamespace(returncode=0, stdout="a" * 40 + "\n"),
@@ -545,6 +545,7 @@ def test_replay_provenance():
     assert record["environment"]["PS2_PROFILE_IOP_SERVICE"] == "1"
     assert record["environment"]["PS2_PROFILE_IOP_KERNEL"] == "0"
     assert record["environment"]["PS2_TRACE_STRIDE_MASK"] == "1"
+    assert record["environment"]["PS2_REPORT_CLOCK_STRIDE"] == "256"
     assert "UNRELATED_SECRET" not in record["environment"]
     assert run.call_args_list[1].args[0][-1] == "--untracked-files=no"
     with patch.object(SESSION.subprocess, "run", side_effect=OSError("no git")):
@@ -560,6 +561,7 @@ def test_replay_provenance():
     assert clean["environment"]["PS2_PROFILE_IOP_SERVICE"] is None
     assert clean["environment"]["PS2_PROFILE_IOP_KERNEL"] is None
     assert clean["environment"]["PS2_TRACE_STRIDE_MASK"] is None
+    assert clean["environment"]["PS2_REPORT_CLOCK_STRIDE"] is None
     assert not clean["pad0_replay_configured"]
     assert clean["pad0_replay_source_sha256"] is None
     assert clean["vu1_aot_inventory"] is None
