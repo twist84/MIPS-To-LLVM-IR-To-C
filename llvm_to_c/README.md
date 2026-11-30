@@ -400,3 +400,30 @@ constants, casts, integer arithmetic, comparisons and memory round trips.
 The probe compares both native LLVM and generated C against a separate C
 implementation at O0/O2. Wide by-value ABI remains deliberately rejected.
 No game-specific semantics belong in this backend.
+
+## Original autotests and fixed-inventory replay
+
+Foundation #51 (commit 95d62841) matched all 55 original ps2autotests against
+upstream revision 97469ffbed8631277b94e28d01dabd702aa97ef3 in both backends,
+with 55/55 exact backend comparisons. This establishes EE transcript parity,
+not full retail compatibility or all-C23 VU1/IOP coverage.
+
+Stage 18C starts with a fixed-inventory replay: compile both libraries from
+one physical discovery inventory, then execute both through the same runner.
+Use a fresh output outside the extracted disc and capture directories:
+
+```sh
+python tools_r5900/compare_ee_c23_replay.py /path/to/GAME.ELF \
+  --runner build/r5900/ee_game_runner --ee-recomp build/r5900/ee_recomp \
+  --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22 \
+  --disc /path/to/disc --out /path/to/fresh-comparison \
+  --max-dispatches 10000
+```
+
+Optional `--recording`, `--memcard`, `--iop-aot`, `--vu1-aot` and
+`--webgpu` select identical replay inputs in both arms. The WebGPU option
+requires a runner built with native WebGPU. The tool records hashes, full
+reports, trace and checkpoint comparisons, and retains logs. Both arms
+must reach the requested dispatch budget. Dynamic cache-miss expansion,
+backend-specific IOP/VU1 capture compilation and audio/pacing validation
+are separate follow-up gates. No retail game data is distributed by CI.

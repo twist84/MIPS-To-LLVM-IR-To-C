@@ -237,6 +237,9 @@ jobs:
           - shard: fixture-inventory
             python: false
             fixture: true
+          - shard: fixed-inventory-replay
+            python: true
+            fixture: false
           - shard: production-inventory
             python: true
             fixture: false
@@ -459,6 +462,11 @@ jobs:
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_production_inventory.py \
             build-ee-inventory/r5900/ee_recomp build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
+      - name: Test fixed-inventory native and C23 replay
+        if: matrix.shard == 'fixed-inventory-replay'
+        run: |
+          build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_fixed_replay.py \
+            build-ee-inventory/r5900 build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - name: Restore original ps2autotests reference cache
         if: startsWith(matrix.shard, 'autotest-')
         id: reference-cache
