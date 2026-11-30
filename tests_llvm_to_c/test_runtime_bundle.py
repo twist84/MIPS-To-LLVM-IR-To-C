@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix="c23-runtime-bundle-") as temp:
     base = [sys.executable, root / "tools_r5900" / "run_game.py", elf,
             "--build-dir", build, "--max-dispatches=48", "--hle-startup",
             "--sif-poll-limit=6", "--iop-quantum=64", "--iop-irx", irx,
-            "--memcard-discard-writes", "--emit-opt=2"]
+            "--memcard-discard-writes", "--emit-opt=2", "--trace"]
     native_work = work / "native-ee"
     baseline_report = work / "interpreter.json"
     baseline, _ = execute(base + ["--work-dir", native_work, "--report", baseline_report],
@@ -94,21 +94,23 @@ with tempfile.TemporaryDirectory(prefix="c23-runtime-bundle-") as temp:
     assert actual["gpr_lo"][16] == expected["gpr_lo"][16] == 0x60000
     assert result.returncode == native.returncode == baseline.returncode
 
-    # The boot wrapper forwards the selected backend on a warm expansion
-    # pass and records the actual C23 selection in replay provenance.
+    # The boot wrapper forwards the selected backend during both expansion
+    # and the final traced replay. SMFLAG diagnostics require that final trace.
     session = work / "session"
     session_report = session / "probe.json"
     boot = [sys.executable, root / "tools_r5900" / "run_boot_session.py", elf,
             "--build-dir", build, "--work-dir", c23_work, "--session-dir", session,
-            "--report", session_report, "--quick-probe", "--no-recompile",
+            "--report", session_report, "--no-recompile",
             "--no-iop-catalog", "--replay-provenance", "--expansion-passes=1",
             "--expansion-per-pass=1", "--max-dispatches=48", "--hle-startup",
             "--sif-poll-limit=6", "--iop-quantum=64", "--iop-irx", irx,
             "--memcard-discard-writes", "--emit-opt=2", *flags]
     boot_result, boot_output = execute(boot, env)
     assert boot_result.returncode == result.returncode
-    assert counters(boot_output) == native_counts
-    provenance = json.loads((session / "quick-probe-provenance.json").read_text())
+    # Compare the final run, not a counter line from the headless pass.
+    assert counters((session / "boot.log").read_text()) == native_counts
+    assert json.loads(session_report.read_text())["gpr_lo"][16] == 0x60000
+    provenance = json.loads((session / "replay-provenance.json").read_text())
     assert provenance["ee_backend"] == "c23" and len(provenance["c23_aot_bundle_sha256"]) == 64
     assert not (c23_work / "objects").exists()
     assert not (c23_work / "translation-cache.json").exists()
