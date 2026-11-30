@@ -76,6 +76,16 @@ def select_native_link_compiler(requested=None, platform=None, environment=None)
     )
 
 
+def windows_pdb_link_flags(pdb_path):
+    # Clang's GNU-style driver invokes lld-link for MSVC-target COFF.
+    # Keep each argument separate, including paths with spaces or commas.
+    return ["-g", "-gcodeview", "-fuse-ld=lld",
+            "-Xlinker", "/DEBUG:FULL",
+            "-Xlinker", "/OPT:REF",
+            "-Xlinker", "/OPT:ICF",
+            "-Xlinker", "/PDB:" + str(pdb_path).replace("\\", "/")]
+
+
 def link_toolchain_identity(cxx=None, *, pdb=False, data_dispatch=False, dispatcher_opt=0):
     """Identity for an optional no-link reuse, not a guest object cache key.
 
@@ -808,7 +818,7 @@ def main():
         # LLVM clang++ rather than using CMake's potentially MSVC cl.exe.
         args.cxx = select_native_link_compiler(args.cxx)
         if args.pdb and sys.platform != "win32":
-            raise ValueError("--pdb requires a Windows host and a Clang/LLD MinGW toolchain")
+            raise ValueError("--pdb requires a Windows host and a Clang/LLD MSVC-compatible toolchain")
         pdb_path = args.output.with_suffix(".pdb") if args.pdb else None
         if args.pdb:
             # GNU/binutils and GCC cannot emit a matching CodeView/PDB pair.
@@ -932,10 +942,7 @@ def main():
         elif sys.platform == "win32":
             command += ["-shared"]
             if args.pdb:
-                command += [
-                    "-g", "-gcodeview", "-fuse-ld=lld",
-                    "-Wl,--pdb=" + str(pdb_path).replace("\\", "/"),
-                ]
+                command += windows_pdb_link_flags(pdb_path)
         else:
             raise ValueError(f"unsupported host platform for shared-library linking: {sys.platform}")
 

@@ -1041,7 +1041,18 @@ def test_overwrite_launcher_routes_before_preflight():
     assert 'if not defined CACHE_FLAG if exist "%WORK_DIR%\\ir\\ee_functions.json"' in launcher[start:end]
 
 
+def test_windows_pdb_link_flags():
+    from link_native_objects import windows_pdb_link_flags
+    flags = windows_pdb_link_flags(Path("C:/Dev, Test/game-translated.pdb"))
+    assert flags == ["-g", "-gcodeview", "-fuse-ld=lld",
+                     "-Xlinker", "/DEBUG:FULL",
+                     "-Xlinker", "/OPT:REF",
+                     "-Xlinker", "/OPT:ICF",
+                     "-Xlinker", "/PDB:C:/Dev, Test/game-translated.pdb"]
+
+
 def main():
+    test_windows_pdb_link_flags()
     test_seed_objects_combines_verified_candidates()
     test_identical_native_reuse_requires_verified_objects()
     test_overwrite_ir_uses_active_inventory_and_selected_profile()
