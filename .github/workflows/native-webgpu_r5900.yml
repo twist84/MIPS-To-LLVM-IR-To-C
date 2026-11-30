@@ -150,12 +150,12 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Activate installed MSVC toolchain
+        uses: ./.github/actions/setup-msvc
       - name: Set up CMake 4.5.1 (cache-first)
         uses: ./.github/actions/setup-cmake
       # CMake configures the pinned SDK into build/_deps/wgpu-native.
       # Deliberately exercise the same automatic provisioning as users.
-      - name: Activate installed MSVC toolchain
-        uses: ./.github/actions/setup-msvc
       - name: Configure native MSVC WebGPU and raylib surface
         shell: pwsh
         run: cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_MSVC_WARNINGS_AS_ERRORS=ON -DEE_ENABLE_WEBGPU=ON -DEE_ENABLE_RAYLIB_WINDOW=ON
@@ -190,10 +190,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Set up CMake 4.5.1 (cache-first)
-        uses: ./.github/actions/setup-cmake
       - name: Activate installed MSVC toolchain for Clang STL and dumpbin
         uses: ./.github/actions/setup-msvc
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
       # The GitHub image can have LLVM 20 under Program Files while
       # VS 2026's MSVC STL requires Clang 22 or newer (STL1000).
       # Pin the compiler instead of suppressing the version check.

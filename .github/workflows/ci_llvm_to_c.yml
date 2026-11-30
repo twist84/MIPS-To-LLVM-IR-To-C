@@ -552,10 +552,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Checkout R5900 tool sources
         run: git submodule update --init r5900
-      - name: Set up CMake 4.5.1 (cache-first)
-        uses: ./.github/actions/setup-cmake
       - name: Activate x64 MSVC environment
         uses: ./.github/actions/setup-msvc
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
       - name: Restore installed Windows LLVM development SDK
         id: windows-sdk
         uses: actions/cache/restore@v6.1.0

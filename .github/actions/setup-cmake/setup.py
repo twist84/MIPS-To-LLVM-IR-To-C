@@ -66,6 +66,20 @@ def main():
     # already restored installations can be used without any network access.
     cache = Path(os.environ["RUNNER_TOOL_CACHE"]) / "cmake" / VERSION / "x64"
     root = cache / name
+    if sys.argv[1:] == ["--verify-active"]:
+        for tool in ("cmake", "ctest", "cpack"):
+            active = shutil.which(tool)
+            expected_tool = root / "bin" / (tool + (".exe" if sys.platform == "win32" else ""))
+            if not active or Path(active).resolve() != expected_tool.resolve():
+                raise RuntimeError(f"{tool} resolves to {active}, expected {expected_tool}")
+            result = subprocess.check_output([active, "--version"], text=True, timeout=15)
+            version = result.splitlines()[0].strip()
+            if version != f"{tool} version {VERSION}":
+                raise RuntimeError(f"Unexpected active tool version: {version}")
+            print(f"{version}: {active}", flush=True)
+        return
+    if sys.argv[1:]:
+        raise RuntimeError(f"Unknown CMake setup arguments: {sys.argv[1:]}")
     if validate(root):
         print(f"Using installed CMake {VERSION} (no download or release lookup): {root}", flush=True)
     else:
