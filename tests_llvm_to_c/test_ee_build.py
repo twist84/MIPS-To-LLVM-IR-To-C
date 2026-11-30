@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import tempfile
 
@@ -61,13 +62,20 @@ with tempfile.TemporaryDirectory(prefix="ee-production-c23-") as temp:
     if windows:
         assert "windows-msvc" in b["target_triple"], b["target_triple"]
         assert "-fms-runtime-lib=dll" in b["compiler_flags"]
+        assert "-mno-incremental-linker-compatible" in b["compiler_flags"]
     assert len(b["runtime_abi_sha256"]) == len(b["compiler_headers_sha256"]) == 64
     serial = work / "serial"
     run(*common, f"--emit-dir={serial}", *options)
     s = json.loads((serial / "objects-c23.json").read_text())
     assert s["workers"] == 1
     for x, y in zip(b["objects"], s["objects"], strict=True):
-        assert all(x[key] == y[key] for key in ("ir_sha256", "c_sha256", "sha256", "defined_symbols"))
+        for key in ("ir_sha256", "c_sha256", "sha256", "defined_symbols"):
+            assert x[key] == y[key], (x["object"], key, x[key], y[key])
+        if windows:
+            for folder in (c23, serial):
+                data = (folder / x["object"]).read_bytes()
+                timestamp_offset = 8 if data[:4] == b"\0\0\xff\xff" else 4
+                assert struct.unpack_from("<I", data, timestamp_offset)[0] == 0, x["object"]
     for row_a, row_b in zip(a["objects"], b["objects"]):
         for key in ("input", "object", "ir_sha256", "defined_symbols"):
             assert row_a[key] == row_b[key], key

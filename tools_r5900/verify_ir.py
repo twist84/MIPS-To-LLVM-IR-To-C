@@ -455,8 +455,14 @@ def c23_compile_job(args):
         print("C23 failure stage: translation", file=sys.stderr, flush=True)
         raise
     try:
-        subprocess.run([str(compiler), *flags, "-c", str(c_source), "-o", str(obj)],
-                       check=True)
+        # Pass a stable source basename to the COFF writer, independent of
+        # the temporary generation path. Keep the output path absolute.
+        if sys.platform == "win32":
+            subprocess.run([str(compiler), *flags, "-c", c_source.name, "-o", str(obj.resolve())],
+                           cwd=c_source.parent, check=True)
+        else:
+            subprocess.run([str(compiler), *flags, "-c", str(c_source), "-o", str(obj)],
+                           check=True)
     except (OSError, subprocess.SubprocessError):
         print("C23 failure stage: compilation", file=sys.stderr, flush=True)
         raise
@@ -491,7 +497,9 @@ def c23_tool_identity(emit_opt, converter, clang):
             raise ValueError("C23 Windows EE objects require the x64 MSVC target")
         # Match the production Windows runtime and avoid conflicting CRT
         # directives when the generated COFF objects are linked with it.
-        flags.append("-fms-runtime-lib=dll")
+        # Clang defaults to timestamped COFF objects for MSVC incremental
+        # linking. Our immutable generations require reproducible objects.
+        flags.extend(["-fms-runtime-lib=dll", "-mno-incremental-linker-compatible"])
     else:
         flags.append("-fPIC")
     source_root = Path(__file__).resolve().parents[1] / "r5900"

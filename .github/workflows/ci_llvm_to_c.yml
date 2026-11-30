@@ -616,9 +616,8 @@ jobs:
           path: ${{ runner.temp }}/foundation-wheels-win
           key: foundation-wheel-v1-Windows-${{ runner.arch }}-cpython-312-llvmlite-0.50.0
       - name: Run Windows EE production object gate
-        shell: pwsh
-        run: |
-          & ./tools_r5900/ci/test_windows_ee_objects.ps1
+        shell: cmd
+        run: python tools_r5900/ci/test_windows_ee_objects.py
       - name: Save Windows llvmlite wheel
         if: always() && steps.windows-wheel.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
