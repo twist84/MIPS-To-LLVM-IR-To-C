@@ -796,6 +796,76 @@ bool test_upload_raster_dependencies()
     ++g_setup_generation;
     return ok;
 }
+
+bool test_block_feedback()
+{
+    using namespace ps2::gs;
+    constexpr uint32_t fb = 0x2600u;
+    constexpr uint32_t tex = fb + 1u;
+    // Texture and render target share a legacy page range but not
+    // physical blocks. The two draws must produce the same pixels in
+    // both modes; the physical proof must bypass both range candidates.
+    State image{};
+    image.bitbltbuf = (uint64_t{tex} << 32u) | (uint64_t{1} << 48u);
+    image.trxreg = 1u | (uint64_t{1} << 32u);
+    const std::array<uint8_t, 16> bytes{0x5au, 0u, 0u, 0x80u};
+    gpu::image_begin(image);
+    gpu::image_data(bytes.data(), bytes.size());
+    gpu::flush();
+
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    Vertex vertex{};
+    vertex.r = 0x31u;
+    vertex.a = 0x80u;
+    const auto before = gpu::block_feedback_stats();
+    ++g_setup_generation;
+    gpu::draw(state, &vertex, 1);
+    state.prim = (1u << 4u) | (1u << 8u);
+    state.ctx[0].tex0 = tex | (uint64_t{1} << 14u) |
+        (uint64_t{1} << 34u) | (uint64_t{1} << 35u);
+    vertex.x = 16u;
+    ++g_setup_generation;
+    gpu::draw(state, &vertex, 1);
+    std::vector<uint8_t> vram(kMemorySize);
+    if (!gpu::download_checked(vram.data()) ||
+        vram[fb * 256u] != 0x31u || vram[fb * 256u + 4u] != 0x5au)
+    {
+        return false;
+    }
+    const auto after = gpu::block_feedback_stats();
+    const char* pilot = std::getenv("PS2_GS_BLOCK_FEEDBACK_HAZARDS");
+    if (pilot != nullptr && std::strcmp(pilot, "1") == 0 &&
+        (after.m_draw_candidates_skipped <= before.m_draw_candidates_skipped ||
+         after.m_snapshot_candidates_skipped <= before.m_snapshot_candidates_skipped))
+    {
+        std::fprintf(stderr, "GS physical disjointness path was not exercised\n");
+        return false;
+    }
+
+    // A genuine framebuffer dependency must still flush after TEXFLUSH.
+    state.prim = 0u;
+    vertex.x = 0u;
+    vertex.r = 0x6bu;
+    ++g_setup_generation;
+    gpu::draw(state, &vertex, 1);
+    gpu::texflush();
+    state.prim = (1u << 4u) | (1u << 8u);
+    state.ctx[0].tex0 = fb | (uint64_t{1} << 14u) |
+        (uint64_t{1} << 34u) | (uint64_t{1} << 35u);
+    vertex.x = 16u;
+    ++g_setup_generation;
+    gpu::draw(state, &vertex, 1);
+    const bool ok = gpu::download_checked(vram.data()) &&
+        vram[fb * 256u] == 0x6bu && vram[fb * 256u + 4u] == 0x6bu;
+    const auto final = gpu::block_feedback_stats();
+    ++g_setup_generation;
+    return ok && final.m_draw_candidates_skipped == after.m_draw_candidates_skipped &&
+        final.m_snapshot_candidates_skipped == after.m_snapshot_candidates_skipped;
+}
 }
 
 int main(int argc, char** argv)
@@ -841,6 +911,10 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "GS capture replay failed\n");
             return 1;
         }
+        const auto stats = ps2::gs::gpu::block_feedback_stats();
+        std::fprintf(stderr, "GS feedback candidates skipped: draw=%llu snapshot=%llu\n",
+            static_cast<unsigned long long>(stats.m_draw_candidates_skipped),
+            static_cast<unsigned long long>(stats.m_snapshot_candidates_skipped));
         return 0;
     }
     if (!test_capture_replay(bridge))
@@ -861,6 +935,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS upload/raster dependency ordering: PASS");
+    if (!test_block_feedback())
+    {
+        std::fprintf(stderr, "GS block feedback failed\n");
+        return 1;
+    }
+    std::puts("GS block feedback: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
