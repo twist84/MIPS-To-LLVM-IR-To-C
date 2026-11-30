@@ -905,18 +905,66 @@ bool test_gpu_binning()
         return false;
     }
 
-    // Above the pilot primitive limit, preserve the original CPU path.
-    for (uint32_t i = 0u; i < 65u; ++i)
+    const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    // Partial final chunk, full eight chunks, then CPU fallback. Sparse
+    // and dense hit patterns preserve order across chunk boundaries.
+    auto last_dispatches = after;
+    for (const uint32_t count : {65u, 511u, 512u, 513u})
     {
-        vertex.x = 0u;
-        vertex.r = static_cast<uint8_t>(0x80u + i);
-        gpu::draw(state, &vertex, 1);
+        for (uint32_t i = 0u; i < count; ++i)
+        {
+            vertex.x = i % 3u == 0u ? 48u * 16u : 0u;
+            vertex.r = static_cast<uint8_t>((i % 251u) + 1u);
+            gpu::draw(state, &vertex, 1);
+        }
+        const uint32_t right = (count - 1u) / 3u * 3u;
+        const uint32_t left = count - 1u - ((count - 1u) % 3u == 0u ? 1u : 0u);
+        if (!gpu::display(source, pixels, width, height) ||
+            (pixels[0] & 0xffu) != left % 251u + 1u ||
+            (pixels[48] & 0xffu) != right % 251u + 1u ||
+            (pixels[24] & 0xffffffu) != 0u)
+        {
+            return false;
+        }
+        const auto expected = last_dispatches + (enabled && count <= 512u ? 1u : 0u);
+        if (gpu::gpu_binning_dispatches() != expected)
+        {
+            std::fprintf(stderr, "GS GPU binning chunk/fallback mismatch count=%u\n", count);
+            return false;
+        }
+        last_dispatches = expected;
     }
-    if (!gpu::display(source, pixels, width, height) ||
-        (pixels[0] & 0xffu) != 0xc0u || gpu::gpu_binning_dispatches() != after)
+
+    // A 32x32 candidate rectangle fits with two primitives but not 512:
+    // the variable-stride worst-case storage budget must trigger fallback.
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{8} << 16u);
+    state.ctx[0].scissor = (uint64_t{511} << 16u) | (uint64_t{511} << 48u);
+    ++g_setup_generation;
+    const gpu::DisplaySource wide{fb, 8u, PSMCT32, 0u, 0u, 64u, 16u, false};
+    for (const uint32_t count : {2u, 512u})
     {
-        return false;
+        for (uint32_t i = 0u; i < count; ++i)
+        {
+            vertex.x = (i & 1u) ? 496u * 16u : 0u;
+            vertex.y = vertex.x;
+            vertex.r = static_cast<uint8_t>(i % 251u + 1u);
+            gpu::draw(state, &vertex, 1);
+        }
+        if (!gpu::display(wide, pixels, width, height) ||
+            (pixels[0] & 0xffu) != (count - 2u) % 251u + 1u)
+        {
+            return false;
+        }
+        const auto expected = last_dispatches + (enabled && count == 2u ? 1u : 0u);
+        if (gpu::gpu_binning_dispatches() != expected)
+        {
+            std::fprintf(stderr, "GS GPU binning storage-budget mismatch count=%u\n", count);
+            return false;
+        }
+        last_dispatches = expected;
     }
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
 
     // The bounding-box binning pilot may include extra triangle tiles;
     // the original raster coverage test must reject uncovered pixels.
