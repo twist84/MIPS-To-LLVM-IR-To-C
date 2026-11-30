@@ -297,11 +297,29 @@ Use `--check-active` for verification only or
 `--recover-generation generation-NAME` to activate a previously built
 generation only when it matches current source and toolchain identity.
 A failed build or recovery never changes the previous active pointer.
-This path does not reconstruct missing IR or enable game launch yet;
-native IR recovery remains responsible for the shared IR. Old C23
+This preparation tool does not reconstruct missing IR;
+native IR recovery remains responsible for an existing damaged shared inventory. Old C23
 generations are retained; pruning and Windows support remain deferred.
 
-Next: integrate EE build and runtime dispatch; validate IOP runtime
+## C23 EE game runner
+
+```sh
+python tools_r5900/run_game.py GAME.ELF --build-dir build/r5900 \
+  --functions=all --emit-opt=2 --llvm-to-c /path/to/llvm_to_c --clang clang-22
+```
+
+The existing runner prepares and loads the C23 EE library explicitly. A
+cold directory publishes shared IR without emitting native LLVM objects;
+an authenticated existing inventory is reused. `--no-recompile` verifies
+the active C23 generation without building it. `--link-only` prepares the
+library without executing it. Native LLVM remains the default. Linux,
+O0–O3 and bounded execution are the first supported path; automatic
+discovery expansion, explicit extra functions, Windows and profiles 4/5
+are intentionally refused in this mode until separately integrated.
+The foundation gate runs the actual game runner and compares architectural
+stop reports from both backends.
+
+Next: integrate EE discovery expansion and validate IOP runtime
 integration. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.

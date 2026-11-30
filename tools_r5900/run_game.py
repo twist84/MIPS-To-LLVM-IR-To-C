@@ -1495,6 +1495,36 @@ def run_hot_expand(command, directory, timeout_seconds, compile_missing):
                                        captured, "")
 
 
+def prepare_c23_source(elf, work, recomp, entry, functions, ir_sources):
+    """Publish one cold shared IR inventory without emitting native objects."""
+    directory = work / "ir"
+    if directory.exists() or directory.is_symlink():
+        raise ValueError("existing unauthenticated EE IR; recover it explicitly")
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".ee-c23-ir-", dir=work) as temporary:
+        stage = Path(temporary)
+        command = [recomp, elf, stage]
+        if functions == "entry":
+            command.append(f"--function=0x{entry:08x}")
+        elif functions != "all":
+            command.append(f"--max-functions={functions}")
+        run(command)
+        metadata = stage / "ee_functions.json"
+        shared_ir.normalize_metadata(metadata, elf)
+        meta = shared_ir.read_json(metadata)
+        if entry not in covered_pcs(meta):
+            raise ValueError("C23 cold IR does not cover the requested entry")
+        hashes = hash_ir_modules(stage, meta["functions"], require_owned_directory=True)
+        if ir_generation_inputs(elf, SOURCE_DIR) != ir_sources:
+            raise ValueError("IR lowering inputs changed during cold discovery")
+        # Stage and destination have the same parent, so relative ELF
+        # references and module basenames remain valid after publication.
+        shared_ir.publish(metadata, ir_sources, hashes)
+        if directory.exists() or directory.is_symlink():
+            raise ValueError("EE IR destination appeared during cold discovery")
+        stage.rename(directory)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
@@ -1529,6 +1559,9 @@ def main(argv=None):
     parser.add_argument("--emit-opt", type=int, choices=range(6), default=0,
                         metavar="{0,1,2,3,4,5}",
                         help="LLVM backend O0..O3; 4=O2 IR + O2 backend; 5=host-native O2 backend + selective VU0 FMAC O2 IR")
+    parser.add_argument("--llvm-to-c", type=Path,
+                        help="opt in to the C23 EE backend using this converter")
+    parser.add_argument("--clang", help="explicit C23 compiler executable")
     parser.add_argument("--emit-jobs", type=int, default=2,
                         help="parallel LLVM object-emission processes (default: 2)")
     parser.add_argument("--max-dispatches", type=int, default=10000)
@@ -1618,6 +1651,14 @@ def main(argv=None):
                         help="Stop after generating/linking the native DLL (and PDB if requested)")
     args = parser.parse_args(argv)
 
+    if args.llvm_to_c is not None:
+        if (sys.platform != "linux" or not args.clang or args.emit_opt > 3 or
+                args.pdb or args.auto_expand or args.extra_functions or
+                args.live_full_relink or args.replay_after_expand):
+            parser.error("C23 EE runner requires Linux, --clang, O0..O3 and "
+                         "no auto-expansion, extra functions or PDB")
+    elif args.clang is not None:
+        parser.error("--clang requires --llvm-to-c")
     if not 1 <= args.emit_jobs <= 32:
         parser.error("--emit-jobs must be between 1 and 32")
     if args.max_dispatches <= 0 or args.max_dispatches > 0xFFFFFFFF:
@@ -1717,7 +1758,7 @@ def main(argv=None):
         print(f"EE input fingerprints: {time.monotonic() - fingerprints_started:.3f}s",
               flush=True)
 
-        if args.no_recompile and shared_ir.active(metadata_path) and cache_path.is_file():
+        if args.llvm_to_c is None and args.no_recompile and shared_ir.active(metadata_path) and cache_path.is_file():
             snapshot = shared_ir.read_json(cache_path)
             if snapshot.get("metadata_sha256") != sha256_path(metadata_path):
                 # Shared discovery can advance between boot-session passes.
@@ -1725,7 +1766,22 @@ def main(argv=None):
                 args.no_recompile = False
                 args.relink_existing = True
 
-        if not (args.no_recompile or args.relink_existing):
+        if args.llvm_to_c is not None:
+            import prepare_c23_cache
+            if not shared_ir.active(metadata_path):
+                if args.no_recompile or args.relink_existing:
+                    raise ValueError("C23 reuse requires authenticated shared IR")
+                if shared_ir.ir_directory(work) != work / "ir":
+                    raise ValueError("C23 requires a canonical shared IR directory")
+                prepare_c23_source(elf, work, recomp, entry, functions, ir_sources)
+            metadata = shared_ir.read_json(metadata_path)
+            if entry not in covered_pcs(metadata):
+                raise ValueError(f"C23 entry 0x{entry:08x} has no translated block")
+            library = prepare_c23_cache.prepare(
+                elf, work, recomp, args.llvm_to_c, args.clang,
+                "c++", args.emit_opt, args.emit_jobs, check=args.no_recompile)
+            print(f"run_game: EE backend=c23, library={library}", flush=True)
+        elif not (args.no_recompile or args.relink_existing):
             if shared_ir.active(metadata_path):
                 raise ValueError("refusing to regenerate shared EE IR; use a new work directory")
             (work / "ir").mkdir(parents=True, exist_ok=True)
@@ -2243,7 +2299,7 @@ def main(argv=None):
             write_translation_cache(cache_path, inputs, args.emit_opt,
                                     metadata_path, library, ir_sources)
         return 3
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"run_game: {error}", file=sys.stderr)
         return 1
     finally:

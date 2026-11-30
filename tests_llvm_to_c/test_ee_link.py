@@ -112,6 +112,47 @@ with tempfile.TemporaryDirectory(prefix="ee-production-link-") as temp:
     print(f"EE production linker: {len(functions)} discovered modules, "
           "128 dispatcher comparisons, atomic refusal PASS")
 
+    # The real game runner must load the same C23 library ABI as native LLVM.
+    # Cold C23 orchestration may not create any native LLVM guest artifacts.
+    cold = work / "cold-ee"
+    native_report, c23_report = work / "native-run.json", work / "c23-run.json"
+    runner = recomp.with_name("ee_game_runner")
+    native_command = [runner, elf, work / "llvm-chunked" / "game.so",
+                      "--max-dispatches=16", "--entry=0x00100008", "--ee-clock=off",
+                      "--kseg-ram", "--memcard-discard-writes", f"--report={native_report}"]
+    baseline = subprocess.run([str(arg) for arg in native_command], capture_output=True,
+                              text=True, timeout=60)
+    launch = [sys.executable, root / "tools_r5900" / "run_game.py", elf,
+              "--build-dir", recomp.parent, "--work-dir", cold, "--functions=all",
+              "--emit-opt=2", "--emit-jobs=2", "--llvm-to-c", converter, "--clang", clang,
+              "--max-dispatches=16", "--ee-clock=off", "--kseg-ram",
+              "--memcard-discard-writes", "--report", c23_report]
+    actual = subprocess.run([str(arg) for arg in launch], capture_output=True, text=True,
+                            timeout=240)
+    assert "EE backend=c23" in actual.stdout, actual.stdout + actual.stderr
+    assert actual.returncode == baseline.returncode, actual.stdout + actual.stderr
+    assert native_report.is_file() and c23_report.is_file(), actual.stdout + actual.stderr
+    expected_state = json.loads(native_report.read_text())
+    c_state = json.loads(c23_report.read_text())
+    for field in ("final_pc", "dispatches", "exit_reason", "dispatch_status",
+                  "guest_instruction_attempts", "gpr_lo"):
+        assert c_state[field] == expected_state[field], field
+    assert c_state["dispatches"] >= 2
+    assert not (cold / "objects").exists()
+    assert not (cold / "translation-cache.json").exists()
+    assert not (cold / "libgame-translated.so").exists()
+    active = cold.with_name(cold.name + "-c23") / "active.json"
+    saved_pointer = digest(active)
+    saved_metadata = digest(cold / "ir" / "ee_functions.json")
+    reused = subprocess.run([str(arg) for arg in launch] + ["--no-recompile"],
+                            capture_output=True, text=True, timeout=240)
+    assert reused.returncode == actual.returncode, reused.stdout + reused.stderr
+    assert digest(active) == saved_pointer
+    assert digest(cold / "ir" / "ee_functions.json") == saved_metadata
+    assert "no auto-expansion" in refuse(*launch, "--auto-expand=1")
+    assert digest(active) == saved_pointer
+    print("EE C23 production runner: cold source, native parity and warm reuse PASS")
+
     # Canonical relative metadata, authenticated shared IR and ELF-specific
     # C23 generations use the same production linker, not a copied IR tree.
     sys.path.insert(0, str(root / "tools_r5900"))
