@@ -624,6 +624,31 @@ jobs:
         with:
           path: ${{ runner.temp }}/foundation-wheels-win
           key: ${{ steps.windows-wheel.outputs.cache-primary-key }}
+      - name: Restore Windows original ps2autotests reference cache
+        id: windows-reference-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: build/autotests-reference
+          key: foundation-autotest-references-v1-Windows-${{ hashFiles('tools_r5900/ps2autotests_manifest.json') }}
+      - name: Compare all 55 Windows original ps2autotests
+        shell: cmd
+        run: python tools_r5900/ci/test_windows_autotests.py
+      - name: Save Windows original ps2autotests reference cache
+        if: always() && steps.windows-reference-cache.outcome == 'success' && steps.windows-reference-cache.outputs.cache-hit != 'true' && hashFiles('build/autotests-reference/**') != ''
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: build/autotests-reference
+          key: ${{ steps.windows-reference-cache.outputs.cache-primary-key }}
+      - name: Upload Windows original autotest comparison
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: llvm-to-c-windows-autotest-results
+          path: |
+            build-ee-windows/autotests-native/runs/
+            build-ee-windows/autotests-c23/runs/
+            build-ee-windows/autotest-comparison/
+          if-no-files-found: warn
       - name: Upload Windows EE inventory
         if: always()
         uses: actions/upload-artifact@v7.0.2

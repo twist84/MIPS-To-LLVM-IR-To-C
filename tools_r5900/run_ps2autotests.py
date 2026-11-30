@@ -305,8 +305,8 @@ def main():
         parser.error("invalid execution budget; --jobs and --emit-jobs must be in [1, 32]")
     args.backend = "c23" if args.llvm_to_c is not None else "native"
     if args.backend == "c23":
-        if sys.platform != "linux" or not args.clang or args.emit_opt > 3:
-            parser.error("C23 requires Linux, --clang and O0..O3")
+        if sys.platform not in ("linux", "win32") or not args.clang or args.emit_opt > 3:
+            parser.error("C23 requires Linux or Windows x64, --clang and O0..O3")
         args.llvm_to_c = args.llvm_to_c.resolve()
         compiler = shutil.which(args.clang)
         if not args.llvm_to_c.is_file() or compiler is None:
