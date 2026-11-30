@@ -901,6 +901,7 @@ bool test_gpu_binning()
     const auto compact_before = gpu::gpu_parallel_compaction_dispatches();
     const auto subgroup_before = gpu::gpu_subgroup_compactions();
     const auto subgroup_coarse_before = gpu::gpu_subgroup_coarse_dispatches();
+    const auto subgroup_fine_before = gpu::gpu_subgroup_fine_dispatches();
     for (uint32_t i = 0u; i < 64u; ++i)
     {
         vertex.x = (i & 1u) ? 48u * 16u : 0u;
@@ -963,6 +964,27 @@ bool test_gpu_binning()
         std::fprintf(stderr, "GS subgroup coarse admission mismatch\n");
         return false;
     }
+    const char* fine_pilot = std::getenv("PS2_GS_SUBGROUP_FINE");
+    const bool fine_requested = fine_pilot != nullptr && std::strcmp(fine_pilot, "1") == 0;
+    const bool fine_active = gpu::subgroup_fine_active();
+    if ((!fine_requested && fine_active) ||
+        (std::getenv("PS2_GS_REQUIRE_SUBGROUP_FINE") != nullptr && !fine_active) ||
+        gpu::gpu_subgroup_fine_dispatches() != subgroup_fine_before + (fine_active ? 1u : 0u))
+    {
+        std::fprintf(stderr, "GS subgroup fine admission mismatch\n");
+        return false;
+    }
+    std::vector<std::vector<uint32_t>> fine_lists;
+    std::vector<std::vector<uint32_t>> expected_lists(4u);
+    for (uint32_t i = 0u; i < 64u; ++i)
+    {
+        expected_lists[(i & 1u) ? 3u : 0u].push_back(i);
+    }
+    if (enabled && (!gpu::read_gpu_bin_lists(fine_lists) || fine_lists != expected_lists))
+    {
+        std::fprintf(stderr, "GS exact fine primitive list mismatch\n");
+        return false;
+    }
     std::vector<uint32_t> coarse_flags;
     if (hierarchical_enabled && (!gpu::read_gpu_coarse_flags(coarse_flags) ||
             coarse_flags != std::vector<uint32_t>{1u}))
@@ -1002,6 +1024,19 @@ bool test_gpu_binning()
         {
             std::fprintf(stderr, "GS GPU binning chunk/fallback mismatch count=%u\n", count);
             return false;
+        }
+        if (enabled && count <= 512u)
+        {
+            expected_lists.assign(4u, {});
+            for (uint32_t i = 0u; i < count; ++i)
+            {
+                expected_lists[i % 3u == 0u ? 3u : 0u].push_back(i);
+            }
+            if (!gpu::read_gpu_bin_lists(fine_lists) || fine_lists != expected_lists)
+            {
+                std::fprintf(stderr, "GS exact fine primitive list mismatch count=%u\n", count);
+                return false;
+            }
         }
         if (indirect_enabled && count <= 512u &&
             (!gpu::read_gpu_active_tiles(active) || active != std::vector<uint32_t>{0u, 3u}))
@@ -1071,6 +1106,19 @@ bool test_gpu_binning()
     {
         std::fprintf(stderr, "GS coarse chunk rejection/compaction mismatch\n");
         return false;
+    }
+    if (enabled)
+    {
+        expected_lists.assign(32u, {});
+        for (uint32_t i = 0u; i < 130u; ++i)
+        {
+            expected_lists[i < 64u ? 0u : i < 128u ? 31u : 16u].push_back(i);
+        }
+        if (!gpu::read_gpu_bin_lists(fine_lists) || fine_lists != expected_lists)
+        {
+            std::fprintf(stderr, "GS exact fine primitive lists across coarse chunks mismatch\n");
+            return false;
+        }
     }
     if (hierarchical_enabled)
     {
@@ -2402,6 +2450,9 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "GS subgroup coarse active=%u runs=%llu\n",
             ps2::gs::gpu::subgroup_coarse_active() ? 1u : 0u,
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_subgroup_coarse_dispatches()));
+        std::fprintf(stderr, "GS subgroup fine active=%u runs=%llu\n",
+            ps2::gs::gpu::subgroup_fine_active() ? 1u : 0u,
+            static_cast<unsigned long long>(ps2::gs::gpu::gpu_subgroup_fine_dispatches()));
         std::fprintf(stderr, "GS GPU triangle setup dispatches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_triangle_setup_dispatches()));
         std::fprintf(stderr, "GS register-resident batches=%llu\n",
