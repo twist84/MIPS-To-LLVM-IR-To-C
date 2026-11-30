@@ -881,6 +881,8 @@ bool test_gpu_binning()
     ++g_setup_generation;
     const auto before = gpu::gpu_binning_dispatches();
     const auto indirect_before = gpu::gpu_indirect_dispatches();
+    const auto coarse_before = gpu::gpu_coarse_binning_dispatches();
+    const auto compact_before = gpu::gpu_parallel_compaction_dispatches();
     for (uint32_t i = 0u; i < 64u; ++i)
     {
         vertex.x = (i & 1u) ? 48u * 16u : 0u;
@@ -909,6 +911,14 @@ bool test_gpu_binning()
     const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
     const char* indirect = std::getenv("PS2_GS_GPU_INDIRECT");
     const bool indirect_enabled = indirect != nullptr && std::strcmp(indirect, "1") == 0;
+    const char* hierarchical = std::getenv("PS2_GS_GPU_HIERARCHICAL");
+    const bool hierarchical_enabled = hierarchical != nullptr && std::strcmp(hierarchical, "1") == 0;
+    if (gpu::gpu_coarse_binning_dispatches() != coarse_before + (hierarchical_enabled ? 1u : 0u) ||
+        gpu::gpu_parallel_compaction_dispatches() != compact_before + (hierarchical_enabled ? 1u : 0u))
+    {
+        std::fprintf(stderr, "GS hierarchical binning path mismatch\n");
+        return false;
+    }
     if (gpu::gpu_indirect_dispatches() != indirect_before + (indirect_enabled ? 1u : 0u))
     {
         std::fprintf(stderr, "GS indirect raster path mismatch\n");
@@ -970,6 +980,32 @@ bool test_gpu_binning()
             return false;
         }
         last_dispatches = expected;
+    }
+    // Distinct coarse groups see disjoint primitive chunks, including a
+    // partial tail. The 32 candidate tiles span two compaction lanes.
+    const auto coarse_chunks_before = gpu::gpu_coarse_binning_dispatches();
+    const auto compact_chunks_before = gpu::gpu_parallel_compaction_dispatches();
+    const auto bin_chunks_before = gpu::gpu_binning_dispatches();
+    for (uint32_t i = 0u; i < 130u; ++i)
+    {
+        vertex.x = (i < 64u ? 0u : i < 128u ? 496u : 256u) * 16u;
+        vertex.y = 0u;
+        vertex.r = static_cast<uint8_t>(i + 1u);
+        gpu::draw(state, &vertex, 1);
+    }
+    const gpu::DisplaySource coarse_source{fb, 8u, PSMCT32, 0u, 0u, 512u, 16u, false};
+    if (!gpu::display(coarse_source, pixels, width, height) ||
+        width != 512u || height != 16u ||
+        (pixels[0] & 0xffu) != 64u ||
+        (pixels[496] & 0xffu) != 128u ||
+        (pixels[256] & 0xffu) != 130u ||
+        (pixels[128] & 0xffffffu) != 0u ||
+        gpu::gpu_binning_dispatches() != bin_chunks_before + (enabled ? 1u : 0u) ||
+        gpu::gpu_coarse_binning_dispatches() != coarse_chunks_before + (hierarchical_enabled ? 1u : 0u) ||
+        gpu::gpu_parallel_compaction_dispatches() != compact_chunks_before + (hierarchical_enabled ? 1u : 0u))
+    {
+        std::fprintf(stderr, "GS coarse chunk rejection/compaction mismatch\n");
+        return false;
     }
     state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
     state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
@@ -1077,6 +1113,9 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_binning_dispatches()));
         std::fprintf(stderr, "GS GPU indirect raster dispatches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_indirect_dispatches()));
+        std::fprintf(stderr, "GS GPU coarse binning dispatches=%llu parallel compaction dispatches=%llu\n",
+            static_cast<unsigned long long>(ps2::gs::gpu::gpu_coarse_binning_dispatches()),
+            static_cast<unsigned long long>(ps2::gs::gpu::gpu_parallel_compaction_dispatches()));
         return 0;
     }
     if (!test_capture_replay(bridge))
