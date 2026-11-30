@@ -87,6 +87,8 @@ jobs:
           export EE_WEBGPU_REQUIRE_ADAPTER=1
           ctest --test-dir build -R ee_webgpu_native_smoke --output-on-failure
           PS2_GS_BLOCK_UPLOAD_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_BLOCK_BATCH_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
 
   native-webgpu-windows-msvc:
     runs-on: windows-latest

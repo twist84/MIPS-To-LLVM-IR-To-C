@@ -678,13 +678,26 @@ bool test_vram_block_mask()
         }
     }
 
+    static_assert(c_vram_block_mask::texture_axis_max(4u, 3u, 0x020001ffu) == 1023u);
+    static_assert(c_vram_block_mask::texture_axis_max(4u, 2u, 0x00200040u) == 64u);
+    static_assert(c_vram_block_mask::texture_axis_max(4u, 0u, 0x03ff03ffu) == 15u);
     c_vram_block_mask first, second, alias, wrapped;
     return first.add_upload_rect(tables, 0u, 1u, PSMCT32, 0u, 0u, 0u, 0u) &&
         second.add_upload_rect(tables, 1u, 1u, PSMCT32, 0u, 0u, 0u, 0u) &&
         alias.add_upload_rect(tables, 0u, 1u, PSMCT32, 8u, 0u, 8u, 0u) &&
         wrapped.add_upload_rect(tables, 0x3fffu, 1u, PSMCT32, 8u, 0u, 8u, 0u) &&
         !first.intersects(second) && second.intersects(alias) &&
-        first.intersects(wrapped);
+        first.intersects(wrapped) &&
+        [&]()
+        {
+            first.merge(second);
+            if (!first.intersects(alias) || !first.intersects(wrapped))
+            {
+                return false;
+            }
+            first.clear();
+            return !first.intersects(alias) && !first.intersects(wrapped);
+        }();
 }
 
 bool test_upload_block_order()
@@ -712,6 +725,76 @@ bool test_upload_block_order()
     return gpu::download_checked(vram.data()) &&
         vram[bp * 256u] == 0x11u &&
         vram[(bp + 1u) * 256u] == 0x33u;
+}
+
+bool test_upload_raster_dependencies()
+{
+    using namespace ps2::gs;
+    // Separate GS pages from the other smoke fixtures. The explicit
+    // framebuffer/depth targets use the GS's page-aligned base registers.
+    constexpr uint32_t fb = 0x2800u, zb = 0x2900u, tex = 0x2a00u;
+    const auto upload = [](uint32_t base, uint32_t color)
+    {
+        State state{};
+        state.bitbltbuf = (uint64_t{base} << 32u) | (uint64_t{1} << 48u);
+        state.trxreg = 1u | (uint64_t{1} << 32u);
+        std::array<uint8_t, 16> bytes{};
+        for (uint32_t i = 0u; i < 4u; ++i)
+        {
+            bytes[i] = static_cast<uint8_t>(color >> (i * 8u));
+        }
+        gpu::image_begin(state);
+        gpu::image_data(bytes.data(), bytes.size());
+    };
+    State state{};
+    state.prmodecont = 1u;
+    state.colclamp = 1u;
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
+    state.ctx[0].zbuf = zb / 32u;
+    state.ctx[0].test = (1u << 16u) | (1u << 17u); // ZTE / ALWAYS
+    state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+    Vertex vertex{};
+    vertex.x = 8u * 16u;
+    vertex.r = 0x44u;
+    vertex.a = 0x80u;
+    vertex.z = 0x12345678u;
+    ++g_setup_generation;
+    gpu::draw(state, &vertex, 1);
+    // PSMCT32 pixel (8,0) aliases physical block fb+1.
+    upload(fb + 1u, 0x80000055u);
+    // Depth format Z32 pixel (0,0) uses physical block zb+24.
+    vertex.x = 0u;
+    gpu::draw(state, &vertex, 1);
+    upload(zb + 24u, 0x11223344u);
+    std::vector<uint8_t> vram(kMemorySize);
+    if (!gpu::download_checked(vram.data()) ||
+        vram[(fb + 1u) * 256u] != 0x55u ||
+        vram[(zb + 24u) * 256u] != 0x44u ||
+        vram[(zb + 24u) * 256u + 3u] != 0x11u)
+    {
+        return false;
+    }
+
+    // A pending textured draw must see the old upload, not a later one.
+    // Keep the second draw in the same GS setup and at a different pixel.
+    upload(tex, 0x80000066u);
+    state.prim = (1u << 4u) | (1u << 8u); // TME / FST point
+    state.ctx[0].test = 0u;
+    state.ctx[0].tex0 = tex | (uint64_t{1} << 14u) |
+        (uint64_t{1} << 34u) | (uint64_t{1} << 35u); // TCC / DECAL
+    vertex.x = 0u;
+    vertex.y = 0u;
+    vertex.u = vertex.v = 0u;
+    ++g_setup_generation;
+    gpu::draw(state, &vertex, 1);
+    upload(tex, 0x80000077u);
+    vertex.x = 16u;
+    gpu::draw(state, &vertex, 1);
+    const bool ok = gpu::download_checked(vram.data()) &&
+        vram[fb * 256u] == 0x66u &&
+        vram[fb * 256u + 4u] == 0x77u;
+    ++g_setup_generation;
+    return ok;
 }
 }
 
@@ -772,6 +855,12 @@ int main(int argc, char** argv)
         return 1;
     }
     std::puts("GS upload block ordering: PASS");
+    if (!test_upload_raster_dependencies())
+    {
+        std::fprintf(stderr, "GS upload/raster dependency ordering failed\n");
+        return 1;
+    }
+    std::puts("GS upload/raster dependency ordering: PASS");
 
     ps2::gs::State state{};
     state.bitbltbuf = uint64_t{1} << 48u; // DBP=0, DBW=1, PSMCT32
