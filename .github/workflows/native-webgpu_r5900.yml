@@ -10,6 +10,7 @@ on:
       - 'tests_r5900/**'
       - 'tools_r5900/**'
       - 'CMakeLists.txt'
+      - '.github/actions/setup-cmake/**'
       - '.github/workflows/*_r5900.yml'
   workflow_dispatch:
 
@@ -28,16 +29,8 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Cache installed CMake 4.5.1
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/cmake/4.5.1
-          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
-
-      - name: Set up CMake 4.5.1
-        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
-        with:
-          cmake-version: '4.5.1'
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
       - name: Cache pinned native WebGPU release archive
         id: wgpu-cache
         uses: actions/cache@v4
@@ -156,16 +149,8 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Cache installed CMake 4.5.1
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/cmake/4.5.1
-          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
-
-      - name: Set up CMake 4.5.1
-        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
-        with:
-          cmake-version: '4.5.1'
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
       # CMake configures the pinned SDK into build/_deps/wgpu-native.
       # Deliberately exercise the same automatic provisioning as users.
       - name: Activate installed MSVC toolchain
@@ -206,16 +191,8 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Cache installed CMake 4.5.1
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/cmake/4.5.1
-          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
-
-      - name: Set up CMake 4.5.1
-        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
-        with:
-          cmake-version: '4.5.1'
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
       - name: Activate installed MSVC toolchain for Clang STL and dumpbin
         uses: ilammy/msvc-dev-cmd@v1
         with:

@@ -10,6 +10,7 @@ on:
       - 'tests_r5900/**'
       - 'tools_r5900/**'
       - 'CMakeLists.txt'
+      - '.github/actions/setup-cmake/**'
       - '.github/workflows/integration.yml'
   pull_request:
     branches: [main]
@@ -20,6 +21,7 @@ on:
       - 'tests_r5900/**'
       - 'tools_r5900/**'
       - 'CMakeLists.txt'
+      - '.github/actions/setup-cmake/**'
       - '.github/workflows/integration.yml'
   workflow_dispatch:
 
@@ -35,16 +37,8 @@ jobs:
           submodules: recursive
       - name: Audit generic runtime configuration
         run: python3 tools_r5900/audit_title_coupling.py --check
-      - name: Cache installed CMake 4.5.1
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/cmake/4.5.1
-          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
-
-      - name: Set up CMake 4.5.1
-        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3
-        with:
-          cmake-version: '4.5.1'
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
       - name: Resolve Python wheel cache key
         id: python-key
         run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"

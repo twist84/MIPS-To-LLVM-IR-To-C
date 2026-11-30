@@ -11,6 +11,7 @@ on:
       - 'tests_r5900/**'
       - 'tools_r5900/**'
       - 'CMakeLists.txt'
+      - '.github/actions/setup-cmake/**'
       - '.github/workflows/*_r5900.yml'
   pull_request:
     branches:
@@ -22,6 +23,7 @@ on:
       - 'tests_r5900/**'
       - 'tools_r5900/**'
       - 'CMakeLists.txt'
+      - '.github/actions/setup-cmake/**'
       - '.github/workflows/*_r5900.yml'
   workflow_dispatch:
 
@@ -40,16 +42,8 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Cache installed CMake 4.5.1
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/cmake/4.5.1
-          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
-
-      - name: Set up CMake 4.5.1
-        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
-        with:
-          cmake-version: '4.5.1'
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
 
       - name: Configure
         run: cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release

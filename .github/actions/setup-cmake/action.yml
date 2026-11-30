@@ -1,0 +1,29 @@
+name: Pinned CMake 4.5.1 (cache-first)
+description: Activate cached CMake directly; download a pinned release only when necessary.
+runs:
+  using: composite
+  steps:
+    - name: Restore installed CMake
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.tool_cache }}/cmake/4.5.1
+        key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
+    - name: Validate or install and activate CMake
+      shell: pwsh
+      env:
+        CMAKE_SETUP_SCRIPT: ${{ github.action_path }}/setup.py
+      run: python "$env:CMAKE_SETUP_SCRIPT"
+    - name: Save installed CMake immediately
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.tool_cache }}/cmake/4.5.1
+        key: ${{ steps.restore.outputs.cache-primary-key }}
+    - name: Verify active CMake toolchain
+      shell: pwsh
+      run: |
+        cmake --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        ctest --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
