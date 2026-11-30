@@ -435,3 +435,50 @@ missing state observations as equality. A separate live-expansion CI test
 starts both backends with only the entry module, forces a genuine cache miss,
 and checks one same-process relink, immutable C23 generations and resumed
 execution parity before retail use.
+
+## Prebuilt Linux retail validation kit
+
+The foundation workflow publishes `retail-kit-linux-x64` after testing the
+extracted archive in a clean Ubuntu 24.04 container that has Clang 22,
+the ordinary host C++ compiler and Python, but no LLVM development SDK.
+The kit includes the converter and headless EE tools from that exact CI
+revision, their source dependencies and a pinned offline llvmlite wheel.
+It contains no game data. The launcher checks the SHA-256 manifest before
+running and does not rebuild the converter. It requires Linux x86_64
+(Ubuntu 24.04 or compatible WSL); it is not a Windows-native binary kit.
+
+Download and unpack the Actions artifact into a Linux filesystem. With
+Docker available, build the supplied compiler/runtime-only image:
+
+```sh
+tar -xzf retail-kit-linux-x64.tar.gz
+docker build -t c23-retail-kit -f retail-kit/tools_r5900/ci/retail_kit.Dockerfile retail-kit/tools_r5900/ci
+```
+
+Run with the game mounted read-only and a separate writable output
+directory (replace paths with local values):
+
+```sh
+mkdir -p "$HOME/c23-replays"
+docker run --rm --network none \
+  --mount "type=bind,src=$PWD/retail-kit,dst=/kit,readonly" \
+  --mount "type=bind,src=/absolute/path/to/disc,dst=/disc,readonly" \
+  --mount "type=bind,src=$HOME/c23-replays,dst=/work" \
+  c23-retail-kit bash /kit/tools_r5900/ci/run_retail_kit.sh \
+  /disc/GAME.ELF --disc /disc --out /work/first \
+  --max-dispatches 10000 --trace-every 1 --jobs 8 --compile-timeout 7200
+```
+
+Alternatively, install the compiler/runtime packages listed in the Dockerfile
+inside an Ubuntu 24.04 Linux environment and invoke the same launcher
+directly. No local LLVM development SDK is needed. Optional controller
+recordings and memory cards can be mounted separately read-only; the
+launcher forwards `--recording` and `--memcard`. The kit is intentionally
+headless and cannot certify WebGPU or C23 IOP/VU1 bundle execution.
+The fixed-inventory comparison refuses early termination or divergence;
+a retail static-discovery miss remains evidence, not a passing result.
+
+For diagnosis, retain `replay-comparison.json`, `inventory/comparison.json`,
+`inventory/*.log` and each arm's `report.json`, `stdout.log` and
+`stderr.log`. Do not upload retail ELF, disc, memory card or generated
+IR/object payloads merely to report the comparison result.

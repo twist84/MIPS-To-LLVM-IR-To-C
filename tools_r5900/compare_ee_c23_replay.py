@@ -50,7 +50,9 @@ def main():
     parser.add_argument("--iop-aot", type=Path)
     parser.add_argument("--vu1-aot", type=Path)
     parser.add_argument("--max-dispatches", type=int, default=10000)
-    parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--timeout", type=int, default=600, help="timeout per execution arm (seconds)")
+    parser.add_argument("--compile-timeout", type=int, default=3600,
+                        help="timeout per discovery/emission/link stage (seconds)")
     parser.add_argument("--opt", type=int, choices=range(4), default=2)
     parser.add_argument("--jobs", type=int, choices=range(1, 33), default=2)
     parser.add_argument("--trace-every", type=int, default=1)
@@ -61,7 +63,7 @@ def main():
     try:
         if sys.platform != "linux":
             raise ValueError("fixed-inventory comparison currently requires Linux")
-        if min(args.max_dispatches, args.timeout, args.trace_every) <= 0:
+        if min(args.max_dispatches, args.timeout, args.trace_every, args.compile_timeout) <= 0:
             raise ValueError("limits must be positive")
         if (max(args.max_dispatches, args.trace_every) > 0xffffffff or
                 (args.max_dispatches - 1) // args.trace_every >= 100000):
@@ -106,6 +108,7 @@ def main():
                   "input_hashes": initial, "settings": {
                       "max_dispatches": args.max_dispatches, "trace_every": args.trace_every,
                       "rtc": args.rtc, "opt": args.opt, "webgpu": args.webgpu,
+                      "compile_timeout": args.compile_timeout, "execution_timeout": args.timeout,
                       "runtime_environment": {k: v for k, v in env.items() if k.startswith("PS2_")}},
                   "runs": {}, "limitations": [
                       "fixed static inventory; no dynamic expansion",
@@ -116,7 +119,8 @@ def main():
         command = [sys.executable, str(TOOLS / "compare_ee_c23_inventory.py"),
                    str(inputs["elf"]), "--ee-recomp", str(inputs["ee_recomp"]),
                    "--llvm-to-c", str(inputs["llvm_to_c"]), "--clang", str(inputs["clang"]),
-                   "--out", str(inventory), "--opt", str(args.opt), "--jobs", str(args.jobs)]
+                   "--out", str(inventory), "--opt", str(args.opt), "--jobs", str(args.jobs),
+                   "--timeout", str(args.compile_timeout)]
         subprocess.run(command, check=True, env=env)
         receipt = read_json(inventory / "comparison.json")
         if not receipt["complete"]:
