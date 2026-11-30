@@ -563,6 +563,78 @@ jobs:
             build-ee-inventory/autotest-comparison.json
           if-no-files-found: warn
 
+  windows:
+    name: Windows x64 converter and DLL ABI
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache installed CMake 4.5.1
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/cmake/4.5.1
+          key: foundation-cmake-v1-${{ runner.os }}-${{ runner.arch }}-4.5.1
+      - name: Set up CMake 4.5.1
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3
+        with:
+          cmake-version: '4.5.1'
+      - name: Activate x64 MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Restore installed Windows LLVM development SDK
+        id: windows-sdk
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/llvm-sdk-22
+          key: foundation-windows-sdk-v1-${{ runner.arch }}-22.1.8-d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234
+      - name: Install pinned Windows LLVM development SDK
+        if: steps.windows-sdk.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          & ./tools_r5900/ci/install_windows_llvm_sdk.ps1 -Root (Join-Path $env:RUNNER_TEMP 'llvm-sdk-22')
+      - name: Verify Windows LLVM development SDK
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'llvm-sdk-22'
+          $expected = 'd96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234'
+          if ((Get-Content (Join-Path $root 'foundation-sdk-receipt.txt') -Raw).Trim() -ne $expected) { throw 'SDK receipt mismatch' }
+          foreach ($relative in @('bin/clang.exe', 'bin/lld-link.exe', 'include/llvm/IR/Module.h',
+                                  'lib/cmake/llvm/LLVMConfig.cmake', 'lib/LLVMCore.lib',
+                                  'lib/LLVMIRReader.lib', 'lib/LLVMSupport.lib')) {
+              if (!(Test-Path (Join-Path $root $relative) -PathType Leaf)) { throw "Missing $relative" }
+          }
+          $version = & "$root/bin/clang.exe" --version
+          if ($LASTEXITCODE -ne 0 -or ($version -join "`n") -notmatch 'clang version 22\.1\.8\b') { throw 'Unexpected Clang version' }
+          $version
+          "$root/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "FOUNDATION_LLVM_SDK=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Save installed Windows LLVM development SDK
+        if: steps.windows-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/llvm-sdk-22
+          key: ${{ steps.windows-sdk.outputs.cache-primary-key }}
+      - name: Configure standalone Windows converter
+        shell: pwsh
+        run: |
+          cmake -S . -B build-llvm-to-c-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=ON `
+            "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm" `
+            "-DLLVM_TO_C_REFERENCE_CLANG=$env:FOUNDATION_LLVM_SDK/bin/clang.exe" `
+            -DMIPS_LLVM_TO_C_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows converter and IOP fixture
+        run: cmake --build build-llvm-to-c-windows --parallel 2
+      - name: Execute Windows x64 differential tests and IOP DLL registration
+        run: ctest --test-dir build-llvm-to-c-windows -C Release --output-on-failure --verbose
+      - name: Upload validated Windows converter
+        uses: actions/upload-artifact@v4
+        with:
+          name: llvm-to-c-windows-x64
+          path: build-llvm-to-c-windows/llvm_to_c/llvm_to_c.exe
+          if-no-files-found: error
+          retention-days: 14
+
   linux:
     name: linux
     needs: [build, test]

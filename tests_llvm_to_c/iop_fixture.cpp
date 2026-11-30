@@ -103,7 +103,11 @@ int main(int argc, char** argv)
         {{"synthetic", module.m_base, static_cast<uint32_t>(module.m_text.size()),
           UINT64_C(0x89abcdef01234567), "guest_entry"},
          {"region-alias", 0x10014u, 4u, UINT64_C(0xfedcba9876543210), "guest_entry_region_1"}},
+#if defined(_WIN32)
+        true);
+#else
         false);
+#endif
     table.close();
     return table ? 0 : 5;
 }

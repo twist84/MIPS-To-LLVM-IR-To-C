@@ -872,17 +872,25 @@ int main(void)
     print(f"IOP split differential: 3072 cases, {len(expected_split)} transcript bytes per backend")
     # Load both implementations as complete AOT shared libraries and
     # inspect the actual exported registration ABI and callable entries.
-    if sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux") or sys.platform == "win32":
+        windows = sys.platform == "win32"
         table_driver = Path(__file__).with_name("iop_table_driver.c")
-        loader = root / "iop-table-loader"
-        run(CLANG, "-std=c23", "-O2", str(table_driver), "-ldl", "-o", str(loader))
-        native_lib = root / "iop-native.so"
-        run(CLANG, "-shared", "-fPIC", "-O2", *map(str, modules), "-o", str(native_lib))
+        loader = root / ("iop-table-loader" + suffix)
+        loader_flags = [] if windows else ["-ldl"]
+        # The fixture exports the table on Windows; expose the two entry
+        # functions explicitly for the same callable relocation checks as ELF.
+        shared_flags = (["-shared", "-fuse-ld=lld",
+                         "-Wl,/export:guest_entry,/export:guest_entry_region_1"]
+                        if windows else ["-shared", "-fPIC"])
+        extension = ".dll" if windows else ".so"
+        run(CLANG, "-std=c23", "-O2", str(table_driver), *loader_flags, "-o", str(loader))
+        native_lib = root / ("iop-native" + extension)
+        run(CLANG, *shared_flags, "-O2", *map(str, modules), "-o", str(native_lib))
         expected_table = run(str(loader), str(native_lib)).stdout
         assert expected_table
         for opt in ("-O0", "-O2"):
-            generated_lib = root / "iop-c.so"
-            run(CLANG, "-std=c23", "-shared", "-fPIC", opt, *map(str, sources),
+            generated_lib = root / ("iop-c-" + opt[2:] + extension)
+            run(CLANG, "-std=c23", *shared_flags, opt, *map(str, sources),
                 "-o", str(generated_lib))
             assert run(str(loader), str(generated_lib)).stdout == expected_table, opt
         print("IOP AOT shared-library registration: PASS")

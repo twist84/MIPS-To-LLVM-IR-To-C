@@ -3,7 +3,38 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+typedef HMODULE t_library;
+static t_library open_library(const char *path)
+{
+    return LoadLibraryA(path);
+}
+static FARPROC load_symbol(t_library library, const char *name)
+{
+    return GetProcAddress(library, name);
+}
+static int close_library(t_library library)
+{
+    return FreeLibrary(library) == 0;
+}
+#else
 #include <dlfcn.h>
+typedef void *t_library;
+static t_library open_library(const char *path)
+{
+    return dlopen(path, RTLD_NOW | RTLD_LOCAL);
+}
+static void *load_symbol(t_library library, const char *name)
+{
+    return dlsym(library, name);
+}
+static int close_library(t_library library)
+{
+    return dlclose(library) != 0;
+}
+#endif
 
 typedef uint32_t (*t_entry)(void *, uint32_t);
 struct s_module
@@ -34,15 +65,19 @@ int main(int argc, char **argv)
     {
         return 1;
     }
-    void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    t_library library = open_library(argv[1]);
     if (library == NULL)
     {
+#if defined(_WIN32)
+        fprintf(stderr, "LoadLibrary failed: %lu\n", (unsigned long)GetLastError());
+#else
         fprintf(stderr, "%s\n", dlerror());
+#endif
         return 2;
     }
-    uint32_t (*count)(void) = (uint32_t (*)(void))dlsym(library, "iop_aot_module_count");
+    uint32_t (*count)(void) = (uint32_t (*)(void))load_symbol(library, "iop_aot_module_count");
     const struct s_module *(*modules)(void) =
-        (const struct s_module *(*)(void))dlsym(library, "iop_aot_modules");
+        (const struct s_module *(*)(void))load_symbol(library, "iop_aot_modules");
     if (!count || !modules || count() != 2u)
     {
         return 3;
@@ -54,8 +89,8 @@ int main(int argc, char **argv)
         table[1].base != 0x10014u || table[1].size != 4u ||
         table[0].hash != UINT64_C(0x89abcdef01234567) ||
         table[1].hash != UINT64_C(0xfedcba9876543210) ||
-        table[0].entry != (t_entry)dlsym(library, "guest_entry") ||
-        table[1].entry != (t_entry)dlsym(library, "guest_entry_region_1") ||
+        table[0].entry != (t_entry)load_symbol(library, "guest_entry") ||
+        table[1].entry != (t_entry)load_symbol(library, "guest_entry_region_1") ||
         !table[0].entry || !table[1].entry)
     {
         return 4;
@@ -78,5 +113,5 @@ int main(int argc, char **argv)
         return 6;
     }
     puts("IOP registration and callable relocations: PASS");
-    return dlclose(library) != 0;
+    return close_library(library);
 }

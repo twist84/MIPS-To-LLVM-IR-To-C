@@ -482,3 +482,14 @@ For diagnosis, retain `replay-comparison.json`, `inventory/comparison.json`,
 `inventory/*.log` and each arm's `report.json`, `stdout.log` and
 `stderr.log`. Do not upload retail ELF, disc, memory card or generated
 IR/object payloads merely to report the comparison result.
+
+## Windows x64 converter foundation (Stage 18D.1)
+
+The opt-in Windows CI job uses the official LLVM 22.1.8 x64 MSVC SDK
+archive (not the compiler-only installer), with SHA-256 verification and
+an installed SDK cache. It builds the C++23 converter and runs the same
+standalone native-versus-C23 differential suite using Clang 22. The IOP
+registration test also builds PE/COFF DLLs, loads them through Win32 and
+checks the real table and relocated entry pointers. This gate is separate
+from the Linux foundation aggregate. Windows production EE object/cache
+emission, runner integration and retail execution remain separate gates.
