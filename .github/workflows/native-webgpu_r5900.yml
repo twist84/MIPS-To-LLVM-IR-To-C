@@ -86,6 +86,8 @@ jobs:
           export VK_ICD_FILENAMES="$icd"
           export EE_WEBGPU_REQUIRE_ADAPTER=1
           ctest --test-dir build -R ee_webgpu_native_smoke --output-on-failure
+          # Repeat the previously intermittent early-depth case; any failure is fatal.
+          ctest --test-dir build -R '^ee_webgpu_native_smoke_early_depth$' --repeat until-fail:5 --output-on-failure
           PS2_GS_BLOCK_UPLOAD_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
           PS2_GS_BLOCK_BATCH_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
           PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
