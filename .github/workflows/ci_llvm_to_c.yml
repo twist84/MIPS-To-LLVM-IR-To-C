@@ -126,9 +126,29 @@ jobs:
       - name: Compare original ps2autotests C23 pilot
         run: |
           python=build-llvm-to-c/ee-venv/bin/python
+          # The parent CMake build places R5900 tools in its subdirectory.
+          # Authenticate the already built tools instead of rebuilding there.
+          "$python" - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import subprocess
+
+          build = Path("build-ee-inventory/r5900")
+          receipt = {
+              "runtime_revision": subprocess.check_output(
+                  ["git", "rev-parse", "HEAD"], text=True).strip(),
+              "native_tool_sha256": {
+                  name: hashlib.sha256((build / name).read_bytes()).hexdigest()
+                  for name in ("ee_recomp", "ee_game_runner")
+              },
+          }
+          (build / "autotest-tools.json").write_text(
+              json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+          PY
           patterns=(cpu/ee/alu cpu/ee_cop0/performance cpu/ee_fpu/arithmetic cpu/ee_simd/arithmetic cpu/vu0_macro/integer vu/lower/branch)
-          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory --output build-ee-inventory/autotests-native --jobs 2 --emit-jobs 1 --report-only
-          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory --output build-ee-inventory/autotests-c23 --jobs 2 --emit-jobs 1 --report-only --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22
+          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-native --jobs 2 --emit-jobs 1 --report-only
+          "$python" tools_r5900/run_ps2autotests.py "${patterns[@]}" --build-dir build-ee-inventory/r5900 --prebuilt-manifest build-ee-inventory/r5900/autotest-tools.json --output build-ee-inventory/autotests-c23 --jobs 2 --emit-jobs 1 --report-only --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22
           "$python" tools_r5900/compare_ps2autotests.py --native build-ee-inventory/autotests-native --c23 build-ee-inventory/autotests-c23 --expect 6 --output build-ee-inventory/autotest-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
