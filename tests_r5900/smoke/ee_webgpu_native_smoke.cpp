@@ -900,6 +900,7 @@ bool test_gpu_binning()
     const auto coarse_before = gpu::gpu_coarse_binning_dispatches();
     const auto compact_before = gpu::gpu_parallel_compaction_dispatches();
     const auto subgroup_before = gpu::gpu_subgroup_compactions();
+    const auto subgroup_coarse_before = gpu::gpu_subgroup_coarse_dispatches();
     for (uint32_t i = 0u; i < 64u; ++i)
     {
         vertex.x = (i & 1u) ? 48u * 16u : 0u;
@@ -949,6 +950,24 @@ bool test_gpu_binning()
         gpu::gpu_subgroup_compactions() != subgroup_before + (subgroup_active ? 1u : 0u))
     {
         std::fprintf(stderr, "GS subgroup compaction admission mismatch\n");
+        return false;
+    }
+    const char* coarse_pilot = std::getenv("PS2_GS_SUBGROUP_COARSE");
+    const bool coarse_requested = coarse_pilot != nullptr && std::strcmp(coarse_pilot, "1") == 0;
+    const bool subgroup_coarse_active = gpu::subgroup_coarse_active();
+    if ((!coarse_requested && subgroup_coarse_active) ||
+        (std::getenv("PS2_GS_REQUIRE_SUBGROUP_COARSE") != nullptr && !subgroup_coarse_active) ||
+        gpu::gpu_subgroup_coarse_dispatches() !=
+            subgroup_coarse_before + (subgroup_coarse_active ? 1u : 0u))
+    {
+        std::fprintf(stderr, "GS subgroup coarse admission mismatch\n");
+        return false;
+    }
+    std::vector<uint32_t> coarse_flags;
+    if (hierarchical_enabled && (!gpu::read_gpu_coarse_flags(coarse_flags) ||
+            coarse_flags != std::vector<uint32_t>{1u}))
+    {
+        std::fprintf(stderr, "GS coarse single group flag mismatch\n");
         return false;
     }
     std::vector<uint32_t> active;
@@ -1029,6 +1048,7 @@ bool test_gpu_binning()
     // Distinct coarse groups see disjoint primitive chunks, including a
     // partial tail. The 32 candidate tiles span two compaction lanes.
     const auto coarse_chunks_before = gpu::gpu_coarse_binning_dispatches();
+    const auto subgroup_chunks_before = gpu::gpu_subgroup_coarse_dispatches();
     const auto compact_chunks_before = gpu::gpu_parallel_compaction_dispatches();
     const auto bin_chunks_before = gpu::gpu_binning_dispatches();
     for (uint32_t i = 0u; i < 130u; ++i)
@@ -1051,6 +1071,23 @@ bool test_gpu_binning()
     {
         std::fprintf(stderr, "GS coarse chunk rejection/compaction mismatch\n");
         return false;
+    }
+    if (hierarchical_enabled)
+    {
+        // Eight coarse groups, three chunks, group-major layout.
+        // Only groups 0, 7, and 4 are touched by chunks 0, 1, and 2.
+        std::vector<uint32_t> expected_flags(24u, 0u);
+        expected_flags[0u] = 1u;
+        expected_flags[7u * 3u + 1u] = 1u;
+        expected_flags[4u * 3u + 2u] = 1u;
+        if (!gpu::read_gpu_coarse_flags(coarse_flags) ||
+            coarse_flags != expected_flags ||
+            gpu::gpu_subgroup_coarse_dispatches() !=
+                subgroup_chunks_before + (subgroup_coarse_active ? 1u : 0u))
+        {
+            std::fprintf(stderr, "GS ordered coarse group/chunk flags mismatch\n");
+            return false;
+        }
     }
     state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
     state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
@@ -2362,6 +2399,9 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "GS subgroup compact active=%u runs=%llu\n",
             ps2::gs::gpu::subgroup_compaction_active() ? 1u : 0u,
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_subgroup_compactions()));
+        std::fprintf(stderr, "GS subgroup coarse active=%u runs=%llu\n",
+            ps2::gs::gpu::subgroup_coarse_active() ? 1u : 0u,
+            static_cast<unsigned long long>(ps2::gs::gpu::gpu_subgroup_coarse_dispatches()));
         std::fprintf(stderr, "GS GPU triangle setup dispatches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_triangle_setup_dispatches()));
         std::fprintf(stderr, "GS register-resident batches=%llu\n",
