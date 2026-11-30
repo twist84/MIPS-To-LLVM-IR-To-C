@@ -302,13 +302,19 @@ set "BASE_WORK_DIR=%GENERATED_GAME%\ee"
 set "SESSION_DIR=runtime\%GAME_KEY%"
 set "WORK_DIR=%BASE_WORK_DIR%"
 echo Game identity: %GAME_KEY%
-if not defined PS2_VU1_AOT if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "PS2_VU1_AOT=static"
+set "VU1_STATIC_MANIFEST="
+if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "VU1_STATIC_MANIFEST=%CD%\%GENERATED_GAME%\vu1\static\vu1-objects.cmake"
+if not defined PS2_VU1_AOT if defined VU1_STATIC_MANIFEST set "PS2_VU1_AOT=static"
+rem Alternate static inventories are explicit P40 experiments, never the default.
+if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="static" if defined PS2_P40_VU1_STATIC_MANIFEST for %%I in ("%PS2_P40_VU1_STATIC_MANIFEST%") do set "VU1_STATIC_MANIFEST=%%~fI"
+if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="static" echo P40 VU1 static manifest: "%VU1_STATIC_MANIFEST%"
 if defined P40_PRESET echo P40 VU1 AOT: "%PS2_VU1_AOT%"
 if /I "%PS2_GAME_RESOLVE_ONLY%"=="1" exit /b 0
 rem P40: explicit off prevents automatic linking/selection; capture misses remain enabled.
 if defined P40_PRESET if not defined PS2_VU1_AOT echo P40 VU1 AOT: capture-only; build the generated inventory with tools_r5900\build_vu1_aot.py.
-if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="static" if not exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" (
-    echo ERROR: Requested static VU1 inventory is missing. Run python tools_r5900\build_vu1_aot.py --build-dir build after capturing programs.
+if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="static" if not exist "%VU1_STATIC_MANIFEST%" (
+    echo ERROR: Requested static VU1 manifest is missing: "%VU1_STATIC_MANIFEST%"
+    echo Build the inventory with python tools_r5900\build_vu1_aot.py --build-dir build after capturing programs.
     exit /b 2
 )
 
@@ -392,9 +398,6 @@ if "%EE_WEBGPU_MODE%"=="ON" (
     python "tools_r5900\ensure_wgpu_native.py" --root "%EE_WEBGPU_ROOT%"
     if errorlevel 1 exit /b 1
 )
-set "VU1_STATIC_MANIFEST="
-if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "VU1_STATIC_MANIFEST=%CD%\%GENERATED_GAME%\vu1\static\vu1-objects.cmake"
-if not defined PS2_VU1_AOT if defined VU1_STATIC_MANIFEST set "PS2_VU1_AOT=static"
 if defined P40_PRESET set "PS2_VU1_REQUIRE_NATIVE="
 if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="off" set "VU1_STATIC_MANIFEST="
 if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="off" set "PS2_VU1_AOT="

@@ -1000,6 +1000,7 @@ def main():
                 preset_env.pop("PS2_HOST_AUDIO", None)
                 preset_env.pop("PS2_P40_MAX_DISPATCHES", None)
                 preset_env.pop("PS2_P40_VU1_AOT", None)
+                preset_env.pop("PS2_P40_VU1_STATIC_MANIFEST", None)
                 for flag in diagnostic_flags:
                     preset_env.pop(flag, None)
                 result = subprocess.run(
@@ -1036,6 +1037,25 @@ def main():
             assert short.returncode == 0, short.stdout + short.stderr
             assert "opt=5 dispatches=7505000" in short.stdout, short.stdout
             assert 'P40 VU1 AOT: "build\\vu1-test-inventory"' in short.stdout, short.stdout
+            alternate = disc / "alternate static" / "vu1-objects.cmake"
+            alternate.parent.mkdir()
+            alternate.write_text("set(EE_VU1_AOT_OBJECTS)\n", encoding="utf-8")
+            alternate_env = dict(preset_env, PS2_P40_VU1_AOT="static",
+                                 PS2_P40_VU1_STATIC_MANIFEST=str(alternate))
+            selected = subprocess.run(
+                ["cmd.exe", "/d", "/c", r"call scripts_r5900\run_ps2_game.bat --p40"],
+                cwd=ROOT, env=alternate_env, capture_output=True, text=True, timeout=30,
+            )
+            assert selected.returncode == 0, selected.stdout + selected.stderr
+            assert f'P40 VU1 static manifest: "{alternate}"' in selected.stdout
+            alternate_env["PS2_P40_VU1_AOT"] = "off"
+            disabled = subprocess.run(
+                ["cmd.exe", "/d", "/c", r"call scripts_r5900\run_ps2_game.bat --p40"],
+                cwd=ROOT, env=alternate_env, capture_output=True, text=True, timeout=30,
+            )
+            assert disabled.returncode == 0, disabled.stdout + disabled.stderr
+            assert 'P40 VU1 AOT: "off"' in disabled.stdout
+            assert "P40 VU1 static manifest:" not in disabled.stdout
             help_result = subprocess.run(
                 ["cmd.exe", "/d", "/c", r"call scripts_r5900\build.bat --help"],
                 cwd=ROOT, capture_output=True, text=True, timeout=30,
