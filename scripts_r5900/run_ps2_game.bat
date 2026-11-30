@@ -305,6 +305,12 @@ echo Game identity: %GAME_KEY%
 if not defined PS2_VU1_AOT if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "PS2_VU1_AOT=static"
 if defined P40_PRESET echo P40 VU1 AOT: "%PS2_VU1_AOT%"
 if /I "%PS2_GAME_RESOLVE_ONLY%"=="1" exit /b 0
+rem P40: explicit off prevents automatic linking/selection; capture misses remain enabled.
+if defined P40_PRESET if not defined PS2_VU1_AOT echo P40 VU1 AOT: capture-only; build the generated inventory with tools_r5900\build_vu1_aot.py.
+if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="static" if not exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" (
+    echo ERROR: Requested static VU1 inventory is missing. Run python tools_r5900\build_vu1_aot.py --build-dir build after capturing programs.
+    exit /b 2
+)
 
 rem Mount the shared slot 1 card unless explicitly overridden.
 if not defined PS2_MEMCARD if exist "runtime\memcards\slot1.ps2" set "PS2_MEMCARD=%CD%\runtime\memcards\slot1.ps2"
@@ -389,6 +395,10 @@ if "%EE_WEBGPU_MODE%"=="ON" (
 set "VU1_STATIC_MANIFEST="
 if exist "%GENERATED_GAME%\vu1\static\vu1-objects.cmake" set "VU1_STATIC_MANIFEST=%CD%\%GENERATED_GAME%\vu1\static\vu1-objects.cmake"
 if not defined PS2_VU1_AOT if defined VU1_STATIC_MANIFEST set "PS2_VU1_AOT=static"
+if defined P40_PRESET set "PS2_VU1_REQUIRE_NATIVE="
+if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="off" set "VU1_STATIC_MANIFEST="
+if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="off" set "PS2_VU1_AOT="
+if defined P40_PRESET if defined PS2_VU1_AOT set "PS2_VU1_REQUIRE_NATIVE=1"
 if not defined PS2_VU1_AOT_CAPTURE_MISSES set "PS2_VU1_AOT_CAPTURE_MISSES=%CD%\%GENERATED_GAME%\vu1\capture"
 if not exist "%PS2_VU1_AOT_CAPTURE_MISSES%" mkdir "%PS2_VU1_AOT_CAPTURE_MISSES%"
 if not defined PS2_IOP_AOT if exist "%GENERATED_GAME%\iop\aot\modules" set "PS2_IOP_AOT=%CD%\%GENERATED_GAME%\iop\aot\modules"

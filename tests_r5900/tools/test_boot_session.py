@@ -568,6 +568,35 @@ def test_replay_provenance():
             ROOT, str(directory))["inventory_sha256"]
         library.unlink()
         assert SESSION.fingerprint_vu1_inventory(ROOT, str(directory))["inventory_sha256"] is None
+    with tempfile.TemporaryDirectory(prefix="vu1-static-provenance-") as folder:
+        directory = Path(folder)
+        suffix = ".obj" if os.name == "nt" else ".o"
+        manifest = directory / "vu1-objects.cmake"
+        table = directory / ("table" + suffix)
+        program = directory / ("program_0" + suffix)
+        manifest.write_text(
+            'set(EE_VU1_AOT_OBJECTS\n'
+            '    "${CMAKE_CURRENT_LIST_DIR}/' + table.name + '"\n'
+            '    "${CMAKE_CURRENT_LIST_DIR}/' + program.name + '"\n)\n',
+            encoding="utf-8")
+        table.write_bytes(b"table")
+        program.write_bytes(b"native")
+        first = SESSION.fingerprint_vu1_inventory(ROOT, "static", manifest)
+        assert first["programs"] == 1 and first["inventory_sha256"]
+        assert str(directory) not in json.dumps(first)
+        program.write_bytes(b"changed")
+        assert SESSION.fingerprint_vu1_inventory(
+            ROOT, "static", manifest)["inventory_sha256"] != first["inventory_sha256"]
+        program.unlink()
+        assert SESSION.fingerprint_vu1_inventory(
+            ROOT, "static", manifest)["inventory_sha256"] is None
+    required = {"PS2_VU1_REQUIRE_NATIVE": "1"}
+    for report in ({}, {"vu1_aot": None}, {"vu1_aot": {"programs": 0}},
+                   {"vu1_aot": {"programs": True}}):
+        assert SESSION.required_vu1_registration_error(required, report)
+        assert SESSION.required_vu1_registration_error({}, report) is None
+    assert SESSION.required_vu1_registration_error(
+        required, {"vu1_aot": {"programs": 1}}) is None
     with tempfile.TemporaryDirectory(prefix="pad-replay-provenance-") as folder:
         source = Path(folder) / "recorded.log"
         source.write_bytes(b"abc")
@@ -938,6 +967,9 @@ def main():
               if line.strip().lower().startswith("shift")]
     assert shifts and all(line == "shift /1" for line in shifts)
     assert 'call "%~f0" %*\nexit /b %ERRORLEVEL%' in launcher_text
+    assert 'if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="off" set "VU1_STATIC_MANIFEST="' in launcher_text
+    assert 'if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="off" set "PS2_VU1_AOT="' in launcher_text
+    assert 'if defined P40_PRESET if defined PS2_VU1_AOT set "PS2_VU1_REQUIRE_NATIVE=1"' in launcher_text
     assert "--replay-provenance ^" in launcher_text
     assert "'first-boot.json','replay-provenance.json'" in launcher_text
 
