@@ -1,4 +1,5 @@
 """Exercise runtime-captured IOP code in the actual EE/IOP/VU1 runner."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -105,13 +106,31 @@ with tempfile.TemporaryDirectory(prefix="c23-runtime-bundle-") as temp:
             "--expansion-per-pass=1", "--max-dispatches=48", "--hle-startup",
             "--sif-poll-limit=6", "--iop-quantum=64", "--iop-irx", irx,
             "--memcard-discard-writes", "--emit-opt=2", *flags]
-    boot_result, boot_output = execute(boot, env)
-    assert boot_result.returncode == result.returncode
-    # Compare the final run, not a counter line from the headless pass.
-    assert counters((session / "boot.log").read_text()) == native_counts
-    assert json.loads(session_report.read_text())["gpr_lo"][16] == 0x60000
+    # The wrapper emits summaries to stdout and spools guest output to
+    # separate logs. Do not use execute(), which expects a direct guest trace.
+    boot_result = subprocess.run([str(arg) for arg in boot], capture_output=True,
+                                 text=True, timeout=240, env=env)
+    summary = boot_result.stdout + boot_result.stderr
+    assert boot_result.returncode == result.returncode, summary
+    assert "Final traced replay:" in summary, summary
+    expansion_log = (session / "expansion.log").read_text(encoding="utf-8")
+    final_log = (session / "boot.log").read_text(encoding="utf-8")
+    for guest_log in (expansion_log, final_log):
+        assert "EE backend=c23" in guest_log, guest_log
+        assert "VU1 AOT: 3 native programs loaded" in guest_log, guest_log
+        assert "SIF SMFLAG polling stalled" not in guest_log, guest_log
+        counters(guest_log)
+    assert "IOP guest published SMFLAG: value=0x00060000" in final_log, final_log
+    assert counters(final_log) == native_counts, final_log
+    session_state = json.loads(session_report.read_text())
+    for field in ("final_pc", "dispatches", "exit_reason", "dispatch_status",
+                  "guest_instruction_attempts", "gpr_lo"):
+        assert session_state[field] == actual[field], field
     provenance = json.loads((session / "replay-provenance.json").read_text())
-    assert provenance["ee_backend"] == "c23" and len(provenance["c23_aot_bundle_sha256"]) == 64
+    assert provenance["ee_backend"] == "c23"
+    assert provenance["converter_sha256"] == hashlib.sha256(converter.read_bytes()).hexdigest()
+    assert provenance["c23_aot_bundle_sha256"] == hashlib.sha256(
+        (bundle / "bundle.json").read_bytes()).hexdigest()
     assert not (c23_work / "objects").exists()
     assert not (c23_work / "translation-cache.json").exists()
 
