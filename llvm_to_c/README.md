@@ -346,11 +346,14 @@ It authenticates ELF, toolchain, capture receipts and every published
 artifact; incompatible or damaged bundles are refused before guest launch.
 The existing runtime retains interpreter fallback for unmatched IOP/VU1
 captures. EE-only selection does not automatically select an AOT bundle.
-Full IOP execution parity in the combined runner and graphics/Windows
-support remain separate validation tasks.
+The foundation workflow captures relocated IOP code from a real
+synthetic EE/IOP SIF handshake, builds both native LLVM and C23 AOT
+libraries, and requires matching nonzero translated-entry/instruction
+counts and architectural stop state. The existing boot-session wrapper
+accepts the same explicit C23 flags and records backend and bundle digests
+when replay provenance is requested. Graphics and Windows remain deferred.
 
-Next: validate IOP runtime
-integration. Evaluate JuliaHubOSS
+Next: expand complete inventory and retail validation. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
 MSVC's native C frontend is not a baseline requirement; clang-cl or Clang

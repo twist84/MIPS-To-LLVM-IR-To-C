@@ -1,7 +1,8 @@
-"""Exercise one real runner with EE, IOP and VU1 C23 artifacts."""
+"""Exercise runtime-captured IOP code in the actual EE/IOP/VU1 runner."""
 import json
+import os
 from pathlib import Path
-import struct
+import re
 import subprocess
 import sys
 import tempfile
@@ -10,26 +11,65 @@ build, iop_build, converter = (Path(arg).resolve() for arg in sys.argv[1:4])
 clang = sys.argv[4]
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tests_r5900" / "tools"))
-from test_game_runner import make_elf, make_sif_guest_irx
+from test_game_runner import make_sif_handshake_elf, make_sif_guest_irx
+
 
 def run(*args):
     subprocess.run([str(arg) for arg in args], check=True, timeout=900)
 
+
+def execute(command, env):
+    result = subprocess.run([str(arg) for arg in command], capture_output=True,
+                            text=True, timeout=240, env=env)
+    output = result.stdout + result.stderr
+    assert result.returncode in (0, 3, 4), output
+    assert "IOP guest published SMFLAG: value=0x00060000" in output, output
+    assert "SIF SMFLAG polling stalled" not in output, output
+    return result, output
+
+
+def counters(output):
+    match = re.search(r"IOP AOT: modules=(\d+) active=(\d+) entries=(\d+) instructions=(\d+)", output)
+    assert match, output
+    counts = tuple(int(value) for value in match.groups())
+    assert all(value > 0 for value in counts), output
+    return counts
+
+
 with tempfile.TemporaryDirectory(prefix="c23-runtime-bundle-") as temp:
     work = Path(temp)
-    elf = work / "fixture.elf"
-    make_elf(elf)
+    elf, irx = work / "fixture.elf", work / "guest.irx"
+    make_sif_handshake_elf(elf)
+    make_sif_guest_irx(irx)
     iop_capture = work / "iop"
     iop_capture.mkdir()
-    data = struct.pack("<III", 0x2408002a, 0x03e00008, 0)
-    digest = 14695981039346656037
-    for byte in data:
-        digest = ((digest ^ byte) * 1099511628211) & 0xffffffffffffffff
-    (iop_capture / "fixture.bin").write_bytes(data)
-    (iop_capture / "fixture.json").write_text(json.dumps({
-        "name": "fixture", "base": 0x10000, "hash": f"{digest:016x}",
-        "text_size": len(data), "exports": [0x10000]
-    }))
+    env = dict(os.environ)
+    for key in ("PS2_IOP_AOT", "PS2_IOP_AOT_CAPTURE", "PS2_VU1_AOT"):
+        env.pop(key, None)
+    base = [sys.executable, root / "tools_r5900" / "run_game.py", elf,
+            "--build-dir", build, "--max-dispatches=48", "--hle-startup",
+            "--sif-poll-limit=6", "--iop-quantum=64", "--iop-irx", irx,
+            "--memcard-discard-writes", "--emit-opt=2"]
+    native_work = work / "native-ee"
+    baseline_report = work / "interpreter.json"
+    baseline, _ = execute(base + ["--work-dir", native_work, "--report", baseline_report],
+                          dict(env, PS2_IOP_AOT_CAPTURE=str(iop_capture)))
+    assert list(iop_capture.glob("*.bin")) and list(iop_capture.glob("*.json"))
+    original = {p.name: p.read_bytes() for p in iop_capture.iterdir()}
+    expected = json.loads(baseline_report.read_text())
+    assert expected["gpr_lo"][16] == 0x60000
+
+    # Native LLVM AOT provides a second independent execution reference.
+    native_iop = work / "native-iop"
+    run(sys.executable, root / "tools_r5900" / "build_iop_aot.py",
+        "--build-dir", iop_build, "--capture", iop_capture,
+        "--out", native_iop, "--clang", clang, "--opt", "2", "--jobs", "2")
+    native_report = work / "native-aot.json"
+    native, native_output = execute(base + ["--work-dir", native_work, "--no-recompile",
+                                             "--report", native_report],
+                                    dict(env, PS2_IOP_AOT=str(native_iop / "modules")))
+    native_counts = counters(native_output)
+
     vu1_capture = work / "vu1"
     run(build / "ee_vu1_aot_fixture", "capture", vu1_capture)
     bundle = work / "bundle"
@@ -37,23 +77,45 @@ with tempfile.TemporaryDirectory(prefix="c23-runtime-bundle-") as temp:
         "--iop-build", iop_build, "--vu1-build", build,
         "--iop-capture", iop_capture, "--vu1-capture", vu1_capture,
         "--out", bundle, "--llvm-to-c", converter, "--clang", clang, "--jobs", "2")
-    irx = work / "guest.irx"
-    make_sif_guest_irx(irx)
+    assert original == {p.name: p.read_bytes() for p in iop_capture.iterdir()}
     report = work / "report.json"
-    command = [sys.executable, root / "tools_r5900" / "run_game.py", elf,
-               "--build-dir", build, "--work-dir", work / "ee", "--llvm-to-c", converter,
-               "--clang", clang, "--c23-aot-bundle", bundle, "--max-dispatches=8",
-               "--iop-irx", irx, "--report", report]
-    result = subprocess.run([str(arg) for arg in command], capture_output=True,
-                            text=True, timeout=240)
-    output = result.stdout + result.stderr
+    c23_work = work / "ee"
+    flags = ["--llvm-to-c", converter, "--clang", clang, "--c23-aot-bundle", bundle]
+    command = base + ["--work-dir", c23_work, "--report", report, *flags]
+    result, output = execute(command, env)
     assert "EE backend=c23" in output, output
-    assert "IOP AOT: loaded 1 translated module(s)" in output, output
     assert "VU1 AOT: 3 native programs loaded" in output, output
-    assert report.is_file(), output
-    assert json.loads(report.read_text())["dispatches"] >= 1
-    library = bundle / "iop" / "modules" / "fixture.so"
+    assert counters(output) == native_counts
+    actual = json.loads(report.read_text())
+    native_state = json.loads(native_report.read_text())
+    for field in ("final_pc", "dispatches", "exit_reason", "dispatch_status",
+                  "guest_instruction_attempts", "gpr_lo"):
+        assert actual[field] == native_state[field], field
+    assert actual["gpr_lo"][16] == expected["gpr_lo"][16] == 0x60000
+    assert result.returncode == native.returncode == baseline.returncode
+
+    # The boot wrapper forwards the selected backend on a warm expansion
+    # pass and records the actual C23 selection in replay provenance.
+    session = work / "session"
+    session_report = session / "probe.json"
+    boot = [sys.executable, root / "tools_r5900" / "run_boot_session.py", elf,
+            "--build-dir", build, "--work-dir", c23_work, "--session-dir", session,
+            "--report", session_report, "--quick-probe", "--no-recompile",
+            "--no-iop-catalog", "--replay-provenance", "--expansion-passes=1",
+            "--expansion-per-pass=1", "--max-dispatches=48", "--hle-startup",
+            "--sif-poll-limit=6", "--iop-quantum=64", "--iop-irx", irx,
+            "--memcard-discard-writes", "--emit-opt=2", *flags]
+    boot_result, boot_output = execute(boot, env)
+    assert boot_result.returncode == result.returncode
+    assert counters(boot_output) == native_counts
+    provenance = json.loads((session / "quick-probe-provenance.json").read_text())
+    assert provenance["ee_backend"] == "c23" and len(provenance["c23_aot_bundle_sha256"]) == 64
+    assert not (c23_work / "objects").exists()
+    assert not (c23_work / "translation-cache.json").exists()
+
+    library = next((bundle / "iop" / "modules").glob("*.so"))
     library.write_bytes(b"tampered")
-    failed = subprocess.run([str(arg) for arg in command], capture_output=True, text=True)
+    failed = subprocess.run([str(arg) for arg in command], capture_output=True, text=True, env=env)
     assert failed.returncode == 1 and "artifact inventory mismatch" in failed.stderr
-print("C23 runtime bundle: EE execution, IOP loader, static VU1 registration and refusal PASS")
+    print(f"C23 runtime bundle: IOP modules/active/entries/instructions={native_counts}; "
+          "native AOT parity, interpreter rendezvous, boot forwarding and refusal PASS")
