@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f6f2">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="PlayStation 2 static recompilation with LLVM IR, native execution and an experimental HLE-first runtime. Follow original-console test results and hardware accuracy research.">
+  <meta name="description" content="Status and acceptance gates for the optional LLVM IR to C23 backend in MIPS-To-LLVM-IR-To-C.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="MIPS to LLVM — PS2 static recompilation">
-  <meta property="og:description" content="Original PS2 code, compiled for the host. Compiler architecture, native runtime and measured validation.">
-  <title>MIPS to LLVM — PS2 static recompilation</title>
+  <meta property="og:title" content="LLVM IR to C — MIPS recompilation">
+  <meta property="og:description" content="Current foundation gate, Windows integration stages, toolchain caching and acceptance criteria.">
+  <title>LLVM IR to C — MIPS recompilation</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -17,8 +17,8 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="header">
   <div class="wrap nav">
-    <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">M<span>></span></span><span>MIPS<span class="brand-to"> / </span>LLVM<small>PS2 RECOMPILATION</small></span></a>
-    <nav aria-label="Main navigation"><a href="#architecture">Architecture</a><a href="#validation">Validation</a><a href="#roadmap">Roadmap</a><a href="#start">Get started</a></nav>
+    <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">M<span>></span></span><span>MIPS<span class="brand-to"> / </span>LLVM<small>LLVM IR TO C</small></span></a>
+    <nav aria-label="Main navigation"><a href="#architecture">Pipeline</a><a href="#gate">CI status</a><a href="#roadmap">Acceptance</a><a href="#start">Build</a></nav>
     <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false"><span class="theme-indicator" aria-hidden="true"></span><span id="theme-label">Dark mode</span></button>
     <a class="github" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C">GitHub <span aria-hidden="true">></span></a>
   </div>
@@ -27,85 +27,87 @@
   <section class="hero" id="top" aria-labelledby="hero-title">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="dot"></span> INDEPENDENT RECOMPILATION RESEARCH</p>
-        <h1 id="hero-title">Original PS2 code.<br><em>Native execution.</em></h1>
-        <p class="lead">A static recompiler for the Emotion Engine, lifting R5900 machine code into LLVM IR and connecting compiled host code to an experimental PlayStation 2 runtime.</p>
-        <div class="actions"><a class="button primary" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C">Explore the source <span aria-hidden="true">></span></a><a class="button outline" href="#validation">See the evidence <span aria-hidden="true">v</span></a></div>
-        <div class="hero-meta"><span>R5900 / MMI / COP1 / VU</span><span>HLE-first runtime</span><span>WebGPU + SPU2</span></div>
+        <p class="eyebrow"><span class="dot"></span> OPTIONAL BACKEND · WINDOWS INTEGRATION</p>
+        <h1 id="hero-title">LLVM IR in.<br><em>Portable C out.</em></h1>
+        <p class="lead">An architecture-independent LLVM IR-to-C23 backend is being integrated into the PS2 recompilation pipeline. Native LLVM remains the default while the C23 path advances through CI acceptance gates.</p>
+        <div class="actions"><a class="button primary" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/pull/189">View draft PR #189 <span aria-hidden="true">></span></a><a class="button outline" href="#gate">See current gate <span aria-hidden="true">v</span></a></div>
+        <div class="hero-meta"><span>LLVM 22 SDK</span><span>C++23 converter</span><span>C23 output · opt-in</span></div>
       </div>
-      <div class="machine" aria-label="Conceptual architecture: PS2 ELF is decoded, lifted to LLVM IR and compiled to host objects, then run with guest devices.">
-        <div class="machine-head"><span><span class="dot"></span> TRANSLATION PIPELINE</span><span>01 / 04</span></div>
-        <div class="machine-row"><span class="node-index">01</span><div><b>Guest ELF</b><small>R5900 instructions · function discovery</small></div><code>ELF</code></div>
+      <div class="machine" aria-label="LLVM-to-C pipeline: guest executable to LLVM IR, generated C23 and host objects.">
+        <div class="machine-head"><span><span class="dot"></span> LLVM-TO-C PIPELINE</span><span>01 / 04</span></div>
+        <div class="machine-row"><span class="node-index">01</span><div><b>Guest ELF</b><small>Existing architecture-specific lifters</small></div><code>ELF</code></div>
         <div class="connector" aria-hidden="true">v</div>
-        <div class="machine-row active"><span class="node-index">02</span><div><b>LLVM IR</b><small>Control flow · register semantics · verification</small></div><code>.ll</code></div>
+        <div class="machine-row active"><span class="node-index">02</span><div><b>LLVM IR</b><small>Authoritative guest semantics · verified input</small></div><code>.ll</code></div>
         <div class="connector" aria-hidden="true">v</div>
-        <div class="machine-row"><span class="node-index">03</span><div><b>Native objects</b><small>llvmlite · linked code · indexed dispatch</small></div><code>HOST</code></div>
+        <div class="machine-row"><span class="node-index">03</span><div><b>Generated C23</b><small>Deterministic translation · explicit rejection</small></div><code>.c</code></div>
         <div class="connector" aria-hidden="true">v</div>
-        <div class="machine-row"><span class="node-index">04</span><div><b>PS2 runtime</b><small>EE / IOP · VU · GS · SPU2</small></div><code>RUN</code></div>
+        <div class="machine-row"><span class="node-index">04</span><div><b>Host objects</b><small>Isolated C23 cache · existing runtime ABI</small></div><code>HOST</code></div>
         <div class="machine-foot">ARCHITECTURE OVERVIEW <span>NOT A LIVE TRACE</span></div>
       </div>
     </div>
   </section>
-  <section class="stats" aria-label="Verified project milestones">
+  <section class="stats" aria-label="Current LLVM-to-C status">
     <div class="wrap stat-grid">
-      <div><span class="stat-label">ORIGINAL CONSOLE TESTS</span><strong>55<span>/55</span></strong><p>100% exact transcripts</p></div>
-      <div><span class="stat-label">CTEST REGRESSIONS</span><strong>174<span>/174</span></strong><p>PR #170 verified CI</p></div>
-      <div><span class="stat-label">RETAIL VALIDATION</span><strong>40<span>M</span></strong><p>EE dispatches in bounded replay</p></div>
-      <div><span class="stat-label">GAMEPLAY MILESTONE</span><strong class="word-stat">Training</strong><p>Native graphics &amp; audible audio</p></div>
+      <div><span class="stat-label">FOUNDATION GATE</span><strong class="word-stat">Passed</strong><p>Run #67 · repaired head</p></div>
+      <div><span class="stat-label">CURRENT COMMIT</span><strong class="word-stat">9b73af94</strong><p>PR #189 · draft</p></div>
+      <div><span class="stat-label">WINDOWS STAGE</span><strong>18D<span>.5</span></strong><p>Runner and live expansion</p></div>
+      <div><span class="stat-label">BACKEND DEFAULT</span><strong class="word-stat">Native</strong><p>C23 remains opt-in</p></div>
     </div>
-    <div class="wrap evidence-date">Verified baseline · 25 November 2026 <a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/README.md">Read the status documentation ></a></div>
+    <div class="wrap evidence-date">Status verified · 30 November 2026 <a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/46416233397">Open Foundation #67 ></a></div>
   </section>
   <section class="section wrap" id="architecture" aria-labelledby="architecture-title">
-    <div class="section-heading"><div><p class="kicker">01 / ARCHITECTURE</p><h2 id="architecture-title">Two parts. One execution path.</h2></div><p>The compiler translates original guest code. The runtime supplies the surrounding hardware and guest-visible services. Neither substitutes rewritten game logic.</p></div>
+    <div class="section-heading"><div><p class="kicker">01 / DESIGN</p><h2 id="architecture-title">Translate IR, keep semantics upstream.</h2></div><p>Guest behavior stays in the existing architecture-specific LLVM IR emitters. The C backend translates verified IR and preserves the EE, IOP and VU1 runtime interfaces.</p></div>
     <div class="architecture">
-      <article class="panel"><div class="panel-top"><span class="tag">COMPILER</span><span class="mono muted">EE / R5900</span></div><h3>Translate the guest</h3><p>Discover executable functions and control flow, lift supported integer, MMI, COP1 and COP2/VU0 operations, verify IR and emit linked native code.</p><dl class="features"><div><dt>Static discovery</dt><dd>ELF symbols, direct calls and conservative JALR resolution</dd></div><div><dt>Native dispatch</dt><dd>Indexed guest-PC lookups and live translation-cache overlays</dd></div><div><dt>Backend</dt><dd>LLVM IR + llvmlite objects; general IR-to-C emission remains incomplete</dd></div></dl><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/FULL_GAME_NATIVE_LINK_VALIDATION.md">Compiler validation ></a></article>
-      <article class="panel"><div class="panel-top"><span class="tag">RUNTIME</span><span class="mono muted">HLE-FIRST</span></div><h3>Run the machine</h3><p>Execute original guest code with an experimental BIOS-free runtime, native VU1 compilation, device services and a native renderer.</p><dl class="features"><div><dt>Graphics</dt><dd>Asynchronous VU1/GS workers and native WebGPU presentation</dd></div><div><dt>Audio</dt><dd>Guest-clock SPU2, optional 48 kHz stereo PCM through raudio</dd></div><div><dt>Devices</dt><dd>Guest IOP modules, SIF/RPC, CDVD, DMA, controllers and memory cards</dd></div></dl><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/SDBZ_NATIVE_BOOT_PLAN.md">Runtime architecture ></a></article>
+      <article class="panel"><div class="panel-top"><span class="tag">CONVERTER</span><span class="mono muted">C++23 · LLVM 22</span></div><h3>Architecture-independent</h3><p>The standalone converter parses textual IR and bitcode, verifies modules, emits deterministic C23, and reports unsupported constructs explicitly.</p><dl class="features"><div><dt>Defined arithmetic</dt><dd>Unsigned representations and explicit narrowing avoid C signed-overflow assumptions</dd></div><div><dt>Control flow</dt><dd>Branches, switches, calls and parallel PHI copies</dd></div><div><dt>ABI boundaries</dt><dd>Unsupported IR is rejected; no silent fallback to native LLVM</dd></div></dl><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/feature/llvm-to-c-foundation/llvm_to_c/README.md">Backend documentation ></a></article>
+      <article class="panel"><div class="panel-top"><span class="tag">LANGUAGE DECISION</span><span class="mono muted">GENERATED C23</span></div><h3>C23 is the target</h3><p>The backend emits C23, including unsigned <code>_BitInt(128)</code> for scalar i128. C11 is not the generated-code target for this integration. The converter itself uses C++23.</p><dl class="features"><div><dt>Default path</dt><dd>Native LLVM continues to serve ordinary builds</dd></div><div><dt>Opt-in path</dt><dd><code>MIPS_BUILD_LLVM_TO_C</code> enables the SDK-dependent converter</dd></div><div><dt>Local constraint</dt><dd>The LLVM development SDK is not installed locally; CI is the validation environment</dd></div></dl><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/pull/189">Design and implementation status ></a></article>
     </div>
-    <div class="note"><strong>Design principle</strong><p>Preserve guest-observable behavior. Investigate unsupported operations instead of fabricating interrupts, readiness or completion. The current compatibility clock is not calibrated R5900 cycle timing.</p></div>
+    <div class="note"><strong>Scope and artifact handling</strong><p>Generated objects, libraries and cache generations stay separate from native LLVM outputs and organized within the repository build structure. Coordinate parent and submodule workflow cleanup within this workstream; keep unrelated GUN and general performance investigations separate.</p></div>
   </section>
-  <section class="section band" id="validation" aria-labelledby="validation-title"><div class="wrap">
-    <div class="section-heading"><div><p class="kicker">02 / VALIDATION</p><h2 id="validation-title">Progress with provenance.</h2></div><p>Original console transcripts and bounded retail replays measure different things. Both are recorded with their limitations.</p></div>
+  <section class="section band" id="gate" aria-labelledby="gate-title"><div class="wrap">
+    <div class="section-heading"><div><p class="kicker">02 / CURRENT CI</p><h2 id="gate-title">Foundation #67 passed.</h2></div><p>The repaired Windows runner and live-expansion stage is green at the verified PR head. The workflow remains opt-in while later acceptance stages are open.</p></div>
     <div class="validation-grid">
-      <article class="panel console"><div class="panel-top"><span class="tag">ORIGINAL PS2AUTOTESTS</span><span class="mono muted">MERGED PR #170 · 25 NOV 2026</span></div>
-        <div class="score"><strong>100<span>%</span></strong><span>55 of 55 exact<br>console transcripts</span></div>
-        <div class="segments" role="img" aria-label="All 55 original console transcripts match exactly"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
-        <div class="legend"><span><i></i>55 exact</span><span>0 differences</span><span>0 incomplete / missing / error</span></div>
-        <div class="divider"></div><h3>All original transcripts match</h3><p>208 of 208 EFU numerical words match across all 13 operations. Documented ESIN coefficients and EATAN nanocode order resolved the final differences without input-specific replacements. Original, unmodified ELF binaries are compared to pinned console transcripts. Exact transcript equality is not necessarily clean guest exit or complete hardware accuracy.</p>
-        <div class="links"><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/45680069908">Verified CI run ></a><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/PS2AUTOTESTS.md">Methodology ></a><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/pull/170">EFU milestone ></a></div>
+      <article class="panel console"><div class="panel-top"><span class="tag">STAGE 18D.5</span><span class="mono muted">SUCCESS · 9B73AF94</span></div>
+        <div class="score"><strong>PASS</strong><span>LLVM-to-C foundation<br>workflow run #67</span></div>
+        <div class="divider"></div><h3>Windows runner and live expansion</h3><p>The run is attached to commit <code>9b73af94647a0c4dffd9d357fd82269f4fd3273f</code>, the repaired PR head. It restores the full runner after an earlier accidental truncation and validates the intended Stage 18D.5 changes. Results from the bad intermediate commit are excluded.</p>
+        <div class="links"><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/46416233397">Run #67 details ></a><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/9b73af94647a0c4dffd9d357fd82269f4fd3273f">Repaired commit ></a><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/pull/189">Draft PR #189 ></a></div>
       </article>
-      <article class="panel retail"><div class="panel-top"><span class="tag">RETAIL REPLAY</span><span class="mono muted">SLUS_214.42</span></div><h3>Super Dragon Ball Z</h3><p>Interactive training gameplay reached without a BIOS dependency. Native graphics and audible audio confirmed in the 10:48 listening replay.</p>
-        <div class="retail-caption">WARMED REPLAY · 25 NOV 2026, 18:53</div><dl class="metrics"><div><dt>EE dispatches</dt><dd>40,000,000</dd></div><div><dt>Process wall time</dt><dd>49.234 s</dd></div><div><dt>Cached EE IR modules</dt><dd>16,250</dd></div><div><dt>Native VU1 jobs</dt><dd>390,362</dd></div><div><dt>VU1 fallbacks / IOP faults</dt><dd>0 / 0</dd></div><div><dt>Successful presents</dt><dd>3,541</dd></div></dl>
-        <a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/VU_EFU_ACCURACY.md">Retail report ></a>
+      <article class="panel retail"><div class="panel-top"><span class="tag">TOOLCHAIN &amp; CACHE</span><span class="mono muted">FOUNDATION WORKFLOW</span></div><h3>Cache installed tools</h3><p>The Linux foundation job restores a versioned installed LLVM 22 SDK snapshot and cache-first CMake 4.5.1 setup. It also caches the pinned llvmlite wheel and uses ccache for compiler outputs.</p>
+        <div class="retail-caption">CACHE VALIDATION</div><dl class="metrics"><div><dt>LLVM / Clang / LLD</dt><dd>Installed SDK snapshot</dd></div><div><dt>CMake</dt><dd>4.5.1 installed tool</dd></div><div><dt>Python dependency</dt><dd>llvmlite 0.50.0 wheel</dd></div><div><dt>Compiler reuse</dt><dd>ccache · SHA-keyed</dd></div><div><dt>Cache result</dt><dd>Record hit / miss per run</dd></div></dl>
+        <a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/feature/llvm-to-c-foundation/.github/workflows/ci_llvm_to_c.yml">Foundation workflow definition ></a>
       </article>
     </div>
-    <div class="note caveat"><strong>What these numbers do not prove</strong><p>The latest bounded replay followed the PR #170 cache recovery change, used device-free audio profiling and lacked an explicit archived Git HEAD. EE pad observations were not strictly neutral; the replay is not a matched performance comparison. Matching GPU-authoritative captures are not independent raster validation. Sustained gameplay, other titles, calibrated timing, clean test termination and full hardware compatibility remain open. The earlier 7,901-module static-discovery validation is distinct from the expanded retail cache.</p></div>
+    <div class="note caveat"><strong>How to read this status</strong><p>Foundation #67 passed at the repaired head. That does not complete retail, Windows autotest, package or performance acceptance. No aggregate cache hit-rate or savings claim is made here; compare the workflow's cache hit/miss outputs for each recorded run.</p></div>
   </div></section>
   <section class="section wrap" id="roadmap" aria-labelledby="roadmap-title">
-    <div class="section-heading"><div><p class="kicker">03 / ROADMAP</p><h2 id="roadmap-title">Accuracy comes next.</h2></div><p>Follow the hardware validation priorities in GitHub. Each issue defines evidence-based acceptance criteria, not just implementation milestones.</p></div>
-    <div class="roadmap-head"><div><span class="mono">NEXT TARGET / 02</span><h3>R5900 instruction issue and cycle model</h3><p>Measure instruction pairing, dependencies, resource stalls and retirement without assuming calibrated timing from transcript matches.</p></div><a class="button dark" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/159">Track #159 ></a></div>
-    <div class="roadmap-list" aria-label="Roadmap issue links"><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/158"><span class="priority">01</span><span class="roadmap-name"><b>VU EFU arithmetic — complete</b><small>55/55 achieved; further validation in #163</small></span><span class="issue">#158 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/159"><span class="priority">02</span><span class="roadmap-name"><b>R5900 issue model</b><small>Pairing, stalls, retirement</small></span><span class="issue">#159 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/160"><span class="priority">03</span><span class="roadmap-name"><b>COP0 performance counters</b><small>Measured event accounting</small></span><span class="issue">#160 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/161"><span class="priority">04</span><span class="roadmap-name"><b>EE memory &amp; TLB</b><small>Cache, translation, ordering</small></span><span class="issue">#161 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/162"><span class="priority">05</span><span class="roadmap-name"><b>Precise exceptions</b><small>EPC, BD, interrupt delivery</small></span><span class="issue">#162 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/163"><span class="priority">06</span><span class="roadmap-name"><b>VU pipeline timing</b><small>Q/P, flags, AOT parity</small></span><span class="issue">#163 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/164"><span class="priority">07</span><span class="roadmap-name"><b>DMA / VIF / GIF</b><small>Contention and arbitration</small></span><span class="issue">#164 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/165"><span class="priority">08</span><span class="roadmap-name"><b>GS rasterisation</b><small>Independent graphics comparisons</small></span><span class="issue">#165 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/86"><span class="priority">09a</span><span class="roadmap-name"><b>IOP Timer 5</b><small>Hardware clock and IRQ validation</small></span><span class="issue">#86 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/166"><span class="priority">09b</span><span class="roadmap-name"><b>SPU2 accuracy</b><small>Audio, DMA, synchronization</small></span><span class="issue">#166 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/167"><span class="priority">10</span><span class="roadmap-name"><b>HLE services</b><small>Guest-observable device behavior</small></span><span class="issue">#167 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/168"><span class="priority">—</span><span class="roadmap-name"><b>Guest termination</b><small>Clean exit after transcripts</small></span><span class="issue">#168 <span aria-hidden="true">></span></span></a><a class="roadmap-item" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues/169"><span class="priority">—</span><span class="roadmap-name"><b>Retail compatibility</b><small>Sustained gameplay and other titles</small></span><span class="issue">#169 <span aria-hidden="true">></span></span></a></div>
-    <div class="links"><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues">All GitHub issues ></a><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/ACCURACY_PLAN.md">Accuracy plan ></a></div>
+    <div class="section-heading"><div><p class="kicker">03 / ACCEPTANCE</p><h2 id="roadmap-title">One gate at a time.</h2></div><p>Keep C23 opt-in until all required stages pass. Foundation CI is the development gate for this workstream; the remaining acceptance criteria determine production readiness.</p></div>
+    <div class="roadmap-head"><div><span class="mono">NEXT SMALLEST GATE / 18D.6</span><h3>Run the original tests on Windows</h3><p>Require 55/55 exact native results, 55/55 exact C23 results and 55/55 backend parity, with pinned inputs and no skips or fallback.</p></div><a class="button dark" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/pull/189">Follow PR #189 ></a></div>
+    <div class="roadmap-list" aria-label="LLVM-to-C acceptance gates">
+      <div class="roadmap-item"><span class="priority">PASS</span><span class="roadmap-name"><b>18D.1–18D.4 · Windows toolchain and cache generations</b><small>SDK and ABI, EE object emission, DLL loading, authenticated generation and recovery</small></span><span class="issue">Accepted</span></div>
+      <div class="roadmap-item"><span class="priority">PASS</span><span class="roadmap-name"><b>18D.5 · Windows runner and live cache-miss expansion</b><small>Foundation #67 succeeded at the repaired commit</small></span><span class="issue">Accepted</span></div>
+      <div class="roadmap-item"><span class="priority">NEXT</span><span class="roadmap-name"><b>18D.6 · Windows original ps2autotests</b><small>55/55 native, 55/55 C23 and 55/55 exact parity</small></span><span class="issue">Pending</span></div>
+      <div class="roadmap-item"><span class="priority">—</span><span class="roadmap-name"><b>18D.7 · SDK-free Windows validation kit</b><small>Revision-pinned package with manifests and synthetic-fixture validation</small></span><span class="issue">Pending</span></div>
+      <div class="roadmap-item"><span class="priority">—</span><span class="roadmap-name"><b>18C.3 · Actual retail execution</b><small>Validate the C23 path with matching authenticated inputs and backend-specific captures</small></span><span class="issue">Pending</span></div>
+      <div class="roadmap-item"><span class="priority">—</span><span class="roadmap-name"><b>18E · Matched performance measurements</b><small>Compare equivalent workloads only after correctness gates</small></span><span class="issue">Pending</span></div>
+    </div>
+    <div class="links"><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/feature/llvm-to-c-foundation/llvm_to_c/README.md">Supported constructs and limits ></a><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues">Repository issues ></a></div>
   </section>
   <section class="section start" id="start" aria-labelledby="start-title"><div class="wrap">
-    <div class="section-heading"><div><p class="kicker">04 / GET STARTED</p><h2 id="start-title">Build. Run. Investigate.</h2></div><p>Install CMake, Ninja, a C++ toolchain and Python with llvmlite. The original console test suite requires no commercial game or BIOS.</p></div>
+    <div class="section-heading"><div><p class="kicker">04 / BUILD</p><h2 id="start-title">Try the foundation.</h2></div><p>The LLVM development SDK is required only when building the converter. Ordinary native LLVM builds remain SDK-independent; the C23 backend stays opt-in.</p></div>
     <div class="start-grid">
-      <div class="terminal"><div class="terminal-head"><span class="dot"></span> BUILD &amp; VALIDATE <span>shell</span></div><pre><code><span class="comment"># Clone and build</span>
-git clone https://github.com/twist84/MIPS-To-LLVM-IR-To-C.git
-cd MIPS-To-LLVM-IR-To-C
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 2
+      <div class="terminal"><div class="terminal-head"><span class="dot"></span> FOUNDATION CONFIGURATION <span>shell</span></div><pre><code><span class="comment"># Opt in when LLVM 22 development files are available</span>
+cmake -S . -B build-llvm-to-c -G Ninja \
+  -DMIPS_BUILD_LLVM_TO_C=ON \
+  -DLLVM_DIR=&lt;LLVM-22-cmake-directory&gt;
 
-<span class="comment"># Run regressions and original console tests</span>
-ctest --test-dir build --output-on-failure
-python tools/run_ps2autotests.py
+cmake --build build-llvm-to-c --parallel
 
-<span class="comment"># Windows: graphical launcher</span>
-python tools/launch_ps2_gui.py</code></pre></div>
-      <div class="resources"><article><h3>Run a retail game</h3><p>On Windows, supply your own extracted disc under <code>PS2_GAME/</code>, including SYSTEM.CNF.</p><code class="command">scripts\run_ps2_game.bat --full</code><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/README.md">Setup and launcher guide ></a></article><article><h3>Read the documentation</h3><a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/README.md">Documentation index <span>></span></a><a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/NATIVE_WEBGPU.md">Native WebGPU <span>></span></a><a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/SDBZ_SPU2_AUDIO_CLOCK.md">SPU2 audio <span>></span></a><a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/blob/main/docs/SDBZ_LIVE_CACHE_MISS_RESUME.md">Live cache-miss recovery <span>></span></a></article></div>
+<span class="comment"># Run the LLVM-to-C foundation tests</span>
+ctest --test-dir build-llvm-to-c --output-on-failure</code></pre></div>
+      <div class="resources"><article><h3>Current source</h3><p>Follow the draft implementation, CI history and acceptance updates.</p><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/pull/189">Draft PR #189 <span>></span></a><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/tree/feature/llvm-to-c-foundation/llvm_to_c">LLVM-to-C source directory <span>></span></a><a class="textlink" href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C">Repository home <span>></span></a></article><article><h3>Project constraints</h3><p>CI is the validation environment until a local LLVM development SDK is available. Keep C23 opt-in until all acceptance stages pass; preserve native LLVM as the default and avoid mixing unrelated investigations into this PR.</p></article></div>
     </div>
   </div></section>
 </main>
-<footer class="footer"><div class="wrap footer-inner"><div><a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">M<span>></span></span><span>MIPS / LLVM<small>PS2 RECOMPILATION</small></span></a><p>Independent research. Not affiliated with Sony Interactive Entertainment. No game files are distributed.</p></div><div><a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C">Source ></a><a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/issues">Issue tracker ></a><a href="https://github.com/twist84/ps2-web-recomp/tree/SDBZ">Reference project ></a><a href="#top">Back to top ^</a></div></div></footer>
+<footer class="footer"><div class="wrap footer-inner"><div><a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">M<span>></span></span><span>MIPS / LLVM<small>LLVM IR TO C</small></span></a><p>Independent research. No game files are distributed.</p></div><div><a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C">Source ></a><a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/pull/189">Current draft PR ></a><a href="https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/46416233397">Foundation #67 ></a><a href="#top">Back to top ^</a></div></div></footer>
 <script>
 (() => {
   const root = document.documentElement;
@@ -121,7 +123,7 @@ python tools/launch_ps2_gui.py</code></pre></div>
   const applyTheme = () => {
     root.dataset.theme = theme;
     button.setAttribute("aria-pressed", String(theme === "dark"));
-    button.setAttribute("aria-label", `Switch to ${theme === "dark" ? "light" : "dark"} mode`);
+    button.setAttribute("aria-label", "Switch to " + (theme === "dark" ? "light" : "dark") + " mode");
     label.textContent = theme === "dark" ? "Light mode" : "Dark mode";
     colorMeta.content = theme === "dark" ? "#171a1a" : "#f6f6f2";
   };
