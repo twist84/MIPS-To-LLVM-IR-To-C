@@ -292,6 +292,11 @@ int main(void)
 
 
 def run(*args):
+    if sys.platform == "win32" and args[0] == CLANG and "-c" not in args:
+        # MSVC's CRT does not supply LLVM's wide-integer helpers (for
+        # example __floatuntisf). Link the matching Clang compiler-rt
+        # builtins for both original IR and generated C, including DLLs.
+        args = (args[0], "--rtlib=compiler-rt", *args[1:])
     result = subprocess.run(args, capture_output=True)
     if result.returncode != 0:
         print(result.stdout.decode(errors="replace"), file=sys.stderr)
