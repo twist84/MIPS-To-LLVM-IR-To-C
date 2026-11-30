@@ -39,6 +39,12 @@ def inline_single_use(raw):
     return result, names
 
 
+def select_inline_modules(selected):
+    """Choose only authenticated modules with a single-use FMAC helper."""
+    return sorted(name for name, raw in selected.items()
+                  if inline_single_use(raw)[1])
+
+
 def emit_hot_o3(raw, triple, symbol, object_output=None):
     """Use full O3 middle-end and native O3 backend, without altering source IR."""
     import time
@@ -140,13 +146,20 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
     paths = {Path(fn["ir_path"]).name: path for fn, path in zip(functions, linked)}
     trials = {}
     replacements = {}
-    if mode == "hot-o3":
-        if not 1 <= len(selected) <= 1000 or not 1 <= jobs <= 16:
-            raise ValueError("hot O3 pilot requires 1–1000 selected modules and 1–16 jobs")
+    if mode in ("inline", "hot-o3"):
+        if not 1 <= len(selected) <= 1000:
+            raise ValueError("profile-selected pilot requires 1–1000 selected modules")
+        if mode == "hot-o3" and not 1 <= jobs <= 16:
+            raise ValueError("hot O3 pilot requires 1–16 jobs")
         by_name = {Path(fn["ir_path"]).name: fn for fn in functions}
-        pilot = [by_name[name] for name in sorted(selected)]
+        if not set(selected).issubset(by_name):
+            raise ValueError("selected module is absent from production metadata")
+        names = select_inline_modules(selected) if mode == "inline" else sorted(selected)
+        if not names:
+            raise ValueError("no selected modules have single-use FMAC helpers")
+        pilot = [by_name[name] for name in names]
     else:
-        pilot = [by_pc[pc] for pc in (DISCARD_PILOT if mode == "vector-discard" else PILOT)]
+        pilot = [by_pc[pc] for pc in DISCARD_PILOT]
     for fn in pilot:
         name = Path(fn["ir_path"]).name
         raw = (ir / name).read_bytes()
@@ -233,6 +246,8 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
                  "vector-discard": "experimental_vector_discard",
                  "hot-o3": "experimental_hot_o3"}[mode],
         "selection_profile_sha256": receipt["profile_sha256"],
+        "selected_modules": len(selected),
+        "eligible_modules": len(pilot),
         "selection_exclusive_ns": receipt["selected_exclusive_ns"],
         "profile_exclusive_ns": receipt["total_exclusive_ns"],
         "jobs": jobs if mode == "hot-o3" else 1,
