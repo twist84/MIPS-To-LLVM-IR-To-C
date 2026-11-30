@@ -36,6 +36,25 @@ def validate_raster_library(profile, elf):
     return library, library, {"baseline": digest, "dedup": digest}
 
 
+def validate_trace_stride_outputs(directory):
+    """A host-only cadence change must retain the full terminal report and image."""
+    reports, images = {}, {}
+    for arm in ("baseline", "control", "dedup"):
+        folder = directory / arm
+        expected = b"1" if arm == "dedup" else b"0"
+        markers = re.findall(rb"(?m)^EE dispatch trace stride mask: ([01])\r?$",
+                             (folder / "stdout.log").read_bytes())
+        if markers != [expected]:
+            raise ValueError("missing or incorrect trace stride mask marker: " + arm)
+        reports[arm] = read_json(folder / "report.json")
+        images[arm] = sha(folder / "gs-webgpu.ppm")
+    if any(report != reports["baseline"] for report in reports.values()):
+        raise ValueError("trace stride mask changed terminal report")
+    if len(set(images.values())) != 1:
+        raise ValueError("trace stride mask changed terminal image")
+    return {"terminal_reports_match": True, "image_sha256": images["baseline"]}
+
+
 def validate_raster_outputs(directory, tile8=False, async_raster=False, lean=False, early_depth=False, bilinear_coords=False, plot_address_cache=False, gpu_regular_timestamps_off=False, raster_dense_workgroup=False, gs_packed_direct=False):
     """Require actual pipeline selection and identical terminal outputs."""
     arms = ("baseline", "control", "dedup")
@@ -479,6 +498,8 @@ def main():
     parser.add_argument("--profile", type=Path, required=True)
     variant = parser.add_mutually_exclusive_group(required=True)
     variant.add_argument("--experiment", type=Path)
+    variant.add_argument("--trace-stride-mask", action="store_true",
+                         help="compare exact modulo/mask cadence on the same O5 DLL")
     variant.add_argument("--raster-lazy-setup", action="store_true",
                          help="compare 0/1 on the same verified O5 DLL and runner")
     variant.add_argument("--raster-tile8", action="store_true",
@@ -527,6 +548,11 @@ def main():
             setattr(args, key, value.resolve())
     try:
         prior_dir = args.prior_experiment.resolve() if args.prior_experiment else None
+        if args.trace_stride_mask and (not args.sync or not args.control or
+                not args.recording or args.async_raster or prior_dir is not None or
+                args.source_comparison is not None or
+                args.prior_source_comparison is not None or args.reference_sha256):
+            raise ValueError("trace stride comparison requires --control --sync --recording, no other candidate")
         lean_mode = args.async_lean or args.sync_lean
         strict_raster = (args.raster_early_depth or args.raster_bilinear_coords or
                          args.raster_plot_address_cache or args.gpu_regular_timestamps_off or
@@ -562,7 +588,7 @@ def main():
             raise ValueError("runner, ELF or disc path missing")
         if not 1 <= args.max_dispatches <= 0xffffffff or args.timeout_seconds < 1:
             raise ValueError("invalid dispatch or timeout budget")
-        if raster_mode:
+        if raster_mode or args.trace_stride_mask:
             baseline, candidate, hashes = validate_raster_library(args.profile, args.elf)
             prior_library = None
         elif args.source_comparison is not None:
@@ -614,7 +640,16 @@ def main():
         if lean_mode:
             env.update(PS2_REPORT_HOTSPOTS="1", PS2_REPORT_BOUNDARY_TIMING="1",
                        PS2_VU1_NATIVE_OVERLAP_PROFILE="1")
+        if args.trace_stride_mask:
+            env.update(PS2_TRACE_STRIDE_MASK="0", PS2_RUNTIME_PROFILE="0",
+                       PS2_PROFILE_EE_PHASES="0", PS2_PROFILE_PCS="0",
+                       PS2_PROFILE_HORIZON="0", PS2_REPORT_HOTSPOTS="0",
+                       PS2_REPORT_BOUNDARY_TIMING="0", PS2_VU1_WORKER_PROFILE="0",
+                       PS2_VU1_NATIVE_OVERLAP_PROFILE="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0")
         candidate_env = dict(env)
+        if args.trace_stride_mask:
+            candidate_env["PS2_TRACE_STRIDE_MASK"] = "1"
         if args.raster_lazy_setup:
             candidate_env["PS2_RASTER_LAZY_SETUP"] = "1"
         elif args.raster_tile8:
@@ -674,6 +709,11 @@ def main():
                 receipt["lean_component"] = "ee-report" if args.sync_lean else lean_component
             receipt["candidate_environment_overrides"] = {
                 key: value for key, value in candidate_env.items() if env.get(key) != value}
+        if args.trace_stride_mask:
+            receipt["experiment_mode"] = "trace_stride_mask"
+            receipt["environment"].update(PS2_TRACE_STRIDE_MASK="0",
+                                          PS2_DISPATCH_TRACE_EVERY=env["PS2_DISPATCH_TRACE_EVERY"])
+            receipt["candidate_environment_overrides"] = {"PS2_TRACE_STRIDE_MASK": "1"}
         if args.recording:
             receipt["external_recording"] = str(args.recording)
         if prior_library is not None:
@@ -780,6 +820,8 @@ def main():
                     receipt["dedup_trace"]["different_common_samples"] or
                     receipt["dedup_trace"]["unpaired_samples"]):
                 raise ValueError("sampled dispatch transitions differ; not a matched comparison")
+            if args.trace_stride_mask:
+                receipt["trace_stride_outputs"] = validate_trace_stride_outputs(args.output)
             if raster_mode:
                 receipt["raster_outputs"] = validate_raster_outputs(
                     args.output, tile8=args.raster_tile8, async_raster=async_mode,

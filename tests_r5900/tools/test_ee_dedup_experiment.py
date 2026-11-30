@@ -440,7 +440,37 @@ def async_workload_validation():
         assert not async_workload_evidence(root)["graphics_workload_and_final_image_match"]
 
 
+def trace_stride_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_trace_stride_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"EE dispatch trace stride mask: {int(arm == 'dedup')}\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_trace_stride_outputs(root)["terminal_reports_match"]
+        for name, changed in (("stdout.log", b"EE dispatch trace stride mask: 0\n"),
+                              ("report.json", b'{"dispatches": 41}'),
+                              ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / name
+            original = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_trace_stride_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect trace stride evidence accepted: " + name)
+            path.write_bytes(original)
+
+
 if __name__ == "__main__":
+    trace_stride_validation()
     run()
     staging()
     raster_validation()
