@@ -70,6 +70,8 @@ jobs:
             sudo apt-get install -y -qq --reinstall mesa-vulkan-drivers libvulkan1
           fi
           has_vulkan || { echo 'Lavapipe or Vulkan loader still missing' >&2; exit 1; }
+      - name: Validate GS replay comparison reports
+        run: python3 tests_r5900/tools/test_compare_gs_replay.py
       - name: Compile native WebGPU renderer and smoke test
         run: cmake --build build --target ee_game_runner ee_webgpu_native_smoke --parallel 2
       - name: Run real native WebGPU compute readback
