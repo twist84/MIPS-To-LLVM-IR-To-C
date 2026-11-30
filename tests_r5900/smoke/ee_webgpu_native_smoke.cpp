@@ -880,6 +880,7 @@ bool test_gpu_binning()
     vertex.a = 0x80u;
     ++g_setup_generation;
     const auto before = gpu::gpu_binning_dispatches();
+    const auto indirect_before = gpu::gpu_indirect_dispatches();
     for (uint32_t i = 0u; i < 64u; ++i)
     {
         vertex.x = (i & 1u) ? 48u * 16u : 0u;
@@ -906,6 +907,13 @@ bool test_gpu_binning()
     }
 
     const bool enabled = pilot != nullptr && std::strcmp(pilot, "1") == 0;
+    const char* indirect = std::getenv("PS2_GS_GPU_INDIRECT");
+    const bool indirect_enabled = indirect != nullptr && std::strcmp(indirect, "1") == 0;
+    if (gpu::gpu_indirect_dispatches() != indirect_before + (indirect_enabled ? 1u : 0u))
+    {
+        std::fprintf(stderr, "GS indirect raster path mismatch\n");
+        return false;
+    }
     // Partial final chunk, full eight chunks, then CPU fallback. Sparse
     // and dense hit patterns preserve order across chunk boundaries.
     auto last_dispatches = after;
@@ -965,6 +973,36 @@ bool test_gpu_binning()
     }
     state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
     state.ctx[0].scissor = (uint64_t{63} << 16u) | (uint64_t{63} << 48u);
+
+    // Two batches in the same queue submission reuse the same compact
+    // list and indirect buffer. Each must see its own dispatch arguments.
+    constexpr uint32_t second_fb = fb + 0x80u;
+    const auto indirect_pair_before = gpu::gpu_indirect_dispatches();
+    const auto bin_pair_before = gpu::gpu_binning_dispatches();
+    ++g_setup_generation;
+    vertex.x = 0u;
+    vertex.y = 0u;
+    vertex.r = 0x91u;
+    gpu::draw(state, &vertex, 1);
+    state.ctx[0].frame = (second_fb / 32u) | (uint64_t{1} << 16u);
+    ++g_setup_generation;
+    vertex.r = 0x92u;
+    gpu::draw(state, &vertex, 1);
+    vertex.x = 48u * 16u;
+    vertex.r = 0x93u;
+    gpu::draw(state, &vertex, 1);
+    gpu::flush();
+    const gpu::DisplaySource second_source{second_fb, 1u, PSMCT32, 0u, 0u, 64u, 16u, false};
+    if (!gpu::display(source, pixels, width, height) ||
+        (pixels[0] & 0xffu) != 0x91u ||
+        !gpu::display(second_source, pixels, width, height) ||
+        (pixels[0] & 0xffu) != 0x92u || (pixels[48] & 0xffu) != 0x93u ||
+        gpu::gpu_binning_dispatches() != bin_pair_before + (enabled ? 2u : 0u) ||
+        gpu::gpu_indirect_dispatches() != indirect_pair_before + (indirect_enabled ? 2u : 0u))
+    {
+        return false;
+    }
+    state.ctx[0].frame = (fb / 32u) | (uint64_t{1} << 16u);
 
     // The bounding-box binning pilot may include extra triangle tiles;
     // the original raster coverage test must reject uncovered pixels.
@@ -1037,6 +1075,8 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(stats.m_snapshot_candidates_skipped));
         std::fprintf(stderr, "GS GPU binning dispatches=%llu\n",
             static_cast<unsigned long long>(ps2::gs::gpu::gpu_binning_dispatches()));
+        std::fprintf(stderr, "GS GPU indirect raster dispatches=%llu\n",
+            static_cast<unsigned long long>(ps2::gs::gpu::gpu_indirect_dispatches()));
         return 0;
     }
     if (!test_capture_replay(bridge))
