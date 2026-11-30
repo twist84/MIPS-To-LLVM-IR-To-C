@@ -373,7 +373,18 @@ static bool test_ordered_tile_bins()
 
 namespace
 {
-using t_file = std::unique_ptr<FILE, decltype(&std::fclose)>;
+struct s_file_deleter
+{
+    void operator()(FILE* file) const noexcept
+    {
+        if (file != nullptr)
+        {
+            std::fclose(file);
+        }
+    }
+};
+
+using t_file = std::unique_ptr<FILE, s_file_deleter>;
 
 bool make_capture_fixture(FILE* file)
 {
@@ -414,7 +425,7 @@ bool make_capture_fixture(FILE* file)
 
 bool test_capture_codec()
 {
-    t_file file(std::tmpfile(), &std::fclose);
+    t_file file(std::tmpfile());
     if (!file || !make_capture_fixture(file.get()))
     {
         return false;
@@ -442,7 +453,7 @@ bool test_capture_codec()
     }
 
     // A valid prefix without its terminator must never be accepted.
-    t_file truncated(std::tmpfile(), &std::fclose);
+    t_file truncated(std::tmpfile());
     if (!truncated)
     {
         return false;
@@ -459,7 +470,7 @@ bool test_capture_codec()
     }
 
     // An oversized event count is rejected before allocating a vector.
-    t_file oversized(std::tmpfile(), &std::fclose);
+    t_file oversized(std::tmpfile());
     if (!oversized ||
         std::fwrite(magic.data(), 1u, magic.size(), oversized.get()) != magic.size() ||
         !ee::gs_capture::write_scalar(oversized.get(), static_cast<uint32_t>(type::batch), 4u) ||
@@ -475,7 +486,7 @@ bool test_capture_codec()
     }
 
     // Image bytes outside the owned batch are refused by the writer.
-    t_file invalid(std::tmpfile(), &std::fclose);
+    t_file invalid(std::tmpfile());
     ee::c_ee_gs_capture_writer writer;
     ee::s_ee_gif_event event{};
     event.m_type = ee::e_ee_gif_event_type::image;
@@ -578,7 +589,7 @@ bool replay_capture(FILE* file, ee::c_ee_webgpu_bridge& bridge)
 
 bool test_capture_replay(ee::c_ee_webgpu_bridge& bridge)
 {
-    t_file file(std::tmpfile(), &std::fclose);
+    t_file file(std::tmpfile());
     if (!file || !make_capture_fixture(file.get()))
     {
         return false;
@@ -623,7 +634,7 @@ int main(int argc, char** argv)
 
     if (argc == 3)
     {
-        t_file file(std::fopen(argv[2], "rb"), &std::fclose);
+        t_file file(std::fopen(argv[2], "rb"));
         if (!file || !replay_capture(file.get(), bridge))
         {
             std::fprintf(stderr, "GS capture replay failed\n");
