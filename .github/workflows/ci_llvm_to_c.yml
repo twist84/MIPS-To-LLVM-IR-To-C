@@ -117,6 +117,10 @@ jobs:
             --inventory fixtures=build-ee-inventory/llvm-to-c-inventory \
             --llvm-to-c build-llvm-to-c/llvm_to_c/llvm_to_c --clang clang-22 \
             --out build-ee-inventory/c23-complete-audit --opt 2 --jobs 2 --expect-modules 106
+      - name: Compare production ELF inventory and linked binary sizes
+        run: |
+          build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_production_inventory.py \
+            build-ee-inventory/r5900/ee_recomp build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

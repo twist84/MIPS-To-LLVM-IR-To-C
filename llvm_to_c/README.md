@@ -374,7 +374,24 @@ other modules succeed; no failed conversion is compiled or used for dispatch.
 The audit never publishes runtime caches. The workflow audits the complete
 106-module emitted fixture inventory, not a retail ELF inventory.
 
-Next: expand production ELF inventory and retail validation. Evaluate JuliaHubOSS
+For a cold production EE ELF comparison (including final linked libraries):
+
+```sh
+python tools_r5900/compare_ee_c23_inventory.py GAME.ELF \
+  --ee-recomp build/r5900/ee_recomp --llvm-to-c /path/to/llvm_to_c \
+  --clang clang-22 --out comparison-c23 --opt 2 --jobs 8
+```
+
+Runs full static discovery exactly once and independently emits complete
+native llvmlite and C23 Clang object inventories, checking identical original
+IR hashes and defined symbols. Both use the existing production linker.
+The report includes discovery/emission/link timings, peak subprocess RSS,
+object and library file/executable-section sizes and C source bytes.
+All artifacts remain in a fresh diagnostic output, not the active game
+cache. A failed stage is recorded and the comparison remains incomplete.
+Full static discovery does not imply complete dynamic reachability.
+
+Next: expand autotest and retail validation. Evaluate JuliaHubOSS
 llvm-cbe (LLVM 22) separately as a reference, not an unreviewed dependency.
 Windows SDK/ABI and C23-capable GCC validation remain follow-up work.
 MSVC's native C frontend is not a baseline requirement; clang-cl or Clang
