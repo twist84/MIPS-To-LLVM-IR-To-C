@@ -525,3 +525,48 @@ profiled wall times as A/A throughput measurements. Focus next EE
 optimisation on measured native boundary subphases instead of further
 blind IOP changes or broad Booth expansion. No guest source lowering
 change, no active generated inventory changes, no default promotion.
+
+### P9 result, repaired registration accounting and P10 EE source capture
+
+P9 three retail arms reached 40M dispatches, 2509 fields, 2446 PAD
+polls, 582 scripted polls, exact P5u framebuffer hash in all three.
+The final aggregate failed with duplicate worker profile identity,
+not a game failure. Registration table has 55 slots; three PC/hash
+groups at PC zero contain 3, 6 and 4 slots respectively. Recover
+using library_index, require exact PC/hash at that index across arms,
+reject duplicate indices, missing/ambiguous hot targets or negative
+counters. Separate pure-Python regression covers legitimate duplicate
+non-target identities and rejected malformed inputs.
+
+VU1 profile checkpoints exactly 35004416 and 39501824 dispatches,
+2398 and 2498 fields. P6 vs P8 compiled ns/pair: 0730 37.121/34.814,
+0620 25.611/28.500, 0130 13.859/13.728, 0420 17.039/15.868,
+05a0 28.164/27.246. All three changed identities improved in this
+instrumented sample, while unchanged 0730 improved 6.21% and unchanged
+0620 regressed 11.28%. No isolated regression cause established;
+P8 uninstrumented repeated rejection stands. Total compiled
+2.0841371/2.0317174s, 73.382930/73.401125M profiled pairs.
+
+P6 EE complete late intervals cover 36732953..40000000 dispatches,
+73 fields, 2.5694384s instrumented wall. Exclusive native boundary
+813.4074ms (31.66%), uninstrumented 784.8648ms (30.55%), IOP
+299.0936ms (11.64%), device service 131.0439ms (5.10%),
+GIF consume 111.925ms, GS transaction 93.7035ms, dispatch
+diagnostics 88.447ms. Sampled direct entry 2.9173ms / 12761 calls,
+~228.6ns/sample; native invoke exclusive ~95.5ns/sample,
+event budget ~75.8ns/sample, target lookup ~32.5ns/sample.
+These sampled scopes contain overhead and are not extrapolated as
+unprofiled costs. Native direct entry is the next source-level target.
+
+P10 --capture-ee-hot-ir runs one P6 PC-profiled game with eight-launch
+batching, stride 1, field join off, both P7 options disabled. Enable
+runtime profile for nested native costs but not sampled phase/worker
+profiles. Profile ordinals 35000001..39500000 at 40M. Validate actual
+window marker, archive CSV and authenticated cache/metadata, use
+existing collect_ee_hot_ir to select 25 PCs each by exclusive native
+boundary time and call count; export all entry/resume ownership
+candidates and verified LLVM IR into ee-hot-ir.zip inside the
+gameplay archive. Selection is not proof of dynamic owner; preserve
+active cache and DLL, no new source lowering or arithmetic changes.
+Diagnostic only; no performance gain claimed. Next inspect actual
+reached source and pick focused, independently tested IR changes.

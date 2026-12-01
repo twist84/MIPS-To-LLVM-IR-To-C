@@ -15,6 +15,7 @@ from replay_ee_dedup_experiment import (
     late_execution_window,
 )
 from vu1_register_pilot import host_configuration, receipt, save_runner
+from packed_profile_compare import P6_TARGETS, P8_EXTRA_TARGETS, compare_packed_profiles
 
 
 def recording_script(raw):
@@ -67,14 +68,6 @@ def scripted_polls(raw, expected_polls):
     if polls != expected_polls or not 0 < pressed <= polls or not steps:
         raise ValueError("controller script not exercised")
     return {"pad_polls": polls, "scripted_polls": pressed, "script_steps": steps}
-
-
-# Authenticated exact microprogram identities from the late-game attribution
-# and P7 native inventory. Do not select by entry PC alone.
-P6_TARGETS = {(0x0730, "80e18246ed4922d9"), (0x0620, "a915d89f3ba0632f")}
-P8_EXTRA_TARGETS = {(0x0130, "d24243d85623a7b6"),
-                    (0x0420, "98852bb5a156b5ea"),
-                    (0x05a0, "bf5c11d796155398")}
 
 
 def packed_target_work(report, targets):
@@ -280,41 +273,30 @@ def profile_attribution(folder, arm, limit):
             "program_deltas": sorted(rows, key=lambda row: row["compiled_exclusive_ns"], reverse=True)}
 
 
-def compare_packed_profiles(control, expanded):
-    """Normalize each identity by measured attempted pairs; diagnostic only."""
-    def keyed(profile):
-        rows = profile["program_deltas"]
-        result = {(row["pc"], row["code_fnv1a64"]): row for row in rows}
-        if len(result) != len(rows):
-            raise ValueError("duplicate worker profile identity")
-        return result
-
-    before, after = keyed(control), keyed(expanded)
-    if set(before) != set(after) or not (P6_TARGETS | P8_EXTRA_TARGETS) <= set(before):
-        raise ValueError("packed worker profile inventories differ")
-    rows = []
-    for identity in sorted(before):
-        x, y = before[identity], after[identity]
-        if x["library_index"] != y["library_index"]:
-            raise ValueError("packed worker profile index changed")
-        pairs_x, pairs_y = x["profiled_pairs"], y["profiled_pairs"]
-        ns_x, ns_y = x["compiled_exclusive_ns"], y["compiled_exclusive_ns"]
-        if identity in (P6_TARGETS | P8_EXTRA_TARGETS) and min(pairs_x, pairs_y, ns_x, ns_y) <= 0:
-            raise ValueError("hot packed identity missing measured work")
-        rate_x = ns_x / pairs_x if pairs_x else None
-        rate_y = ns_y / pairs_y if pairs_y else None
-        rows.append({
-            "pc": identity[0], "code_fnv1a64": identity[1],
-            "additional_transform": identity in P8_EXTRA_TARGETS,
-            "control_pairs": pairs_x, "expanded_pairs": pairs_y,
-            "control_attempts": x["profiled_attempts"], "expanded_attempts": y["profiled_attempts"],
-            "control_ns": ns_x, "expanded_ns": ns_y,
-            "control_ns_per_pair": rate_x, "expanded_ns_per_pair": rate_y,
-            "ns_per_pair_change_percent": (
-                (rate_y / rate_x - 1) * 100 if rate_x and rate_y is not None else None),
-        })
-    return {"control_checkpoints": control["checkpoints"],
-            "expanded_checkpoints": expanded["checkpoints"], "programs": rows}
+def capture_hot_ee_ir(a, folder, root):
+    """Package current gameplay-ranked EE source without altering the cache."""
+    from collect_ee_hot_ir import collect
+    first = a.max_dispatches - 5000000 + 1
+    last = a.max_dispatches - 500000
+    marker = f"EE PC profile window: first={first} last={last} (native entry ordinal)"
+    if marker.encode() not in (folder / "stdout.log").read_bytes().splitlines():
+        raise ValueError("requested EE PC profile window was not selected")
+    csv_path = folder / "report.json.pc-profile.csv"
+    if not csv_path.is_file() or not csv_path.stat().st_size:
+        raise ValueError("missing EE PC profile export")
+    cache = a.profile / "translation-cache.json"
+    ir = a.profile / "ir"
+    if not (ir / "ee_functions.json").is_file():
+        raise ValueError("missing active EE source metadata")
+    provenance = {"git_head": subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()}
+    replay = a.out / "ee-hot-profile-input.zip"
+    with zipfile.ZipFile(replay, "x", zipfile.ZIP_DEFLATED) as archive:
+        archive.write(csv_path, "first-boot.json.pc-profile.csv")
+        archive.write(cache, "translation-cache.json")
+        archive.writestr("replay-provenance.json", json.dumps(provenance))
+    result = collect(replay, ir, a.out / "ee-hot-ir.zip", 25)
+    return {"profile_window": [first, last], "selection": result}
 
 
 def main():
@@ -332,6 +314,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--capture-ee-hot-ir", action="store_true",
+                          help="one P6 late-game PC profile and authenticated hot EE IR capture")
     variants.add_argument("--attribute-packed", action="store_true",
                           help="diagnose P6 EE phases and compare P6/P8 per-program worker timing")
     variants.add_argument("--extend-packed-correction", action="store_true",
@@ -360,7 +344,7 @@ def main():
             setattr(a, key, value.resolve())
     if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
         p.error("invalid field range or build job count")
-    if (a.attribute_batched or a.attribute_packed) and a.max_dispatches <= 5000000:
+    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir) and a.max_dispatches <= 5000000:
         p.error("attribution requires more than 5M dispatches")
     if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
         p.error("duplicate poll strides")
@@ -405,6 +389,9 @@ def main():
                   "static_manifest": manifest, "memcard": card}
         if a.recording:
             inputs["recording"] = a.recording
+        if a.capture_ee_hot_ir:
+            inputs["translation_cache"] = a.profile / "translation-cache.json"
+            inputs["ee_metadata"] = a.profile / "ir" / "ee_functions.json"
         hashes = {key: sha(path) for key, path in inputs.items()}
         summary.update(inputs=hashes, pad_script=a.pad_script, reference_rtc=env["PS2_RTC_FIXED_UTC"],
                        requested_fields=[a.first_field, a.last_field], native_programs=len(inventory["programs"]))
@@ -419,7 +406,7 @@ def main():
         control_runner = a.runner
         candidate_runner = None
         expanded_runner = None
-        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed:
+        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir:
             from vu1_mul_cache import build_inventory
             from build_vu1_aot import table_object_identity
             clang = shutil.which("clang")
@@ -488,7 +475,18 @@ def main():
                 summary["expanded_packed_correction_runner_sha256"] = sha(expanded_runner)
                 if sha(expanded_runner) == sha(candidate_runner):
                     raise ValueError("expanded runner identical to P6")
-        if a.extend_packed_correction or a.attribute_packed:
+        if a.capture_ee_hot_ir:
+            if len(changed) != len(P6_TARGETS):
+                raise ValueError("P6 control did not reproduce both native object changes")
+            arms = [("ee-pc-profile", 0, 1, 0, 0)]
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
+                       PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
+                       PS2_RUNTIME_PROFILE="1", PS2_PROFILE_EE_PHASES="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
+                       PS2_PROFILE_PCS="1",
+                       PS2_PROFILE_PCS_FIRST=str(a.max_dispatches - 5000000 + 1),
+                       PS2_PROFILE_PCS_LAST=str(a.max_dispatches - 500000))
+        elif a.extend_packed_correction or a.attribute_packed:
             names = ("ee-profile", "vu1-profile", "vu1-expanded-profile") if a.attribute_packed else (
                 "baseline", "control", "candidate")
             arms = [(name, 0, 1, 0, 0) for name in names]
@@ -521,11 +519,11 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
-        for repeat in range(1, (1 if a.batch_vu1_probe or a.attribute_batched or a.attribute_packed else a.repeats) + 1):
+        for repeat in range(1, (1 if a.batch_vu1_probe or a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir else a.repeats) + 1):
             group = []
             for name, join, stride, prepare_unpack, reuse_code, batch_vu1, batch_limit in arms:
                 folder = a.out / f"r{repeat}-{name}"
@@ -556,10 +554,10 @@ def main():
                 if a.extend_packed_correction or a.attribute_packed:
                     a.runner = expanded_runner if name in ("candidate", "vu1-expanded-profile") else candidate_runner
                 else:
-                    a.runner = (candidate_runner if a.iop_service or
+                    a.runner = (candidate_runner if a.capture_ee_hot_ir or a.iop_service or
                                 (a.packed_correction and name == "candidate") else control_runner)
                 row = run_one(a, library, folder, arm_env)
-                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed:
+                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir:
                     row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
@@ -587,6 +585,10 @@ def main():
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
                 group.append(row)
+            if a.capture_ee_hot_ir:
+                summary["attribution_only"] = True
+                summary["ee_hot_ir"] = capture_hot_ee_ir(a, a.out / group[0]["folder"], root)
+                continue
             if a.attribute_batched or a.attribute_packed:
                 summary["attribution_only"] = True
                 if a.attribute_packed:
@@ -653,6 +655,7 @@ def main():
         for path in [result, *a.out.glob("*.log"),
                      *a.out.glob("packed-correction/p5t-inventory.json"),
                      *a.out.glob("packed-correction-expanded/p5t-inventory.json"),
+                     *a.out.glob("ee-hot-ir.zip"), *a.out.glob("ee-hot-profile-input.zip"),
                      *(path for row in summary["runs"] for path in (a.out / row["folder"]).rglob("*") if path.is_file())]:
             z.write(path, path.relative_to(a.out).as_posix())
     print("Gameplay comparison archive:", a.out.with_suffix(".zip"), flush=True)

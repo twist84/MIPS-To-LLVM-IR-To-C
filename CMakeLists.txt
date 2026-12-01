@@ -25,3 +25,13 @@ foreach(cpu IN ITEMS R5900 R3000A)
         add_subdirectory("${project_dir}")
     endif()
 endforeach()
+
+# Parent-only gameplay diagnostic accounting regression.
+if(MIPS_BUILD_R5900)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME gameplay_profile_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_packed_profile_compare.py")
+    endif()
+endif()
