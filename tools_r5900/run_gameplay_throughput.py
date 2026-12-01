@@ -280,6 +280,43 @@ def profile_attribution(folder, arm, limit):
             "program_deltas": sorted(rows, key=lambda row: row["compiled_exclusive_ns"], reverse=True)}
 
 
+def compare_packed_profiles(control, expanded):
+    """Normalize each identity by measured attempted pairs; diagnostic only."""
+    def keyed(profile):
+        rows = profile["program_deltas"]
+        result = {(row["pc"], row["code_fnv1a64"]): row for row in rows}
+        if len(result) != len(rows):
+            raise ValueError("duplicate worker profile identity")
+        return result
+
+    before, after = keyed(control), keyed(expanded)
+    if set(before) != set(after) or not (P6_TARGETS | P8_EXTRA_TARGETS) <= set(before):
+        raise ValueError("packed worker profile inventories differ")
+    rows = []
+    for identity in sorted(before):
+        x, y = before[identity], after[identity]
+        if x["library_index"] != y["library_index"]:
+            raise ValueError("packed worker profile index changed")
+        pairs_x, pairs_y = x["profiled_pairs"], y["profiled_pairs"]
+        ns_x, ns_y = x["compiled_exclusive_ns"], y["compiled_exclusive_ns"]
+        if identity in (P6_TARGETS | P8_EXTRA_TARGETS) and min(pairs_x, pairs_y, ns_x, ns_y) <= 0:
+            raise ValueError("hot packed identity missing measured work")
+        rate_x = ns_x / pairs_x if pairs_x else None
+        rate_y = ns_y / pairs_y if pairs_y else None
+        rows.append({
+            "pc": identity[0], "code_fnv1a64": identity[1],
+            "additional_transform": identity in P8_EXTRA_TARGETS,
+            "control_pairs": pairs_x, "expanded_pairs": pairs_y,
+            "control_attempts": x["profiled_attempts"], "expanded_attempts": y["profiled_attempts"],
+            "control_ns": ns_x, "expanded_ns": ns_y,
+            "control_ns_per_pair": rate_x, "expanded_ns_per_pair": rate_y,
+            "ns_per_pair_change_percent": (
+                (rate_y / rate_x - 1) * 100 if rate_x and rate_y is not None else None),
+        })
+    return {"control_checkpoints": control["checkpoints"],
+            "expanded_checkpoints": expanded["checkpoints"], "programs": rows}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("profile", "elf", "disc", "out"):
@@ -295,6 +332,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--attribute-packed", action="store_true",
+                          help="diagnose P6 EE phases and compare P6/P8 per-program worker timing")
     variants.add_argument("--extend-packed-correction", action="store_true",
                           help="compare five hot packed-correction modules against the validated two-module P6 inventory")
     variants.add_argument("--iop-service", action="store_true",
@@ -321,7 +360,7 @@ def main():
             setattr(a, key, value.resolve())
     if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
         p.error("invalid field range or build job count")
-    if a.attribute_batched and a.max_dispatches <= 5000000:
+    if (a.attribute_batched or a.attribute_packed) and a.max_dispatches <= 5000000:
         p.error("attribution requires more than 5M dispatches")
     if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
         p.error("duplicate poll strides")
@@ -380,7 +419,7 @@ def main():
         control_runner = a.runner
         candidate_runner = None
         expanded_runner = None
-        if a.packed_correction or a.iop_service or a.extend_packed_correction:
+        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed:
             from vu1_mul_cache import build_inventory
             from build_vu1_aot import table_object_identity
             clang = shutil.which("clang")
@@ -407,7 +446,7 @@ def main():
                     subprocess.run(list(map(str, command)), env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
             candidate_runner = save_runner(a.out / "host-build", a.out / "runner-packed")
             summary["packed_correction_runner_sha256"] = sha(candidate_runner)
-            if a.extend_packed_correction:
+            if a.extend_packed_correction or a.attribute_packed:
                 if len(changed) != len(P6_TARGETS):
                     raise ValueError("P6 control did not reproduce both changed native objects")
                 expanded = a.out / "packed-correction-expanded"
@@ -449,8 +488,10 @@ def main():
                 summary["expanded_packed_correction_runner_sha256"] = sha(expanded_runner)
                 if sha(expanded_runner) == sha(candidate_runner):
                     raise ValueError("expanded runner identical to P6")
-        if a.extend_packed_correction:
-            arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "candidate")]
+        if a.extend_packed_correction or a.attribute_packed:
+            names = ("ee-profile", "vu1-profile", "vu1-expanded-profile") if a.attribute_packed else (
+                "baseline", "control", "candidate")
+            arms = [(name, 0, 1, 0, 0) for name in names]
             env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
                        PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
                        PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
@@ -480,11 +521,11 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(a.attribute_batched or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
-        for repeat in range(1, (1 if a.batch_vu1_probe or a.attribute_batched else a.repeats) + 1):
+        for repeat in range(1, (1 if a.batch_vu1_probe or a.attribute_batched or a.attribute_packed else a.repeats) + 1):
             group = []
             for name, join, stride, prepare_unpack, reuse_code, batch_vu1, batch_limit in arms:
                 folder = a.out / f"r{repeat}-{name}"
@@ -498,7 +539,7 @@ def main():
                               PS2_VIF1_BATCH_VU1_PROBE=str(int(a.batch_vu1_probe)),
                               PS2_VIF1_LAUNCH_SUFFIX_PROFILE=str(int(a.reuse_staged_code)),
                               PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0")
-                if a.attribute_batched:
+                if a.attribute_batched or a.attribute_packed:
                     ee_profile = name == "ee-profile"
                     arm_env.update(PS2_RUNTIME_PROFILE=str(int(ee_profile)),
                                    PS2_PROFILE_EE_PHASES=str(int(ee_profile)),
@@ -512,13 +553,13 @@ def main():
                 if a.iop_service:
                     arm_env.update(PS2_IOP_FAST_QUIET_TURNS=str(int(name == "quiet")),
                                    PS2_SPU2_CLOCK_FAST_PATH=str(int(name == "spu2-clock")))
-                if a.extend_packed_correction:
-                    a.runner = expanded_runner if name == "candidate" else candidate_runner
+                if a.extend_packed_correction or a.attribute_packed:
+                    a.runner = expanded_runner if name in ("candidate", "vu1-expanded-profile") else candidate_runner
                 else:
                     a.runner = (candidate_runner if a.iop_service or
                                 (a.packed_correction and name == "candidate") else control_runner)
                 row = run_one(a, library, folder, arm_env)
-                if a.packed_correction or a.iop_service or a.extend_packed_correction:
+                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed:
                     row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
@@ -530,9 +571,10 @@ def main():
                                                  a.first_field, a.last_field, join, stride, prepare_unpack,
                                                  reuse_code, a.reuse_staged_code, batch_vu1,
                                                  int(a.batch_vu1_probe), batch_limit))
-                    if a.attribute_batched:
-                        row["attribution"] = profile_attribution(folder, name, a.max_dispatches)
-                    if a.extend_packed_correction:
+                    if a.attribute_batched or a.attribute_packed:
+                        profile_arm = "ee-profile" if name == "ee-profile" else "vu1-profile"
+                        row["attribution"] = profile_attribution(folder, profile_arm, a.max_dispatches)
+                    if a.extend_packed_correction or a.attribute_packed:
                         row["packed_target_work"] = packed_target_work(
                             read_json(folder / "report.json"), P6_TARGETS | P8_EXTRA_TARGETS)
                         row["iop_service"] = iop_service_evidence(
@@ -545,8 +587,11 @@ def main():
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
                 group.append(row)
-            if a.attribute_batched:
+            if a.attribute_batched or a.attribute_packed:
                 summary["attribution_only"] = True
+                if a.attribute_packed:
+                    summary["packed_profile_comparison"] = compare_packed_profiles(
+                        group[1]["attribution"], group[2]["attribution"])
                 continue
             if a.batch_vu1_probe:
                 summary["batch_probe"] = group[0]["batch_probe"]

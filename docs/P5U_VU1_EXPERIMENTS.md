@@ -494,3 +494,34 @@ run. Two A/A/B repeats; eight-launch batches, stride 1, field join
 off; P7 IOP options disabled. No new arithmetic semantics, no source
 lowering change, no active inventory overwrite or IR recovery.
 No measured incremental gain or default promotion yet.
+
+### P8 result and P9 targeted diagnostic
+
+P8 6/6 complete, 40M dispatches and 2509 fields per arm, exact
+P5u framebuffer SHA-256 in all six, 2446 PAD polls and 582 scripted
+polls, no native fallback, VIF start rejection, worker fault, blocking
+worker wait or outstanding IOP debt. All five targets execute.
+P6 A/A vs P8 mean wall 35.191/35.7345s (+1.54% time), field window
+35.40168/34.72827Hz (-1.90%), final-5M 34.98871/34.75074Hz
+(-0.68%), worker execution 12.52595/12.72340s (+1.58% time).
+Both repeats regress worker and total runtime beyond A/A noise.
+All three additional objects changed; 591798 -> 583886 bytes.
+Retain P6 only; P8 group rejected for performance, not for observed
+functional failure. Individual contributions are unknown; code size
+does not establish host throughput. P8 parent CI 7/7 passed.
+
+P9 --attribute-packed uses the same authenticated P6 and P8 inventory
+construction as P8. Three diagnostic runs: P6 EE runtime/phase/IOP
+profile; P6 windowed VU1 worker profile; P8 identically instrumented
+windowed VU1 worker profile. Reuse 35M and 39.5M dispatch checkpoints
+and compare exact program identity, attempted pairs, attempts and
+compiled exclusive ns/pair. Save raw phase intervals and all per-program
+deltas, including unchanged programs as contextual controls. Require
+all five hot targets measured, exact profile identity/index agreement,
+and ordinary gameplay validation. No claim of isolated per-program
+causation: scheduler overlap, code placement, instrumentation overhead,
+and differing checkpoint work can influence these rates. Do not use
+profiled wall times as A/A throughput measurements. Focus next EE
+optimisation on measured native boundary subphases instead of further
+blind IOP changes or broad Booth expansion. No guest source lowering
+change, no active generated inventory changes, no default promotion.
