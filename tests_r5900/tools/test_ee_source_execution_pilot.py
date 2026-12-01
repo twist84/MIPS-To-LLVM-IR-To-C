@@ -528,7 +528,20 @@ product:
                 assert native.hit_count() >= 2 * len(pairs)
     print("P5t/P5u exact vector/Booth and scalar cache differential fixtures passed")
 
-    from run_gameplay_throughput import gameplay_window
+    from run_gameplay_throughput import gameplay_window, recording_script, scripted_polls
+    recording = ("PAD0 input: 1 1 65 5 5 0 128 128 128 128\n"
+                 "PAD0 input: 2 2 65 5 5 16384 128 128 128 128\n"
+                 "PAD0 input: 3 3 65 5 5 16384 128 128 128 128\n"
+                 "PAD0 input: 4 4 65 5 5 8 128 128 128 128\n"
+                 "PAD0 input summary: record 4\n")
+    assert recording_script(recording) == "2:2:cross,4:1:start"
+    rejected(lambda: recording_script(recording.replace("128 128 128 128", "129 128 128 128")))
+    rejected(lambda: recording_script(recording.replace("record 4", "record 3")))
+    rejected(lambda: recording_script(recording.replace("3 3 65", "3 1 65")))
+    pad = b"IOP SIO2 pad0 script: polls=4 scripted_polls=3 steps=2\n"
+    assert scripted_polls(pad, 4)["scripted_polls"] == 3
+    rejected(lambda: scripted_polls(pad, 5))
+    rejected(lambda: scripted_polls(pad.replace(b"scripted_polls=3", b"scripted_polls=0"), 4))
     raw = (b"EE progress: dispatched=10 pc=0x1 elapsed_ms=1000 test fields=10\n"
            b"EE progress presents: dispatched=10 presents=8\n"
            b"EE progress: dispatched=20 pc=0x2 elapsed_ms=2000 test fields=30\n"

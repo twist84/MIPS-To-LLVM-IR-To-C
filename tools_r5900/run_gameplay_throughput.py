@@ -15,6 +15,58 @@ from replay_ee_dedup_experiment import (
 from vu1_register_pilot import host_configuration, receipt, save_runner
 
 
+def recording_script(raw):
+    """Convert a reset-free digital PAD fixture to poll-index holds; reject analog input."""
+    samples = []
+    footer = None
+    for line in raw.splitlines():
+        if line.startswith("PAD0 input: "):
+            if footer is not None:
+                raise ValueError("PAD recording contains samples after footer")
+            parts = line[len("PAD0 input: "):].split()
+            if len(parts) != 10 or any(not p.isdecimal() for p in parts):
+                raise ValueError("malformed PAD sample")
+            seq, poll, mode, tx, rx, buttons, *axes = map(int, parts)
+            if (seq != len(samples) + 1 or poll != seq or not 0 <= mode <= 511 or
+                    not 1 <= tx <= 511 or not 1 <= rx <= 511 or not 0 <= buttons <= 65535 or
+                    axes != [128] * 4):
+                raise ValueError("PAD fixture must be sequential, reset-free and digital-only")
+            samples.append(buttons)
+        elif line.startswith("PAD0 input summary: record "):
+            count = line[len("PAD0 input summary: record "):]
+            if footer is not None or not count.isdecimal():
+                raise ValueError("invalid PAD recording footer")
+            footer = int(count)
+    if not samples or footer != len(samples):
+        raise ValueError("incomplete PAD recording")
+    names = ("select", "l3", "r3", "start", "up", "right", "down", "left",
+             "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square")
+    steps = []
+    start = 0
+    while start < len(samples):
+        mask = samples[start]
+        end = start + 1
+        while end < len(samples) and samples[end] == mask and end - start < 600:
+            end += 1
+        if mask:
+            buttons = "+".join(name for bit, name in enumerate(names) if mask & (1 << bit))
+            steps.append(f"{start + 1}:{end - start}:{buttons}")
+        start = end
+    if not steps or len(steps) > 256:
+        raise ValueError("PAD recording has no digital holds or exceeds script capacity")
+    return ",".join(steps)
+
+
+def scripted_polls(raw, expected_polls):
+    matches = re.findall(rb"(?m)^IOP SIO2 pad0 script: polls=(\d+) scripted_polls=(\d+) steps=(\d+)\r?$", raw)
+    if len(matches) != 1:
+        raise ValueError("missing controller script summary")
+    polls, pressed, steps = map(int, matches[0])
+    if polls != expected_polls or not 0 < pressed <= polls or not steps:
+        raise ValueError("controller script not exercised")
+    return {"pad_polls": polls, "scripted_polls": pressed, "script_steps": steps}
+
+
 def gameplay_window(raw, first, last):
     rows = [(int(d), float(ms), int(f)) for d, ms, f in re.findall(
         rb"(?m)^EE progress: dispatched=(\d+) pc=0x[0-9a-fA-F]+ "
@@ -63,11 +115,11 @@ def validate_gameplay(folder, run, limit, first, last, field_join):
     raw = (folder / "stderr.log").read_bytes()
     if b"GS async worker failed" in raw:
         raise ValueError("GS worker failure")
-    recorded = re.findall(rb"(?m)^PAD0 input summary: record (\d+)\r?$", raw)
-    if len(recorded) != 1 or not int(recorded[0]):
-        raise ValueError("no controller polls recorded")
-    return {"window": gameplay_window(raw, first, last),
-            "pad_polls": int(recorded[0]), "final_pc": report["final_pc"],
+    if not report["m2_gs_presentation"]["window_present_succeeded"]:
+        raise ValueError("no successful window presentation")
+    pad = scripted_polls(raw, report["m2_iop_sio2"]["pad0_polls"])
+    return {"window": gameplay_window(raw, first, last), **pad,
+            "final_pc": report["final_pc"],
             "final_fields": report["gs_fields_started"], "worker": worker,
             "vif1_starts": vif["vu_program_starts"], "native_pairs": aot["native_pairs"],
             "image_sha256": sha(folder / "gs-webgpu.ppm"),
@@ -79,9 +131,12 @@ def main():
     for key in ("profile", "elf", "disc", "out"):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--build-dir", type=Path, default=Path("build"))
-    p.add_argument("--pad-script", default="200:8:cross")
-    p.add_argument("--first-field", type=int, default=1700)
-    p.add_argument("--last-field", type=int, default=2200)
+    inputs = p.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--pad-script")
+    inputs.add_argument("--recording", type=Path,
+                        help="convert a complete digital-only recording to poll-index holds")
+    p.add_argument("--first-field", type=int, default=2250)
+    p.add_argument("--last-field", type=int, default=2480)
     p.add_argument("--max-dispatches", type=int, default=40000000)
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
@@ -107,9 +162,13 @@ def main():
         if inventory["register_pilots"] or inventory["interpreter_only"]:
             raise ValueError("unmodified native static inventory required")
         manifest = control.parent / "vu1-objects.cmake"
+        if a.recording:
+            if a.recording.is_relative_to(a.out):
+                raise ValueError("recording must be outside output")
+            a.pad_script = recording_script(a.recording.read_text(encoding="utf-8", errors="replace"))
         env = replay_environment(root)
         env.update(PS2_VU1_AOT="static", PS2_VU1_REQUIRE_NATIVE="1", PS2_PAD0_SCRIPT=a.pad_script,
-                   PS2_PAD0_RECORD="1", PS2_VU1_DETERMINISTIC_JOIN="0",
+                   PS2_VU1_DETERMINISTIC_JOIN="0",
                    PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN="0", PS2_RUNTIME_PROFILE="0",
                    PS2_VU1_WORKER_PROFILE="0", PS2_VU1_NATIVE_OVERLAP_PROFILE="0",
                    PS2_REPORT_CLOCK_STRIDE="256", PS2_SKIP_DISABLED_PROFILE_SCOPES="1",
@@ -124,6 +183,8 @@ def main():
             raise ValueError("memory card must be an existing file outside output")
         inputs = {"elf": a.elf, "ee_library": library, "static_receipt": control,
                   "static_manifest": manifest, "memcard": card}
+        if a.recording:
+            inputs["recording"] = a.recording
         hashes = {key: sha(path) for key, path in inputs.items()}
         summary.update(inputs=hashes, pad_script=a.pad_script, reference_rtc=env["PS2_RTC_FIXED_UTC"],
                        requested_fields=[a.first_field, a.last_field], native_programs=len(inventory["programs"]))

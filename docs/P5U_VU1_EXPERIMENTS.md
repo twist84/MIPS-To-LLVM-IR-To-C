@@ -90,14 +90,39 @@ is introduced.
 
 `tools_r5900/run_gameplay_throughput.py` builds one isolated runner with the
 existing authenticated static inventory and O5 EE DLL, runs repeated A/A/B
-comparisons with both workers enabled, records the same poll-index button
-script without requiring identical poll timing, and compares guest fields
+comparisons with both workers enabled, uses the same explicit poll-index button
+script (or converts a complete reset-free digital recording into holds)
+without requiring identical poll timing, and compares guest fields
 and actual presents per second over a requested field window. Input hashes,
 native execution, worker failures, VIF execution failures, complete budget
-and progress are checked. Dispatch traces, PAD logs, terminal reports and
+and progress are checked. The actual script poll counters are checked; raw
+PAD recording is not combined with the script because the runner rejects
+that combination. Dispatch traces, script summaries, terminal reports and
 framebuffer images are archived, not required to hash identically across
 scheduling policies. Visual confirmation of comparable gameplay scenes
 and no regressions remains mandatory; the tool does not infer correctness
 from frame rate. Strict arithmetic and device regression fixtures are not
 relaxed. Native VIF double-buffer preparation and overlapping UNPACK remain
 follow-up work, not a claimed port of another project's implementation.
+
+## Retail P5u result (2026-12-01)
+
+All 25 phases (67 executions) admitted; 2,985.516 seconds aggregate
+process wall time. All arms matched the reference image and trace.
+No cache configuration met repeatable wall and present gain criteria.
+Packed vector 256 gained 1.35% mean wall and 2.21% mean late presents,
+but both wall gains were below corresponding A/A variation.
+Site probes: 0x0620 had 7,869 immediate and 172,758 last-four matches
+of 1,459,287 calls; 0x0730 had 1,006,111 immediate and 1,592,532 last-four
+matches of 2,974,325 calls. These are selected sites, not full-program coverage.
+
+Both deterministic publication policies waited on all 382,637 worker jobs
+with essentially zero native EE overlap in attribution runs. Synchronous
+control averaged 22.21 late presents/s; deterministic async publication
+was slower. No deterministic policy or arithmetic cache is promoted.
+Prioritize real overlap, measure both async workers under the new gameplay
+policy, and review visual equivalence at comparable scenes. The default
+benchmark field window 2250–2480 is within the previously observed late
+retail workload (final field 2509); other games must choose their own window.
+The digital recording conversion deliberately refuses analog movements and
+reset-local poll discontinuities rather than silently changing input.
