@@ -88,17 +88,34 @@ def check_run(folder, row, polls, limit, vu_async, mode, targets):
     return normalized
 
 
-def run_group(a, library, runners, env, name, recording, vu_async, gs_async, join=False):
+# Only host diagnostic fields are excluded for the P5u policy comparison.
+# Guest-visible pending state, job counts, errors and attempted pairs remain.
+P5U_HOST_WORKER_FIELDS = (
+    "native_overlap_profile", "compiled_attempted_pairs",
+    "controller_wait_calls", "controller_poll_calls", "controller_empty_polls",
+    "ee_native_overlap_intervals", "ee_native_pending_boundaries",
+    "ee_native_completed_at_entry", "ee_native_completed_at_exit",
+)
+P5U_REFERENCE_IMAGE = "79318e59dacd3080625ba1d5d7c5ab570970a1a9f8a05a59366ad4b75931edfe"
+P5U_REFERENCE_TRACE = "231413891a54256aa7a81f4d09617a23c5baa93c559e303ce2fd871e19f13daf"
+
+
+def run_group(a, library, runners, env, name, recording, vu_async, gs_async, join=False,
+              *, p5u=False, observation=False, candidate_observation=False, attribution=False):
     directory = a.out / name
     directory.mkdir()
     phase = {"runs": {}, "error": None, "admitted": False,
              "vu1_async": vu_async, "gs_async": gs_async, "deterministic_join": join,
-             "recording_sha256": sha(recording)}
+             "recording_sha256": sha(recording), "observation_join": observation,
+             "candidate_observation": candidate_observation, "attribution": attribution}
     args = argparse.Namespace(elf=a.elf, disc=a.disc, max_dispatches=a.max_dispatches,
                               timeout_seconds=600)
     env = dict(env, PS2_VU1_ASYNC=str(int(vu_async)), PS2_GS_ASYNC=str(int(gs_async)),
                PS2_PAD0_REPLAY=str(recording), PS2_VU1_WORKER_PROFILE=str(int(vu_async)),
                PS2_VU1_DETERMINISTIC_JOIN=str(int(join)))
+    if p5u:
+        env.update(PS2_VU1_WORKER_PROFILE=str(int(attribution)),
+                   PS2_VU1_NATIVE_OVERLAP_PROFILE=str(int(attribution)))
     try:
         polls = record_count(recording)
         reference = None
@@ -106,14 +123,35 @@ def run_group(a, library, runners, env, name, recording, vu_async, gs_async, joi
             print(f"P5t {name}: {arm}", flush=True)
             folder = directory / arm
             args.runner = runner
-            row = run_one(args, library, folder, env)
+            arm_observation = observation or (candidate_observation and arm == "candidate")
+            arm_join = join and not arm_observation
+            arm_env = dict(env, PS2_VU1_DETERMINISTIC_JOIN=str(int(arm_join)),
+                           PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN=str(int(arm_observation)))
+            row = run_one(args, library, folder, arm_env)
             phase["runs"][arm] = row
             try:
                 normalized = check_run(folder, row, polls, a.max_dispatches, vu_async, mode, a.targets)
+                if p5u:
+                    raw_report = read_json(folder / "report.json")
+                    row["worker"] = raw_report["vu1_worker"]
+                    row["strict_report_digest"] = row["report_digest"]
+                    row["reference_image_trace_match"] = (
+                        row["image_sha256"] == P5U_REFERENCE_IMAGE and
+                        row["trace"]["sha256"] == P5U_REFERENCE_TRACE)
+                    if not vu_async and not row["reference_image_trace_match"]:
+                        raise ValueError("synchronous run differs from authenticated P5t image/trace")
+                    if vu_async:
+                        for field in P5U_HOST_WORKER_FIELDS:
+                            normalized["vu1_worker"].pop(field)
+                        row["report_digest"] = hashlib.sha256(json.dumps(
+                            normalized, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
                 if vu_async:
-                    marker = f"VU1 deterministic first-service join: {int(join)}".encode()
-                    if marker not in (folder / "stdout.log").read_bytes().splitlines():
+                    stdout = (folder / "stdout.log").read_bytes().splitlines()
+                    marker = f"VU1 deterministic first-service join: {int(arm_join)}".encode()
+                    if marker not in stdout:
                         raise ValueError("missing VU1 publication policy marker")
+                    if p5u and f"VU1 deterministic observation join: {int(arm_observation)}".encode() not in stdout:
+                        raise ValueError("missing VU1 observation policy marker")
                 if reference is None:
                     reference = normalized
                 else:
@@ -173,6 +211,8 @@ def main(p5u=False):
     for key, value in vars(a).items():
         if isinstance(value, Path):
             setattr(a, key, value.resolve())
+    if p5u and a.max_dispatches != 40000000:
+        p.error("P5u requires the authenticated 40M dispatch reference")
     if (os.name != "nt" or not 1 <= a.jobs <= 16 or
             not 27500000 < a.max_dispatches <= 0xffffffff):
         p.error("Windows native O5, 1–16 jobs and a complete late dispatch window required")
@@ -187,6 +227,8 @@ def main(p5u=False):
     if any(pc >= 0x4000 or pc & 7 for pc, _ in a.targets):
         p.error("unaligned or out-of-range PC")
     if p5u:
+        if a.async_recording and sha(a.async_recording) != sha(a.recording):
+            p.error("P5u requires the same authenticated PAD recording for all policies")
         if not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{16}", a.scalar_target):
             p.error("invalid scalar target identity")
         scalar_target = (int(a.scalar_target[:4], 16), a.scalar_target[5:].lower())
@@ -213,6 +255,7 @@ def main(p5u=False):
                    PS2_IOP_COALESCE_IDLE_TURNS="0", PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="0",
                    PS2_P5Q_PRESENT_PROGRESS="1", PS2_VU1_MEMO_SHADOW="0",
                    PS2_VU1_DETERMINISTIC_JOIN="0",
+                   PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN="0",
                    PS2_VU1_NATIVE_OVERLAP_PROFILE="0")
         env.pop("PS2_VU1_WORKER_PROFILE_WINDOW", None)
         for key in ("PS2_PROFILE_PCS", "PS2_PROFILE_HORIZON", "PS2_REPORT_HOTSPOTS",
@@ -283,7 +326,7 @@ def main(p5u=False):
             for repeat in range(1, (1 if mode == "scalar-reuse" else a.repeats) + 1):
                 name = f"{mode}-r{repeat}"
                 phase = run_group(a, library, [*controls, ("candidate", runner, mode)],
-                                  env, name, a.recording, False, False)
+                                  env, name, a.recording, False, False, p5u=p5u)
                 summary["phases"][name] = phase
                 groups.append(phase)
                 if not phase["admitted"]:
@@ -299,10 +342,29 @@ def main(p5u=False):
                 "repeatable_wall_and_present_gain": eligible, "production_promotion": False}
         if not a.sync_only:
             recording = a.async_recording or a.recording
-            for name, gs in (("vu1-first-service-join", False),
-                             *((("both-first-service-join", True),) if a.both_async else ())):
-                summary["phases"][name] = run_group(a, library, controls, env, name, recording,
-                                                    True, gs, join=True)
+            for name, gs in (("vu1", False),
+                             *((("both", True),) if a.both_async or p5u else ())):
+                if not p5u:
+                    label = name + "-first-service-join"
+                    summary["phases"][label] = run_group(a, library, controls, env, label, recording,
+                                                         True, gs, join=True)
+                    continue
+                # Measure repeatability for each publication policy independently,
+                # then compare first-service A/A against observation B. Do not
+                # conflate deterministic-but-different execution with correctness.
+                for repeat in range(1, a.repeats + 1):
+                    label = f"{name}-observation-aa-r{repeat}"
+                    summary["phases"][label] = run_group(a, library, controls, env, label, recording,
+                        True, gs, p5u=True, observation=True)
+                    label = f"{name}-publication-aab-r{repeat}"
+                    summary["phases"][label] = run_group(a, library,
+                        [*controls, ("candidate", baseline, None)], env, label, recording,
+                        True, gs, join=True, p5u=True, candidate_observation=True)
+                for label, obs in (("first-service", False), ("observation", True)):
+                    phase_name = f"{name}-{label}-attribution"
+                    summary["phases"][phase_name] = run_group(a, library, controls, env,
+                        phase_name, recording, True, gs, join=not obs,
+                        p5u=True, observation=obs, attribution=True)
         # A/A across every admitted synchronous group must identify the same workload.
         identities = {(row["runs"]["baseline"]["report_digest"], row["runs"]["baseline"]["image_sha256"],
                        row["runs"]["baseline"]["trace"]["sha256"])
@@ -312,6 +374,11 @@ def main(p5u=False):
         if not summary["sync_cross_arm_identity_match"]:
             for row in summary["candidates"].values():
                 row["repeatable_wall_and_present_gain"] = False
+        if p5u:
+            summary["publication_reference_matches"] = {
+                name: all(row.get("reference_image_trace_match", False) for row in phase["runs"].values())
+                for name, phase in summary["phases"].items() if phase["vu1_async"]
+            }
         if {key: sha(path) for key, path in files.items()} != summary["inputs"] or receipt(control) != inventory:
             raise ValueError("authenticated source inputs changed")
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
