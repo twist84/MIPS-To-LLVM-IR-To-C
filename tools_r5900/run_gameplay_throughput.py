@@ -188,6 +188,49 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
             "report_sha256": sha(folder / "report.json")}
 
 
+def profile_attribution(folder, arm, limit):
+    report = read_json(folder / "report.json")
+    raw = (folder / "stderr.log").read_bytes()
+    profile = report["runtime_profile"]
+    if arm == "ee-profile":
+        intervals = [json.loads(line.split(b": ", 1)[1])
+                     for line in raw.splitlines() if line.startswith(b"EE profile interval: ")]
+        if not profile["enabled"] or not intervals or not profile["subsystems"]:
+            raise ValueError("missing EE-side profile evidence")
+        late = [row for row in intervals if row["start_dispatch"] >= limit - 5000000
+                and row["end_dispatch"] > row["start_dispatch"]]
+        return {"runner_profile": profile, "interval_count": len(intervals),
+                "complete_late_intervals": late}
+    if arm != "vu1-profile" or profile["enabled"]:
+        raise ValueError("unexpected attribution policy")
+    matches = re.findall(rb"(?m)^\[vu1\] worker profile snapshot dispatch=(\d+) fields=(\d+) aot=(\{[^\r\n]*\})\r?$", raw)
+    if len(matches) != 2:
+        raise ValueError("missing worker profile checkpoints")
+    points = [(int(dispatch), int(fields), json.loads(payload)) for dispatch, fields, payload in matches]
+    for point, target in zip(points, (limit - 5000000, limit - 500000)):
+        if not target <= point[0] <= target + 65536:
+            raise ValueError("worker profile checkpoint outside expected window")
+    before, after = ({row["library_index"]: row for row in point[2]["program_profiles"]}
+                     for point in points)
+    if set(before) != set(after):
+        raise ValueError("worker profile inventory changed")
+    rows = []
+    for index, last in after.items():
+        first = before[index]
+        if (first["pc"], first["code_fnv1a64"]) != (last["pc"], last["code_fnv1a64"]):
+            raise ValueError("worker profile identity changed")
+        delta = {key: last[key] - first[key] for key in
+                 ("profiled_attempts", "profiled_pairs", "compiled_exclusive_ns")}
+        if any(value < 0 for value in delta.values()):
+            raise ValueError("worker profile counters regressed")
+        rows.append(dict(delta, library_index=index, pc=last["pc"],
+                         code_fnv1a64=last["code_fnv1a64"]))
+    if not sum(row["compiled_exclusive_ns"] for row in rows):
+        raise ValueError("worker profiling was not exercised")
+    return {"checkpoints": [{"dispatch": p[0], "fields": p[1]} for p in points],
+            "program_deltas": sorted(rows, key=lambda row: row["compiled_exclusive_ns"], reverse=True)}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("profile", "elf", "disc", "out"):
@@ -203,6 +246,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--attribute-batched", action="store_true",
+                          help="two diagnostic runs with validated eight-launch batches: EE and worker profiles")
     variants.add_argument("--batch-vu1-limits", nargs="+", type=int, choices=(16, 32),
                           help="compare larger batches against shared 8-launch A/A controls")
     variants.add_argument("--batch-vu1-probe", action="store_true",
@@ -221,6 +266,8 @@ def main():
             setattr(a, key, value.resolve())
     if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
         p.error("invalid field range or build job count")
+    if a.attribute_batched and a.max_dispatches <= 5000000:
+        p.error("attribution requires more than 5M dispatches")
     if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
         p.error("duplicate poll strides")
     if a.batch_vu1_limits and len(set(a.batch_vu1_limits)) != len(a.batch_vu1_limits):
@@ -275,7 +322,9 @@ def main():
         a.runner = save_runner(a.out / "host-build", a.out / "runner")
         a.timeout_seconds = 600
         summary["runner_sha256"] = sha(a.runner)
-        if a.batch_vu1_limits:
+        if a.attribute_batched:
+            arms = [("ee-profile", 0, 1, 0, 0), ("vu1-profile", 0, 1, 0, 0)]
+        elif a.batch_vu1_limits:
             arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0)] + [
                 (f"batch-{limit}", 0, 1, 0, 0) for limit in a.batch_vu1_limits]
         elif a.batch_vu1_probe:
@@ -291,16 +340,16 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(a.attribute_batched or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
-        for repeat in range(1, (1 if a.batch_vu1_probe else a.repeats) + 1):
+        for repeat in range(1, (1 if a.batch_vu1_probe or a.attribute_batched else a.repeats) + 1):
             group = []
             for name, join, stride, prepare_unpack, reuse_code, batch_vu1, batch_limit in arms:
                 folder = a.out / f"r{repeat}-{name}"
                 print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride} prepare unpack={prepare_unpack} reuse code={reuse_code} batch VU1={batch_vu1} limit={batch_limit}", flush=True)
-                row = run_one(a, library, folder, dict(env, PS2_VU1_JOIN_AT_FIELD=str(join),
+                arm_env = dict(env, PS2_VU1_JOIN_AT_FIELD=str(join),
                               PS2_VU1_BACKGROUND_POLL_STRIDE=str(stride),
                               PS2_VIF1_PREPARE_NARROW_UNPACK=str(prepare_unpack),
                               PS2_VIF1_REUSE_STAGED_CODE=str(reuse_code),
@@ -308,7 +357,19 @@ def main():
                               PS2_VIF1_BATCH_VU1_LIMIT=str(batch_limit),
                               PS2_VIF1_BATCH_VU1_PROBE=str(int(a.batch_vu1_probe)),
                               PS2_VIF1_LAUNCH_SUFFIX_PROFILE=str(int(a.reuse_staged_code)),
-                              PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0"))
+                              PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0")
+                if a.attribute_batched:
+                    ee_profile = name == "ee-profile"
+                    arm_env.update(PS2_RUNTIME_PROFILE=str(int(ee_profile)),
+                                   PS2_PROFILE_EE_PHASES=str(int(ee_profile)),
+                                   PS2_PROFILE_IOP_SERVICE=str(int(ee_profile)),
+                                   PS2_PROFILE_IOP_KERNEL=str(int(ee_profile)),
+                                   PS2_VU1_WORKER_PROFILE=str(int(not ee_profile)),
+                                   PS2_VU1_NATIVE_OVERLAP_PROFILE="0")
+                    if not ee_profile:
+                        arm_env["PS2_VU1_WORKER_PROFILE_WINDOW"] = (
+                            f"{a.max_dispatches - 5000000},{a.max_dispatches - 500000}")
+                row = run_one(a, library, folder, arm_env)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
                            batch_vu1=batch_vu1, batch_limit=batch_limit,
@@ -319,10 +380,15 @@ def main():
                                                  a.first_field, a.last_field, join, stride, prepare_unpack,
                                                  reuse_code, a.reuse_staged_code, batch_vu1,
                                                  int(a.batch_vu1_probe), batch_limit))
+                    if a.attribute_batched:
+                        row["attribution"] = profile_attribution(folder, name, a.max_dispatches)
                 except (OSError, KeyError, ValueError) as error:
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
                 group.append(row)
+            if a.attribute_batched:
+                summary["attribution_only"] = True
+                continue
             if a.batch_vu1_probe:
                 summary["batch_probe"] = group[0]["batch_probe"]
                 continue

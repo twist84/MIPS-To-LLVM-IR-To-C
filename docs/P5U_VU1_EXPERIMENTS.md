@@ -354,3 +354,27 @@ counts, actual additional launches and incremental job reduction vs
 8-launch controls. No new default or lowering change. Larger batches
 may affect host-visible completion latency; measured performance and
 functional review are required before selecting them.
+
+### P5c results and batched execution attribution
+
+All eight P5c executions completed. Each terminal framebuffer matched
+the P5u reference, all had 2509 final fields, 2446 PAD polls, 582 scripted
+polls, and no reported faults/fallbacks. 8/16/32 mean wall seconds:
+33.254/33.196/33.180; final-5M presents/s 35.518/35.546/35.748;
+field-window presents/s 35.764/35.773/35.835. 16/32 reduced worker
+submissions by 20.50/32.91% vs 8 (83053/66027/55720). 32 final-5M
+gains +0.735/+0.560% exceeded A/A 0.540/0.096%, but field-window gains
+did not beat A/A and whole-process gain was ~0.22%. Keep 8 as validated
+opt-in; retain larger limits experimentally. No further limit tuning.
+Worker execution averages ~12.5s and polling ~49.7M per run.
+
+Next --attribute-batched runs two diagnostic arms only, both 8-launch,
+stride 1 and field join off. EE arm enables runtime/phase/IOP profiling
+with worker attribution disabled; VU1 arm enables worker detailed
+profiling only, with snapshots at 35M and 39.5M for a 40M run.
+Archive raw intervals and rank per-program delta exclusive cost,
+pair count and attempts by library identity. Reject missing or
+inconsistent profile checkpoints. These are intrusive diagnostic
+measurements, not A/A/B timing or additive wall-time estimates.
+Choose next implementation target based on measured attribution.
+No native source or IR changes; P5c CI all eight passed.
