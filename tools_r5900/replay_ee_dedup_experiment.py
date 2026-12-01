@@ -63,6 +63,39 @@ def validate_cadence_outputs(directory, marker, baseline_value, candidate_value,
             "image_sha256": images["baseline"]}
 
 
+def late_execution_window(stderr, limit, begin=27500000):
+    """Measure guest fields and dispatch throughput, not host presentations."""
+    pattern = re.compile(
+        rb"(?m)^EE progress: dispatched=(\d+) pc=0x[0-9a-fA-F]+ "
+        rb"elapsed_ms=([0-9.]+) [^\r\n]* fields=(\d+)\r?$")
+    rows = [(int(d), float(ms), int(f))
+            for d, ms, f in pattern.findall(stderr.read_bytes())]
+    if not 0 < begin < limit:
+        raise ValueError("invalid late execution window")
+    if any(b[0] <= a[0] or b[1] < a[1] or b[2] < a[2]
+           for a, b in zip(rows, rows[1:])):
+        raise ValueError("non-monotonic progress samples")
+    inside = [row for row in rows if begin <= row[0] <= limit]
+    if (len(inside) < 2 or inside[0][0] - begin > 16384 or
+            limit - inside[-1][0] > 16384):
+        raise ValueError("late execution progress does not cover requested window")
+    a, b = inside[0], inside[-1]
+    seconds = (b[1] - a[1]) / 1000
+    if seconds <= 0 or b[2] <= a[2]:
+        raise ValueError("late execution window has no elapsed time or guest fields")
+    return {"start_dispatch": a[0], "end_dispatch": b[0], "seconds": seconds,
+            "guest_fields": b[2] - a[2], "guest_fields_per_second": (b[2] - a[2]) / seconds,
+            "dispatches_per_second": (b[0] - a[0]) / seconds}
+
+
+def execution_report_digest(report, asynchronous):
+    if asynchronous:
+        from replay_ee_graphics_profile import normalize
+        report = normalize(report)
+    return hashlib.sha256(json.dumps(
+        report, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 def validate_trace_stride_outputs(directory):
     return validate_cadence_outputs(directory, b"EE dispatch trace stride mask: ", b"0", b"1")
 
@@ -537,6 +570,8 @@ def main():
     variant.add_argument("--vu1-runner-only", action="store_true",
                          help="compare matched static VU1 inventories with the same EE DLL")
     parser.add_argument("--source-execution-check", action="store_true")
+    parser.add_argument("--async-source-execution", action="store_true",
+                        help="strict asynchronous source replay with matched PAD and traces")
     parser.add_argument("--with-successor-links", action="store_true")
     parser.add_argument("--candidate-runner", type=Path)
     parser.add_argument("--vu1-control-receipt", type=Path)
@@ -624,12 +659,16 @@ def main():
             raise ValueError("candidate runner requires both matched static receipts")
         if not args.candidate_runner and (args.vu1_control_receipt or args.vu1_candidate_receipt):
             raise ValueError("static receipt options require a candidate runner")
-        if args.execution_check and (not args.control or not args.sync or
+        if args.async_source_execution and (args.sync or not args.source_execution_check or
+                not args.control or not args.recording or args.max_dispatches <= 27500000 or
+                not (args.vu1_runner_only or args.experiment)):
+            raise ValueError("async source replay requires a source candidate, external recording and late window")
+        if args.execution_check and (not args.control or not (args.sync or args.async_source_execution) or
                 not args.recording or (args.experiment is None and not (args.event_budget_only or
                     args.successor_links_only or args.vu1_runner_only)) or
                 prior_dir is not None or args.source_comparison is not None or
                 args.prior_source_comparison is not None or args.reference_sha256):
-            raise ValueError("execution check requires --control --sync --recording and one candidate")
+            raise ValueError("execution check requires --control, --sync or --async-source-execution, --recording and one candidate")
         if args.async_report_clock and (not args.report_clock_stride or args.sync):
             raise ValueError("--async-report-clock requires --report-clock-stride without --sync")
         if cadence_mode and (not args.control or
@@ -704,7 +743,7 @@ def main():
         env = replay_environment(Path(__file__).resolve().parents[1])
         if args.sync:
             env.update(PS2_VU1_ASYNC="0", PS2_GS_ASYNC="0")
-        elif async_mode or args.async_report_clock:
+        elif async_mode or args.async_report_clock or args.async_source_execution:
             env.update(PS2_VU1_ASYNC="1", PS2_GS_ASYNC="1")
         if (args.async_report_clock or args.combined_host) and env["PS2_VU1_AOT"] != "static":
             raise ValueError("this comparison requires PS2_VU1_AOT=static (inventory embedded in runner)")
@@ -856,6 +895,7 @@ def main():
                     "PS2_IOP_COALESCE_IDLE_TURNS")})
         if args.execution_check:
             receipt["execution_check"] = True
+            receipt["asynchronous_source_execution"] = args.async_source_execution
             receipt["environment"].update({key: value for key, value in sorted(env.items())
                                            if key.startswith("PS2_")})
             receipt["candidate_environment_overrides"] = {
@@ -937,9 +977,14 @@ def main():
                         info["diagnostic_options"] = observed
                         if observed != expected or info["hotspots_enabled"] is not expected["hotspots"]:
                             raise ValueError("host diagnostic settings not confirmed: " + arm)
-            if args.async_report_clock and all(terminal_budget(args.output / arm, args.max_dispatches)
-                                               for arm in ("baseline", "control", "dedup")):
+            if (args.async_report_clock or args.async_source_execution) and all(
+                    terminal_budget(args.output / arm, args.max_dispatches)
+                    for arm in ("baseline", "control", "dedup")):
                 receipt["async_workload"] = async_workload_evidence(args.output)
+            if args.async_source_execution:
+                receipt["late_execution"] = {arm: late_execution_window(
+                    args.output / arm / "stderr.log", args.max_dispatches)
+                    for arm in ("baseline", "control", "dedup")}
             if args.control:
                 control = receipt["control_pad_replay"]
                 if (not control or not control["valid"] or
@@ -975,24 +1020,29 @@ def main():
             if args.execution_check:
                 expected = b"1" if args.event_budget_only or args.with_event_budget_reuse else b"0"
                 receipt["execution_outputs"] = validate_cadence_outputs(
-                    args.output, b"EE event budget offset reuse: ", b"0", expected)
+                    args.output, b"EE event budget offset reuse: ", b"0", expected,
+                    asynchronous=args.async_source_execution)
                 report_hashes = set()
                 for arm in ("baseline", "control", "dedup"):
                     folder = args.output / arm
                     report = read_json(folder / "report.json")
-                    report_hashes.add(sha(folder / "report.json"))
+                    report_hashes.add(execution_report_digest(report, True) if args.async_source_execution
+                                      else sha(folder / "report.json"))
                     aot = report["vu1_aot"]
                     if (not aot["programs"] or not aot["native_pairs"] or
-                            aot["interpreter_fallbacks"] or report["vu1_worker"]["enabled"] or
+                            aot["interpreter_fallbacks"] or
+                            report["vu1_worker"]["enabled"] is not args.async_source_execution or
                             report["timing_observer_failed"] or report["m2_iop_guest_fault"]):
                         raise ValueError("execution native/timing gate failed: " + arm)
                 if len(report_hashes) != 1:
-                    raise ValueError("execution terminal reports are not byte-identical")
+                    raise ValueError("execution terminal reports differ after permitted host timing normalization" if
+                                     args.async_source_execution else "execution terminal reports are not byte-identical")
                 receipt["execution_outputs"]["report_sha256"] = report_hashes.pop()
                 if args.source_execution_check:
                     linked = args.successor_links_only or args.with_successor_links
                     receipt["successor_outputs"] = validate_cadence_outputs(
-                        args.output, b"EE successor links: ", b"0", b"1" if linked else b"0")
+                        args.output, b"EE successor links: ", b"0", b"1" if linked else b"0",
+                        asynchronous=args.async_source_execution)
                     if linked:
                         from vu1_register_pilot import successor_link_hits
                         receipt["successor_link_hits"] = successor_link_hits(
@@ -1042,7 +1092,7 @@ def main():
                     gpu_regular_timestamps_off=args.gpu_regular_timestamps_off,
                     raster_dense_workgroup=args.raster_dense_workgroup,
                     gs_packed_direct=args.gs_packed_direct)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, KeyError) as error:
             receipt["error"] = str(error)
         finally:
             receipt["runner_unchanged"] = sha(args.runner) == inputs["runner_sha256"]

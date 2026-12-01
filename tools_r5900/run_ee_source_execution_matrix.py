@@ -17,6 +17,7 @@ ARMS = ("source-cop1", "source-vu0", "source-accounting", "successor-links",
         "vu1-vf-acc", "vu1-vi", "source-combined")
 P5P_ARMS = ("source-accounting", "vu1-ready-prune", "vu1-fixed-stalls",
             "vu1-deferred-mac", "vu1-status-fold", "vu1-zero-mul", "p5p-combined")
+P5Q_ASYNC_ARMS = ("vu1-ready-prune", "vu1-fixed-stalls", "source-accounting")
 VU1_MASKS = {"vu1-vf-acc": 1, "vu1-vi": 2, "source-combined": 3,
              "vu1-ready-prune": 4, "vu1-fixed-stalls": 8,
              "vu1-deferred-mac": 16, "vu1-status-fold": 32, "vu1-zero-mul": 64}
@@ -41,12 +42,18 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--max-dispatches", type=int, default=40000000)
     p.add_argument("--p5p", action="store_true", help="run the P5p compiler and expanded-accounting matrix")
+    p.add_argument("--p5q-async", action="store_true",
+                   help="independent strict asynchronous P5q validation; accounting only after sync repeat")
     p.add_argument("--accounting-top", type=int, default=128,
                    help="P5p: select this many PCs by cost and by calls")
     p.add_argument("--modes", nargs="+", choices=tuple(dict.fromkeys(ARMS + P5P_ARMS)))
     a = p.parse_args()
-    order = P5P_ARMS if a.p5p else ARMS
-    a.modes = a.modes or order
+    if a.p5q_async:
+        a.p5p = True
+        if a.repeats < 2 or a.max_dispatches <= 27500000:
+            p.error("P5q requires at least two repeats and a late dispatch window")
+    order = P5Q_ASYNC_ARMS if a.p5q_async else P5P_ARMS if a.p5p else ARMS
+    a.modes = a.modes or (P5Q_ASYNC_ARMS[:2] if a.p5q_async else order)
     if not set(a.modes).issubset(order) or not 1 <= a.accounting_top <= 512:
         p.error("select modes from the requested batch; accounting-top must be 1–512")
     for key, value in vars(a).items():
@@ -268,7 +275,8 @@ def main():
                     ["--runner", control_runner, "--elf", a.elf, "--disc", a.disc,
                      "--profile", a.profile, "--recording", a.recording,
                      "--output", target, "--max-dispatches", a.max_dispatches,
-                     "--control", "--sync", "--source-execution-check", *variant],
+                     "--control", "--async-source-execution" if a.p5q_async else "--sync",
+                     "--source-execution-check", *variant],
                     a.out / (name + ".log"))
                 archive = target.with_suffix(".zip")
                 if archive.is_file():
@@ -278,7 +286,8 @@ def main():
                 if path.is_file():
                     data = json.loads(path.read_bytes())
                     trial.update(inputs=data.get("inputs"), outputs=data.get("execution_outputs"),
-                                 error=data.get("error"), link_hits=data.get("successor_link_hits"))
+                                 error=data.get("error"), link_hits=data.get("successor_link_hits"),
+                                 late_execution=data.get("late_execution"))
                     if all(data.get(k) for k in ("baseline", "control", "dedup")):
                         aa, ab, b = (data[k]["wall_seconds"] for k in ("baseline", "control", "dedup"))
                         mean = (aa + ab) / 2
@@ -309,14 +318,14 @@ def main():
     summary = a.out / "matrix.json"
     summary.write_text(json.dumps({"schema": "ee-source-execution-matrix-v1",
         "cross_arm_identity_match": matched and identity is not None,
-        "batch": "p5p" if a.p5p else "p5o",
+        "batch": "p5q-async" if a.p5q_async else "p5p" if a.p5p else "p5o",
         "host": host_info, "errors": errors, "arms": rows}, indent=2) + "\n", encoding="utf-8")
     with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as z:
         z.write(summary, "matrix.json")
         for path in attachments:
             name = path.relative_to(a.out).as_posix() if path.is_relative_to(a.out) else "control-vu1-static-receipt.json"
             z.write(path, name)
-    print("P5o matrix archive:", a.out.with_suffix(".zip"), flush=True)
+    print("Source execution matrix archive:", a.out.with_suffix(".zip"), flush=True)
     return int(bool(errors) or not matched or identity is None or
                any(row["error"] or row["build"] != 0 or
                    (not row.get("skipped") and len(row["runs"]) != a.repeats)

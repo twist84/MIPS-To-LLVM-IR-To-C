@@ -11,6 +11,7 @@ from ee_source_execution_pilot import owner, SOURCE_MODES
 from vu1_register_pilot import validate_pair, sha, verify_regenerated_control, successor_link_hits, NoNativeChange
 from run_ee_source_execution_matrix import winning_configuration
 from collect_ee_hot_ir import collect
+from replay_ee_dedup_experiment import late_execution_window, execution_report_digest
 import zipfile
 import hashlib
 
@@ -132,4 +133,32 @@ if __name__ == "__main__":
         assert len(collect(selection, ir, expanded, 2)["modules"]) == 2
         (ir / "second.ll").write_bytes(b"tampered")
         rejected(lambda: collect(selection, ir, root / "bad.zip", 2))
-    print("P5p accounting selection, VU1 provenance, flag folding and combination fixtures passed")
+    with TemporaryDirectory() as temp:
+        progress = Path(temp) / "stderr.log"
+        def sample(dispatch, ms, fields):
+            return (f"EE progress: dispatched={dispatch} pc=0x00100000 "
+                    f"elapsed_ms={ms:.1f} native_ms=1.0 report_ms=1.0 fields={fields}\n")
+        first = sample(27500000, 10000, 1000)
+        last = sample(40000000, 30000, 1600)
+        progress.write_text(first + last)
+        window = late_execution_window(progress, 40000000)
+        assert window["guest_fields_per_second"] == 30
+        assert window["dispatches_per_second"] == 625000
+        progress.write_text(last + first)
+        rejected(lambda: late_execution_window(progress, 40000000))
+        progress.write_text(first)
+        rejected(lambda: late_execution_window(progress, 40000000))
+    report = {"runtime_profile": {"schema": "ee-runtime-profile-v1", "wall_ns": 10},
+              "vu1_aot": {"program_profiles": []},
+              "vu1_worker": {key: 0 for key in (
+                  "worker_execution_ns", "worker_queue_ns", "compiled_exclusive_ns",
+                  "xgkick_exclusive_ns", "controller_wait_ns", "ee_native_overlap_wall_ns")},
+              "guest_instruction_attempts": 123}
+    import copy
+    altered = copy.deepcopy(report)
+    altered["runtime_profile"]["wall_ns"] = 20
+    altered["vu1_worker"]["worker_execution_ns"] = 7
+    assert execution_report_digest(report, True) == execution_report_digest(altered, True)
+    altered["guest_instruction_attempts"] += 1
+    assert execution_report_digest(report, True) != execution_report_digest(altered, True)
+    print("P5p/P5q accounting, VU1 provenance, flag folding and asynchronous gate fixtures passed")
