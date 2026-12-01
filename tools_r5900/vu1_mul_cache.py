@@ -12,7 +12,9 @@ from vu1_reuse_probe import code_identity, counter, accessor, mixed_table, TRANS
 
 MODES = ("mul-cache-64", "mul-cache-256", "mul-cache-1024", "booth-cache-1024", "scalar-reuse")
 P5U_MODES = ("scalar-cache-16", "scalar-cache-64", "scalar-cache-256",
-             "mul-cache-256", "mul-cache-shared-256", "mul-cache-packed-256")
+             "mul-cache-256", "mul-cache-shared-256", "mul-cache-packed-256", "site-reuse")
+from vu1_site_analysis import instrument_site, SITE_COUNTERS
+
 SCALAR_COUNTERS = ("scalar_mul_calls", "exact_hits_64", "exact_hits_1024")
 MUL_TYPE = "{ <4 x i32>, <4 x i1>, <4 x i1> }"
 MUL_ARGS = "<4 x i32> %lhs, <4 x i32> %rhs"
@@ -254,12 +256,14 @@ def vector_layout_candidate(ir, mode):
     return transformed, detail
 
 
-def instrument(ir, index, mode):
+def instrument(ir, index, mode, selector=None):
     if mode not in (*MODES, *P5U_MODES) or any(marker in ir for marker in
             ("@p5t_", "@p5s_", "@p5u_", "@ee_vu1_mul_profile_")):
         raise ValueError("unexpected mode or previously instrumented IR")
     if mode == "scalar-reuse":
         return scalar_probe(ir, index)
+    if mode == "site-reuse":
+        return instrument_site(ir, index, selector)
     if mode.startswith("scalar-cache-"):
         return scalar_cache(ir, int(mode.rsplit("-", 1)[1]))
     if mode in ("mul-cache-shared-256", "mul-cache-packed-256"):
@@ -267,7 +271,7 @@ def instrument(ir, index, mode):
     return wrap_cache(ir, int(mode.rsplit("-", 1)[1]), mode.startswith("booth-"))
 
 
-def build_inventory(control, out, targets, mode, clang):
+def build_inventory(control, out, targets, mode, clang, selectors=None):
     data = receipt(control)
     if data["register_pilots"] or data["interpreter_only"]:
         raise ValueError("unmodified native static control required")
@@ -284,7 +288,7 @@ def build_inventory(control, out, targets, mode, clang):
         if identity in targets:
             if identity in (tuple(x["identity"]) for x in selected.values()):
                 raise ValueError("duplicate program identity")
-            transformed, detail = instrument(ir, index, mode)
+            transformed, detail = instrument(ir, index, mode, (selectors or {}).get(identity))
             dest.write_text(transformed, encoding="utf-8")
             subprocess.run([clang, *data["compiler_flags"], "-c", str(dest), "-o", str(obj)], check=True)
             selected[index] = {"identity": identity, "detail": detail, "ir_sha256": digest(dest),
@@ -301,7 +305,7 @@ def build_inventory(control, out, targets, mode, clang):
         raise ValueError("all selected exact program identities required")
     ext = Path(data["programs"][0]["object"]).suffix
     table = out / "ir" / "table.ll"
-    if mode == "scalar-reuse":
+    if mode in ("scalar-reuse", "site-reuse"):
         table.write_text(mixed_table(len(data["programs"]), selected), encoding="utf-8")
         subprocess.run([clang, *data["compiler_flags"], "-c", str(table), "-o", str(out / ("table" + ext))], check=True)
     else:
@@ -317,7 +321,7 @@ def build_inventory(control, out, targets, mode, clang):
     result = {"mode": mode, "control_receipt_sha256": digest(control), "selected": selected,
               "unchanged_program_objects": len(data["programs"]) - len(selected),
               "table_sha256": digest(out / ("table" + ext)),
-              "counter_names": SCALAR_COUNTERS if mode == "scalar-reuse" else [],
-              "transport_fields": TRANSPORT_FIELDS if mode == "scalar-reuse" else []}
+              "counter_names": SITE_COUNTERS if mode == "site-reuse" else SCALAR_COUNTERS if mode == "scalar-reuse" else [],
+              "transport_fields": TRANSPORT_FIELDS if mode in ("scalar-reuse", "site-reuse") else []}
     (out / "p5t-inventory.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result

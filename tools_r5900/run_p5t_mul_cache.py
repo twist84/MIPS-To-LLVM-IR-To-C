@@ -17,6 +17,7 @@ from replay_ee_dedup_experiment import (
 from run_p5r_memo_shadow import architectural_report, trace_identity
 from vu1_register_pilot import host_configuration, receipt, save_runner
 from vu1_mul_cache import build_inventory, MODES, P5U_MODES, SCALAR_COUNTERS, TRANSPORT_FIELDS
+from vu1_site_analysis import SITE_COUNTERS
 
 
 def differing_fields(left, right, prefix=""):
@@ -45,7 +46,7 @@ def validate_probe(report, mode, targets):
             raise ValueError("unexpected whole-invocation shadow profiler")
         if "vu_mul_profile" not in program:
             continue
-        if mode != "scalar-reuse" or identity not in targets or identity in rows:
+        if mode not in ("scalar-reuse", "site-reuse") or identity not in targets or identity in rows:
             raise ValueError("unexpected/duplicate IR probe export")
         raw = program["vu_mul_profile"]
         if set(raw) != set(TRANSPORT_FIELDS):
@@ -58,8 +59,8 @@ def validate_probe(report, mode, targets):
         rows[identity] = {"pc": identity[0], "code_fnv1a64": identity[1],
                           "native_runs": program["native_runs"],
                           "compiled_exclusive_ns": program["compiled_exclusive_ns"],
-                          **dict(zip(SCALAR_COUNTERS, values))}
-    if mode == "scalar-reuse" and set(rows) != targets:
+                          **dict(zip(SITE_COUNTERS if mode == "site-reuse" else SCALAR_COUNTERS, values))}
+    if mode in ("scalar-reuse", "site-reuse") and set(rows) != targets:
         raise ValueError("missing exact probe targets")
     normalized = architectural_report(report)
     # Only this receipt-authenticated mode may remove these host-only counters.
@@ -207,6 +208,7 @@ def main(p5u=False):
     p.add_argument("--targets", nargs=2, default=("0730:80e18246ed4922d9", "0620:a915d89f3ba0632f"))
     p.add_argument("--jobs", type=int, default=8)
     p.add_argument("--max-dispatches", type=int, default=40000000)
+    p.add_argument("--site", action="append", default=[], metavar="ENTRY:HASH:PC:ORDINAL")
     a = p.parse_args()
     for key, value in vars(a).items():
         if isinstance(value, Path):
@@ -224,6 +226,15 @@ def main(p5u=False):
             len(set(target.lower() for target in a.targets)) != 2):
         p.error("two distinct PC:code identity pairs required")
     a.targets = {(int(target[:4], 16), target[5:].lower()) for target in a.targets}
+    selectors = {}
+    for item in a.site:
+        m = re.fullmatch(r"([0-9a-fA-F]{4}):([0-9a-fA-F]{16}):([0-9a-fA-F]{4}):(\d+)", item)
+        if not p5u or not m:
+            p.error("invalid P5u site selector")
+        identity = (int(m[1], 16), m[2].lower())
+        if identity not in a.targets or identity in selectors:
+            p.error("unknown or duplicate site target")
+        selectors[identity] = (int(m[3], 16), int(m[4]))
     if any(pc >= 0x4000 or pc & 7 for pc, _ in a.targets):
         p.error("unaligned or out-of-range PC")
     if p5u:
@@ -317,13 +328,13 @@ def main(p5u=False):
             try:
                 out = a.out / ("inventory-" + mode)
                 targets = {scalar_target} if p5u and mode.startswith("scalar-cache-") else a.targets
-                summary["inventories"][mode] = build_inventory(control, out, targets, mode, clang)
+                summary["inventories"][mode] = build_inventory(control, out, targets, mode, clang, selectors)
                 runner = build(mode, out / "vu1-objects.cmake")
             except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
                 summary["inventories"][mode] = {"error": str(error)}
                 continue
             groups = []
-            for repeat in range(1, (1 if mode == "scalar-reuse" else a.repeats) + 1):
+            for repeat in range(1, (1 if mode in ("scalar-reuse", "site-reuse") else a.repeats) + 1):
                 name = f"{mode}-r{repeat}"
                 phase = run_group(a, library, [*controls, ("candidate", runner, mode)],
                                   env, name, a.recording, False, False, p5u=p5u)
@@ -334,7 +345,7 @@ def main(p5u=False):
             def beats_noise(row, key):
                 result = row.get(key, {})
                 return result.get("gain_percent", 0) > result.get("aa_percent", 0)
-            eligible = mode != "scalar-reuse" and len(groups) == a.repeats and all(
+            eligible = mode not in ("scalar-reuse", "site-reuse") and len(groups) == a.repeats and all(
                 group["admitted"] and beats_noise(group, "wall_comparison") and
                 beats_noise(group.get("late_comparison", {}), "presents_per_second")
                 for group in groups)

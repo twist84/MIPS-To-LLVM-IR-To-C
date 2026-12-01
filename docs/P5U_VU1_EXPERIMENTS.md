@@ -70,3 +70,7 @@ emitted FMAC operations to exact guest PCs and accounting for all dynamic
 branch, ACC, flag and memory dependencies. Neither is implemented by
 this checkpoint. No arithmetic cache or scheduling policy has yet passed
 retail performance and exact equivalence gates.
+
+## Site-local reuse and loop audit (P5u-D/E)
+
+The `site-reuse` diagnostic selects one native product call per target (preferring a natural-loop site), with optional `--site ENTRY:HASH:PC:ORDINAL` selectors. It counts exact ordered raw operand matches in the immediately previous call and the previous four calls, including duplicate keys; this is not distinct-key LRU distance. Full CFG edges, including dispatcher edges, are used for dominator-based natural-loop discovery. The receipt retains every recognized site, loop membership and explicit hoist refusal. No arithmetic or guest state is replaced. This is not an all-site dynamic histogram or cost estimate, and no hoisting is admitted without operand/flag/delay-slot invariance proof. A native scalar fixture checks zero keys, ordered keys, exact results, recurrence and a CFG backedge.

@@ -262,7 +262,49 @@ entry:
                     assert native.probe(data) == 16
                     native.read_counts(counts)
                     assert list(counts) == [2, 2, 4]
-    print("P5s exact ordered multiply keys, mixed table and direct memory footprint fixtures passed")
+
+    # P5u site attribution: a native program with a real CFG backedge.
+    from vu1_site_analysis import analyse_sites, instrument_site
+    site_fixture = """define dso_local i32 @ee_vu1_program_0(i32 %a, i32 %b) {
+entry:
+  br label %body_16
+body_16:
+  %result = call { i32, i1, i1, i32 } @vu_fmac(i32 2, i32 0, i32 %a, i32 %b, i1 false)
+  br i1 false, label %body_16, label %done
+done:
+  %value = extractvalue { i32, i1, i1, i32 } %result, 0
+  ret i32 %value
+}
+define internal { i32, i1, i1, i32 } @vu_fmac(i32 %kind, i32 %acc, i32 %a, i32 %b, i1 %flag) {
+entry:
+  %v = mul i32 %a, %b
+  %r = insertvalue { i32, i1, i1, i32 } zeroinitializer, i32 %v, 0
+  ret { i32, i1, i1, i32 } %r
+}
+"""
+    site_audit = analyse_sites(site_fixture, 0)
+    assert site_audit["sites"][0]["pc"] == 16
+    assert site_audit["sites"][0]["loop_headers"] == ["body_16"]
+    observed, detail = instrument_site(site_fixture, 0, (16, 0))
+    assert detail["hoists_applied"] == 0
+    if clang and sys.platform.startswith("linux"):
+        with TemporaryDirectory() as temp:
+            ll = Path(temp) / "site.ll"
+            lib = Path(temp) / "site.so"
+            ll.write_text(observed + wrapper, encoding="utf-8")
+            subprocess.run([clang, "-shared", "-fPIC", "-O2", str(ll), "-o", str(lib)], check=True)
+            native = ctypes.CDLL(str(lib))
+            native.ee_vu1_program_0.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+            native.ee_vu1_program_0.restype = ctypes.c_uint32
+            native.read_counts.argtypes = [ctypes.POINTER(ctypes.c_uint64)]
+            native.read_counts.restype = None
+            for lhs, rhs in [(0, 0), (0, 0), (3, 7), (7, 3), (3, 7), (0, 0)]:
+                assert native.ee_vu1_program_0(lhs, rhs) == lhs * rhs
+            counts = (ctypes.c_uint64 * 3)()
+            native.read_counts(counts)
+            assert list(counts) == [6, 1, 3]
+
+    print("P5s/P5u exact ordered keys, site reuse, CFG and direct memory footprint fixtures passed")
     from vu1_mul_cache import instrument as cache_instrument, MODES, P5U_MODES
     vector_modes = (*MODES[:-2], "mul-cache-shared-256", "mul-cache-packed-256", MODES[-2])
     import random
