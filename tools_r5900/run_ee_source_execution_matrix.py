@@ -10,11 +10,25 @@ import zipfile
 
 from ee_source_execution_pilot import SOURCE_MODES
 from vu1_register_pilot import (host_configuration, receipt, save_runner, sha,
-                                validate_pair, verify_regenerated_control)
+                                validate_pair, verify_regenerated_control, NoNativeChange)
+from collect_ee_hot_ir import collect
 
 ARMS = ("source-cop1", "source-vu0", "source-accounting", "successor-links",
         "vu1-vf-acc", "vu1-vi", "source-combined")
-VU1_MASKS = {"vu1-vf-acc": 1, "vu1-vi": 2, "source-combined": 3}
+P5P_ARMS = ("source-accounting", "vu1-ready-prune", "vu1-fixed-stalls",
+            "vu1-deferred-mac", "vu1-status-fold", "vu1-zero-mul", "p5p-combined")
+VU1_MASKS = {"vu1-vf-acc": 1, "vu1-vi": 2, "source-combined": 3,
+             "vu1-ready-prune": 4, "vu1-fixed-stalls": 8,
+             "vu1-deferred-mac": 16, "vu1-status-fold": 32, "vu1-zero-mul": 64}
+
+
+def winning_configuration(rows):
+    winners = [mode for mode in P5P_ARMS[:-1]
+               if rows.get(mode, {}).get("repeatable_gain")]
+    mask = 0
+    for mode in winners:
+        mask |= VU1_MASKS.get(mode, 0)
+    return winners, "source-accounting" in winners, mask
 
 
 def main():
@@ -26,8 +40,15 @@ def main():
     p.add_argument("--jobs", type=int, default=8)
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--max-dispatches", type=int, default=40000000)
-    p.add_argument("--modes", nargs="+", choices=ARMS, default=ARMS)
+    p.add_argument("--p5p", action="store_true", help="run the P5p compiler and expanded-accounting matrix")
+    p.add_argument("--accounting-top", type=int, default=128,
+                   help="P5p: select this many PCs by cost and by calls")
+    p.add_argument("--modes", nargs="+", choices=tuple(dict.fromkeys(ARMS + P5P_ARMS)))
     a = p.parse_args()
+    order = P5P_ARMS if a.p5p else ARMS
+    a.modes = a.modes or order
+    if not set(a.modes).issubset(order) or not 1 <= a.accounting_top <= 512:
+        p.error("select modes from the requested batch; accounting-top must be 1–512")
     for key, value in vars(a).items():
         if isinstance(value, Path):
             setattr(a, key, value.resolve())
@@ -63,7 +84,7 @@ def main():
         env[key] = "0"
     a.out.mkdir(parents=True)
     rows = {mode: {"build": None, "runs": [], "error": None}
-            for mode in ARMS if mode in a.modes}
+            for mode in order if mode in a.modes}
     attachments = []
     errors = []
     host_info = {"configure": config, "control_static_receipt": str(control_receipt),
@@ -101,7 +122,7 @@ def main():
         attachments.append(control_receipt)
         candidates = {}
         vu1_control_error = None
-        if any(mode in VU1_MASKS for mode in rows):
+        if any(mode in VU1_MASKS or mode == "p5p-combined" for mode in rows):
             try:
                 flags = control_vu1["compiler_flags"]
                 opts = [flag[2:] for flag in flags if flag in ("-O0", "-O1", "-O2", "-O3")]
@@ -123,14 +144,51 @@ def main():
                     control_receipt, rebuilt_receipt)
             except (OSError, ValueError, KeyError) as error:
                 vu1_control_error = str(error)
-        # All builds complete before benchmarking; host executables share
-        # one isolated build and differ only by selected static manifest.
+        expanded = a.selection
+        if a.p5p and "source-accounting" in rows:
+            try:
+                expanded = a.out / "accounting-selection.zip"
+                selection = collect(a.selection, a.ir, expanded, a.accounting_top)
+                if len(selection["modules"]) > 1000:
+                    raise ValueError("expanded accounting selection exceeds 1000 modules; reduce --accounting-top")
+                host_info["accounting_selection"] = {
+                    "modules": len(selection["modules"]),
+                    "selected_exclusive_ns": selection["selected_exclusive_ns"],
+                    "total_exclusive_ns": selection["total_exclusive_ns"],
+                    "sha256": sha(expanded)}
+                # The ZIP contains IR. Archive its provenance without copying
+                # all IR again into the result ZIP.
+                summary_path = a.out / "accounting-selection.json"
+                summary_path.write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
+                attachments.append(summary_path)
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+                rows["source-accounting"]["error"] = str(error)
+                rows["source-accounting"]["build"] = 1
+
+        def build_vu1_variant(mode, mask):
+            if vu1_control_error:
+                raise ValueError(vu1_control_error)
+            vu1 = a.out / ("vu1-" + mode)
+            cmd = [*vu1_args, "--out", vu1, "--register-pilots", mask]
+            if script("build_vu1_aot.py", cmd, a.out / (mode + "-vu1-build.log")):
+                raise ValueError("matched VU1 candidate build refused")
+            candidate_receipt = vu1 / "vu1-static-receipt.json"
+            attachments.append(candidate_receipt)
+            rows[mode]["vu1_static"] = validate_pair(control_receipt, candidate_receipt)
+            candidates[mode] = (build_host(vu1 / "vu1-objects.cmake", mode),
+                                candidate_receipt)
+
+        # Independent builds complete before benchmarking. Only the
+        # winners-only combined build is deferred until measurements exist.
         for mode, row in rows.items():
+            if row["error"] or mode == "p5p-combined":
+                continue
             try:
                 if mode in SOURCE_MODES:
                     out = a.out / ("ee-" + mode)
                     code = script("build_ee_fmac_inline_experiment.py",
-                        [a.selection, "--ir", a.ir, "--profile", a.profile,
+                        [expanded if mode == "source-accounting" else a.selection,
+                         "--ir", a.ir, "--profile", a.profile,
                          "--out", out, "--mode", mode, "--jobs", a.jobs,
                          "--recompiler", recompiler, "--elf", a.elf],
                         a.out / (mode + "-ee-build.log"))
@@ -140,24 +198,51 @@ def main():
                     if code:
                         raise ValueError("EE source candidate build refused")
                 if mode in VU1_MASKS:
-                    vu1 = a.out / ("vu1-" + mode)
-                    if vu1_control_error:
-                        raise ValueError(vu1_control_error)
-                    cmd = [*vu1_args, "--out", vu1, "--register-pilots", VU1_MASKS[mode]]
-                    if script("build_vu1_aot.py", cmd, a.out / (mode + "-vu1-build.log")):
-                        raise ValueError("matched VU1 register candidate build refused")
-                    candidate_receipt = vu1 / "vu1-static-receipt.json"
-                    attachments.append(candidate_receipt)
-                    row["vu1_static"] = validate_pair(control_receipt, candidate_receipt)
-                    candidates[mode] = (build_host(vu1 / "vu1-objects.cmake", mode),
-                                        candidate_receipt)
+                    build_vu1_variant(mode, VU1_MASKS[mode])
                 row["build"] = 0
+            except NoNativeChange as error:
+                if a.p5p:
+                    row["build"] = 0
+                    row["skipped"] = str(error)
+                else:
+                    row["build"] = 1
+                    row["error"] = str(error)
             except (OSError, ValueError, KeyError) as error:
                 row["build"] = 1
                 row["error"] = str(error)
         for mode, row in rows.items():
-            if row["error"]:
+            if row["error"] or row.get("skipped"):
                 continue
+            combined_accounting = False
+            if mode == "p5p-combined":
+                if any(rows[m]["error"] for m in P5P_ARMS[:-1] if m in rows):
+                    row["error"] = "combined replay withheld after independent failure"
+                    continue
+                winners, combined_accounting, mask = winning_configuration(rows)
+                row["winners"] = winners
+                row["combined_vu1_mask"] = mask
+                if len(winners) < 2:
+                    row["build"] = 0
+                    row["skipped"] = "fewer than two independent repeatable gains"
+                    continue
+                try:
+                    # At least one VU1 arm must have won. Reuse its already
+                    # authenticated runner if the mask is identical.
+                    existing = next((m for m in winners if VU1_MASKS.get(m) == mask), None)
+                    if existing:
+                        candidates[mode] = candidates[existing]
+                        row["vu1_static"] = rows[existing]["vu1_static"]
+                    else:
+                        build_vu1_variant(mode, mask)
+                    row["build"] = 0
+                except NoNativeChange as error:
+                    row["build"] = 0
+                    row["skipped"] = str(error)
+                    continue
+                except (OSError, ValueError, KeyError) as error:
+                    row["build"] = 1
+                    row["error"] = str(error)
+                    continue
             if mode == "source-combined" and any(
                     rows[m]["error"] for m in ARMS[:-1] if m in rows):
                 row["error"] = "combined replay withheld after independent failure"
@@ -165,7 +250,9 @@ def main():
             for repeat in range(1, a.repeats + 1):
                 name = mode + "-r" + str(repeat)
                 target = a.out / name
-                if mode in SOURCE_MODES:
+                if mode == "p5p-combined" and combined_accounting:
+                    variant = ["--experiment", a.out / "ee-source-accounting"]
+                elif mode in SOURCE_MODES:
                     variant = ["--experiment", a.out / ("ee-" + mode)]
                 elif mode == "successor-links":
                     variant = ["--successor-links-only"]
@@ -222,6 +309,7 @@ def main():
     summary = a.out / "matrix.json"
     summary.write_text(json.dumps({"schema": "ee-source-execution-matrix-v1",
         "cross_arm_identity_match": matched and identity is not None,
+        "batch": "p5p" if a.p5p else "p5o",
         "host": host_info, "errors": errors, "arms": rows}, indent=2) + "\n", encoding="utf-8")
     with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as z:
         z.write(summary, "matrix.json")
@@ -230,7 +318,8 @@ def main():
             z.write(path, name)
     print("P5o matrix archive:", a.out.with_suffix(".zip"), flush=True)
     return int(bool(errors) or not matched or identity is None or
-               any(row["error"] or row["build"] != 0 or len(row["runs"]) != a.repeats
+               any(row["error"] or row["build"] != 0 or
+                   (not row.get("skipped") and len(row["runs"]) != a.repeats)
                    for row in rows.values()))
 
 

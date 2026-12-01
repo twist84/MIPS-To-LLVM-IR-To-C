@@ -68,11 +68,15 @@ def successor_link_hits(raw):
     return int(hits[0])
 
 
+class NoNativeChange(ValueError):
+    """A valid candidate produced identical native objects."""
+
+
 def validate_pair(control_path, candidate_path):
     control, candidate = receipt(control_path), receipt(candidate_path)
     def identity(data):
         return [(r["capture"], r["capture_sha256"], r["entry_pc"]) for r in data["programs"]]
-    if (control.get("register_pilots", 0) or candidate.get("register_pilots") not in (1, 2, 3) or
+    if (control.get("register_pilots", 0) or candidate.get("register_pilots") not in range(1, 128) or
             candidate["matched_static_receipt_sha256"] != sha(control_path) or
             any(control[key] != candidate[key] for key in
                 ("compiler", "compiler_flags", "scalar_readiness")) or
@@ -83,15 +87,18 @@ def validate_pair(control_path, candidate_path):
     if table_object_identity(control_path.parent / ("table" + ext)) != table_object_identity(
             candidate_path.parent / ("table" + ext)):
         raise ValueError("VU1 registration table code differs")
-    changed = sum(table_object_identity(control_path.parent / a["object"]) !=
-                  table_object_identity(candidate_path.parent / b["object"])
-                  for a, b in zip(control["programs"], candidate["programs"]))
+    changed_programs = [
+        b["capture"] for a, b in zip(control["programs"], candidate["programs"])
+        if table_object_identity(control_path.parent / a["object"]) !=
+           table_object_identity(candidate_path.parent / b["object"])]
+    changed = len(changed_programs)
     if not changed:
-        raise ValueError("VU1 register pilot produced no changed native object")
+        raise NoNativeChange("VU1 register pilot produced no changed native object")
     return {"control_receipt_sha256": sha(control_path),
             "candidate_receipt_sha256": sha(candidate_path),
             "register_pilots": candidate["register_pilots"],
-            "programs": len(control["programs"]), "changed_objects": changed}
+            "programs": len(control["programs"]), "changed_objects": changed,
+            "changed_programs": changed_programs}
 
 
 def cmake_cache(path):

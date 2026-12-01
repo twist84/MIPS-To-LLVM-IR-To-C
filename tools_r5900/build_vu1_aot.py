@@ -388,8 +388,8 @@ def main():
     parser.add_argument("--static-only", action="store_true", help="Build only the static inventory")
     parser.add_argument("--scalar-readiness", action="store_true",
                         help="experimental Q/P readiness IR analysis; requires matched static inventory")
-    parser.add_argument("--register-pilots", type=int, choices=(0, 1, 2, 3), default=0,
-                        help="explicit VF/ACC (1), VI (2), or both (3) staging; matched static only")
+    parser.add_argument("--register-pilots", type=int, choices=range(128), default=0,
+                        help="matched static IR mask: VF/ACC=1, VI=2, readiness=4, fixed stall=8, MAC=16, STATUS=32, zero MUL=64")
     parser.add_argument("--match-static-receipt", type=Path,
                         help="build exactly the supported captures authenticated by a static receipt")
     parser.add_argument("--opt", choices=("0", "1", "2", "3"), default="3")

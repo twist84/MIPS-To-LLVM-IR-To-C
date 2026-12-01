@@ -21,8 +21,28 @@ def collect(replay, ir, out, limit):
         raise ValueError("use a positive limit and a fresh output outside the IR cache")
     with zipfile.ZipFile(replay) as archive:
         profile = archive.read("first-boot.json.pc-profile.csv")
-        cache = json.loads(archive.read("translation-cache.json"))
-        provenance = json.loads(archive.read("replay-provenance.json"))
+        if "selection.json" in archive.namelist():
+            # Expand an existing profile capture without needing the original
+            # replay ZIP. Authenticate it against the unchanged active cache.
+            original = json.loads(archive.read("selection.json"))
+            cache = json.loads((ir.parent / "translation-cache.json").read_bytes())
+            metadata = (ir / "ee_functions.json").read_bytes()
+            if (original["schema"] != "ee-hot-ir-selection-v1" or
+                    original["profile_sha256"] != sha(profile) or
+                    original["metadata_sha256"] != sha(metadata) or
+                    archive.read("ee_functions.json") != metadata or
+                    cache["metadata_sha256"] != sha(metadata)):
+                raise ValueError("original hot selection provenance differs")
+            for name, digest in original["modules"].items():
+                if (Path(name).name != name or not name.endswith(".ll") or
+                        sha(archive.read("ir/" + name)) != digest or
+                        cache["ir_hashes"].get(name) != digest or
+                        sha((ir / name).read_bytes()) != digest):
+                    raise ValueError("original selected IR differs: " + name)
+            provenance = {"git_head": original["git_head"]}
+        else:
+            cache = json.loads(archive.read("translation-cache.json"))
+            provenance = json.loads(archive.read("replay-provenance.json"))
     metadata_bytes = (ir / "ee_functions.json").read_bytes()
     if sha(metadata_bytes) != cache["metadata_sha256"]:
         raise ValueError("local metadata does not match captured translation cache")
