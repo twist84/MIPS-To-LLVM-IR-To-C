@@ -126,3 +126,31 @@ benchmark field window 2250–2480 is within the previously observed late
 retail workload (final field 2509); other games must choose their own window.
 The digital recording conversion deliberately refuses analog movements and
 reset-local poll discontinuities rather than silently changing input.
+
+## Gameplay throughput P1 and P2
+
+P1: all six runs completed 40M dispatches with no VIF rejection, IOP fault,
+worker failure or native fallback. All 43 script steps executed with 582
+scripted polls per arm. Final images show the same training arena with
+animation-phase differences, not byte identity. The measured 2250–2480
+field window presented all 230 fields. Mean join-on 33.688 Hz, join-off
+33.905 Hz. Candidate gains +0.651% and +0.638%, A/A variation 0.255% and
+1.259%; no repeatably noise-beating gain. Mean full-process wall time
+35.946s versus 35.9915s. Join-on only waited 30 times/run (1.326ms mean);
+join-off zero. Mean worker polls 49.35M, 99.22% empty; actual overlap
+instrumentation disabled, so its zero counters are not overlap evidence.
+Candidate VU worker execution averaged 12.595s, not additive to EE wall.
+
+P2 introduces opt-in PS2_VU1_BACKGROUND_POLL_STRIDE=1..64. Only the two
+runner opportunistic service sites share a bounded countdown measured in
+pending service visits, not cycles. Explicit MMIO, conflicting DMA,
+field fences, cancellation and deterministic diagnostics stay unthrottled.
+This can delay asynchronous completion/interrupt visibility; no exact
+cycle claim or default promotion. The VIF fixture checks seven skipped
+visits and immediate forced join at stride 8. The gameplay driver
+--poll-strides 8 32 uses shared stride-1 A/A controls, field join off in
+every arm, and two repeats (eight runs total). It verifies the effective
+runtime policy marker and records poll reduction separately from field
+and presentation throughput. Evaluate same-scene snapshots and ensure
+no device faults before selecting a cadence. Prioritize VIF UNPACK
+overlap if polling is not materially faster.

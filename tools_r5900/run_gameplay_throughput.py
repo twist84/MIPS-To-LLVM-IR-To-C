@@ -98,7 +98,7 @@ def gameplay_window(raw, first, last):
             "dispatches_per_second": (b[0] - a[0]) / seconds}
 
 
-def validate_gameplay(folder, run, limit, first, last, field_join):
+def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride):
     if run["returncode"] != 4 or not terminal_budget(folder, limit):
         raise ValueError("runner failed or did not reach requested dispatch budget")
     report = read_json(folder / "report.json")
@@ -110,6 +110,8 @@ def validate_gameplay(folder, run, limit, first, last, field_join):
     stdout = (folder / "stdout.log").read_bytes().splitlines()
     if f"VU1 join at field: {field_join}".encode() not in stdout:
         raise ValueError("requested field policy not selected")
+    if f"VU1 background poll stride: {poll_stride}".encode() not in stdout:
+        raise ValueError("requested VU1 background poll cadence not selected")
     if b"VU1 deterministic first-service join: 0" not in stdout or b"VU1 deterministic observation join: 0" not in stdout:
         raise ValueError("deterministic diagnostic policy unexpectedly selected")
     raw = (folder / "stderr.log").read_bytes()
@@ -140,12 +142,16 @@ def main():
     p.add_argument("--max-dispatches", type=int, default=40000000)
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
+    p.add_argument("--poll-strides", nargs="+", type=int, choices=(8, 32, 64),
+                   help="compare these cadences against shared A/A stride-1 controls; all arms use field join off")
     a = p.parse_args()
     for key, value in vars(a).items():
         if isinstance(value, Path):
             setattr(a, key, value.resolve())
     if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
         p.error("invalid field range or build job count")
+    if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
+        p.error("duplicate poll strides")
     if a.out.exists() or a.out.with_suffix(".zip").exists():
         p.error("use a fresh output directory")
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
@@ -196,27 +202,39 @@ def main():
         a.runner = save_runner(a.out / "host-build", a.out / "runner")
         a.timeout_seconds = 600
         summary["runner_sha256"] = sha(a.runner)
+        if a.poll_strides:
+            arms = [("baseline", 0, 1), ("control", 0, 1)] + [
+                (f"poll-{stride}", 0, stride) for stride in a.poll_strides]
+        else:
+            arms = [("baseline", 1, 1), ("control", 1, 1), ("candidate", 0, 1)]
+        summary["arms"] = arms
         for repeat in range(1, a.repeats + 1):
             group = []
-            for name, join in (("baseline", 1), ("control", 1), ("candidate", 0)):
+            for name, join, stride in arms:
                 folder = a.out / f"r{repeat}-{name}"
-                print(f"Gameplay r{repeat} {name}: field join={join}", flush=True)
-                row = run_one(a, library, folder, dict(env, PS2_VU1_JOIN_AT_FIELD=str(join)))
-                row.update(repeat=repeat, arm=name, field_join=join, folder=folder.name)
+                print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride}", flush=True)
+                row = run_one(a, library, folder, dict(env, PS2_VU1_JOIN_AT_FIELD=str(join),
+                              PS2_VU1_BACKGROUND_POLL_STRIDE=str(stride)))
+                row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride, folder=folder.name)
                 summary["runs"].append(row)
                 try:
                     row.update(validate_gameplay(folder, row, a.max_dispatches,
-                                                 a.first_field, a.last_field, join))
+                                                 a.first_field, a.last_field, join, stride))
                 except (OSError, KeyError, ValueError) as error:
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
                 group.append(row)
             group_result = {}
-            for key in ("guest_fields_per_second", "presents_per_second"):
-                x, y, z = (row["window"][key] for row in group)
-                mean = statistics.mean((x, y))
-                group_result[key] = {"aa_percent": abs(x-y)/mean*100, "gain_percent": (z-mean)/mean*100}
-            summary.setdefault("comparisons", []).append(group_result)
+            for candidate in group[2:]:
+                comparison = {}
+                for key in ("guest_fields_per_second", "presents_per_second"):
+                    x, y, z = (row["window"][key] for row in (group[0], group[1], candidate))
+                    mean = statistics.mean((x, y))
+                    comparison[key] = {"aa_percent": abs(x-y)/mean*100, "gain_percent": (z-mean)/mean*100}
+                polls = statistics.mean(row["worker"]["controller_poll_calls"] for row in group[:2])
+                comparison["poll_reduction_percent"] = (polls - candidate["worker"]["controller_poll_calls"]) / polls * 100 if polls else None
+                group_result[candidate["arm"]] = comparison
+            summary.setdefault("comparisons", []).append(group_result if a.poll_strides else group_result["candidate"])
         if hashes != {key: sha(path) for key, path in inputs.items()} or inventory != receipt(control):
             raise ValueError("source assets changed")
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
