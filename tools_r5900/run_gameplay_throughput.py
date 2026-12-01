@@ -17,6 +17,7 @@ from replay_ee_dedup_experiment import (
 )
 from vu1_register_pilot import host_configuration, receipt, save_runner
 from packed_profile_compare import P6_TARGETS, P8_EXTRA_TARGETS, compare_packed_profiles
+from ee_boundary_attribution import horizon_evidence, overlap_evidence
 
 
 def recording_script(raw):
@@ -302,7 +303,7 @@ def capture_hot_ee_ir(a, folder, root):
 
 def authenticate_p10(a, hashes, env):
     """Authenticate a completed P10 capture before an isolated EE experiment."""
-    with zipfile.ZipFile(a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics) as archive:
+    with zipfile.ZipFile(a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary) as archive:
         capture = json.loads(archive.read("gameplay-throughput.json"))
         if (capture["schema"] != "ps2-gameplay-throughput-v1" or capture["error"] is not None
                 or not capture["attribution_only"] or len(capture["runs"]) != 1):
@@ -473,6 +474,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--attribute-boundary", type=Path, metavar="P10_ARCHIVE",
+                          help="independent P6 shadow horizon and native VU1 overlap diagnostics")
     variants.add_argument("--lean-diagnostics", type=Path, metavar="P10_ARCHIVE",
                           help="compare trace-off and 60s snapshots independently on identical P6 runtime")
     variants.add_argument("--ee-hot-layout", type=Path, metavar="P10_ARCHIVE",
@@ -509,7 +512,7 @@ def main():
             setattr(a, key, value.resolve())
     if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
         p.error("invalid field range or build job count")
-    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics) and a.max_dispatches <= 5000000:
+    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary) and a.max_dispatches <= 5000000:
         p.error("attribution requires more than 5M dispatches")
     if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
         p.error("duplicate poll strides")
@@ -554,11 +557,11 @@ def main():
                   "static_manifest": manifest, "memcard": card}
         if a.recording:
             inputs["recording"] = a.recording
-        if a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
+        if a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary:
             inputs["translation_cache"] = a.profile / "translation-cache.json"
             inputs["ee_metadata"] = a.profile / "ir" / "ee_functions.json"
-        if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
-            inputs["p10_capture"] = a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics
+        if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary:
+            inputs["p10_capture"] = a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary
         if a.ee_hot_layout:
             inputs["ee_object_manifest"] = a.profile / "objects" / "objects.json"
         hashes = {key: sha(path) for key, path in inputs.items()}
@@ -578,7 +581,7 @@ def main():
         candidate_library = None
         relinked_library = None
         p10_reference = None
-        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
+        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary:
             from vu1_mul_cache import build_inventory
             from build_vu1_aot import table_object_identity
             clang = shutil.which("clang")
@@ -647,7 +650,18 @@ def main():
                 summary["expanded_packed_correction_runner_sha256"] = sha(expanded_runner)
                 if sha(expanded_runner) == sha(candidate_runner):
                     raise ValueError("expanded runner identical to P6")
-        if a.lean_diagnostics:
+        if a.attribute_boundary:
+            if len(changed) != len(P6_TARGETS):
+                raise ValueError("P6 control did not reproduce both native object changes")
+            arms = [(name, 0, 1, 0, 0) for name in ("horizon", "native-overlap")]
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
+                       PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
+                       PS2_PROFILE_EE_PHASES="0", PS2_EE_REUSE_EVENT_BUDGET="0",
+                       PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="0")
+            _, p10_reference = authenticate_p10(a, hashes, env)
+            summary["p10_reference_image_sha256"] = p10_reference["image_sha256"]
+        elif a.lean_diagnostics:
             if len(changed) != len(P6_TARGETS):
                 raise ValueError("P6 control did not reproduce both native object changes")
             arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "trace-off", "snapshot-60s")]
@@ -731,11 +745,11 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(bool(a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(bool(a.attribute_boundary or a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
-        for repeat in range(1, (1 if a.batch_vu1_probe or a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir else a.repeats) + 1):
+        for repeat in range(1, (1 if a.batch_vu1_probe or a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.attribute_boundary else a.repeats) + 1):
             group = []
             for name, join, stride, prepare_unpack, reuse_code, batch_vu1, batch_limit in arms:
                 folder = a.out / f"r{repeat}-{name}"
@@ -760,6 +774,9 @@ def main():
                     if not ee_profile:
                         arm_env["PS2_VU1_WORKER_PROFILE_WINDOW"] = (
                             f"{a.max_dispatches - 5000000},{a.max_dispatches - 500000}")
+                if a.attribute_boundary:
+                    arm_env.update(PS2_PROFILE_HORIZON=str(int(name == "horizon")),
+                                   PS2_VU1_NATIVE_OVERLAP_PROFILE=str(int(name == "native-overlap")))
                 if a.lean_diagnostics:
                     arm_env["PS2_REPORT_SNAPSHOT_MS"] = "60000" if name == "snapshot-60s" else "2000"
                 if a.iop_service:
@@ -768,7 +785,7 @@ def main():
                 if a.extend_packed_correction or a.attribute_packed:
                     a.runner = expanded_runner if name in ("candidate", "vu1-expanded-profile") else candidate_runner
                 else:
-                    a.runner = (candidate_runner if a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed or a.capture_ee_hot_ir or a.iop_service or
+                    a.runner = (candidate_runner if a.attribute_boundary or a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed or a.capture_ee_hot_ir or a.iop_service or
                                 (a.packed_correction and name == "candidate") else control_runner)
                 if a.ee_hot_layout:
                     arm_library = (candidate_library if name == "candidate" else
@@ -777,9 +794,9 @@ def main():
                     arm_library = candidate_library if a.ee_vu0_packed and name == "candidate" else library
                 trace = not (a.lean_diagnostics and name == "trace-off")
                 row = run_one(a, arm_library, folder, arm_env, trace=trace)
-                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
+                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary:
                     row["ee_library_sha256"] = sha(arm_library)
-                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
+                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary:
                     row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
@@ -799,7 +816,7 @@ def main():
                             read_json(folder / "report.json"), P6_TARGETS | P8_EXTRA_TARGETS)
                         row["iop_service"] = iop_service_evidence(
                             (folder / "stdout.log").read_bytes(), a.max_dispatches, False, False)
-                    if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
+                    if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary:
                         row["packed_target_work"] = packed_target_work(
                             read_json(folder / "report.json"), P6_TARGETS)
                         row["iop_service"] = iop_service_evidence(
@@ -812,6 +829,16 @@ def main():
                             (row["native_pairs"] / p10_reference["native_pairs"] - 1) * 100)
                         row["reference_vif_start_delta_percent"] = (
                             (row["vif1_starts"] / p10_reference["vif1_starts"] - 1) * 100)
+                    if a.attribute_boundary:
+                        if name == "horizon":
+                            if row["worker"]["native_overlap_profile"]:
+                                raise ValueError("overlap profile enabled in horizon arm")
+                            row["boundary_attribution"] = horizon_evidence(
+                                (folder / "stderr.log").read_bytes())
+                        else:
+                            if b"EE horizon: shadow_only=" in (folder / "stderr.log").read_bytes():
+                                raise ValueError("horizon profile enabled in overlap arm")
+                            row["boundary_attribution"] = overlap_evidence(row["worker"])
                     if a.lean_diagnostics:
                         row["diagnostics"] = diagnostic_evidence(
                             folder, trace, int(arm_env["PS2_REPORT_SNAPSHOT_MS"]))
@@ -823,6 +850,13 @@ def main():
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
                 group.append(row)
+            if a.attribute_boundary:
+                summary["attribution_only"] = True
+                summary["boundary_attribution"] = {
+                    row["arm"]: row["boundary_attribution"] for row in group}
+                summary["reference_images_match"] = all(row["reference_image_match"] for row in group)
+                summary["reference_work_matches"] = all(row["reference_work_match"] for row in group)
+                continue
             if a.capture_ee_hot_ir:
                 summary["attribution_only"] = True
                 summary["ee_hot_ir"] = capture_hot_ee_ir(a, a.out / group[0]["folder"], root)

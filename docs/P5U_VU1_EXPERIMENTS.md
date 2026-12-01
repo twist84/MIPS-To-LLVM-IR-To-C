@@ -686,3 +686,44 @@ compare images and work, wall/field/late-window and worker timing.
 No new guest semantics, no IR change or cache mutation. Not a
 combined optimisation; require repeated gain over A/A variation.
 No performance result claimed until retail replay.
+
+### P13 measured result and P14 boundary/overlap attribution
+
+P13 8/8 completed, all actual framebuffer SHA-256 equal P5u
+reference; 40M dispatches, 2509 fields, 2446 PAD polls, 582
+scripted polls, 382023 VIF1 starts, same EE DLL and P6 runner
+hashes, no worker failures/rejections/waits, interpreter fallback
+or IOP debt. A/A / trace-off / snapshot-60s mean wall
+35.14825/34.63250/34.96100s, common field window
+35.37120/35.43844/35.62657Hz, final-5M
+35.15970/35.08352/35.33973Hz, worker execution
+12.55508/12.53289/12.46774s. Trace-off wall gains 1.722/1.209%
+vs A/A 0.178/0.092%; late gains +0.523/-0.949% vs A/A
+0.132/0.344%. Snapshot wall gains 0.750/0.312%; late gains
+0.820/0.207%. Neither passes both late gates. Stdout reduces
+25170292 -> 679861 bytes (-97.30%) with trace off; snapshot
+report time 17.075 -> 1.15ms with 60s interval. Both retain
+4882 progress samples. No throughput promotion. P13 CI 8/8 green.
+
+P14 --attribute-boundary P10_ARCHIVE is a two-run diagnostic,
+not a new optimization. Use original authenticated EE DLL and
+same P6 static VU1 runner, batch eight, field join off, stride
+one, P7 flags disabled, no guest execution or IR changes.
+One arm enables existing shadow horizon only, measuring source
+deadline histogram, normal exits before deadline, IOP-lookahead
+and MMIO/VU/COP0-quiet candidates, and DMA/worker/IRQ barriers.
+Second enables existing native VU1 overlap only, measuring
+intersection of native EE invocation and outstanding worker
+execution windows, completed-at-entry/exit and pending boundary
+counts. Record raw full-run counters (not a late-only window).
+Overlap is wall-time intersection, not CPU utilization or
+critical-path proof; pending final job can affect the ratio to
+collected worker time. Lookahead counters are not permission to
+skip device/IRQ service, and certificates remain disabled.
+Check counter consistency, actual arm policy, P10 source identity,
+reference image/work, native and IOP safety. Separate diagnostic
+arms to avoid mixing overheads. Register independent parser
+regressions with CTest. Next use evidence to assess whether
+larger exact scheduler slices or worker execution changes are
+worth pursuing, rather than extrapolating gains from small
+isolated helper changes. No production defaults modified.

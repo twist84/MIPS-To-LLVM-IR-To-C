@@ -36,5 +36,8 @@ if(MIPS_BUILD_R5900)
         add_test(NAME ee_hot_layout_accounting
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_hot_layout.py")
+        add_test(NAME ee_boundary_attribution_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_boundary_attribution.py")
     endif()
 endif()
