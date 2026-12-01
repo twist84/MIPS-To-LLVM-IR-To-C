@@ -36,6 +36,39 @@ def stage_identity(raw, name):
     return re.sub(pattern, marker, raw) if found else marker + raw
 
 
+def exercised_guest_modules(counts, symbols):
+    """One pass over llvm-profdata output; never confuse missing with zero."""
+    by_symbol = {symbol.encode("ascii"): name for name, symbol in symbols.items()}
+    if len(by_symbol) != len(symbols):
+        raise ValueError("duplicate guest symbol")
+    found = {}
+    current = None
+    for line in counts.splitlines():
+        header = re.fullmatch(rb"  (\S+):", line)
+        if header:
+            current = by_symbol.get(header[1])
+            continue
+        block = re.fullmatch(rb"    Block counts: \[([^\]]*)\]", line)
+        if block and current is not None:
+            if current in found or not re.fullmatch(rb"\d+(?:,\s*\d+)*", block[1]):
+                raise ValueError("invalid guest profile counts: " + current)
+            found[current] = any(int(value) > 0 for value in re.findall(rb"\d+", block[1]))
+            current = None
+    missing = set(symbols) - found.keys()
+    if missing:
+        raise ValueError("missing guest profile records: " + ", ".join(sorted(missing)[:8]))
+    return sorted(name for name, positive in found.items() if positive)
+
+
+def profile_use_entries(records, control_records, replacements, control_directory):
+    """Reuse cold matched-Clang objects; never mix in the original O5 cache."""
+    if set(records) != set(control_records) or not set(replacements) <= set(records):
+        raise ValueError("full guest PGO control inventory differs")
+    return [replacements[name] if name in replacements else
+            dict(control_records[name], object=str(control_directory / control_records[name]["object"]))
+            for name in records]
+
+
 class GuestPgo:
     def __init__(self, a, env, prior, library):
         if os.name != "nt":
@@ -45,11 +78,14 @@ class GuestPgo:
         self.env = dict(env)
         self.env.pop("LLVM_PROFILE_FILE", None)
         self.jobs = a.jobs
+        self.full = a.guest_pgo_all
+        self.exercised = None
         self.library_name = library.name
         self.original = a.profile / "objects"
         self.metadata_path = a.profile / "ir" / "ee_functions.json"
         self.meta, self.manifest, functions, objects = load_inputs(self.metadata_path, self.original)
         self.cache = json.loads((a.profile / "translation-cache.json").read_bytes())
+        self.original_manifest_sha256 = sha(self.original / "objects.json")
         if (self.manifest.get("experimental_mixed_pipeline") or
                 self.manifest.get("optimization_level") != 5 or
                 self.manifest["native_target"] != self.cache["native_target"] or
@@ -103,28 +139,40 @@ class GuestPgo:
                 raise ValueError("expected authenticated 29-module P10 selection")
             for name, digest in selection["modules"].items():
                 raw = archive.read("ir/" + name)
-                path = a.profile / "ir" / name
-                if (hashlib.sha256(raw).hexdigest() != digest or sha(path) != digest or
+                if (hashlib.sha256(raw).hexdigest() != digest or
+                        sha(a.profile / "ir" / name) != digest or
                         self.records[name]["ir_sha256"] != digest or
                         self.cache["ir_hashes"][name] != digest):
                     raise ValueError("captured source differs: " + name)
-                # The production manifest includes internal definitions that
-                # can legally disappear through inlining. Compare only actual
-                # external LLVM definitions, not that pre-codegen inventory.
-                import llvmlite.binding as llvm
-                with llvm.create_context() as context, llvm.parse_assembly(
-                        raw.decode("utf-8"), context=context) as module:
-                    module.verify()
-                    public = sorted(fn.name for fn in module.functions
-                                    if not fn.is_declaration and fn.linkage == llvm.Linkage.external)
-                if self.symbols[name] not in public:
-                    raise ValueError("selected guest entry is not externally defined: " + name)
-                self.public_symbols[name] = public
-                staged = source_dir / name
-                staged.write_bytes(stage_identity(raw, name))
-                self.selected[name] = staged
-                self.source_hashes[str(path)] = digest
-        self.receipt = {"production_cache_compatible": False, "source_sha256": self.source_hashes,
+        # Full mode authenticates every dispatchable module against both
+        # production receipts, not just the captured hot subset.
+        selected_hashes = ({name: record["ir_sha256"] for name, record in self.records.items()}
+                           if self.full else selection["modules"])
+        import llvmlite.binding as llvm
+        for index, (name, digest) in enumerate(selected_hashes.items(), 1):
+            path = a.profile / "ir" / name
+            raw = path.read_bytes()
+            if (hashlib.sha256(raw).hexdigest() != digest or
+                    self.records[name]["ir_sha256"] != digest or
+                    self.cache["ir_hashes"][name] != digest):
+                raise ValueError("source differs from production receipt: " + name)
+            with llvm.create_context() as context, llvm.parse_assembly(
+                    raw.decode("utf-8"), context=context) as module:
+                module.verify()
+                public = sorted(fn.name for fn in module.functions
+                                if not fn.is_declaration and fn.linkage == llvm.Linkage.external)
+            if self.symbols[name] not in public:
+                raise ValueError("selected guest entry is not externally defined: " + name)
+            self.public_symbols[name] = public
+            staged = source_dir / name
+            staged.write_bytes(stage_identity(raw, name))
+            self.selected[name] = staged
+            self.source_hashes[str(path)] = digest
+            if index % 256 == 0 or index == len(selected_hashes):
+                print(f"EE PGO source {index}/{len(selected_hashes)}", flush=True)
+        self.receipt = {"production_cache_compatible": False, "full_inventory": self.full,
+                        "original_manifest_sha256": self.original_manifest_sha256,
+                        "source_sha256": self.source_hashes,
                         "staged_ir_sha256": {name: sha(path) for name, path in self.selected.items()},
                         "compiler_flags": self.flags, "tool_versions": versions,
                         "original_native_target": self.manifest["native_target"],
@@ -243,10 +291,25 @@ declare i32 @cold_target(i32)
                               defined_symbols=self.public_symbols[name],
                               size_bytes=obj.stat().st_size, experimental_ir_pgo=mode)
 
+        selected = self.selected
+        if mode == "use" and self.full:
+            if not self.exercised:
+                raise ValueError("full PGO requires nonzero guest profile coverage")
+            selected = {name: self.selected[name] for name in self.exercised}
+        replacements = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.jobs) as pool:
-            replacements = dict(pool.map(compile_one, sorted(self.selected.items())))
-        entries = [replacements.get(name, dict(record, object=str(self.paths[name])))
-                   for name, record in self.records.items()]
+            # Bound pending work and report progress without a log per console line.
+            items = sorted(selected.items())
+            for first in range(0, len(items), 256):
+                replacements.update(pool.map(compile_one, items[first:first + 256]))
+                print(f"EE PGO {mode}: {len(replacements)}/{len(items)}", flush=True)
+        if self.full and mode == "use":
+            control_records = self.receipt["builds"]["control"]["selected_objects"]
+            entries = profile_use_entries(self.records, control_records, replacements,
+                                          self.root / "control" / "objects")
+        else:
+            entries = [replacements.get(name, dict(record, object=str(self.paths[name])))
+                       for name, record in self.records.items()]
         overlay = dict(self.manifest, objects=entries, production_cache_compatible=False,
                        experimental_mixed_pipeline="clang-ir-pgo-" + mode,
                        object_bytes=sum(row["size_bytes"] for row in entries))
@@ -268,7 +331,9 @@ declare i32 @cold_target(i32)
         self.receipt["builds"][mode] = {
             "flags": flags, "library_sha256": sha(library),
             "library_bytes": library.stat().st_size,
-            "selected_objects": replacements, "unchanged_objects": len(entries) - len(replacements)}
+            "selected_objects": replacements, "unchanged_objects": len(entries) - len(replacements),
+            "unchanged_object_source": ("matched-clang-control" if self.full and mode == "use"
+                                        else "production-o5")}
         self.save_receipt()
         return library
 
@@ -276,12 +341,15 @@ declare i32 @cold_target(i32)
         merged = self.root / "gameplay.profdata"
         self.merge(raw, merged, self.root / "merge.log")
         counts = self.counts(merged, self.root / "counts.log")
-        for name in self.selected:
-            symbol = self.symbols[name].encode("ascii")
-            match = re.search(rb"(?m)^  " + re.escape(symbol) + rb":\s*\r?\n"
-                              rb"(?:^    [^\r\n]*\r?\n)*?^    Block counts: \[([^\]]*)\]", counts)
-            if not match or not any(int(value) > 0 for value in re.findall(rb"\d+", match[1])):
-                raise ValueError("missing or unexercised selected guest profile: " + name)
+        self.exercised = exercised_guest_modules(
+            counts, {name: self.symbols[name] for name in self.selected})
+        if not self.exercised or (not self.full and len(self.exercised) != len(self.selected)):
+            raise ValueError("missing or unexercised selected guest profile")
+        self.receipt["profile_coverage"] = {
+            "instrumented_modules": len(self.selected),
+            "exercised_modules": len(self.exercised),
+            "unexercised_modules": len(self.selected) - len(self.exercised),
+            "exercised_module_names": self.exercised}
         self.receipt["training_profile"] = {"raw_sha256": sha(raw), "merged_sha256": sha(merged)}
         self.save_receipt()
         return merged
@@ -303,4 +371,6 @@ declare i32 @cold_target(i32)
         if (sha(self.root / "gameplay.profraw") != profile["raw_sha256"] or
                 sha(self.root / "gameplay.profdata") != profile["merged_sha256"]):
             raise ValueError("guest training profile changed")
+        if sha(self.original / "objects.json") != self.original_manifest_sha256:
+            raise ValueError("production object manifest changed")
         load_inputs(self.metadata_path, self.original)

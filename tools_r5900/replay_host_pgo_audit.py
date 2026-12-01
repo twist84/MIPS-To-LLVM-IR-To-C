@@ -44,8 +44,12 @@ def main():
     for key in ("prior", "profile", "elf", "disc", "recording", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--guest-pgo-capture", type=Path, help="P10 capture; isolate EE IR PGO on 29 hot modules")
+    parser.add_argument("--guest-pgo-all", action="store_true",
+                        help="instrument the complete EE inventory and optimize exercised modules")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
+    if a.guest_pgo_all and not a.guest_pgo_capture:
+        parser.error("--guest-pgo-all requires --guest-pgo-capture")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -135,7 +139,7 @@ def main():
             guest = GuestPgo(a, env, prior, library)
             guest.preflight()
             control_library = guest.build("control")
-            training_library = guest.build("generate")
+            training_library = None if a.guest_pgo_all else guest.build("generate")
             raw_profile = guest.root / "gameplay.profraw"
             arms = [("original", control, library), ("baseline", control, control_library),
                     ("control", control, control_library), ("training", control, training_library),
@@ -148,8 +152,18 @@ def main():
             folder = a.out / name
             arm_env = dict(env)
             if guest is not None and name == "training":
+                if a.guest_pgo_all:
+                    summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
+                    summary["aa"] = compare(a.out / "baseline", a.out / "control")
+                    if not all(summary[key]["observed_equivalence"] for key in ("original_baseline", "aa")):
+                        raise ValueError("full Clang baseline changed observed guest execution; training refused")
+                    arm_library = guest.build("generate")
                 arm_env["LLVM_PROFILE_FILE"] = str(raw_profile)
             if guest is not None and name == "candidate":
+                if a.guest_pgo_all:
+                    summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
+                    if not summary["training_baseline"]["observed_equivalence"]:
+                        raise ValueError("full IR instrumentation changed observed guest execution")
                 merged = guest.finish_profile(raw_profile)
                 arm_library = guest.build("use", merged)
                 if sha(arm_library) == sha(control_library):

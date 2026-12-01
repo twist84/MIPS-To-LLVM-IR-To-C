@@ -1070,3 +1070,43 @@ Windows full path unverified; local Clang 17 handwritten IR
 shared-library fixture obtained exact 90/10 branch weights,
 one captured hot module compiled to instrumented Windows COFF.
 No guest arithmetic or native ABI changes, no new default.
+
+### P21 Windows guest IR PGO success; P22 full inventory
+
+P21 5/5 deterministic executions complete, independently verified all
+five actual PPM hashes and timing-normalized reports, exact 169570
+sampled transitions each. 40M dispatches, 2509 fields, 12347230291
+EE cycles, 12142589252 attempts, 382637 VIF1 launches, 446587399
+native pairs, 2446/582 PAD, 43 steps, no worker/native/IOP failure
+or debt. Windows LLVM 22.1.8 DLL preflight exit/unload both recovered
+90/10 branch weights; gameplay raw/merged hashes independently
+verified, 84440/85032 bytes. 170 profiled LLVM functions, 7945
+counters, total count 1249106203, all 29 guest entries exercised.
+All 29 selected control/use object hashes differ; 16045 others
+identical across all three archived object manifests. Object bytes
+683470/1028094/815175 (control/generate/use); complete DLL
+110110720/110359552/110242304. Original O5/control mean/use wall
+44.484/43.7185/43.140s; EE CPU 28.250/27.65625/27.0625s;
+process CPU 40.96875/40.3671875/39.765625s.
+Matched PGO gains wall 1.323%, EE CPU 2.147%, process CPU
+1.490% vs A/A variation .359/.791/.194%. Worker time
+11.83924775/11.9015184s. Single deterministic group, not a
+repeatable asynchronous performance acceptance. Do not promote.
+
+P22 --guest-pgo-capture P10_ARCHIVE --guest-pgo-all stages and
+authenticates every dispatchable EE module (not speculative source
+files outside metadata), compiles matched Clang O2 control and
+IR-instrumented full inventory. Run original O5 and both Clang
+controls first; stop before instrumentation build if observed
+equivalence fails. Compare instrumentation run before profile-use
+build. Parse all guest profile records in one pass; fail on missing
+or malformed records rather than treating them as zero. Use PGO
+only for guest modules with positive counters; unexercised modules
+reuse exact matched Clang control objects, not production O5.
+Preserve all external definitions and complete metadata, verify
+production manifest and all source/object hashes. Same saved ThinLTO
+host runner and deterministic policy; five executions, training
+excluded from performance. Compile in bounded parallel batches,
+new coverage/reuse regression registered with CTest. Full inventory
+compilation is substantially larger than P21; no Windows full-build
+or performance claim yet. Production cache and defaults unchanged.
