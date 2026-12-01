@@ -7,7 +7,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from ee_ir_pgo import exercised_guest_modules, profile_use_entries, validate_thinlto_records
 
 
+from vu1_ir_pgo import profile_program_symbols, training_link_config
+
+
 class FullGuestPgoTest(unittest.TestCase):
+    def test_vu1_profile_identity_and_link_isolation(self):
+        self.assertEqual(profile_program_symbols(2),
+                         {"program_0.ll": "ee_vu1_program_0", "program_1.ll": "ee_vu1_program_1"})
+        with self.assertRaises(ValueError):
+            profile_program_symbols(0)
+        base = ["cmake", "-DEE_HOST_RUNTIME_PGO=OFF", "-DCMAKE_EXE_LINKER_FLAGS=-foo"]
+        self.assertEqual(training_link_config(base), [
+            "cmake", "-DEE_HOST_RUNTIME_PGO=OFF", "-DCMAKE_EXE_LINKER_FLAGS=-foo -fprofile-generate"])
+        with self.assertRaises(ValueError):
+            training_link_config(["-DCMAKE_CXX_FLAGS=-fprofile-generate"])
+
     def test_counts(self):
         raw = (b"Counters:\r\n  guest_a:\r\n    Hash: 0x1\r\n"
                b"    Counters: 2\r\n    Block counts: [0, 7]\r\n"

@@ -50,6 +50,8 @@ def main():
                         help="successful P22 archive and saved directory; compare full guest ThinLTO without PGO")
     parser.add_argument("--guest-combined-prior", type=Path,
                         help="successful P23 archive and saved directory; add P22 PGO to ThinLTO")
+    parser.add_argument("--vu1-pgo-build", type=Path,
+                        help="active Ninja Release build; profile P19's authenticated P6 guest VU1 inventory")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
     if a.guest_pgo_all and not a.guest_pgo_capture:
@@ -58,6 +60,8 @@ def main():
         parser.error("--guest-thinlto-prior requires --guest-pgo-all")
     if a.guest_combined_prior and not a.guest_thinlto_prior:
         parser.error("--guest-combined-prior requires --guest-thinlto-prior")
+    if a.vu1_pgo_build and a.guest_pgo_capture:
+        parser.error("VU1 PGO and EE guest PGO must be isolated")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -73,6 +77,8 @@ def main():
         input_paths.extend((a.guest_thinlto_prior, a.guest_thinlto_prior.with_suffix("")))
     if a.guest_combined_prior:
         input_paths.extend((a.guest_combined_prior, a.guest_combined_prior.with_suffix("")))
+    if a.vu1_pgo_build:
+        input_paths.append(a.vu1_pgo_build)
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
            for path in input_paths):
         parser.error("output overlaps input")
@@ -143,7 +149,16 @@ def main():
         for key in ("LLVM_PROFILE_FILE", "PS2_VU1_WORKER_PROFILE_WINDOW"):
             env.pop(key, None)
         guest = None
-        if a.guest_pgo_capture:
+        vu1 = None
+        if a.vu1_pgo_build:
+            from vu1_ir_pgo import Vu1Pgo
+            summary["schema"] = "ps2-vu1-ir-pgo-audit-v1"
+            vu1 = Vu1Pgo(a, env, prior, saved, control)
+            matched = vu1.build("control")
+            arms = [("original", control, library), ("baseline", matched, library),
+                    ("control", matched, library), ("training", None, library),
+                    ("candidate", None, library)]
+        elif a.guest_pgo_capture:
             from ee_ir_pgo import GuestPgo
             summary["schema"] = "ps2-guest-ir-pgo-audit-v1"
             inputs["p10_capture"] = a.guest_pgo_capture
@@ -178,9 +193,24 @@ def main():
             arms = [("baseline", control, library), ("control", control, library),
                     ("candidate", candidate, library)]
         for name, runner, arm_library in arms:
-            a.runner = runner
             folder = a.out / name
             arm_env = dict(env)
+            if vu1 is not None and name == "training":
+                summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
+                summary["aa"] = compare(a.out / "baseline", a.out / "control")
+                if not all(summary[key]["observed_equivalence"] for key in ("original_baseline", "aa")):
+                    raise ValueError("VU1 PGO control equivalence failed")
+                runner = vu1.build("generate")
+                arm_env["LLVM_PROFILE_FILE"] = str(vu1.root / "gameplay.profraw")
+            if vu1 is not None and name == "candidate":
+                summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
+                if not summary["training_baseline"]["observed_equivalence"]:
+                    raise ValueError("VU1 instrumentation changed observed execution")
+                profile = vu1.finish_profile(vu1.root / "gameplay.profraw")
+                runner = vu1.build("use", profile)
+                if sha(runner) == sha(matched):
+                    raise ValueError("VU1 PGO candidate identical to control")
+            a.runner = runner
             if guest is not None and name == "training":
                 if a.guest_pgo_all:
                     summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
@@ -274,6 +304,11 @@ def main():
                     item["observed_equivalence"] for item in summary["combined_comparisons"].values())
             guest.verify()
             summary["guest_pgo"] = guest.receipt
+        if vu1 is not None:
+            summary["observed_equivalence"] &= all(summary[key]["observed_equivalence"]
+                                                   for key in ("original_baseline", "training_baseline"))
+            vu1.verify()
+            summary["vu1_pgo"] = vu1.result
         if hashes != {key: sha(path) for key, path in inputs.items()}:
             raise ValueError("audit inputs changed")
     except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
@@ -282,7 +317,8 @@ def main():
     result.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(a.out.rglob("*")):
-            if path.is_file() and (not path.is_relative_to(a.out / "guest-ir-pgo") or
+            if path.is_file() and (not (path.is_relative_to(a.out / "guest-ir-pgo") or
+                                      path.is_relative_to(a.out / "vu1-ir-pgo")) or
                     path.suffix in (".log", ".json", ".profraw", ".profdata") or
                     path.name in ("probe.ll", "probe-use.ll", "targets.c")):
                 archive.write(path, path.relative_to(a.out).as_posix())

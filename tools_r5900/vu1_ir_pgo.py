@@ -1,0 +1,227 @@
+"""P25: guest-only IR instrumentation of the authenticated P6 static VU1 inventory."""
+import concurrent.futures
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+from ee_ir_pgo import exercised_guest_modules, run_logged, stage_identity
+from replay_ee_dedup_experiment import sha
+from vu1_register_pilot import host_configuration, receipt, save_runner
+from vu1_reuse_probe import code_identity
+
+
+def inventory_hashes(directory):
+    return {p.relative_to(directory).as_posix(): sha(p)
+            for p in directory.rglob("*") if p.is_file()}
+
+
+def profile_program_symbols(count):
+    if count <= 0:
+        raise ValueError("empty VU1 inventory")
+    return {f"program_{i}.ll": f"ee_vu1_program_{i}" for i in range(count)}
+
+
+def training_link_config(config):
+    """Link the IR profile runtime only; never instrument the C++ host."""
+    key = "-DCMAKE_EXE_LINKER_FLAGS="
+    previous = [arg[len(key):] for arg in config if arg.startswith(key)]
+    if len(previous) > 1 or any("-fprofile" in arg.lower() for arg in config):
+        raise ValueError("unexpected pre-existing host profiling flags")
+    return [arg for arg in config if not arg.startswith(key)] + [
+        key + ((previous[0] + " ") if previous else "") + "-fprofile-generate"]
+
+
+class Vu1Pgo:
+    def __init__(self, a, env, prior, saved, reference_runner):
+        self.root = a.out / "vu1-ir-pgo"
+        self.root.mkdir()
+        self.env = dict(env)
+        self.jobs = a.jobs
+        self.host_build = self.root / "host-build"
+        root = Path(__file__).resolve().parents[1]
+        config, original_receipt = host_configuration(root, a.vu1_pgo_build, self.host_build)
+        original = receipt(original_receipt)
+        if (sha(original_receipt) != prior["inputs"]["static_receipt"] or
+                sha(original_receipt.parent / "vu1-objects.cmake") != prior["inputs"]["static_manifest"] or
+                original["register_pilots"] or original["interpreter_only"]):
+            raise ValueError("original P6 source inventory differs")
+        self.p6 = saved / "packed-correction"
+        self.p6_hashes = prior["host_pgo_build"]["guest_input_sha256"]
+        if inventory_hashes(self.p6) != self.p6_hashes:
+            raise ValueError("saved P6 inventory differs from P19")
+        detail = json.loads((self.p6 / "p5t-inventory.json").read_bytes())
+        if (detail["mode"] != "packed-correction" or
+                detail["control_receipt_sha256"] != sha(original_receipt) or
+                detail["table_sha256"] != original["table_sha256"] or
+                len(detail["selected"]) != 2):
+            raise ValueError("saved P6 correction identity differs")
+        self.original_receipt = original_receipt
+        self.original_receipt_hash = sha(original_receipt)
+        self.rows = original["programs"]
+        self.symbols = profile_program_symbols(len(self.rows))
+        self.flags = original["compiler_flags"]
+        compilers = [arg.split("=", 1)[1] for arg in config if arg.startswith("-DCMAKE_CXX_COMPILER=")]
+        if len(compilers) != 1:
+            raise ValueError("explicit Clang host toolchain required")
+        self.cxx = Path(compilers[0]).resolve()
+        self.clang = self.cxx.with_name("clang.exe")
+        self.profdata = self.cxx.with_name("llvm-profdata.exe")
+        self.nm = self.cxx.with_name("llvm-nm.exe")
+        tools = (self.cxx, self.clang, self.profdata, self.nm)
+        versions = {p.name: subprocess.check_output([str(p), "--version"], env=self.env,
+                    stderr=subprocess.STDOUT).decode("utf-8", errors="replace") for p in tools}
+        numbers = [re.search(r"(?i)\bversion\s+(\d+\.\d+\.\d+)", v) for v in versions.values()]
+        if not all(numbers) or len({m[1] for m in numbers}) != 1:
+            raise ValueError("VU1 PGO compiler tools differ")
+        if "clang-cl" in self.cxx.name.lower():
+            raise ValueError("P25 requires the Clang C++ driver, not clang-cl")
+        if subprocess.check_output([str(self.clang), "--version"], text=True) != original["compiler"]:
+            raise ValueError("VU1 compiler differs from original inventory")
+        self.config = config + ["-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
+                                "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF",
+                                "-DEE_HOST_RUNTIME_IPO=ON", "-DEE_HOST_RUNTIME_PGO=OFF"]
+        self.reference_dependencies = {p.name: sha(p) for p in reference_runner.parent.glob("*.dll")}
+        self.source = self.root / "ir"
+        self.source.mkdir()
+        self.staged = {}
+        self.public = {}
+        for i, row in enumerate(self.rows):
+            name = f"program_{i}.ll"
+            source = self.p6 / "ir" / name
+            change = detail["selected"].get(str(i))
+            if change:
+                if (sha(source) != change["ir_sha256"] or
+                        sha(self.p6 / row["object"]) != change["object_sha256"] or
+                        change["original_ir_sha256"] != row["ir_sha256"] or
+                        change["original_object_sha256"] != row["object_sha256"]):
+                    raise ValueError("P6 corrected module differs: " + name)
+            elif (sha(source) != row["ir_sha256"] or
+                  sha(self.p6 / row["object"]) != row["object_sha256"]):
+                raise ValueError("P6 unchanged module differs: " + name)
+            if code_identity(source.read_text(encoding="utf-8")) != code_identity(
+                    (original_receipt.parent / "ir" / name).read_text(encoding="utf-8")):
+                raise ValueError("P6 guest code identity changed: " + name)
+            dest = self.source / name
+            dest.write_bytes(stage_identity(source.read_bytes(), name))
+            self.staged[name] = sha(dest)
+            self.public[name] = self.symbols_of(self.p6 / row["object"])
+            if not {f"ee_vu1_{kind}_{i}" for kind in ("aot_info", "aot_code", "program")} <= self.public[name]:
+                raise ValueError("VU1 external ABI differs: " + name)
+        self.table = "table" + Path(self.rows[0]["object"]).suffix
+        if sha(self.p6 / self.table) != original["table_sha256"]:
+            raise ValueError("P6 registration table differs")
+        self.result = {"p6_input_sha256": self.p6_hashes,
+                       "original_static_receipt_sha256": self.original_receipt_hash,
+                       "programs": self.rows, "staged_ir_sha256": self.staged,
+                       "compiler_flags": self.flags, "tool_versions": versions,
+                       "table_sha256": original["table_sha256"], "builds": {}}
+        self.save()
+
+    def save(self):
+        (self.root / "receipt.json").write_text(json.dumps(self.result, indent=2) + "\n",
+                                                encoding="utf-8")
+
+    def symbols_of(self, obj):
+        raw = subprocess.check_output([str(self.nm), "--defined-only", "--extern-only",
+                                       str(obj)], env=self.env, stderr=subprocess.STDOUT)
+        return {line.split()[-1].decode("ascii") for line in raw.splitlines() if line.strip()}
+
+    def build(self, mode, profile=None):
+        dest = self.root / mode
+        dest.mkdir()
+        flags = list(self.flags)
+        if mode == "generate":
+            flags += ["-fprofile-generate", "-fprofile-update=atomic"]
+        elif mode == "use":
+            flags += ["-fprofile-use=" + str(profile), "-Werror=profile-instr-out-of-date",
+                      "-Werror=profile-instr-unprofiled"]
+        elif mode != "control":
+            raise ValueError("unknown VU1 PGO mode")
+        def compile_one(item):
+            i, row = item
+            name = f"program_{i}.ll"
+            obj = dest / row["object"]
+            reused = mode == "use" and name not in self.exercised
+            if reused:
+                shutil.copy2(self.root / "control" / row["object"], obj)
+                if sha(obj) != self.result["builds"]["control"]["objects"][name]["sha256"]:
+                    raise ValueError("cold VU1 object differs: " + name)
+            else:
+                run_logged([self.clang, *flags, "-c", self.source / name, "-o", obj],
+                           dest / (name + ".log"), self.env)
+            defined = self.symbols_of(obj)
+            if not self.public[name] <= defined:
+                raise ValueError("VU1 public symbol lost: " + name)
+            if mode != "generate" and (defined != self.public[name] or
+                    any("llvm_prf" in symbol or "llvm_profile" in symbol for symbol in defined)):
+                raise ValueError("measured VU1 object ABI or instrumentation differs: " + name)
+            return name, {"sha256": sha(obj), "bytes": obj.stat().st_size,
+                          "object": obj.name, "reused_control": reused}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=self.jobs) as pool:
+            objects = dict(pool.map(compile_one, enumerate(self.rows)))
+        for name in (self.table, "vu1-objects.cmake"):
+            shutil.copy2(self.p6 / name, dest / name)
+            if sha(dest / name) != sha(self.p6 / name):
+                raise ValueError("VU1 registration input differs")
+        config = self.config
+        if mode == "generate":
+            config = training_link_config(config)
+        else:
+            # Explicitly restore the original link flags after training.
+            key = "-DCMAKE_EXE_LINKER_FLAGS="
+            if not any(arg.startswith(key) for arg in config):
+                config = [*config, key]
+        config = [*config, "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(dest / "vu1-objects.cmake")]
+        run_logged(config, dest / "configure.log", self.env)
+        run_logged(["cmake", "--build", self.host_build, "--config", "Release", "--target",
+                    "ee_game_runner", "--parallel", self.jobs, "--verbose"],
+                   dest / "build.log", self.env)
+        log = (dest / "build.log").read_bytes()
+        if (b"-fprofile-instr-generate" in log or b"-fprofile-instr-use" in log or
+                (mode == "generate" and b"-fprofile-generate" not in log) or
+                (mode != "generate" and b"-fprofile-generate" in log)):
+            raise ValueError("host/guest profiling link isolation failed")
+        runner = save_runner(self.host_build, self.root / ("runner-" + mode))
+        if {p.name: sha(p) for p in runner.parent.glob("*.dll")} != self.reference_dependencies:
+            raise ValueError("VU1 PGO shared dependencies differ from P19")
+        self.result["builds"][mode] = {"flags": flags, "objects": objects,
+                                      "runner_sha256": sha(runner),
+                                      "runner_bytes": runner.stat().st_size}
+        self.save()
+        return runner
+
+    def finish_profile(self, raw):
+        merged = self.root / "gameplay.profdata"
+        if not raw.is_file() or not raw.stat().st_size:
+            raise ValueError("VU1 training emitted no profile")
+        run_logged([self.profdata, "merge", "-o", merged, raw], self.root / "merge.log", self.env)
+        counts = subprocess.check_output([str(self.profdata), "show", "--all-functions", "--counts",
+                                          str(merged)], env=self.env, stderr=subprocess.STDOUT)
+        (self.root / "counts.log").write_bytes(counts)
+        if not re.search(rb"Instrumentation level: IR\b", counts):
+            raise ValueError("VU1 profile is not IR instrumentation")
+        self.exercised = exercised_guest_modules(counts, self.symbols)
+        if not self.exercised:
+            raise ValueError("no VU1 programs exercised")
+        self.result["profile"] = {"raw_sha256": sha(raw), "merged_sha256": sha(merged),
+                                  "exercised": self.exercised, "inventory_count": len(self.rows)}
+        self.save()
+        return merged
+
+    def verify(self):
+        if (inventory_hashes(self.p6) != self.p6_hashes or
+                sha(self.original_receipt) != self.original_receipt_hash or
+                any(sha(self.source / name) != digest for name, digest in self.staged.items())):
+            raise ValueError("VU1 PGO input changed")
+        for mode, build in self.result["builds"].items():
+            dest = self.root / mode
+            if (any(sha(dest / obj["object"]) != obj["sha256"] for obj in build["objects"].values()) or
+                    sha(self.root / ("runner-" + mode) / "ee_game_runner.exe") != build["runner_sha256"] or
+                    sha(dest / self.table) != self.result["table_sha256"]):
+                raise ValueError("VU1 PGO output changed: " + mode)
+        for name in ("raw", "merged"):
+            path = self.root / ("gameplay.profraw" if name == "raw" else "gameplay.profdata")
+            if sha(path) != self.result["profile"][name + "_sha256"]:
+                raise ValueError("VU1 profile changed")
