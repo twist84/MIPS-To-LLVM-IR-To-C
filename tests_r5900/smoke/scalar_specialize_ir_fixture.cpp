@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <vector>
 
@@ -97,6 +98,10 @@ int main(int argc, char** argv)
 
     llvm::llvm_context context("ee_scalar_specialize_test");
     llvm::module_builder builder(context);
+    if (const char* mask = std::getenv("PS2_TEST_EE_EXECUTION_PILOTS"))
+    {
+        builder.set_execution_pilots(static_cast<uint32_t>(std::strtoul(mask, nullptr, 10)));
+    }
     builder.emit_function_cfg(functions[0], insn_map, "guest_scalar_specialize_test");
 
     if (!context.write_ir_to_file(argv[1]))

@@ -40,10 +40,16 @@ def validate_pair(control_path, candidate_path):
     if (control.get("register_pilots", 0) or candidate.get("register_pilots") not in (1, 2, 3) or
             candidate["matched_static_receipt_sha256"] != sha(control_path) or
             any(control[key] != candidate[key] for key in
-                ("compiler", "compiler_flags", "scalar_readiness", "table_sha256")) or
+                ("compiler", "compiler_flags", "scalar_readiness")) or
             identity(control) != identity(candidate) or candidate["interpreter_only"]):
         raise ValueError("VU1 static comparison inputs differ")
-    changed = sum(a["object_sha256"] != b["object_sha256"]
+    from build_vu1_aot import table_object_identity
+    ext = Path(control["programs"][0]["object"]).suffix
+    if table_object_identity(control_path.parent / ("table" + ext)) != table_object_identity(
+            candidate_path.parent / ("table" + ext)):
+        raise ValueError("VU1 registration table code differs")
+    changed = sum(table_object_identity(control_path.parent / a["object"]) !=
+                  table_object_identity(candidate_path.parent / b["object"])
                   for a, b in zip(control["programs"], candidate["programs"]))
     if not changed:
         raise ValueError("VU1 register pilot produced no changed native object")

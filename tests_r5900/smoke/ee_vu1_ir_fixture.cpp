@@ -466,7 +466,10 @@ int main(int argc, char** argv)
         append(k_nop, k_end);
         append(integer(0x30u, 12u, 10u, 11u)); // E delay slot
     }
-    const auto program = ee::vu1_lift_program_ir(code, start);
+    const char* pilot = std::getenv("PS2_TEST_VU1_REGISTER_PILOTS");
+    const uint32_t register_pilots = pilot == nullptr ? 0u :
+        static_cast<uint32_t>(std::strtoul(pilot, nullptr, 10));
+    const auto program = ee::vu1_lift_program_ir(code, start, false, register_pilots);
     if (program.m_ir.empty() || (program.m_steps == 0u) != (branches || flag_case || q_case) ||
         program.m_writes_data != (conversion_case || acc_case || flag_case || q_case ||
             std::strcmp(argv[2], "stores") == 0))
