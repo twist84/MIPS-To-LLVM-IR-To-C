@@ -563,7 +563,37 @@ def disabled_scope_validation():
             path.write_bytes(original)
 
 
+def vif1_code_commit_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_vif1_code_commit_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"VIF1 skip unchanged code commit: {int(arm == 'dedup')}\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_vif1_code_commit_outputs(root)["terminal_reports_match"]
+        for name, changed in (("stdout.log", b"VIF1 skip unchanged code commit: 0\n"),
+                              ("report.json", b'{"dispatches": 41}'),
+                              ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / name
+            original = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_vif1_code_commit_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect VIF1 commit evidence accepted: " + name)
+            path.write_bytes(original)
+
+
 if __name__ == "__main__":
+    vif1_code_commit_validation()
     disabled_scope_validation()
     async_report_clock_validation()
     report_clock_validation()

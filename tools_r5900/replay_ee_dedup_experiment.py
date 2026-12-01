@@ -67,6 +67,10 @@ def validate_trace_stride_outputs(directory):
     return validate_cadence_outputs(directory, b"EE dispatch trace stride mask: ", b"0", b"1")
 
 
+def validate_vif1_code_commit_outputs(directory):
+    return validate_cadence_outputs(directory, b"VIF1 skip unchanged code commit: ", b"0", b"1")
+
+
 def validate_disabled_scope_outputs(directory):
     return validate_cadence_outputs(directory, b"EE skip disabled profile scopes: ", b"0", b"1")
 
@@ -521,6 +525,8 @@ def main():
     variant.add_argument("--experiment", type=Path)
     variant.add_argument("--trace-stride-mask", action="store_true",
                          help="compare exact modulo/mask cadence on the same O5 DLL")
+    variant.add_argument("--vif1-code-commit", action="store_true",
+                         help="compare full VIF1 publication against unchanged code-bank copy elision")
     variant.add_argument("--skip-disabled-profile-scopes", action="store_true",
                          help="compare construction vs bypass of inactive runner scopes")
     variant.add_argument("--report-clock-stride", action="store_true",
@@ -576,7 +582,7 @@ def main():
     try:
         prior_dir = args.prior_experiment.resolve() if args.prior_experiment else None
         cadence_mode = (args.trace_stride_mask or args.report_clock_stride or
-                        args.skip_disabled_profile_scopes)
+                        args.skip_disabled_profile_scopes or args.vif1_code_commit)
         if args.async_report_clock and (not args.report_clock_stride or args.sync):
             raise ValueError("--async-report-clock requires --report-clock-stride without --sync")
         if cadence_mode and (not args.control or
@@ -676,7 +682,7 @@ def main():
                        PS2_VU1_NATIVE_OVERLAP_PROFILE="1")
         if cadence_mode:
             env.update(PS2_TRACE_STRIDE_MASK="0", PS2_REPORT_CLOCK_STRIDE="1",
-                       PS2_SKIP_DISABLED_PROFILE_SCOPES="0",
+                       PS2_SKIP_DISABLED_PROFILE_SCOPES="0", PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0",
                        PS2_RUNTIME_PROFILE="0",
                        PS2_PROFILE_EE_PHASES="0", PS2_PROFILE_PCS="0",
                        PS2_PROFILE_HORIZON="0", PS2_REPORT_HOTSPOTS="0",
@@ -690,6 +696,8 @@ def main():
             candidate_env["PS2_REPORT_CLOCK_STRIDE"] = "256"
         if args.skip_disabled_profile_scopes:
             candidate_env["PS2_SKIP_DISABLED_PROFILE_SCOPES"] = "1"
+        if args.vif1_code_commit:
+            candidate_env["PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT"] = "1"
         if args.raster_lazy_setup:
             candidate_env["PS2_RASTER_LAZY_SETUP"] = "1"
         elif args.raster_tile8:
@@ -751,13 +759,14 @@ def main():
                 key: value for key, value in candidate_env.items() if env.get(key) != value}
         if cadence_mode:
             receipt["experiment_mode"] = ("report_clock_stride" if args.report_clock_stride
+                                          else "vif1_code_commit" if args.vif1_code_commit
                                           else "skip_disabled_profile_scopes" if args.skip_disabled_profile_scopes
                                           else "trace_stride_mask")
             receipt["asynchronous"] = args.async_report_clock
             receipt["environment"].update({
                 key: env[key] for key in ("PS2_VU1_AOT", "PS2_VU1_ASYNC", "PS2_GS_ASYNC",
                                          "PS2_REPORT_CLOCK_STRIDE", "PS2_REPORT_SNAPSHOT_MS",
-                                         "PS2_SKIP_DISABLED_PROFILE_SCOPES",
+                                         "PS2_SKIP_DISABLED_PROFILE_SCOPES", "PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT",
                                          "PS2_TRACE_STRIDE_MASK", "PS2_DISPATCH_TRACE_EVERY",
                                          "PS2_RUNTIME_PROFILE", "PS2_PROFILE_EE_PHASES",
                                          "PS2_REPORT_HOTSPOTS", "PS2_REPORT_BOUNDARY_TIMING",
@@ -879,6 +888,8 @@ def main():
                 receipt["trace_stride_outputs"] = validate_trace_stride_outputs(args.output)
             if args.skip_disabled_profile_scopes:
                 receipt["disabled_scope_outputs"] = validate_disabled_scope_outputs(args.output)
+            if args.vif1_code_commit:
+                receipt["vif1_code_commit_outputs"] = validate_vif1_code_commit_outputs(args.output)
             if args.report_clock_stride:
                 receipt["report_clock_outputs"] = validate_report_clock_outputs(
                     args.output, asynchronous=args.async_report_clock)
