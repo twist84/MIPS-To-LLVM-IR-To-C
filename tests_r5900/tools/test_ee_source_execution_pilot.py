@@ -140,10 +140,14 @@ if __name__ == "__main__":
                     f"elapsed_ms={ms:.1f} native_ms=1.0 report_ms=1.0 fields={fields}\n")
         first = sample(27500000, 10000, 1000)
         last = sample(40000000, 30000, 1600)
-        progress.write_text(first + last)
-        window = late_execution_window(progress, 40000000)
+        progress.write_text(first + "EE progress presents: dispatched=27500000 presents=1000\n" +
+                            last + "EE progress presents: dispatched=40000000 presents=1570\n")
+        window = late_execution_window(progress, 40000000, require_presents=True)
+        assert window["presents_per_second"] == 28.5
         assert window["guest_fields_per_second"] == 30
         assert window["dispatches_per_second"] == 625000
+        progress.write_text(first + last)
+        rejected(lambda: late_execution_window(progress, 40000000, require_presents=True))
         progress.write_text(last + first)
         rejected(lambda: late_execution_window(progress, 40000000))
         progress.write_text(first)

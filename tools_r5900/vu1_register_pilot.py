@@ -72,11 +72,36 @@ class NoNativeChange(ValueError):
     """A valid candidate produced identical native objects."""
 
 
+def inventory_sizes(path, data):
+    """COFF executable-section bytes; no guessed ELF section sizes."""
+    import struct
+    total = executable = 0
+    windows = True
+    for row in data["programs"]:
+        obj = path.parent / row["object"]
+        raw = obj.read_bytes()
+        total += len(raw)
+        if obj.suffix.lower() != ".obj":
+            windows = False
+            continue
+        # table_object_identity validates the same COFF header.
+        from build_vu1_aot import table_object_identity
+        table_object_identity(obj)
+        sections = struct.unpack_from("<H", raw, 2)[0]
+        for i in range(sections):
+            offset = 20 + 40 * i
+            size = struct.unpack_from("<I", raw, offset + 16)[0]
+            flags = struct.unpack_from("<I", raw, offset + 36)[0]
+            if flags & 0x20000000:
+                executable += size
+    return {"object_bytes": total, "executable_section_bytes": executable if windows else None}
+
+
 def validate_pair(control_path, candidate_path):
     control, candidate = receipt(control_path), receipt(candidate_path)
     def identity(data):
         return [(r["capture"], r["capture_sha256"], r["entry_pc"]) for r in data["programs"]]
-    if (control.get("register_pilots", 0) or candidate.get("register_pilots") not in range(1, 128) or
+    if (control.get("register_pilots", 0) or candidate.get("register_pilots") not in range(1, 512) or
             candidate["matched_static_receipt_sha256"] != sha(control_path) or
             any(control[key] != candidate[key] for key in
                 ("compiler", "compiler_flags", "scalar_readiness")) or
@@ -98,7 +123,9 @@ def validate_pair(control_path, candidate_path):
             "candidate_receipt_sha256": sha(candidate_path),
             "register_pilots": candidate["register_pilots"],
             "programs": len(control["programs"]), "changed_objects": changed,
-            "changed_programs": changed_programs}
+            "changed_programs": changed_programs,
+            "control_sizes": inventory_sizes(control_path, control),
+            "candidate_sizes": inventory_sizes(candidate_path, candidate)}
 
 
 def cmake_cache(path):

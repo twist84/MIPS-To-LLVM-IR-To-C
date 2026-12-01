@@ -63,13 +63,13 @@ def validate_cadence_outputs(directory, marker, baseline_value, candidate_value,
             "image_sha256": images["baseline"]}
 
 
-def late_execution_window(stderr, limit, begin=27500000):
-    """Measure guest fields and dispatch throughput, not host presentations."""
+def late_execution_window(stderr, limit, begin=27500000, require_presents=False):
+    """Measure guest fields, dispatch throughput and actual successful presents separately."""
     pattern = re.compile(
         rb"(?m)^EE progress: dispatched=(\d+) pc=0x[0-9a-fA-F]+ "
         rb"elapsed_ms=([0-9.]+) [^\r\n]* fields=(\d+)\r?$")
-    rows = [(int(d), float(ms), int(f))
-            for d, ms, f in pattern.findall(stderr.read_bytes())]
+    raw = stderr.read_bytes()
+    rows = [(int(d), float(ms), int(f)) for d, ms, f in pattern.findall(raw)]
     if not 0 < begin < limit:
         raise ValueError("invalid late execution window")
     if any(b[0] <= a[0] or b[1] < a[1] or b[2] < a[2]
@@ -83,9 +83,19 @@ def late_execution_window(stderr, limit, begin=27500000):
     seconds = (b[1] - a[1]) / 1000
     if seconds <= 0 or b[2] <= a[2]:
         raise ValueError("late execution window has no elapsed time or guest fields")
-    return {"start_dispatch": a[0], "end_dispatch": b[0], "seconds": seconds,
-            "guest_fields": b[2] - a[2], "guest_fields_per_second": (b[2] - a[2]) / seconds,
-            "dispatches_per_second": (b[0] - a[0]) / seconds}
+    result = {"start_dispatch": a[0], "end_dispatch": b[0], "seconds": seconds,
+              "guest_fields": b[2] - a[2], "guest_fields_per_second": (b[2] - a[2]) / seconds,
+              "dispatches_per_second": (b[0] - a[0]) / seconds}
+    if require_presents:
+        presents = [(int(d), int(n)) for d, n in re.findall(
+            rb"(?m)^EE progress presents: dispatched=(\d+) presents=(\d+)\r?$", raw)]
+        if ([d for d, _ in presents] != [d for d, _, _ in rows] or
+                any(b[1] < a[1] for a, b in zip(presents, presents[1:]))):
+            raise ValueError("missing or non-monotonic presentation progress")
+        counts = dict(presents)
+        count = counts[b[0]] - counts[a[0]]
+        result.update(presents=count, presents_per_second=count / seconds)
+    return result
 
 
 def execution_report_digest(report, asynchronous):
@@ -787,6 +797,8 @@ def main():
             env.update(PS2_EE_REUSE_EVENT_BUDGET="0", PS2_VU1_REQUIRE_NATIVE="1")
         if args.source_execution_check:
             env["PS2_EE_SUCCESSOR_LINKS"] = "0"
+        if args.async_source_execution:
+            env["PS2_P5Q_PRESENT_PROGRESS"] = "1"
         candidate_env = dict(env)
         if args.successor_links_only or args.with_successor_links:
             candidate_env["PS2_EE_SUCCESSOR_LINKS"] = "1"
@@ -983,7 +995,7 @@ def main():
                 receipt["async_workload"] = async_workload_evidence(args.output)
             if args.async_source_execution:
                 receipt["late_execution"] = {arm: late_execution_window(
-                    args.output / arm / "stderr.log", args.max_dispatches)
+                    args.output / arm / "stderr.log", args.max_dispatches, require_presents=True)
                     for arm in ("baseline", "control", "dedup")}
             if args.control:
                 control = receipt["control_pad_replay"]

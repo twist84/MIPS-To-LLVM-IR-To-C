@@ -279,7 +279,8 @@ def build_static(args, clang, recomp, captures, out):
             result = subprocess.run(
                 [str(recomp.resolve()), str(capture.resolve()), hex(start), str(ir)] +
                 (["--scalar-readiness"] if args.scalar_readiness else []) +
-                ([f"--register-pilots={args.register_pilots}"] if args.register_pilots else []),
+                ([f"--register-pilots={args.register_pilots}"] if args.register_pilots else []) +
+                (["--cfg-admission"] if args.cfg_admission else []),
                 capture_output=True, text=True)
             if result.returncode == 3:
                 ir.unlink(missing_ok=True)
@@ -290,7 +291,17 @@ def build_static(args, clang, recomp, captures, out):
             source = ir.read_text(encoding="utf-8")
             if args.profile_mul_corrections:
                 source = instrument_mul_corrections(source)
-            return (index, capture.name, capture_hash, start, source)
+            admission = None
+            if args.cfg_admission:
+                prefix = "VU1 CFG admission: "
+                lines = [line[len(prefix):] for line in result.stderr.splitlines()
+                         if line.startswith(prefix)]
+                if len(lines) != 1:
+                    raise ValueError("missing VU1 CFG admission: " + capture.name)
+                admission = json.loads(lines[0])
+                if admission.get("supported") is not True:
+                    raise ValueError("invalid VU1 CFG admission: " + capture.name)
+            return (index, capture.name, capture_hash, start, source, admission)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             lifted = list(pool.map(build_one, enumerate(captures)))
         # Reindex supported captures densely so the static table has no holes.
@@ -302,7 +313,7 @@ def build_static(args, clang, recomp, captures, out):
         if args.match_static_receipt is not None and len(supported) != len(captures):
             raise ValueError("matched static inventory lost a supported program")
         def emit_one(item):
-            index, (_, capture, capture_hash, start, source) = item
+            index, (_, capture, capture_hash, start, source, admission) = item
             ir = ir_dir / f"program_{index}.ll"
             ir.write_text(package_program(source, index, args.profile_mul_corrections),
                           encoding="utf-8")
@@ -311,7 +322,8 @@ def build_static(args, clang, recomp, captures, out):
             return {"capture": capture, "capture_sha256": capture_hash, "entry_pc": start,
                     "ir_sha256": digest(ir), "object": obj.name, "object_sha256": digest(obj),
                     "q_sync_sites": source.count("call void @vu_q_sync("),
-                    "p_sync_sites": source.count("call void @vu_scalar_sync(")}
+                    "p_sync_sites": source.count("call void @vu_scalar_sync("),
+                    **({"cfg_admission": admission} if admission is not None else {})}
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             inventory = list(pool.map(emit_one, enumerate(supported)))
         table = ir_dir / "table.ll"
@@ -388,8 +400,9 @@ def main():
     parser.add_argument("--static-only", action="store_true", help="Build only the static inventory")
     parser.add_argument("--scalar-readiness", action="store_true",
                         help="experimental Q/P readiness IR analysis; requires matched static inventory")
-    parser.add_argument("--register-pilots", type=int, choices=range(128), default=0,
-                        help="matched static IR mask: VF/ACC=1, VI=2, readiness=4, fixed stall=8, MAC=16, STATUS=32, zero MUL=64")
+    parser.add_argument("--register-pilots", type=int, choices=range(512), default=0,
+                        help="matched static IR mask: VF/ACC=1, VI=2, readiness=4, fixed stall=8, MAC=16, STATUS=32, zero MUL=64, state-set=128, MAC liveness=256")
+    parser.add_argument("--cfg-admission", action="store_true", help="archive generator CFG admission diagnostics")
     parser.add_argument("--match-static-receipt", type=Path,
                         help="build exactly the supported captures authenticated by a static receipt")
     parser.add_argument("--opt", choices=("0", "1", "2", "3"), default="3")
@@ -403,6 +416,8 @@ def main():
     parser.add_argument("--package-set", action="store_true",
                         help="build matched individual, static and combined configurations")
     args = parser.parse_args()
+    if args.cfg_admission and args.match_static_receipt is None:
+        parser.error("--cfg-admission requires --match-static-receipt")
     if args.register_pilots and args.match_static_receipt is None:
         parser.error("--register-pilots requires --match-static-receipt")
     if args.scalar_readiness and args.match_static_receipt is None:

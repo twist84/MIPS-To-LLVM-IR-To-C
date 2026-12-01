@@ -71,6 +71,7 @@ int main()
         const bool scalar_wait = (random() & 1u) != 0u;
         const uint32_t wait = scalar_wait ? random() % 12u : 0u;
         const auto successor = ee::vu1_ready_successor(interval, use, scalar_wait);
+        const auto exact_successor = ee::vu1_concrete_ready_successor(concrete, use, wait);
         for (auto& remaining : concrete)
         {
             remaining = static_cast<uint8_t>(std::max(0, int(remaining) - int(exact) - int(wait)));
@@ -83,7 +84,7 @@ int main()
         concrete[128u + use.m_vi_load] = remaining_write;
         for (uint32_t i = 0; i < concrete.size(); ++i)
         {
-            if (concrete[i] < successor.m_low[i] || concrete[i] > successor.m_high[i])
+            if (concrete[i] != exact_successor[i] || concrete[i] < successor.m_low[i] || concrete[i] > successor.m_high[i])
             {
                 return 2;
             }
@@ -95,6 +96,63 @@ int main()
             return 3;
         }
     }
-    std::puts("VU1 bounded readiness: 50000 concrete transfers and 200000 plans");
+    ee::s_ee_vu1_use correlated{};
+    correlated.m_read_lane_count = 2u;
+    correlated.m_read_lanes[0] = 0u;
+    correlated.m_read_lanes[1] = 1u;
+    ee::t_vu1_ready_state left{}, right{};
+    left[0] = 3u;
+    right[1] = 3u;
+    const auto plan = ee::vu1_make_state_ready_plan({left, right}, correlated, false);
+    if (plan.m_fixed_issue != 3u || plan.m_checks.any())
+    {
+        return 4;
+    }
+    right[1] = 2u;
+    const auto ambiguous = ee::vu1_make_state_ready_plan({left, right}, correlated, false);
+    if (ambiguous.m_fixed_issue != 0u || ambiguous.m_checks.count() != 2u)
+    {
+        return 5;
+    }
+    std::bitset<2048> reached, ending, producers, observers;
+    std::array<uint32_t, 2048> direct, alternate;
+    direct.fill(0xffffffffu);
+    alternate.fill(0xffffffffu);
+    for (uint32_t i = 0u; i <= 10u; ++i)
+    {
+        reached.set(i);
+        if (i < 10u)
+        {
+            direct[i] = (i + 1u) * 8u;
+        }
+        if (i < 9u)
+        {
+            producers.set(i);
+        }
+    }
+    observers.set(9u);
+    ending.set(10u);
+    auto dead = ee::vu1_dead_mac_plan(reached, ending, producers, observers,
+        direct, alternate, true);
+    if (!dead.test(0u) || dead.count() != 1u)
+    {
+        return 6;
+    }
+    alternate[3u] = 9u * 8u;
+    dead = ee::vu1_dead_mac_plan(reached, ending, producers, observers,
+        direct, alternate, true);
+    if (dead.any())
+    {
+        return 7;
+    }
+    alternate[3u] = 3u * 8u; // branch permits an infinite path before next write
+    producers.reset(3u);
+    dead = ee::vu1_dead_mac_plan(reached, ending, producers, observers,
+        direct, alternate, false);
+    if (dead.test(2u) || dead.test(8u) || !dead.test(0u))
+    {
+        return 8;
+    }
+    std::puts("VU1 bounded readiness: 50000 concrete transfers, 200000 interval plans, correlated states and MAC liveness proofs");
     return 0;
 }

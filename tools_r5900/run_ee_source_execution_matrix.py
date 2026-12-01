@@ -17,10 +17,12 @@ ARMS = ("source-cop1", "source-vu0", "source-accounting", "successor-links",
         "vu1-vf-acc", "vu1-vi", "source-combined")
 P5P_ARMS = ("source-accounting", "vu1-ready-prune", "vu1-fixed-stalls",
             "vu1-deferred-mac", "vu1-status-fold", "vu1-zero-mul", "p5p-combined")
-P5Q_ASYNC_ARMS = ("vu1-ready-prune", "vu1-fixed-stalls", "source-accounting")
+P5Q_SYNC_ARMS = ("source-accounting", "vu1-state-set", "vu1-mac-liveness")
+P5Q_ASYNC_ARMS = ("vu1-ready-prune", "vu1-fixed-stalls") + P5Q_SYNC_ARMS
 VU1_MASKS = {"vu1-vf-acc": 1, "vu1-vi": 2, "source-combined": 3,
              "vu1-ready-prune": 4, "vu1-fixed-stalls": 8,
-             "vu1-deferred-mac": 16, "vu1-status-fold": 32, "vu1-zero-mul": 64}
+             "vu1-deferred-mac": 16, "vu1-status-fold": 32, "vu1-zero-mul": 64,
+             "vu1-state-set": 128, "vu1-mac-liveness": 256}
 
 
 def winning_configuration(rows):
@@ -42,17 +44,27 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--max-dispatches", type=int, default=40000000)
     p.add_argument("--p5p", action="store_true", help="run the P5p compiler and expanded-accounting matrix")
+    p.add_argument("--p5q-sync", action="store_true", help="P5q independent synchronous candidates")
+    p.add_argument("--p5q", action="store_true", help="run P5q sync and async phases and separate diagnostics")
+    p.add_argument("--async-recording", type=Path, help="optional independently recorded async PAD input for --p5q")
     p.add_argument("--p5q-async", action="store_true",
                    help="independent strict asynchronous P5q validation; accounting only after sync repeat")
     p.add_argument("--accounting-top", type=int, default=128,
                    help="P5p: select this many PCs by cost and by calls")
-    p.add_argument("--modes", nargs="+", choices=tuple(dict.fromkeys(ARMS + P5P_ARMS)))
+    p.add_argument("--modes", nargs="+", choices=tuple(dict.fromkeys(ARMS + P5P_ARMS + P5Q_SYNC_ARMS)))
     a = p.parse_args()
-    if a.p5q_async:
-        a.p5p = True
+    if sum((a.p5p, a.p5q, a.p5q_sync, a.p5q_async)) > 1:
+        p.error("select one batch")
+    if a.p5q and a.modes:
+        p.error("the unified P5q batch chooses independent modes automatically")
+    if a.async_recording and not a.p5q:
+        p.error("--async-recording is for unified --p5q")
+    if a.p5q or a.p5q_async or a.p5q_sync:
         if a.repeats < 2 or a.max_dispatches <= 27500000:
             p.error("P5q requires at least two repeats and a late dispatch window")
-    order = P5Q_ASYNC_ARMS if a.p5q_async else P5P_ARMS if a.p5p else ARMS
+        a.p5p = True
+    order = (P5Q_ASYNC_ARMS if a.p5q_async else P5Q_SYNC_ARMS if a.p5q_sync or a.p5q
+             else P5P_ARMS if a.p5p else ARMS)
     a.modes = a.modes or (P5Q_ASYNC_ARMS[:2] if a.p5q_async else order)
     if not set(a.modes).issubset(order) or not 1 <= a.accounting_top <= 512:
         p.error("select modes from the requested batch; accounting-top must be 1–512")
@@ -68,6 +80,9 @@ def main():
         p.error("fresh matrix output outside active cache, disc and build required")
     root = Path(__file__).resolve().parents[1]
     tool = root / "tools_r5900"
+    if a.p5q:
+        from run_p5q_batch import run_batch
+        return run_batch(a, tool)
     host = a.out / "host-build"
     config, control_receipt = host_configuration(root, a.build_dir, host)
     control_receipt = control_receipt.resolve(strict=True)
@@ -142,6 +157,8 @@ def main():
                             "--jobs", a.jobs]
                 if control_vu1["scalar_readiness"]:
                     vu1_args.append("--scalar-readiness")
+                if a.p5q_sync or a.p5q_async:
+                    vu1_args.append("--cfg-admission")
                 if script("build_vu1_aot.py", [*vu1_args, "--out", reproduced],
                           a.out / "vu1-control-reproduction.log"):
                     raise ValueError("matched VU1 control rebuild refused")
@@ -293,12 +310,25 @@ def main():
                         mean = (aa + ab) / 2
                         trial.update(seconds=[aa, ab, b], aa_percent=abs(aa-ab)/mean*100,
                                      improvement_percent=(mean-b)/mean*100)
+                    if a.p5q_async and trial.get("late_execution"):
+                        late = trial["late_execution"]
+                        for metric in ("guest_fields_per_second", "presents_per_second", "dispatches_per_second"):
+                            x, y, z = (late[arm][metric] for arm in ("baseline", "control", "dedup"))
+                            mean = (x + y) / 2
+                            if mean > 0:
+                                trial[metric + "_comparison"] = {"aa_percent": abs(x-y)/mean*100,
+                                    "gain_percent": (z-mean)/mean*100}
                 row["runs"].append(trial)
                 if code or not trial.get("outputs"):
                     row["error"] = "replay correctness gate failed"
                     break
             row["repeatable_gain"] = (not row["error"] and len(row["runs"]) >= 2 and
                 all(r.get("improvement_percent", 0) > r.get("aa_percent", 0) for r in row["runs"]))
+            if a.p5q_async:
+                row["late_repeatable_gain"] = row["repeatable_gain"] and all(
+                    r.get("presents_per_second_comparison", {}).get("gain_percent", 0) >
+                    r.get("presents_per_second_comparison", {}).get("aa_percent", 0)
+                    for r in row["runs"])
     except (OSError, ValueError, KeyError) as error:
         errors.append(str(error))
     matched = True
@@ -318,7 +348,7 @@ def main():
     summary = a.out / "matrix.json"
     summary.write_text(json.dumps({"schema": "ee-source-execution-matrix-v1",
         "cross_arm_identity_match": matched and identity is not None,
-        "batch": "p5q-async" if a.p5q_async else "p5p" if a.p5p else "p5o",
+        "batch": "p5q-async" if a.p5q_async else "p5q-sync" if a.p5q_sync else "p5p" if a.p5p else "p5o",
         "host": host_info, "errors": errors, "arms": rows}, indent=2) + "\n", encoding="utf-8")
     with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as z:
         z.write(summary, "matrix.json")
