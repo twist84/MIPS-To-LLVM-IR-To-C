@@ -727,3 +727,48 @@ regressions with CTest. Next use evidence to assess whether
 larger exact scheduler slices or worker execution changes are
 worth pursuing, rather than extrapolating gains from small
 isolated helper changes. No production defaults modified.
+
+### P14 measured boundary result and P15 host CPU placement
+
+P14 2/2 complete, 40M dispatches, 2509 fields, 2446/582 PAD
+polls, 382023 VIF1 starts, identical runner, both framebuffer
+SHA-256 hashes independently verified against P5u reference,
+zero fallback/worker failures/rejections/waits or IOP debt.
+Horizon 40M samples: barrier 30090794 (75.226985%), IOP
+9909180 (24.77295%), scanout/timer/COP0 23/2/1, unknown 0.
+Entry VIF1 pending 24111636 (60.27909%); SIF0 only 15543863,
+passive SIF0 11023662; DMA started barriers 4736097, GS worker
+barriers 1120659. Overlapping categories, not independent.
+Normal before actual deadline 1487511 (3.72%), IOP lookahead
+5230268 (13.08%), MMIO/VU/COP0-quiet lookahead 5146874 (12.87%),
+bounded ALU candidates/matches/owner matches 954574 (2.39%);
+certificates disabled. No evidence that broad boundary elimination
+is safe. Overlap arm collected worker 12.8718018s, native EE
+intersection 5.8056139s (45.103%), 19026208 intervals,
+23183942 pending boundaries, 33145 completed at entry, 37519
+at exit, queue .1275553s, zero blocking waits. One pending
+terminal job. Nonintersection time can include IOP/GS/other
+concurrent main-thread work, not EE idleness. Diagnostic wall
+36.265/35.906s, final-5M 35.053/33.793Hz; not throughput controls.
+P14 CI 8/8 passed.
+
+P15 --host-core-placement P10_ARCHIVE tests OS CPU placement,
+not guest scheduling. Same P6 runner, original O5 DLL, batch 8,
+stride 1, field join off, P7 disabled, no detailed profiling.
+Two serial A/A/B repeats: unrestricted Windows scheduling
+versus two separate physical cores sharing an enumerated L3
+cache, one logical processor per core. Require single Windows
+processor group and MSVC-compatible native thread handles;
+query allowed process mask and physical-core/cache masks,
+verify selected thread masks after SetThreadAffinityMask.
+No process affinity change, no GS/driver placement change,
+no fixed CPU numbering or SMT-topology guess. Refuse if topology
+or accounting unavailable. Both policies record endpoint EE
+thread, VU1 thread and whole-process CPU time (100ns units);
+not per-dispatch timing or critical-path proof. Other thread
+CPU residual approximate because samples are not simultaneous.
+Compile-time synthetic core selection cases and Python receipt
+regression added. Authenticate P10 image/work/input evidence,
+record actual masks and wall/field/late/CPU timing. No new guest
+arithmetic, no IR recovery, no production default. Windows
+retail placement/throughput and CI remain unverified.
