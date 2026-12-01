@@ -570,3 +570,46 @@ gameplay archive. Selection is not proof of dynamic owner; preserve
 active cache and DLL, no new source lowering or arithmetic changes.
 Diagnostic only; no performance gain claimed. Next inspect actual
 reached source and pick focused, independently tested IR changes.
+
+### P10 result and P11 EE VU0 packed correction
+
+P10 complete, no archive error, 40M dispatches, 2509 fields,
+2446 PAD polls, 582 scripted polls, 55 VU1 registration slots,
+446587399 native pairs, 83075 worker submissions/collections, zero
+worker failure/rejection/fallback/wait, exact P5u framebuffer.
+38.125s instrumented wall and 30.601Hz final-5M are diagnostic only.
+Profile 35000001..39500000 records 4500000 dispatches at 2569 PCs.
+39 selected PCs and 29 verified IR modules cover 423.6833ms of
+1040.5101ms exclusive native boundary cost (40.72%). Independently
+checked all 29 IR hashes against cache and selection, metadata and
+CSV SHA-256.
+
+Five VU0-heavy exact entries (108220, 1068e0, 106a20, 106950,
+106aa0) cost 145.2484ms exclusive (13.96% of native boundary),
+42.0185ms nested, 221437 calls, 6477858 guest attempts. The largest
+108220 (55.3931ms exclusive) executes sixteen specialized VU0
+FMAC calls per invocation, four chains of MUL/MADD with ACC;
+106a20 and 106950 execute four specialized calls each; 1068e0
+executes three (one vector multiply, two single-lane adds).
+All five contain byte-identical vu_mul4 and vu_mul_correct4 helpers.
+Costs include other instructions and boundary overhead, not only
+FMAC arithmetic.
+
+P11 --ee-vu0-packed accepts the P10 gameplay archive, checks
+baseline DLL/ELF/memcard/static inventory/metadata/cache hashes and
+workload, extracts the nested authenticated selection into a fresh
+output, and reuses the isolated O5 pilot builder with vu0-packed.
+Apply the already tested P6 narrow Booth correction only to the
+five selected EE modules. Reproduce original O5 object hashes,
+use the same backend/flags, size guard 110%, unchanged external
+entry inventory and retain non-target objects. Compile in parallel;
+link a separate experimental DLL. All six A/A/B runs share the
+same two-module P6 VU1 runner; P7 options and detailed profiling
+disabled. Log DLL hashes, plans, wall/field/final-window metrics,
+exact reference image, controller and guest-work comparison. No
+production defaults, no C++ arithmetic change, no active cache
+overwrite or IR regeneration. Local LLVM 20.1.8 verified all five
+captured full original/transformed IR modules; extracted identical
+arithmetic helpers passed 128000 exact lane comparisons at O0/O3
+including constructed correction-boundary products. Retail Windows
+O5 native object emission, link and throughput remain to be tested.

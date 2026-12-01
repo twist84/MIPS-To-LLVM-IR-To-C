@@ -13,6 +13,7 @@ import sys
 import zipfile
 
 from ee_vector_discard import vector_discard
+from vu1_packed_correction import packed_correction
 from ee_counter_tail import counter_tail
 from ee_execution_pilot import MODES as EXECUTION_MODES, PIPELINES
 from ee_source_execution_pilot import SOURCE_MODES, regenerate
@@ -40,6 +41,14 @@ def inline_single_use(raw):
         return match[0][:-2] + b" alwaysinline {"
     result = HEADER.sub(rewrite, raw)
     return result, names
+
+
+def packed_vu0(raw):
+    """Apply the already tested exact VU vector multiply correction to EE IR."""
+    if not re.search(rb"\bcall i32 @ee_vu0_ir_fmac_s[0-9_]+(?:true|false)\(", raw):
+        raise ValueError("no specialized VU0 FMAC call in selected EE module")
+    transformed, _ = packed_correction(raw.decode("utf-8"))
+    return transformed.encode("utf-8"), ["vu_mul4", "vu_mul_correction_delta4"]
 
 
 def select_inline_modules(selected):
@@ -203,6 +212,8 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8,
             raise ValueError("no selected modules eligible for " + mode)
         pilot = [by_name[name] for name in names]
     else:
+        if mode == "vu0-packed" and not 1 <= jobs <= 16:
+            raise ValueError("parallel pilot requires 1–16 jobs")
         pilot = [by_pc[pc] for pc in DISCARD_PILOT]
     for fn in pilot:
         name = Path(fn["ir_path"]).name
@@ -216,6 +227,9 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8,
             trials[name] = (source_changed[name], [mode], None, fn["host_symbol"])
         elif mode == "hot-o3" or mode in EXECUTION_MODES:
             trials[name] = (raw, [], None, fn["host_symbol"])
+        elif mode == "vu0-packed":
+            changed, helpers = packed_vu0(raw)
+            trials[name] = (changed, helpers, None, fn["host_symbol"])
         else:
             changed, helpers = (vector_discard(raw) if mode == "vector-discard"
                                 else counter_tail(raw) if mode == "counter-tail"
@@ -231,14 +245,14 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8,
     staged.mkdir()
     rows = []
     compiled = {}
-    parallel = mode == "hot-o3" or mode in EXECUTION_MODES or mode in SOURCE_MODES
+    parallel = mode in ("hot-o3", "vu0-packed") or mode in EXECUTION_MODES or mode in SOURCE_MODES
     if parallel:
         tasks = [(name, raw, manifest["target_triple"], symbol, records[name]["sha256"],
                   staged / (Path(name).stem + "." + mode + ".o"))
                  + ((mode,) if mode in EXECUTION_MODES else ())
                  for name, (raw, _, _, symbol) in trials.items()]
         worker = execution_trial if mode in EXECUTION_MODES else hot_o3_trial
-        if mode in SOURCE_MODES:
+        if mode in SOURCE_MODES or mode == "vu0-packed":
             tasks = [(name, selected[name], raw, manifest["target_triple"], symbol,
                       records[name]["sha256"], staged / (Path(name).stem + "." + mode + ".o"))
                      for name, (raw, _, _, symbol) in trials.items()]
@@ -258,7 +272,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8,
                                     "O5", object_output=destination)
         # A speed-oriented discard branch can cost some static bytes.
         # Bound growth per module; keep the original stricter inline gate.
-        size_percent = 110 if mode in EXECUTION_MODES or mode in SOURCE_MODES else {"inline": 100, "vector-discard": 110, "hot-o3": 150, "counter-tail": 110}[mode]
+        size_percent = 110 if mode in EXECUTION_MODES or mode in SOURCE_MODES else {"inline": 100, "vector-discard": 110, "hot-o3": 150, "counter-tail": 110, "vu0-packed": 110}[mode]
         accepted = (candidate["sha256"] != control["sha256"]
                     and candidate["object_bytes"] * 100 <= control["object_bytes"] * size_percent
                     and candidate["executable_bytes"] * 100 <= control["executable_bytes"] * size_percent)
@@ -274,6 +288,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8,
                                       experimental_vector_discard=(mode == "vector-discard"),
                                       experimental_hot_o3=(mode == "hot-o3"),
                                       experimental_counter_tail=(mode == "counter-tail"),
+                                      experimental_vu0_packed=(mode == "vu0-packed"),
                                       **({"experimental_execution_pipeline": mode,
                                           "optimized_ir_sha256": candidate["optimized_ir_sha256"]}
                                          if mode in EXECUTION_MODES else {}))
@@ -292,6 +307,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8,
                                                 "vector-discard": "O5-vector-discard",
                                                 "hot-o3": "O5-profile-selected-O3",
                                                 "counter-tail": "O5-counter-tail",
+                                                "vu0-packed": "O5-vu0-packed",
                                                 **{m: "O5-" + m for m in EXECUTION_MODES + tuple(SOURCE_MODES)}}[mode],
                    production_cache_compatible=False)
     (staged / "objects.json").write_text(json.dumps(overlay, indent=2) + "\n", encoding="utf-8")
@@ -307,6 +323,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8,
                  "vector-discard": "experimental_vector_discard",
                  "hot-o3": "experimental_hot_o3",
                  "counter-tail": "experimental_counter_tail",
+                 "vu0-packed": "experimental_vu0_packed",
                  **{m: "experimental_execution_" + m.replace("-", "_") for m in EXECUTION_MODES + tuple(SOURCE_MODES)}}[mode],
         **({"source_regeneration": source_evidence} if source_evidence is not None else {}),
         "selection_profile_sha256": receipt["profile_sha256"],
@@ -341,7 +358,7 @@ def main():
     parser.add_argument("--ir", type=Path, required=True)
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--mode", choices=("inline", "vector-discard", "hot-o3", "counter-tail") + EXECUTION_MODES + tuple(SOURCE_MODES), default="inline")
+    parser.add_argument("--mode", choices=("inline", "vector-discard", "hot-o3", "counter-tail", "vu0-packed") + EXECUTION_MODES + tuple(SOURCE_MODES), default="inline")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--recompiler", type=Path)
     parser.add_argument("--elf", type=Path)
