@@ -99,7 +99,7 @@ def gameplay_window(raw, first, last):
             "dispatches_per_second": (b[0] - a[0]) / seconds}
 
 
-def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack, reuse_code, suffix_profile, batch_vu1, batch_probe):
+def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack, reuse_code, suffix_profile, batch_vu1, batch_probe, batch_limit):
     if run["returncode"] != 4 or not terminal_budget(folder, limit):
         raise ValueError("runner failed or did not reach requested dispatch budget")
     report = read_json(folder / "report.json")
@@ -113,6 +113,8 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
         raise ValueError("requested field policy not selected")
     if f"VU1 background poll stride: {poll_stride}".encode() not in stdout:
         raise ValueError("requested VU1 background poll cadence not selected")
+    if f"VIF1 batch VU1 limit: {batch_limit}".encode() not in stdout:
+        raise ValueError("requested VU1 batch limit not selected")
     if f"VIF1 batch VU1 probe: {batch_probe}".encode() not in stdout:
         raise ValueError("requested VU1 batch probe policy not selected")
     if f"VIF1 batch VU1 launches: {batch_vu1}".encode() not in stdout:
@@ -147,7 +149,7 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
     batched_jobs, extra_launches = map(int, batches[0])
     if ((not batch_vu1 and (batched_jobs or extra_launches)) or
             not 0 <= batched_jobs <= worker["collected_jobs"] or
-            not batched_jobs <= extra_launches <= 7 * batched_jobs):
+            not batched_jobs <= extra_launches <= (batch_limit - 1) * batched_jobs):
         raise ValueError("invalid VU1 batch accounting")
     probe = None
     if batch_probe:
@@ -160,7 +162,7 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
         if (launches != worker["submitted_jobs"] or len(reasons) != len(stops) or
                 sum(reasons.values()) != launches or not 0 <= path2 <= launches or
                 not 0 <= original <= relaxed <= launches or relaxed - original > path2 or
-                not relaxed <= extra <= 7 * relaxed or
+                not relaxed <= extra <= (batch_limit - 1) * relaxed or
                 any(not 0 <= reason <= 137 or count <= 0 for reason, count in reasons.items())):
             raise ValueError("invalid VU1 batch probe accounting")
         probe = {"launches": launches, "path2_prefix": path2,
@@ -201,6 +203,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--batch-vu1-limits", nargs="+", type=int, choices=(16, 32),
+                          help="compare larger batches against shared 8-launch A/A controls")
     variants.add_argument("--batch-vu1-probe", action="store_true",
                           help="one shadow-only run measuring original and PATH2-relaxed planner eligibility")
     variants.add_argument("--batch-vu1", action="store_true",
@@ -219,6 +223,8 @@ def main():
         p.error("invalid field range or build job count")
     if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
         p.error("duplicate poll strides")
+    if a.batch_vu1_limits and len(set(a.batch_vu1_limits)) != len(a.batch_vu1_limits):
+        p.error("duplicate batch limits")
     if a.out.exists() or a.out.with_suffix(".zip").exists():
         p.error("use a fresh output directory")
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
@@ -269,7 +275,10 @@ def main():
         a.runner = save_runner(a.out / "host-build", a.out / "runner")
         a.timeout_seconds = 600
         summary["runner_sha256"] = sha(a.runner)
-        if a.batch_vu1_probe:
+        if a.batch_vu1_limits:
+            arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0)] + [
+                (f"batch-{limit}", 0, 1, 0, 0) for limit in a.batch_vu1_limits]
+        elif a.batch_vu1_probe:
             arms = [("probe", 0, 1, 0, 0)]
         elif a.batch_vu1:
             arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
@@ -282,30 +291,34 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(a.batch_vu1 and arm[0] == "candidate")) for arm in arms]
+        arms = [(*arm, int(bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+                 int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
+                for arm in arms]
         summary["arms"] = arms
         for repeat in range(1, (1 if a.batch_vu1_probe else a.repeats) + 1):
             group = []
-            for name, join, stride, prepare_unpack, reuse_code, batch_vu1 in arms:
+            for name, join, stride, prepare_unpack, reuse_code, batch_vu1, batch_limit in arms:
                 folder = a.out / f"r{repeat}-{name}"
-                print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride} prepare unpack={prepare_unpack} reuse code={reuse_code} batch VU1={batch_vu1}", flush=True)
+                print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride} prepare unpack={prepare_unpack} reuse code={reuse_code} batch VU1={batch_vu1} limit={batch_limit}", flush=True)
                 row = run_one(a, library, folder, dict(env, PS2_VU1_JOIN_AT_FIELD=str(join),
                               PS2_VU1_BACKGROUND_POLL_STRIDE=str(stride),
                               PS2_VIF1_PREPARE_NARROW_UNPACK=str(prepare_unpack),
                               PS2_VIF1_REUSE_STAGED_CODE=str(reuse_code),
                               PS2_VIF1_BATCH_VU1_LAUNCHES=str(batch_vu1),
+                              PS2_VIF1_BATCH_VU1_LIMIT=str(batch_limit),
                               PS2_VIF1_BATCH_VU1_PROBE=str(int(a.batch_vu1_probe)),
                               PS2_VIF1_LAUNCH_SUFFIX_PROFILE=str(int(a.reuse_staged_code)),
                               PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0"))
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
-                           batch_vu1=batch_vu1, batch_vu1_probe=int(a.batch_vu1_probe), folder=folder.name)
+                           batch_vu1=batch_vu1, batch_limit=batch_limit,
+                           batch_vu1_probe=int(a.batch_vu1_probe), folder=folder.name)
                 summary["runs"].append(row)
                 try:
                     row.update(validate_gameplay(folder, row, a.max_dispatches,
                                                  a.first_field, a.last_field, join, stride, prepare_unpack,
                                                  reuse_code, a.reuse_staged_code, batch_vu1,
-                                                 int(a.batch_vu1_probe)))
+                                                 int(a.batch_vu1_probe), batch_limit))
                 except (OSError, KeyError, ValueError) as error:
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
@@ -329,13 +342,16 @@ def main():
                             "aa_percent": abs(x-y)/mean*100, "gain_percent": (z-mean)/mean*100}
                 comparison["batch_vu1_exercised"] = candidate["extra_launches"] > 0
                 comparison["worker_submissions_avoided"] = candidate["extra_launches"]
+                jobs = statistics.mean(row["worker"]["submitted_jobs"] for row in group[:2])
+                comparison["worker_submission_reduction_vs_controls_percent"] = (
+                    (jobs - candidate["worker"]["submitted_jobs"]) / jobs * 100 if jobs else None)
                 comparison["prepared_unpack_exercised"] = candidate["prepared_unpack_commands"] > 0
                 comparison["staged_code_reuse_exercised"] = candidate["staged_code_reuses"] > 0
                 comparison["staged_code_bytes_not_copied"] = candidate["staged_code_reuses"] * 16384
                 polls = statistics.mean(row["worker"]["controller_poll_calls"] for row in group[:2])
                 comparison["poll_reduction_percent"] = (polls - candidate["worker"]["controller_poll_calls"]) / polls * 100 if polls else None
                 group_result[candidate["arm"]] = comparison
-            summary.setdefault("comparisons", []).append(group_result if a.poll_strides else group_result["candidate"])
+            summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits else group_result["candidate"])
         if hashes != {key: sha(path) for key, path in inputs.items()} or inventory != receipt(control):
             raise ValueError("source assets changed")
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:

@@ -324,3 +324,33 @@ off, other experimental options disabled. Check actual extra launches,
 worker job count, native pairs, final scene and sustained 3D throughput.
 No default promotion, no guest IR changes, no claim of performance gain
 until measured. P5a parent/submodule CI all eight passed.
+
+### P5b results and P5c configurable batch bounds
+
+P5b: six of six complete with identical input hashes, 55 native programs,
+582 scripted polls each, no reported VU worker failure, VIF start rejection,
+IOP fault or interpreter fallback. All final images show the same training
+arena; both candidates match original P5u reference image SHA-256.
+Control/candidate means: wall 34.121/33.094s (-3.01%), field window
+35.060/36.942 Hz (+5.37%), final-5M 34.739/36.638 Hz (+5.47%).
+Final-5M candidate gains +6.065/+4.874% versus A/A variation
+0.664/0.443%. Native pairs 446.624M/446.506M (-0.026%).
+Worker submissions 382668/83062 (-78.29%); actual extra launches
+299517/299484 in candidates. Worker queue time 313/84ms (-73.13%).
+Worker execution time remains approximately 12.2s. Both candidates
+end at field 2509, controls 2511–2514. No strict timing equivalence
+required. 8-launch batching is a validated opt-in for this workload,
+not yet a general-game default. Enable with PS2_VIF1_BATCH_VU1_LAUNCHES=1.
+
+P5c varies only the batch limit, through PS2_VIF1_BATCH_VU1_LIMIT=8/16/32.
+Descriptor capacity grows to 256; the original 8-launch bound still
+uses at most 64 suffix commands, 16/32 use 128/256. The opcode whitelist,
+FLUSHA/DIRECT/MSCALF boundaries, rollback and ordered publication
+remain unchanged. Added a 65-launch sequential-equivalence fixture
+checking the exact split count and TOPS. --batch-vu1-limits 16 32 runs
+shared A/A controls with 8-launch batching and two candidates per repeat
+(eight executions at two repeats). Check both windows, scene, work
+counts, actual additional launches and incremental job reduction vs
+8-launch controls. No new default or lowering change. Larger batches
+may affect host-visible completion latency; measured performance and
+functional review are required before selecting them.
