@@ -300,9 +300,9 @@ def capture_hot_ee_ir(a, folder, root):
     return {"profile_window": [first, last], "selection": result}
 
 
-def prepare_ee_vu0_packed(a, hashes, env, library):
-    """Authenticate a completed P10 capture before creating an isolated EE DLL."""
-    with zipfile.ZipFile(a.ee_vu0_packed) as archive:
+def authenticate_p10(a, hashes, env):
+    """Authenticate a completed P10 capture before an isolated EE experiment."""
+    with zipfile.ZipFile(a.ee_vu0_packed or a.ee_hot_layout) as archive:
         capture = json.loads(archive.read("gameplay-throughput.json"))
         if (capture["schema"] != "ps2-gameplay-throughput-v1" or capture["error"] is not None
                 or not capture["attribution_only"] or len(capture["runs"]) != 1):
@@ -331,6 +331,11 @@ def prepare_ee_vu0_packed(a, hashes, env, library):
         captured = json.loads(archive.read("selection.json"))
         if captured != capture["ee_hot_ir"]["selection"]:
             raise ValueError("P10 selection receipt differs")
+    return selection, reference
+
+
+def prepare_ee_vu0_packed(a, hashes, env, library):
+    selection, reference = authenticate_p10(a, hashes, env)
     target = a.out / "ee-vu0-packed"
     command = [sys.executable, str(Path(__file__).with_name("build_ee_fmac_inline_experiment.py")),
                str(selection), "--ir", str(a.profile / "ir"), "--profile", str(a.profile),
@@ -348,6 +353,91 @@ def prepare_ee_vu0_packed(a, hashes, env, library):
     return candidate, plan, reference
 
 
+def prepare_ee_hot_layout(a, hashes, env, library):
+    """Relink identical authenticated guest objects; vary only guest input order."""
+    from ee_hot_layout import map_addresses, layout_metrics
+    import hashlib
+    selection, reference = authenticate_p10(a, hashes, env)
+    metadata_path = a.profile / "ir" / "ee_functions.json"
+    object_dir = a.profile / "objects"
+    cache = read_json(a.profile / "translation-cache.json")
+    manifest_path = object_dir / "objects.json"
+    manifest = read_json(manifest_path)
+    if manifest.get("experimental_mixed_pipeline") or manifest.get("optimization_level") != 5:
+        raise ValueError("layout requires original O5 object inventory")
+    with zipfile.ZipFile(selection) as archive:
+        receipt = json.loads(archive.read("selection.json"))
+        if (receipt["metadata_sha256"] != hashes["ee_metadata"] or
+                archive.read("ee_functions.json") != metadata_path.read_bytes()):
+            raise ValueError("layout source metadata differs")
+        for name, digest in receipt["modules"].items():
+            if (Path(name).name != name or not name.endswith(".ll") or
+                    hashlib.sha256(archive.read("ir/" + name)).hexdigest() != digest or
+                    cache["ir_hashes"].get(name) != digest or
+                    sha(a.profile / "ir" / name) != digest):
+                raise ValueError("layout source module differs: " + name)
+    # Rank unique modules by first appearance in the cost-ranked capture.
+    # Resume owners are candidates, not asserted dynamic ownership.
+    order = list(dict.fromkeys(
+        name for row in receipt["selected"]
+        for name in row["exact_entry_modules"] + row["resume_candidate_modules"]))
+    if set(order) != set(receipt["modules"]):
+        raise ValueError("layout selected module set differs")
+    metadata = read_json(metadata_path)
+    symbols = {fn["host_symbol"] for fn in metadata["functions"]
+               if Path(fn["ir_path"].replace("\\", "/")).name in set(order)}
+    if len(symbols) != len(order):
+        raise ValueError("layout module-to-symbol inventory differs")
+    order_path = a.out / "ee-hot-link-order.json"
+    order_path.write_text(json.dumps(order, indent=2) + "\n", encoding="utf-8")
+    cache_base = a.out / "layout-host-cache" / library.name
+    before_manifest = sha(manifest_path)
+    before_host = None
+    results = {}
+    for name in ("relinked-control", "hot-layout"):
+        output = a.out / name / library.name
+        command = [sys.executable, str(Path(__file__).with_name("link_native_objects.py")),
+                   str(metadata_path), str(object_dir), str(output),
+                   "--cache-base", str(cache_base), "--guest-link-map", "--record-link-identity"]
+        if name == "hot-layout":
+            command += ["--guest-link-order", str(order_path)]
+        with (a.out / (name + "-link.log")).open("wb") as log:
+            subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+        link = read_json(output.with_suffix(output.suffix + ".link.json"))
+        if (link["library_sha256"] != sha(output) or
+                link["function_count"] != len(metadata["functions"]) or
+                link["object_count"] != len(manifest["objects"])):
+            raise ValueError("layout link inventory differs")
+        if name == "hot-layout" and link.get("experimental_guest_link_order") != order:
+            raise ValueError("layout ordering receipt differs")
+        host = {str(path.relative_to(cache_base.parent)): sha(path)
+                for path in cache_base.parent.rglob("*.o")}
+        if not host:
+            raise ValueError("layout host objects missing")
+        if before_host is None:
+            before_host = host
+        elif before_host != host:
+            raise ValueError("layout host objects changed between links")
+        map_path = output.with_suffix(".map")
+        if link["guest_link_map_sha256"] != sha(map_path):
+            raise ValueError("layout map hash differs")
+        results[name] = {"link": link, "placement": layout_metrics(
+            map_addresses(map_path.read_text(encoding="utf-8", errors="replace"), symbols))}
+    if before_manifest != sha(manifest_path):
+        raise ValueError("production object manifest changed")
+    control = a.out / "relinked-control" / library.name
+    candidate = a.out / "hot-layout" / library.name
+    x, y = (results[name]["placement"]["entry_span_bytes"]
+            for name in ("relinked-control", "hot-layout"))
+    plan = {"selected_modules": order, "source_manifest_sha256": before_manifest,
+            "host_objects": before_host, "links": results,
+            "entry_span_reduction_percent": (1-y/x)*100 if x else None}
+    (a.out / "ee-hot-layout-plan.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+    if not 0 < y < x or sha(control) == sha(candidate):
+        raise ValueError("link order did not reduce mapped hot entry span")
+    return control, candidate, plan, reference
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("profile", "elf", "disc", "out"):
@@ -363,6 +453,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--ee-hot-layout", type=Path, metavar="P10_ARCHIVE",
+                          help="compare identical freshly relinked EE objects with hot modules grouped first")
     variants.add_argument("--ee-vu0-packed", type=Path, metavar="P10_ARCHIVE",
                           help="compare packed correction on the five hot EE VU0 modules against P6")
     variants.add_argument("--capture-ee-hot-ir", action="store_true",
@@ -395,7 +487,7 @@ def main():
             setattr(a, key, value.resolve())
     if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
         p.error("invalid field range or build job count")
-    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed) and a.max_dispatches <= 5000000:
+    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout) and a.max_dispatches <= 5000000:
         p.error("attribution requires more than 5M dispatches")
     if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
         p.error("duplicate poll strides")
@@ -440,11 +532,13 @@ def main():
                   "static_manifest": manifest, "memcard": card}
         if a.recording:
             inputs["recording"] = a.recording
-        if a.capture_ee_hot_ir or a.ee_vu0_packed:
+        if a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout:
             inputs["translation_cache"] = a.profile / "translation-cache.json"
             inputs["ee_metadata"] = a.profile / "ir" / "ee_functions.json"
-        if a.ee_vu0_packed:
-            inputs["p10_capture"] = a.ee_vu0_packed
+        if a.ee_vu0_packed or a.ee_hot_layout:
+            inputs["p10_capture"] = a.ee_vu0_packed or a.ee_hot_layout
+        if a.ee_hot_layout:
+            inputs["ee_object_manifest"] = a.profile / "objects" / "objects.json"
         hashes = {key: sha(path) for key, path in inputs.items()}
         summary.update(inputs=hashes, pad_script=a.pad_script, reference_rtc=env["PS2_RTC_FIXED_UTC"],
                        requested_fields=[a.first_field, a.last_field], native_programs=len(inventory["programs"]))
@@ -460,8 +554,9 @@ def main():
         candidate_runner = None
         expanded_runner = None
         candidate_library = None
+        relinked_library = None
         p10_reference = None
-        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed:
+        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout:
             from vu1_mul_cache import build_inventory
             from build_vu1_aot import table_object_identity
             clang = shutil.which("clang")
@@ -530,7 +625,23 @@ def main():
                 summary["expanded_packed_correction_runner_sha256"] = sha(expanded_runner)
                 if sha(expanded_runner) == sha(candidate_runner):
                     raise ValueError("expanded runner identical to P6")
-        if a.ee_vu0_packed:
+        if a.ee_hot_layout:
+            if len(changed) != len(P6_TARGETS):
+                raise ValueError("P6 control did not reproduce both native object changes")
+            arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "candidate", "original")]
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
+                       PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
+                       PS2_PROFILE_EE_PHASES="0")
+            relinked_library, candidate_library, plan, p10_reference = prepare_ee_hot_layout(
+                a, hashes, env, library)
+            summary["ee_hot_layout_plan"] = plan
+            summary["p10_reference_image_sha256"] = p10_reference["image_sha256"]
+            inputs["relinked_ee_library"] = relinked_library
+            inputs["candidate_ee_library"] = candidate_library
+            hashes.update(relinked_ee_library=sha(relinked_library),
+                          candidate_ee_library=sha(candidate_library))
+        elif a.ee_vu0_packed:
             if len(changed) != len(P6_TARGETS):
                 raise ValueError("P6 control did not reproduce both native object changes")
             arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "candidate")]
@@ -587,7 +698,7 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(bool(a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(bool(a.ee_hot_layout or a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
@@ -622,13 +733,17 @@ def main():
                 if a.extend_packed_correction or a.attribute_packed:
                     a.runner = expanded_runner if name in ("candidate", "vu1-expanded-profile") else candidate_runner
                 else:
-                    a.runner = (candidate_runner if a.ee_vu0_packed or a.capture_ee_hot_ir or a.iop_service or
+                    a.runner = (candidate_runner if a.ee_hot_layout or a.ee_vu0_packed or a.capture_ee_hot_ir or a.iop_service or
                                 (a.packed_correction and name == "candidate") else control_runner)
-                arm_library = candidate_library if a.ee_vu0_packed and name == "candidate" else library
+                if a.ee_hot_layout:
+                    arm_library = (candidate_library if name == "candidate" else
+                                   library if name == "original" else relinked_library)
+                else:
+                    arm_library = candidate_library if a.ee_vu0_packed and name == "candidate" else library
                 row = run_one(a, arm_library, folder, arm_env)
-                if a.ee_vu0_packed:
+                if a.ee_vu0_packed or a.ee_hot_layout:
                     row["ee_library_sha256"] = sha(arm_library)
-                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed:
+                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout:
                     row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
@@ -648,7 +763,7 @@ def main():
                             read_json(folder / "report.json"), P6_TARGETS | P8_EXTRA_TARGETS)
                         row["iop_service"] = iop_service_evidence(
                             (folder / "stdout.log").read_bytes(), a.max_dispatches, False, False)
-                    if a.ee_vu0_packed:
+                    if a.ee_vu0_packed or a.ee_hot_layout:
                         row["packed_target_work"] = packed_target_work(
                             read_json(folder / "report.json"), P6_TARGETS)
                         row["iop_service"] = iop_service_evidence(
@@ -715,7 +830,7 @@ def main():
                     mean = statistics.mean((x, y))
                     comparison["wall_seconds"] = {"aa_percent": abs(x-y)/mean*100,
                                                    "gain_percent": (mean-z)/mean*100}
-                if a.extend_packed_correction or a.ee_vu0_packed:
+                if a.extend_packed_correction or a.ee_vu0_packed or a.ee_hot_layout:
                     for key, values in (
                             ("wall_seconds", [row["wall_seconds"] for row in
                                               (group[0], group[1], candidate)]),
@@ -727,11 +842,11 @@ def main():
                             raise ValueError("missing performance measurement: " + key)
                         comparison[key] = {"aa_percent": abs(x-y)/mean*100,
                                            "gain_percent": (mean-z)/mean*100}
-                if a.ee_vu0_packed:
+                if a.ee_vu0_packed or a.ee_hot_layout:
                     comparison["reference_images_match"] = all(row["reference_image_match"] for row in group)
                     comparison["reference_work_matches"] = all(row["reference_work_match"] for row in group)
                 group_result[candidate["arm"]] = comparison
-            summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits or a.iop_service else group_result["candidate"])
+            summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits or a.iop_service or a.ee_hot_layout else group_result["candidate"])
         if hashes != {key: sha(path) for key, path in inputs.items()} or inventory != receipt(control):
             raise ValueError("source assets changed")
     except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
@@ -744,6 +859,9 @@ def main():
                      *a.out.glob("packed-correction-expanded/p5t-inventory.json"),
                      *a.out.glob("ee-hot-ir.zip"), *a.out.glob("ee-hot-profile-input.zip"),
                      *a.out.glob("ee-vu0-packed/helper-plan.json"),
+                     *a.out.glob("ee-hot-link-order.json"), *a.out.glob("ee-hot-layout-plan.json"),
+                     *a.out.glob("relinked-control/*.link.json"), *a.out.glob("hot-layout/*.link.json"),
+                     *a.out.glob("relinked-control/*.map"), *a.out.glob("hot-layout/*.map"),
                      *(path for row in summary["runs"] for path in (a.out / row["folder"]).rglob("*") if path.is_file())]:
             z.write(path, path.relative_to(a.out).as_posix())
     print("Gameplay comparison archive:", a.out.with_suffix(".zip"), flush=True)

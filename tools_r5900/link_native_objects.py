@@ -810,6 +810,10 @@ def main():
     )
     parser.add_argument("--record-link-identity", action="store_true",
                         help="record driver/linker identity for future unchanged-cache reuse")
+    parser.add_argument("--guest-link-order", type=Path,
+                        help="experimental JSON list of guest IR basenames to link first")
+    parser.add_argument("--guest-link-map", action="store_true",
+                        help="emit a Windows linker map for actual guest entry placement")
     args = parser.parse_args()
 
     source_root = args.source_root.resolve()
@@ -832,6 +836,13 @@ def main():
         metadata, object_manifest, functions, objects = load_inputs(
             args.functions_json.resolve(), args.object_dir.resolve()
         )
+
+        if args.guest_link_map and sys.platform != "win32":
+            raise ValueError("guest link map requires Windows COFF")
+        if args.guest_link_order:
+            from ee_hot_layout import prioritize_guest_objects
+            requested = json.loads(args.guest_link_order.read_text(encoding="utf-8"))
+            objects = prioritize_guest_objects(functions, objects, requested)
 
         required_sources = [
             source_root / "src/runtime/ee_memory.cpp",
@@ -946,6 +957,10 @@ def main():
         else:
             raise ValueError(f"unsupported host platform for shared-library linking: {sys.platform}")
 
+        map_path = None
+        if args.guest_link_map:
+            map_path = args.output.with_suffix(".map")
+            command += ["-Xlinker", "/MAP:" + str(map_path.resolve())]
         command += include_args
         command.append("@" + str(response_path))
         command += [str(path) for path in runtime_objects]
@@ -979,6 +994,8 @@ def main():
                 f"link completed without producing the requested PDB: {pdb_path}"
             )
 
+        if map_path is not None and (not map_path.is_file() or not map_path.stat().st_size):
+            raise ValueError("requested guest link map missing")
         linked_data = args.output.read_bytes()
         link_manifest = {
             "complete": True,
@@ -1000,6 +1017,10 @@ def main():
             "pdb_sha256": hashlib.sha256(pdb_path.read_bytes()).hexdigest()
                           if pdb_path is not None else None,
         }
+        if args.guest_link_order:
+            link_manifest["experimental_guest_link_order"] = requested
+        if map_path is not None:
+            link_manifest["guest_link_map_sha256"] = hashlib.sha256(map_path.read_bytes()).hexdigest()
         if args.record_link_identity:
             try:
                 link_manifest["toolchain_identity"] = link_toolchain_identity(

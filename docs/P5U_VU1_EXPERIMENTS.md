@@ -613,3 +613,40 @@ captured full original/transformed IR modules; extracted identical
 arithmetic helpers passed 128000 exact lane comparisons at O0/O3
 including constructed correction-boundary products. Retail Windows
 O5 native object emission, link and throughput remain to be tested.
+
+### P11 result and P12 native EE hot layout
+
+P11 6/6 complete, all exact P5u framebuffer hashes independently
+verified; 2509 guest fields, 2446 PAD polls, 582 scripted polls,
+zero worker failures/rejected jobs/blocking waits and IOP debt.
+Identical P6 runner SHA across all runs. Five of five EE modules
+passed object-size and original O5 reproduction gates, 16074 entries
+retained; executable bytes 67637 -> 68279 (+642). P6 controls vs
+P11 mean wall 35.01975/35.64850s (+1.795% time), field window
+34.85782/34.92197Hz (+0.184%), final-5M 34.67877/34.73155Hz
+(+0.152%), worker execution 12.82502/12.85045s (+0.198% time).
+Repeat 2 fails all performance gates. Reject P11 for promotion.
+Original control DLL and relinked candidate also differ in layout
+and host link provenance; do not claim arithmetic alone caused
+the wall-time regression. P11 CI 8/8 passed.
+
+P12 --ee-hot-layout P10_ARCHIVE tests profile-guided object placement
+without recompiling any guest object or changing dispatcher metadata,
+guest code, flags, timing policy, or VU1 inventory. Authenticate
+P10 selection, cache, metadata and original DLL; hash-check all
+guest objects via the existing linker. Link two isolated libraries
+with a shared cached host dispatcher/runtime inventory, compare
+host-object hashes and record both link receipts. Candidate moves
+the 29 captured modules first in cost-ranked selection order
+(including resume ownership candidates), retaining relative order of
+all remaining objects. Preserve original dispatcher function and
+PC table order. Capture actual Windows COFF map addresses for all
+29 entries, require reduced entry span and differing DLL hash;
+if linker ignores input ordering, refuse the measurement rather
+than assume locality. Entry span/pages are proxies, not actual
+instruction-cache misses. Two serial repeats, relinked A/A, hot
+candidate B, original production DLL reference arm. Record both
+comparisons against relinked A/A; original is not a second A/A
+control. Same P6 runner, batch 8, stride 1, field join off, P7
+disabled. No active cache mutation, no IR recovery, no default
+promotion. Windows full retail links and performance pending.
