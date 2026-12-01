@@ -293,3 +293,34 @@ No performance comparison or production change. Existing batch fixture
 checks shadow eligibility and sequential output equivalence. One run
 is sufficient to decide whether a larger batching implementation is
 worth pursuing, without spending another six executions on zero coverage.
+
+### P5a result and P5b PATH2-prefix batching
+
+P5a completed 40M dispatches in 33.968s with 55 native VU programs,
+582 scripted polls, zero worker failures, rejections or native fallback.
+Field-window 34.920 Hz; final-5M 34.587 Hz. All 382883 launches had
+an existing staged PATH2 prefix. Original eligibility 0; eligibility
+without that restriction 331980 (86.70%). Overlapping hypothetical
+extra launches 1883920, not an actual submission reduction estimate.
+Planner stops: 236164 eight-launch limits, 134824 FLUSHA, 11895 initial
+MSCALF. No CL/WL or STMOD stop was observed.
+
+P5b removes only the existing PATH2-prefix exclusion from the real
+opt-in planner. PATH2 stays in controller-owned transaction storage.
+Batched commands emit only contiguous PATH1, so existing ordered
+range publication appends the PATH1 segment after the staged prefix;
+the next DIRECT or FLUSHA remains a boundary. Existing combined GIF
+batch bounds and transaction rollback remain active; no early DMA or
+GIF publication. New fixtures compare sequential/batched/shadow mixed
+PATH2 -> three PATH1 kicks -> PATH2, including late rejected GS writes,
+and an initial MSCALF followed by three MSCNT continuations and
+TOPS-relative V4-32 writes. Probe's original eligibility field remains
+a historical P5 counter, not the new planner's eligibility. The
+eight-launch/64-command limit remains unchanged.
+
+Run --batch-vu1 with a fresh gameplay-throughput-p5b output, two
+repeats (six executions). Both workers enabled, stride 1, field join
+off, other experimental options disabled. Check actual extra launches,
+worker job count, native pairs, final scene and sustained 3D throughput.
+No default promotion, no guest IR changes, no claim of performance gain
+until measured. P5a parent/submodule CI all eight passed.
