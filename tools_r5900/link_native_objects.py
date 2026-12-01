@@ -814,6 +814,8 @@ def main():
                         help="experimental JSON list of guest IR basenames to link first")
     parser.add_argument("--guest-link-map", action="store_true",
                         help="emit a Windows linker map for actual guest entry placement")
+    parser.add_argument("--guest-ir-pgo-training", action="store_true",
+                        help="link Clang IR instrumentation runtime for isolated guest training objects")
     args = parser.parse_args()
 
     source_root = args.source_root.resolve()
@@ -837,6 +839,10 @@ def main():
             args.functions_json.resolve(), args.object_dir.resolve()
         )
 
+        if args.guest_ir_pgo_training and (sys.platform != "win32" or
+                object_manifest.get("experimental_mixed_pipeline") != "clang-ir-pgo-generate" or
+                object_manifest.get("production_cache_compatible") is not False):
+            raise ValueError("guest IR PGO training requires isolated Windows instrumentation objects")
         if args.guest_link_map and sys.platform != "win32":
             raise ValueError("guest link map requires Windows COFF")
         if args.guest_link_order:
@@ -961,6 +967,8 @@ def main():
         if args.guest_link_map:
             map_path = args.output.with_suffix(".map")
             command += ["-Xlinker", "/MAP:" + str(map_path.resolve())]
+        if args.guest_ir_pgo_training:
+            command.append("-fprofile-generate")
         command += include_args
         command.append("@" + str(response_path))
         command += [str(path) for path in runtime_objects]
@@ -1017,6 +1025,8 @@ def main():
             "pdb_sha256": hashlib.sha256(pdb_path.read_bytes()).hexdigest()
                           if pdb_path is not None else None,
         }
+        if args.guest_ir_pgo_training:
+            link_manifest["experimental_guest_ir_pgo_training"] = True
         if args.guest_link_order:
             link_manifest["experimental_guest_link_order"] = requested
         if map_path is not None:

@@ -1021,3 +1021,52 @@ supports scheduling sensitivity but does not prove full
 semantic equivalence. No rebuild/retraining, defaults unchanged.
 Saved local P19 directory required alongside archive. New
 diagnostic not yet executed on Windows.
+
+### P20 deterministic PGO correctness checkpoint; P21 EE IR PGO pilot
+
+P20 3/3 complete; actual image SHA-256 independently verified
+79318e59dacd3080625ba1d5d7c5ab570970a1a9f8a05a59366ad4b75931edfe.
+All three timing-normalized reports exactly match, 169570
+identical sampled transition keys/values; no missing samples.
+40M dispatches, 2509 fields, 12347230291 EE cycles,
+12142589252 guest attempts, 382637 VIF1 launches/waits,
+446587399 native pairs, 2446/582 PAD polls, 43 steps, no
+pending terminal job or debt. Mean ThinLTO/PGO wall
+44.6405/38.907s (-12.844%), EE CPU 28.375/22.4375s
+(-20.925%), process CPU 41.0859375/35.65625s (-13.215%).
+This is a single diagnostic A/A/B, not a repeated async
+throughput acceptance. Strong evidence of scheduling sensitivity;
+not proof that asynchronous semantics are correct. Keep host
+PGO opt-in guarded; use ThinLTO-only runner for guest trials.
+
+P21 extends replay_host_pgo_audit.py with --guest-pgo-capture
+P10_ARCHIVE and --jobs 8. Authenticate P19 saved ThinLTO
+runner and original production cache, 29 captured hot IR
+modules, all original object hashes. First compile/link/run
+a small IR instrumentation DLL and require measured 90/10
+branch metadata from the merged profile. If DLL profile
+emission is unsupported, fail closed before retail training.
+For the 29 modules, add stable unique source_filename on
+staged copies to distinguish internal helper profile names.
+Use matched Clang O2 and explicit production CPU name/triple
+for control, IR profile-generate atomic and profile-use
+objects; this is not bit-exact llvmlite O5 re-emission.
+Preserve other 16045 original objects, complete metadata
+and dispatcher/runtime link cache. Require guest definitions
+using llvm-nm, matching LLVM tool versions, unchanged source
+and staged IR, profile records for selected guest entries.
+Isolated training DLL links Clang profile runtime only,
+retail training must produce raw profile on exit; missing
+coverage is fatal for selected modules. Original O5 plus
+two matched Clang controls, instrumented training and
+profile-use candidate all replay using exact same deterministic
+ThinLTO runner and policy from P20. Compare normalized
+reports, images and sampled traces (including original and
+training). Only matched Clang A/A vs profile-use isolates
+PGO. Instrumented timing excluded; one diagnostic group,
+no throughput promotion. Store raw/merged profiles, build
+logs, hashes and receipts; no production cache modification.
+Windows full path unverified; local Clang 17 handwritten IR
+shared-library fixture obtained exact 90/10 branch weights,
+one captured hot module compiled to instrumented Windows COFF.
+No guest arithmetic or native ABI changes, no new default.

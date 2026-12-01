@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import zipfile
+import subprocess
 
 from replay_ee_dedup_experiment import (
     read_json, replay_environment, run_one, sha, terminal_budget,
@@ -42,9 +43,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("prior", "profile", "elf", "disc", "recording", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--guest-pgo-capture", type=Path, help="P10 capture; isolate EE IR PGO on 29 hot modules")
+    parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
+    if not 1 <= a.jobs <= 16:
+        parser.error("invalid job count")
     for key, value in vars(a).items():
-        setattr(a, key, value.resolve())
+        if isinstance(value, Path):
+            setattr(a, key, value.resolve())
     saved = a.prior.with_suffix("")
     if a.out.exists() or a.out.with_suffix(".zip").exists():
         parser.error("use a fresh output directory")
@@ -117,11 +123,37 @@ def main():
         env.update(fastmem_environment("baseline"))
         for key in ("LLVM_PROFILE_FILE", "PS2_VU1_WORKER_PROFILE_WINDOW"):
             env.pop(key, None)
-        for name, runner in (("baseline", control), ("control", control), ("candidate", candidate)):
+        guest = None
+        if a.guest_pgo_capture:
+            from ee_ir_pgo import GuestPgo
+            summary["schema"] = "ps2-guest-ir-pgo-audit-v1"
+            inputs["p10_capture"] = a.guest_pgo_capture
+            hashes["p10_capture"] = sha(a.guest_pgo_capture)
+            guest = GuestPgo(a, env, prior, library)
+            guest.preflight()
+            control_library = guest.build("control")
+            training_library = guest.build("generate")
+            raw_profile = guest.root / "gameplay.profraw"
+            arms = [("original", control, library), ("baseline", control, control_library),
+                    ("control", control, control_library), ("training", control, training_library),
+                    ("candidate", control, None)]
+        else:
+            arms = [("baseline", control, library), ("control", control, library),
+                    ("candidate", candidate, library)]
+        for name, runner, arm_library in arms:
             a.runner = runner
             folder = a.out / name
-            print("P20 deterministic audit:", name, flush=True)
-            row = run_one(a, library, folder, env)
+            arm_env = dict(env)
+            if guest is not None and name == "training":
+                arm_env["LLVM_PROFILE_FILE"] = str(raw_profile)
+            if guest is not None and name == "candidate":
+                merged = guest.finish_profile(raw_profile)
+                arm_library = guest.build("use", merged)
+                if sha(arm_library) == sha(control_library):
+                    raise ValueError("profile-use library identical to matched control")
+            print("Deterministic audit:", name, flush=True)
+            row = run_one(a, arm_library, folder, arm_env)
+            row["ee_library_sha256"] = sha(arm_library)
             row.update(arm=name, folder=name, runner_sha256=sha(runner))
             summary["runs"].append(row)
             if row["returncode"] != 4 or not terminal_budget(folder, a.max_dispatches):
@@ -165,15 +197,24 @@ def main():
         summary["control_candidate"] = compare(a.out / "control", a.out / "candidate")
         summary["observed_equivalence"] = all(summary[key]["observed_equivalence"]
                                                for key in ("aa", "ab", "control_candidate"))
+        if guest is not None:
+            summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
+            summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
+            summary["observed_equivalence"] &= (summary["original_baseline"]["observed_equivalence"] and
+                                                  summary["training_baseline"]["observed_equivalence"])
+            guest.verify()
+            summary["guest_pgo"] = guest.receipt
         if hashes != {key: sha(path) for key, path in inputs.items()}:
             raise ValueError("audit inputs changed")
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
         summary["error"] = str(error)
     result = a.out / "host-pgo-audit.json"
     result.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(a.out.rglob("*")):
-            if path.is_file():
+            if path.is_file() and (not path.is_relative_to(a.out / "guest-ir-pgo") or
+                    path.suffix in (".log", ".json", ".profraw", ".profdata") or
+                    path.name in ("probe.ll", "probe-use.ll", "targets.c")):
                 archive.write(path, path.relative_to(a.out).as_posix())
     print("P20 archive:", a.out.with_suffix(".zip"), flush=True)
     return int(summary["error"] is not None)
