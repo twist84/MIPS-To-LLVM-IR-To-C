@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -141,6 +142,23 @@ def table_ir(count, profiled, shared):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def table_object_identity(path):
+    """Compare code/relocations/symbols, ignoring only standard COFF TimeDateStamp."""
+    data = path.read_bytes()
+    if path.suffix.lower() == ".obj":
+        if len(data) < 20:
+            raise ValueError("truncated COFF table object")
+        machine, sections, _, symbols_at, symbols, optional, _ = struct.unpack_from(
+            "<HHIIIHH", data)
+        if (machine not in (0x14c, 0x8664, 0xaa64) or not sections or optional or
+                20 + 40 * sections > len(data) or
+                (symbols and (symbols_at < 20 + 40 * sections or
+                              symbols_at + 18 * symbols > len(data)))):
+            raise ValueError("unsupported COFF table object header")
+        data = data[:4] + bytes(4) + data[8:]
+    return hashlib.sha256(data).hexdigest()
 
 
 def build_package_set(args, clang, recomp, captures, out, suffix):

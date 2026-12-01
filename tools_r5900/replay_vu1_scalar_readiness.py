@@ -14,6 +14,7 @@ from replay_ee_dedup_experiment import (
 )
 from replay_ee_graphics_sweep import validate_run
 from replay_vu1_packaging import startup_profile
+from build_vu1_aot import table_ir, table_object_identity
 
 
 def inventory_identity(root, readiness):
@@ -42,6 +43,10 @@ def inventory_identity(root, readiness):
         objects[row["object"]] = row["object_sha256"]
     if any(sha(root / name) != digest for name, digest in objects.items()):
         raise ValueError("static object receipt differs")
+    table_source = root / "ir" / "table.ll"
+    if table_source.read_text(encoding="utf-8") != table_ir(len(rows), False, False):
+        raise ValueError("static registration table IR differs")
+    table_identity = table_object_identity(root / ("table" + extension))
     manifest = root / "vu1-objects.cmake"
     expected = ("set(EE_VU1_AOT_OBJECTS\n" +
                 "\n".join('    "${CMAKE_CURRENT_LIST_DIR}/' + name + '"'
@@ -49,16 +54,20 @@ def inventory_identity(root, readiness):
     if manifest.read_text(encoding="utf-8") != expected:
         raise ValueError("static object manifest differs")
     return {"receipt_sha256": sha(receipt_path), "manifest_sha256": sha(manifest),
-            "receipt": receipt,
+            "receipt": receipt, "table_ir_sha256": sha(table_source),
+            "table_object_identity": table_identity,
             "object_bytes": sum((root / name).stat().st_size for name in objects)}
 
 
 def compare_inventories(baseline, candidate):
     a, b = baseline["receipt"], candidate["receipt"]
     for key in ("compiler", "compiler_flags", "recompiler_sha256",
-                "matched_static_receipt_sha256", "table_sha256"):
+                "matched_static_receipt_sha256"):
         if a[key] != b[key]:
             raise ValueError("static builds differ: " + key)
+    for key in ("table_ir_sha256", "table_object_identity"):
+        if baseline[key] != candidate[key]:
+            raise ValueError("static registration tables differ: " + key)
     keys = ("capture", "capture_sha256", "entry_pc", "object")
     if ([tuple(row[k] for k in keys) for row in a["programs"]] !=
             [tuple(row[k] for k in keys) for row in b["programs"]]):
