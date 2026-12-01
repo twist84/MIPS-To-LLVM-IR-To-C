@@ -99,7 +99,7 @@ def gameplay_window(raw, first, last):
             "dispatches_per_second": (b[0] - a[0]) / seconds}
 
 
-def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack):
+def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack, reuse_code, suffix_profile):
     if run["returncode"] != 4 or not terminal_budget(folder, limit):
         raise ValueError("runner failed or did not reach requested dispatch budget")
     report = read_json(folder / "report.json")
@@ -113,6 +113,8 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
         raise ValueError("requested field policy not selected")
     if f"VU1 background poll stride: {poll_stride}".encode() not in stdout:
         raise ValueError("requested VU1 background poll cadence not selected")
+    if f"VIF1 reuse staged code: {reuse_code}".encode() not in stdout:
+        raise ValueError("requested VIF1 code reuse policy not selected")
     if f"VIF1 prepare narrow UNPACK: {prepare_unpack}".encode() not in stdout:
         raise ValueError("requested VIF1 preparation policy not selected")
     if b"VU1 deterministic first-service join: 0" not in stdout or b"VU1 deterministic observation join: 0" not in stdout:
@@ -129,10 +131,24 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
     commands, vectors = map(int, prepared[0])
     if (not prepare_unpack and (commands or vectors)) or vectors < commands or vectors > 256 * commands:
         raise ValueError("invalid prepared UNPACK accounting")
+    copies = re.findall(rb"(?m)^VIF1 staged code: copies=(\d+) reuses=(\d+)\r?$", raw)
+    if len(copies) != 1:
+        raise ValueError("missing staged code accounting")
+    code_copies, code_reuses = map(int, copies[0])
+    if not reuse_code and (code_copies or code_reuses):
+        raise ValueError("unexpected private code reuse accounting")
+    suffix_rows = re.findall(rb"(?m)^VIF1 launch suffix: opcode=(\d+) count=(\d+)\r?$", raw)
+    suffixes = {int(op): int(count) for op, count in suffix_rows}
+    if suffix_profile and (len(suffixes) != len(suffix_rows) or
+            sum(suffixes.values()) != worker["submitted_jobs"] or
+            any(not 0 <= op <= 128 or count <= 0 for op, count in suffixes.items())):
+        raise ValueError("invalid VIF1 launch suffix accounting")
     final_window = (late_execution_window(folder / "stderr.log", limit,
                       begin=limit - 5000000, require_presents=True) if limit > 5000000 else None)
     return {"window": gameplay_window(raw, first, last), "final_dispatch_window": final_window,
-            "prepared_unpack_commands": commands, "prepared_unpack_vectors": vectors, **pad,
+            "prepared_unpack_commands": commands, "prepared_unpack_vectors": vectors,
+            "staged_code_copies": code_copies, "staged_code_reuses": code_reuses,
+            "launch_suffix_opcodes": suffixes, **pad,
             "final_pc": report["final_pc"],
             "final_fields": report["gs_fields_started"], "worker": worker,
             "vif1_starts": vif["vu_program_starts"], "native_pairs": aot["native_pairs"],
@@ -155,6 +171,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--reuse-staged-code", action="store_true",
+                          help="compare revision-stamped private code snapshots and unchanged code publication")
     variants.add_argument("--prepare-unpack", action="store_true",
                           help="compare input-only narrow UNPACK preparation at stride 1")
     variants.add_argument("--poll-strides", nargs="+", type=int, choices=(8, 32, 64),
@@ -217,28 +235,34 @@ def main():
         a.runner = save_runner(a.out / "host-build", a.out / "runner")
         a.timeout_seconds = 600
         summary["runner_sha256"] = sha(a.runner)
-        if a.prepare_unpack:
-            arms = [("baseline", 0, 1, 0), ("control", 0, 1, 0), ("candidate", 0, 1, 1)]
+        if a.reuse_staged_code:
+            arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 0, 1)]
+        elif a.prepare_unpack:
+            arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 1, 0)]
         elif a.poll_strides:
-            arms = [("baseline", 0, 1, 0), ("control", 0, 1, 0)] + [
-                (f"poll-{stride}", 0, stride, 0) for stride in a.poll_strides]
+            arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0)] + [
+                (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
-            arms = [("baseline", 1, 1, 0), ("control", 1, 1, 0), ("candidate", 0, 1, 0)]
+            arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
         summary["arms"] = arms
         for repeat in range(1, a.repeats + 1):
             group = []
-            for name, join, stride, prepare_unpack in arms:
+            for name, join, stride, prepare_unpack, reuse_code in arms:
                 folder = a.out / f"r{repeat}-{name}"
-                print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride} prepare unpack={prepare_unpack}", flush=True)
+                print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride} prepare unpack={prepare_unpack} reuse code={reuse_code}", flush=True)
                 row = run_one(a, library, folder, dict(env, PS2_VU1_JOIN_AT_FIELD=str(join),
                               PS2_VU1_BACKGROUND_POLL_STRIDE=str(stride),
-                              PS2_VIF1_PREPARE_NARROW_UNPACK=str(prepare_unpack)))
+                              PS2_VIF1_PREPARE_NARROW_UNPACK=str(prepare_unpack),
+                              PS2_VIF1_REUSE_STAGED_CODE=str(reuse_code),
+                              PS2_VIF1_LAUNCH_SUFFIX_PROFILE=str(int(a.reuse_staged_code)),
+                              PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0"))
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
-                           prepare_unpack=prepare_unpack, folder=folder.name)
+                           prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code, folder=folder.name)
                 summary["runs"].append(row)
                 try:
                     row.update(validate_gameplay(folder, row, a.max_dispatches,
-                                                 a.first_field, a.last_field, join, stride, prepare_unpack))
+                                                 a.first_field, a.last_field, join, stride, prepare_unpack,
+                                                 reuse_code, a.reuse_staged_code))
                 except (OSError, KeyError, ValueError) as error:
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
@@ -258,6 +282,8 @@ def main():
                         comparison["final_dispatch_" + key] = {
                             "aa_percent": abs(x-y)/mean*100, "gain_percent": (z-mean)/mean*100}
                 comparison["prepared_unpack_exercised"] = candidate["prepared_unpack_commands"] > 0
+                comparison["staged_code_reuse_exercised"] = candidate["staged_code_reuses"] > 0
+                comparison["staged_code_bytes_not_copied"] = candidate["staged_code_reuses"] * 16384
                 polls = statistics.mean(row["worker"]["controller_poll_calls"] for row in group[:2])
                 comparison["poll_reduction_percent"] = (polls - candidate["worker"]["controller_poll_calls"]) / polls * 100 if polls else None
                 group_result[candidate["arm"]] = comparison

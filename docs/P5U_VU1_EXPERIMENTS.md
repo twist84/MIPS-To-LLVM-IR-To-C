@@ -188,3 +188,38 @@ Use --prepare-unpack with two repeats (six executions), all arms stride
 5M dispatch window. A candidate with zero prepared commands did not
 exercise the optimization. Final images still need scene review;
 neither window alone establishes identical work.
+
+### P3 results and P4 private code snapshots
+
+P3: six runs reached 40M, including the final candidate which exited
+3 because the final dispatch was HOST_YIELD (status 0, watchdog count
+0 of 16). The benchmark marked it failed. All six reports have no
+VIF rejected DMA, IOP fault, worker failure or native fallback; final
+images show the same training arena. Both candidates applied zero
+prepared commands out of 387847/388266 UNPACKs, so no performance
+conclusion about input preparation is possible. Final 5M presents/s:
+31.019, 32.594, 32.333; 32.464, 32.279, 32.505. Keep P3 disabled.
+Fix accepted final HOST_YIELD classification to return budget-exhausted
+when remaining is zero, status zero and watchdog count below cap.
+Actual early watchdog exhaustion and fault exits remain failures.
+
+P4 adds opt-in PS2_VIF1_REUSE_STAGED_CODE=1: revision-stamped private
+code banks skip redundant 16 KiB snapshot copies and enable the existing
+unchanged-code publication elision. Data bank and execution state still
+copy. Stamp travels with the allocation on detached worker handoff,
+invalidates on MPG (including rejected MPG), ordinary full slot
+assignment, and committed revision changes (MMIO/full reset). Stamp
+is set after successful publication; no global cross-controller cache.
+Existing stable committed addresses and transactional GIF ordering are
+preserved. Fixture checks repeated launches, rejected MPG, MMIO and reset.
+The --reuse-staged-code A/A/B driver uses stride 1, field join off,
+UNPACK preparation off, unchanged-code commit override off, and reports
+copy/reuse counts; candidate includes both snapshot and publication
+elision, not an isolated comparison of the two.
+
+P4 also records a same-packet first substantive opcode histogram after
+each successful detached launch in all arms, skipping up to eight
+noninterrupting NOP/STCYCL words; bucket 128 means no substantive
+opcode in this bounded prefix. This is not a complete VIF command
+trace or evidence that a later DMA can be overlapped. Use the data
+to choose subsequent VIF pipeline changes. No default promotion yet.
