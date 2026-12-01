@@ -38,6 +38,8 @@ def stage_identity(raw, name):
 
 class GuestPgo:
     def __init__(self, a, env, prior, library):
+        if os.name != "nt":
+            raise ValueError("guest IR PGO pilot requires Windows COFF")
         self.root = a.out / "guest-ir-pgo"
         self.root.mkdir()
         self.env = dict(env)
@@ -76,6 +78,7 @@ class GuestPgo:
                       "-march=" + self.manifest["native_target"]["cpu"],
                       "-O2", "-Werror=profile-instr-out-of-date"]
         self.selected = {}
+        self.public_symbols = {}
         source_dir = self.root / "ir"
         source_dir.mkdir()
         with zipfile.ZipFile(a.guest_pgo_capture) as outer:
@@ -105,6 +108,18 @@ class GuestPgo:
                         self.records[name]["ir_sha256"] != digest or
                         self.cache["ir_hashes"][name] != digest):
                     raise ValueError("captured source differs: " + name)
+                # The production manifest includes internal definitions that
+                # can legally disappear through inlining. Compare only actual
+                # external LLVM definitions, not that pre-codegen inventory.
+                import llvmlite.binding as llvm
+                with llvm.create_context() as context, llvm.parse_assembly(
+                        raw.decode("utf-8"), context=context) as module:
+                    module.verify()
+                    public = sorted(fn.name for fn in module.functions
+                                    if not fn.is_declaration and fn.linkage == llvm.Linkage.external)
+                if self.symbols[name] not in public:
+                    raise ValueError("selected guest entry is not externally defined: " + name)
+                self.public_symbols[name] = public
                 staged = source_dir / name
                 staged.write_bytes(stage_identity(raw, name))
                 self.selected[name] = staged
@@ -169,7 +184,19 @@ declare i32 @cold_target(i32)
                    path / "use.log", self.env)
         if not re.search(rb'!\{!"branch_weights", i32 90, i32 10\}', optimized.read_bytes()):
             raise ValueError("DLL preflight did not recover measured branch weights")
+        # Also exercise explicit DLL unload: the real runner may release the
+        # game DLL before process exit. Both lifetime patterns must work.
+        unload_raw = path / "probe-unload.profraw"
+        unload_profile = path / "probe-unload.profdata"
+        run_logged([sys.executable, "-c", loader + "; import _ctypes; _ctypes.FreeLibrary(d._handle)", training],
+                   path / "unload.log", dict(self.env, LLVM_PROFILE_FILE=str(unload_raw)))
+        self.merge(unload_raw, unload_profile, path / "merge-unload.log")
+        unload_counts = self.counts(unload_profile, path / "counts-unload.log")
+        if b"guest_probe:" not in unload_counts:
+            raise ValueError("DLL unload did not record guest function")
         self.receipt["preflight"] = {"raw_sha256": sha(raw), "merged_sha256": sha(merged),
+                                     "unload_raw_sha256": sha(unload_raw),
+                                     "unload_merged_sha256": sha(unload_profile),
                                      "branch_weights": [90, 10]}
         self.save_receipt()
 
@@ -210,10 +237,10 @@ declare i32 @cold_target(i32)
             defined = {line.split()[-1].decode("ascii") for line in symbols.splitlines()
                        if line.strip()}
             record = self.records[name]
-            if (self.symbols[name] not in defined or
-                    not set(record["defined_symbols"]).issubset(defined)):
-                raise ValueError("guest entry/definition inventory changed: " + name)
+            if not set(self.public_symbols[name]).issubset(defined):
+                raise ValueError("external guest definition inventory changed: " + name)
             return name, dict(record, object=obj.name, sha256=sha(obj),
+                              defined_symbols=self.public_symbols[name],
                               size_bytes=obj.stat().st_size, experimental_ir_pgo=mode)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.jobs) as pool:
@@ -251,8 +278,10 @@ declare i32 @cold_target(i32)
         counts = self.counts(merged, self.root / "counts.log")
         for name in self.selected:
             symbol = self.symbols[name].encode("ascii")
-            if not re.search(rb"(?m)^  " + re.escape(symbol) + rb":\s*$", counts):
-                raise ValueError("missing selected guest profile: " + name)
+            match = re.search(rb"(?m)^  " + re.escape(symbol) + rb":\s*\r?\n"
+                              rb"(?:^    [^\r\n]*\r?\n)*?^    Block counts: \[([^\]]*)\]", counts)
+            if not match or not any(int(value) > 0 for value in re.findall(rb"\d+", match[1])):
+                raise ValueError("missing or unexercised selected guest profile: " + name)
         self.receipt["training_profile"] = {"raw_sha256": sha(raw), "merged_sha256": sha(merged)}
         self.save_receipt()
         return merged
@@ -263,4 +292,15 @@ declare i32 @cold_target(i32)
         if any(sha(path) != self.receipt["staged_ir_sha256"][name]
                for name, path in self.selected.items()):
             raise ValueError("staged IR changed")
+        for mode, build in self.receipt["builds"].items():
+            directory = self.root / mode
+            if sha(directory / self.library_name) != build["library_sha256"]:
+                raise ValueError("experimental DLL changed: " + mode)
+            for record in build["selected_objects"].values():
+                if sha(directory / "objects" / record["object"]) != record["sha256"]:
+                    raise ValueError("experimental object changed: " + mode)
+        profile = self.receipt["training_profile"]
+        if (sha(self.root / "gameplay.profraw") != profile["raw_sha256"] or
+                sha(self.root / "gameplay.profdata") != profile["merged_sha256"]):
+            raise ValueError("guest training profile changed")
         load_inputs(self.metadata_path, self.original)

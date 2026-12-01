@@ -54,8 +54,11 @@ def main():
     saved = a.prior.with_suffix("")
     if a.out.exists() or a.out.with_suffix(".zip").exists():
         parser.error("use a fresh output directory")
+    input_paths = [saved, a.profile, a.disc, a.elf, a.recording, a.prior]
+    if a.guest_pgo_capture:
+        input_paths.append(a.guest_pgo_capture)
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
-           for path in (saved, a.profile, a.disc, a.elf, a.recording, a.prior)):
+           for path in input_paths):
         parser.error("output overlaps input")
     a.out.mkdir(parents=True)
     summary = {"schema": "ps2-host-pgo-deterministic-audit-v1", "error": None,
