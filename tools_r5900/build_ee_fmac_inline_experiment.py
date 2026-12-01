@@ -13,6 +13,7 @@ import sys
 import zipfile
 
 from ee_vector_discard import vector_discard
+from ee_counter_tail import counter_tail
 
 PILOT = (0x1068e0, 0x106a20, 0x106950, 0x106aa0)
 DISCARD_PILOT = (0x108220, *PILOT)
@@ -146,7 +147,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
     paths = {Path(fn["ir_path"]).name: path for fn, path in zip(functions, linked)}
     trials = {}
     replacements = {}
-    if mode in ("inline", "hot-o3"):
+    if mode in ("inline", "hot-o3", "counter-tail"):
         if not 1 <= len(selected) <= 1000:
             raise ValueError("profile-selected pilot requires 1–1000 selected modules")
         if mode == "hot-o3" and not 1 <= jobs <= 16:
@@ -154,9 +155,14 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
         by_name = {Path(fn["ir_path"]).name: fn for fn in functions}
         if not set(selected).issubset(by_name):
             raise ValueError("selected module is absent from production metadata")
-        names = select_inline_modules(selected) if mode == "inline" else sorted(selected)
+        if mode == "inline":
+            names = select_inline_modules(selected)
+        elif mode == "counter-tail":
+            names = sorted(name for name, raw in selected.items() if counter_tail(raw)[1])
+        else:
+            names = sorted(selected)
         if not names:
-            raise ValueError("no selected modules have single-use FMAC helpers")
+            raise ValueError("no selected modules eligible for " + mode)
         pilot = [by_name[name] for name in names]
     else:
         pilot = [by_pc[pc] for pc in DISCARD_PILOT]
@@ -172,6 +178,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
             trials[name] = (raw, [], None, fn["host_symbol"])
         else:
             changed, helpers = (vector_discard(raw) if mode == "vector-discard"
+                                else counter_tail(raw) if mode == "counter-tail"
                                 else inline_single_use(raw))
             if not helpers:
                 raise ValueError("no eligible helpers: " + name)
@@ -203,7 +210,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
                                     "O5", object_output=destination)
         # A speed-oriented discard branch can cost some static bytes.
         # Bound growth per module; keep the original stricter inline gate.
-        size_percent = {"inline": 100, "vector-discard": 110, "hot-o3": 150}[mode]
+        size_percent = {"inline": 100, "vector-discard": 110, "hot-o3": 150, "counter-tail": 110}[mode]
         accepted = (candidate["sha256"] != control["sha256"]
                     and candidate["object_bytes"] * 100 <= control["object_bytes"] * size_percent
                     and candidate["executable_bytes"] * 100 <= control["executable_bytes"] * size_percent)
@@ -217,7 +224,8 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
                                       transformed_ir_sha256=sha(changed),
                                       experimental_fmac_inline=(mode == "inline"),
                                       experimental_vector_discard=(mode == "vector-discard"),
-                                      experimental_hot_o3=(mode == "hot-o3"))
+                                      experimental_hot_o3=(mode == "hot-o3"),
+                                      experimental_counter_tail=(mode == "counter-tail"))
         else:
             destination.unlink()
         print(f"{name}: {control['executable_bytes']} -> "
@@ -231,7 +239,8 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
                    object_bytes=sum(item["size_bytes"] for item in entries),
                    experimental_mixed_pipeline={"inline": "O5-single-use-fmac-inline",
                                                 "vector-discard": "O5-vector-discard",
-                                                "hot-o3": "O5-profile-selected-O3"}[mode],
+                                                "hot-o3": "O5-profile-selected-O3",
+                                                "counter-tail": "O5-counter-tail"}[mode],
                    production_cache_compatible=False)
     (staged / "objects.json").write_text(json.dumps(overlay, indent=2) + "\n", encoding="utf-8")
     (output / "ee_functions.json").write_bytes(meta_bytes)
@@ -244,7 +253,8 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
     plan = {
         "mode": {"inline": "experimental_single_use_fmac_inline",
                  "vector-discard": "experimental_vector_discard",
-                 "hot-o3": "experimental_hot_o3"}[mode],
+                 "hot-o3": "experimental_hot_o3",
+                 "counter-tail": "experimental_counter_tail"}[mode],
         "selection_profile_sha256": receipt["profile_sha256"],
         "selected_modules": len(selected),
         "eligible_modules": len(pilot),
@@ -275,7 +285,7 @@ def main():
     parser.add_argument("--ir", type=Path, required=True)
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--mode", choices=("inline", "vector-discard", "hot-o3"), default="inline")
+    parser.add_argument("--mode", choices=("inline", "vector-discard", "hot-o3", "counter-tail"), default="inline")
     parser.add_argument("--jobs", type=int, default=8)
     args = parser.parse_args()
     try:

@@ -57,6 +57,9 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install llvmlite
 
+      - name: Validate isolated EE counter tail experiment
+        run: .venv/bin/python tests_r5900/tools/test_ee_counter_tail.py
+
       - name: Configure
         run: |
           cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release \
