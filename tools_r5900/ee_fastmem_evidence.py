@@ -58,3 +58,22 @@ def static_fastmem_inventory(archive, receipt, ir_dir):
         raise ValueError("capture does not demonstrate all requested fastmem IR paths")
     return {"static_direct_sites": counts, "modules_with_sites": modules,
             "module_sites": rows, "dynamic_hit_counts_measured": False}
+
+
+def quad_confirmation_order(arms, repeat):
+    """Latin rotation puts each arm in each serial position exactly once."""
+    if [arm[0] for arm in arms] != ["baseline", "control", "quad"] or repeat not in (1, 2, 3):
+        raise ValueError("invalid quad confirmation schedule")
+    offset = repeat - 1
+    return arms[offset:] + arms[:offset]
+
+
+def fastmem_comparability(controls, candidate):
+    """Other candidates cannot contaminate this candidate's reference gate."""
+    if [row["arm"] for row in controls] != ["baseline", "control"]:
+        raise ValueError("invalid fastmem controls")
+    rows = [*controls, candidate]
+    images = all(row["reference_image_match"] for row in rows)
+    work = all(row["reference_work_match"] for row in rows)
+    return {"reference_images_match": images, "reference_work_matches": work,
+            "performance_comparable": images and work}

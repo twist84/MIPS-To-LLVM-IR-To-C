@@ -815,3 +815,46 @@ or ROM0 use. No change in default flags. No performance or
 dynamic-hit claim until tested. Parser/source-evidence tests
 registered with CTest. No combined scalar+quad experiment until
 independent results establish whether it is worthwhile.
+
+### P16 measured result and P17 counterbalanced quad confirmation
+
+P16 10/10 reached 40M dispatches. Independently checked every
+actual PPM SHA-256. Controls 4/4, quad 2/2 match P5u image and
+reference work (2509 fields, 2446/582 PAD, 382023 VIF1 starts).
+Word 1/2 images, 0/2 work (2510/2511 fields, 2447/2448 PAD);
+scalar 0/2 images/work (2518/2512 fields, 2455/2449 PAD,
+383561/382535 VIF1 starts). No native fallback, IOP guest fault,
+blocking worker waits or IOP debt. Reject word/scalar throughput
+claims; async scheduling may contribute, semantic bug not proven.
+Source inspection: guarded direct physical RAM scalar IR and
+runtime scalar fallback both use bounded RAM reads/writes for
+backed low addresses; no identified discrepancy from that review.
+Keep word/scalar disabled until separate correctness investigation.
+
+A/A / word / scalar / quad mean wall 34.52725/33.84400/
+33.74250/33.18750s; common field 35.79205/36.01167/
+36.16960/36.33399Hz; final-5M 35.51833/35.58884/36.27190/
+35.98535Hz; worker 12.49749/12.38560/12.51641/12.19604s.
+Word/scalar workload incomparable. Quad wall gains 4.711/3.019%
+vs A/A 0.265/2.259%; final-5M gains 0.815/1.799% vs
+A/A 0.422/3.705%. Repeat 2 field A/A spread 4.022%, so no
+sustained promotion. P16 summary comparison flags incorrectly
+combined every arm in each repeat: quad's per-run flags and
+actual image/work are valid; fixed to compare each candidate
+only against both named controls. Include VIF1 starts in
+fastmem reference work gate.
+
+P17 --ee-fastmem P10_ARCHIVE --quad-confirm --repeats 3
+uses identical P6 runner and original EE DLL, word/scalar off
+for every run. Three serial groups with Latin rotation
+A/A/B, A/B/A, B/A/A (named baseline/control/quad rotate);
+each arm occupies each serial position once. Compare named
+controls irrespective of execution order. Existing P15
+unrestricted CPU accounting in every arm, no pinning, capture
+EE/VU1/process CPU seconds, wall, common field/final-5M and
+worker metrics. Per-candidate reference gates and explicit
+performance_comparable flag; do not promote merely because
+total wall improves. Retain raw evidence even on mismatch.
+No regeneration, no guest source or scheduler changes, no
+new default. Parser/ordering regression extended; retail
+and CI pending.

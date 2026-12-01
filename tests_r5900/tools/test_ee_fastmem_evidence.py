@@ -7,7 +7,8 @@ import tempfile
 import unittest
 import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from ee_fastmem_evidence import fastmem_environment, fastmem_evidence, static_fastmem_inventory
+from ee_fastmem_evidence import (fastmem_environment, fastmem_evidence, static_fastmem_inventory,
+                                quad_confirmation_order, fastmem_comparability)
 
 
 class FastmemEvidenceTest(unittest.TestCase):
@@ -24,6 +25,23 @@ class FastmemEvidenceTest(unittest.TestCase):
                          (word + quad, "quad")):
             with self.assertRaises(ValueError):
                 fastmem_evidence(raw, arm)
+
+    def test_confirmation(self):
+        arms = [(name, 0) for name in ("baseline", "control", "quad")]
+        orders = [quad_confirmation_order(arms, repeat) for repeat in (1, 2, 3)]
+        for index in range(3):
+            self.assertEqual({order[index][0] for order in orders}, {"baseline", "control", "quad"})
+        self.assertEqual(orders[2][0][0], "quad")
+        with self.assertRaises(ValueError):
+            quad_confirmation_order(arms, 4)
+        controls = [dict(arm=name, reference_image_match=True, reference_work_match=True)
+                    for name in ("baseline", "control")]
+        candidate = dict(arm="quad", reference_image_match=True, reference_work_match=True)
+        self.assertTrue(fastmem_comparability(controls, candidate)["performance_comparable"])
+        self.assertFalse(fastmem_comparability(controls, dict(candidate, reference_work_match=False))["performance_comparable"])
+        self.assertFalse(fastmem_comparability(controls, dict(candidate, reference_image_match=False))["performance_comparable"])
+        controls[0]["reference_work_match"] = False
+        self.assertFalse(fastmem_comparability(controls, candidate)["performance_comparable"])
 
     def test_inventory(self):
         raw = b"fastmem_word_direct_1:\nfastmem_scalar_direct_2:\nfastmem_quad_direct_3:\n"

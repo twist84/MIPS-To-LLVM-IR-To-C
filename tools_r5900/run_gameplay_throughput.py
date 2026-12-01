@@ -19,7 +19,8 @@ from vu1_register_pilot import host_configuration, receipt, save_runner
 from packed_profile_compare import P6_TARGETS, P8_EXTRA_TARGETS, compare_packed_profiles
 from ee_boundary_attribution import horizon_evidence, overlap_evidence
 from ee_host_core_evidence import host_core_evidence
-from ee_fastmem_evidence import fastmem_environment, fastmem_evidence, static_fastmem_inventory
+from ee_fastmem_evidence import (fastmem_environment, fastmem_evidence, static_fastmem_inventory,
+                                quad_confirmation_order, fastmem_comparability)
 
 
 def recording_script(raw):
@@ -512,7 +513,11 @@ def main():
                           help="compare input-only narrow UNPACK preparation at stride 1")
     variants.add_argument("--poll-strides", nargs="+", type=int, choices=(8, 32, 64),
                    help="compare these cadences against shared A/A stride-1 controls; all arms use field join off")
+    p.add_argument("--quad-confirm", action="store_true",
+                   help="with --ee-fastmem and --repeats 3, counterbalance quad-only vs A/A and measure host CPU time")
     a = p.parse_args()
+    if a.quad_confirm and (not a.ee_fastmem or a.repeats != 3):
+        p.error("--quad-confirm requires --ee-fastmem and --repeats 3")
     for key, value in vars(a).items():
         if isinstance(value, Path):
             setattr(a, key, value.resolve())
@@ -659,7 +664,10 @@ def main():
         if a.ee_fastmem:
             if len(changed) != len(P6_TARGETS):
                 raise ValueError("P6 control did not reproduce both native object changes")
-            arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "word", "scalar", "quad")]
+            names = ("baseline", "control", "quad") if a.quad_confirm else (
+                "baseline", "control", "word", "scalar", "quad")
+            arms = [(name, 0, 1, 0, 0) for name in names]
+            summary["quad_confirmation"] = a.quad_confirm
             env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
                        PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
                        PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
@@ -783,7 +791,10 @@ def main():
         summary["arms"] = arms
         for repeat in range(1, (1 if a.batch_vu1_probe or a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.attribute_boundary else a.repeats) + 1):
             group = []
-            for name, join, stride, prepare_unpack, reuse_code, batch_vu1, batch_limit in arms:
+            scheduled_arms = quad_confirmation_order(arms, repeat) if a.quad_confirm else arms
+            if a.quad_confirm:
+                summary.setdefault("execution_order", []).append([arm[0] for arm in scheduled_arms])
+            for name, join, stride, prepare_unpack, reuse_code, batch_vu1, batch_limit in scheduled_arms:
                 folder = a.out / f"r{repeat}-{name}"
                 print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride} prepare unpack={prepare_unpack} reuse code={reuse_code} batch VU1={batch_vu1} limit={batch_limit}", flush=True)
                 arm_env = dict(env, PS2_VU1_JOIN_AT_FIELD=str(join),
@@ -810,6 +821,8 @@ def main():
                 arm_env.pop("PS2_HOST_CORE_PLACEMENT", None)
                 if a.ee_fastmem:
                     arm_env.update(fastmem_environment(name))
+                    if a.quad_confirm:
+                        arm_env["PS2_HOST_CORE_PLACEMENT"] = "unrestricted"
                 if a.host_core_placement:
                     arm_env["PS2_HOST_CORE_PLACEMENT"] = "shared-l3" if name == "candidate" else "unrestricted"
                 if a.attribute_boundary:
@@ -869,6 +882,10 @@ def main():
                             (row["vif1_starts"] / p10_reference["vif1_starts"] - 1) * 100)
                     if a.ee_fastmem:
                         row["fastmem"] = fastmem_evidence((folder / "stdout.log").read_bytes(), name)
+                        row["reference_work_match"] &= row["vif1_starts"] == p10_reference["vif1_starts"]
+                        if a.quad_confirm:
+                            row["host_core"] = host_core_evidence(
+                                (folder / "stdout.log").read_bytes(), "unrestricted")
                     if a.host_core_placement:
                         row["host_core"] = host_core_evidence(
                             (folder / "stdout.log").read_bytes(), arm_env["PS2_HOST_CORE_PLACEMENT"])
@@ -893,6 +910,9 @@ def main():
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
                 group.append(row)
+            if a.quad_confirm:
+                # Comparisons use named controls, regardless of execution order.
+                group.sort(key=lambda row: ("baseline", "control", "quad").index(row["arm"]))
             if a.attribute_boundary:
                 summary["attribution_only"] = True
                 summary["boundary_attribution"] = {
@@ -963,6 +983,14 @@ def main():
                     comparison["reference_work_matches"] = all(row["reference_work_match"] for row in group)
                 if a.ee_fastmem:
                     comparison["fastmem"] = candidate["fastmem"]
+                    comparison.update(fastmem_comparability(group[:2], candidate))
+                    if a.quad_confirm:
+                        comparison["host_core"] = candidate["host_core"]
+                        for key in ("ee_cpu_100ns", "vu1_cpu_100ns", "process_cpu_100ns"):
+                            x, y, z = (row["host_core"][key] for row in (group[0], group[1], candidate))
+                            mean = statistics.mean((x, y))
+                            comparison[key] = {"aa_percent": abs(x-y)/mean*100,
+                                               "gain_percent": (mean-z)/mean*100}
                 if a.host_core_placement:
                     comparison["host_core"] = candidate["host_core"]
                     for key in ("ee_cpu_100ns", "vu1_cpu_100ns", "process_cpu_100ns"):
