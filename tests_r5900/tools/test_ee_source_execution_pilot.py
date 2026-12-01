@@ -527,4 +527,20 @@ product:
                             assert list(actual) == list(expected), (mode, lhs, rhs)
                 assert native.hit_count() >= 2 * len(pairs)
     print("P5t/P5u exact vector/Booth and scalar cache differential fixtures passed")
+
+    from run_gameplay_throughput import gameplay_window
+    raw = (b"EE progress: dispatched=10 pc=0x1 elapsed_ms=1000 test fields=10\n"
+           b"EE progress presents: dispatched=10 presents=8\n"
+           b"EE progress: dispatched=20 pc=0x2 elapsed_ms=2000 test fields=30\n"
+           b"EE progress presents: dispatched=20 presents=26\n"
+           b"EE progress: dispatched=30 pc=0x3 elapsed_ms=3000 test fields=50\n"
+           b"EE progress presents: dispatched=30 presents=44\n")
+    metrics = gameplay_window(raw, 10, 50)
+    assert metrics["guest_fields_per_second"] == 20
+    assert metrics["presents_per_second"] == 18
+    rejected(lambda: gameplay_window(raw, 10, 70))
+    rejected(lambda: gameplay_window(raw.replace(b"presents=26", b"presents=2"), 10, 50))
+    rejected(lambda: gameplay_window(raw.replace(b"EE progress presents: dispatched=20 presents=26\n", b""), 10, 50))
+
+    print("Gameplay field-window and presentation progress fixtures passed")
     print("P5p/P5q accounting, VU1 provenance, flag folding and asynchronous gate fixtures passed")

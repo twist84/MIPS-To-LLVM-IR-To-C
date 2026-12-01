@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Gameplay-oriented A/A/B comparison; scheduler traces are evidence, not admission gates."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import zipfile
+
+from replay_ee_dedup_experiment import (
+    read_json, replay_environment, run_one, sha, terminal_budget, validate_raster_library,
+)
+from vu1_register_pilot import host_configuration, receipt, save_runner
+
+
+def gameplay_window(raw, first, last):
+    rows = [(int(d), float(ms), int(f)) for d, ms, f in re.findall(
+        rb"(?m)^EE progress: dispatched=(\d+) pc=0x[0-9a-fA-F]+ "
+        rb"elapsed_ms=([0-9.]+) [^\r\n]* fields=(\d+)\r?$", raw)]
+    presents = [(int(d), int(n)) for d, n in re.findall(
+        rb"(?m)^EE progress presents: dispatched=(\d+) presents=(\d+)\r?$", raw)]
+    if not 0 < first < last or len(rows) < 2:
+        raise ValueError("missing gameplay field progress")
+    if [d for d, _, _ in rows] != [d for d, _ in presents]:
+        raise ValueError("missing corresponding present progress")
+    if any(b[0] <= a[0] or b[1] < a[1] or b[2] < a[2]
+           for a, b in zip(rows, rows[1:])) or any(b[1] < a[1] for a, b in zip(presents, presents[1:])):
+        raise ValueError("nonmonotonic gameplay progress")
+    start = next((i for i, row in enumerate(rows) if row[2] >= first), None)
+    end = next((i for i, row in enumerate(rows) if row[2] >= last), None)
+    if start is None or end is None or start >= end:
+        raise ValueError("requested late gameplay field window not reached")
+    a, b = rows[start], rows[end]
+    if a[2] - first > 8 or b[2] - last > 8:
+        raise ValueError("field window sampled too coarsely")
+    seconds = (b[1] - a[1]) / 1000
+    fields = b[2] - a[2]
+    count = presents[end][1] - presents[start][1]
+    if seconds <= 0 or fields <= 0 or count <= 0:
+        raise ValueError("no positive gameplay/presentation progress")
+    return {"start_field": a[2], "end_field": b[2], "seconds": seconds,
+            "guest_fields": fields, "presents": count,
+            "guest_fields_per_second": fields / seconds, "presents_per_second": count / seconds,
+            "dispatches_per_second": (b[0] - a[0]) / seconds}
+
+
+def validate_gameplay(folder, run, limit, first, last, field_join):
+    if run["returncode"] != 4 or not terminal_budget(folder, limit):
+        raise ValueError("runner failed or did not reach requested dispatch budget")
+    report = read_json(folder / "report.json")
+    worker, aot, vif = report["vu1_worker"], report["vu1_aot"], report["m2_vif1_producer"]
+    if (worker["enabled"] is not True or not worker["collected_jobs"] or worker["host_failures"] or
+            worker["rejected_jobs"] or not aot["native_pairs"] or aot["interpreter_fallbacks"] or
+            vif["vu_start_rejections"] or report["timing_observer_failed"] or report["m2_iop_guest_fault"]):
+        raise ValueError("native execution, device or worker failure")
+    stdout = (folder / "stdout.log").read_bytes().splitlines()
+    if f"VU1 join at field: {field_join}".encode() not in stdout:
+        raise ValueError("requested field policy not selected")
+    if b"VU1 deterministic first-service join: 0" not in stdout or b"VU1 deterministic observation join: 0" not in stdout:
+        raise ValueError("deterministic diagnostic policy unexpectedly selected")
+    raw = (folder / "stderr.log").read_bytes()
+    if b"GS async worker failed" in raw:
+        raise ValueError("GS worker failure")
+    recorded = re.findall(rb"(?m)^PAD0 input summary: record (\d+)\r?$", raw)
+    if len(recorded) != 1 or not int(recorded[0]):
+        raise ValueError("no controller polls recorded")
+    return {"window": gameplay_window(raw, first, last),
+            "pad_polls": int(recorded[0]), "final_pc": report["final_pc"],
+            "final_fields": report["gs_fields_started"], "worker": worker,
+            "vif1_starts": vif["vu_program_starts"], "native_pairs": aot["native_pairs"],
+            "image_sha256": sha(folder / "gs-webgpu.ppm"),
+            "report_sha256": sha(folder / "report.json")}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ("profile", "elf", "disc", "out"):
+        p.add_argument("--" + key, type=Path, required=True)
+    p.add_argument("--build-dir", type=Path, default=Path("build"))
+    p.add_argument("--pad-script", default="200:8:cross")
+    p.add_argument("--first-field", type=int, default=1700)
+    p.add_argument("--last-field", type=int, default=2200)
+    p.add_argument("--max-dispatches", type=int, default=40000000)
+    p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
+    p.add_argument("--jobs", type=int, default=8)
+    a = p.parse_args()
+    for key, value in vars(a).items():
+        if isinstance(value, Path):
+            setattr(a, key, value.resolve())
+    if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
+        p.error("invalid field range or build job count")
+    if a.out.exists() or a.out.with_suffix(".zip").exists():
+        p.error("use a fresh output directory")
+    if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
+           for path in (a.profile, a.disc, a.elf, a.build_dir)):
+        p.error("output must not overlap source assets or active build")
+    root = Path(__file__).resolve().parents[1]
+    a.out.mkdir(parents=True)
+    summary = {"schema": "ps2-gameplay-throughput-v1", "visual_review_required": True,
+               "cycle_equivalence_required": False, "runs": [], "error": None}
+    try:
+        library, _, _ = validate_raster_library(a.profile, a.elf)
+        config, control = host_configuration(root, a.build_dir, a.out / "host-build")
+        inventory = receipt(control)
+        if inventory["register_pilots"] or inventory["interpreter_only"]:
+            raise ValueError("unmodified native static inventory required")
+        manifest = control.parent / "vu1-objects.cmake"
+        env = replay_environment(root)
+        env.update(PS2_VU1_AOT="static", PS2_VU1_REQUIRE_NATIVE="1", PS2_PAD0_SCRIPT=a.pad_script,
+                   PS2_PAD0_RECORD="1", PS2_VU1_DETERMINISTIC_JOIN="0",
+                   PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN="0", PS2_RUNTIME_PROFILE="0",
+                   PS2_VU1_WORKER_PROFILE="0", PS2_VU1_NATIVE_OVERLAP_PROFILE="0",
+                   PS2_REPORT_CLOCK_STRIDE="256", PS2_SKIP_DISABLED_PROFILE_SCOPES="1",
+                   PS2_P5Q_PRESENT_PROGRESS="1", PS2_VU1_MEMO_SHADOW="0",
+                   PS2_PROFILE_PCS="0", PS2_PROFILE_HORIZON="0", PS2_REPORT_HOTSPOTS="0",
+                   PS2_REPORT_BOUNDARY_TIMING="0")
+        env.pop("PS2_VU1_WORKER_PROFILE_WINDOW", None)
+        if not env.get("PS2_MEMCARD"):
+            raise ValueError("set PS2_MEMCARD to the gameplay memory card")
+        card = Path(env["PS2_MEMCARD"]).resolve()
+        if not card.is_file() or card.is_relative_to(a.out):
+            raise ValueError("memory card must be an existing file outside output")
+        inputs = {"elf": a.elf, "ee_library": library, "static_receipt": control,
+                  "static_manifest": manifest, "memcard": card}
+        hashes = {key: sha(path) for key, path in inputs.items()}
+        summary.update(inputs=hashes, pad_script=a.pad_script, reference_rtc=env["PS2_RTC_FIXED_UTC"],
+                       requested_fields=[a.first_field, a.last_field], native_programs=len(inventory["programs"]))
+        for name, command in (("configure", [*config, "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(manifest)]),
+                              ("build", ["cmake", "--build", a.out / "host-build", "--config", "Release",
+                                         "--target", "ee_game_runner", "--parallel", a.jobs])):
+            with (a.out / (name + ".log")).open("wb") as log:
+                subprocess.run(list(map(str, command)), env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+        a.runner = save_runner(a.out / "host-build", a.out / "runner")
+        a.timeout_seconds = 600
+        summary["runner_sha256"] = sha(a.runner)
+        for repeat in range(1, a.repeats + 1):
+            group = []
+            for name, join in (("baseline", 1), ("control", 1), ("candidate", 0)):
+                folder = a.out / f"r{repeat}-{name}"
+                print(f"Gameplay r{repeat} {name}: field join={join}", flush=True)
+                row = run_one(a, library, folder, dict(env, PS2_VU1_JOIN_AT_FIELD=str(join)))
+                row.update(repeat=repeat, arm=name, field_join=join, folder=folder.name)
+                summary["runs"].append(row)
+                try:
+                    row.update(validate_gameplay(folder, row, a.max_dispatches,
+                                                 a.first_field, a.last_field, join))
+                except (OSError, KeyError, ValueError) as error:
+                    row["error"] = str(error)
+                    raise ValueError(f"{folder.name}: {error}") from error
+                group.append(row)
+            group_result = {}
+            for key in ("guest_fields_per_second", "presents_per_second"):
+                x, y, z = (row["window"][key] for row in group)
+                mean = statistics.mean((x, y))
+                group_result[key] = {"aa_percent": abs(x-y)/mean*100, "gain_percent": (z-mean)/mean*100}
+            summary.setdefault("comparisons", []).append(group_result)
+        if hashes != {key: sha(path) for key, path in inputs.items()} or inventory != receipt(control):
+            raise ValueError("source assets changed")
+    except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
+        summary["error"] = str(error)
+    result = a.out / "gameplay-throughput.json"
+    result.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as z:
+        for path in [result, *a.out.glob("*.log"),
+                     *(path for row in summary["runs"] for path in (a.out / row["folder"]).rglob("*") if path.is_file())]:
+            z.write(path, path.relative_to(a.out).as_posix())
+    print("Gameplay comparison archive:", a.out.with_suffix(".zip"), flush=True)
+    return int(summary["error"] is not None)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -529,6 +529,7 @@ def replay_environment(root):
         "PS2_REPORT_PROGRESS_EVERY": "8192", "PS2_DISPATCH_TRACE_EVERY": "1024",
         "PS2_WINDOW_PUMP_STRIDE": "64", "PS2_EE_DIRECT_DISPATCH": "1",
         "PS2_VU1_ASYNC": "1", "PS2_GS_ASYNC": "1", "PS2_GS_GPU_VRAM": "1",
+        "PS2_VU1_JOIN_AT_FIELD": "1",
         "PS2_GIF_IMAGE_DIGEST": "0", "PS2_NATIVE_ALU_CERTIFICATES": "0",
         "PS2_SCALE": "1",
     })

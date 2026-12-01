@@ -70,3 +70,34 @@ Full dynamic per-site recurrence and proven loop-invariant elimination require a
 ## Site-local reuse and loop audit (P5u-D/E)
 
 The `site-reuse` diagnostic selects one native product call per target (preferring a natural-loop site), with optional `--site ENTRY:HASH:PC:ORDINAL` selectors. It counts exact ordered raw operand matches in the immediately previous call and the previous four calls, including duplicate keys; this is not distinct-key LRU distance. Full CFG edges, including dispatcher edges, are used for dominator-based natural-loop discovery. The receipt retains every recognized site, loop membership and explicit hoist refusal. No arithmetic or guest state is replaced. This is not an all-site dynamic histogram or cost estimate, and no hoisting is admitted without operand/flag/delay-slot invariance proof. A native scalar fixture checks zero keys, ordered keys, exact results, recurrence and a CFG backedge.
+
+## Superseding gameplay policy
+
+The project now prioritizes functional compatibility and sustained gameplay
+throughput rather than cycle-by-cycle equivalence to a synchronous replay.
+The original cycle scheduler, exact LLVM arithmetic, device ownership,
+interrupt acknowledgements, GIF ordering and readback fences remain in place.
+Normal rendered full/P40 launcher sessions use async VU1 with
+`PS2_VU1_JOIN_AT_FIELD=0` unless explicitly overridden: scanout can present
+the last committed GS state while unfinished VU work continues. The P40
+GS worker remains enabled. Cached full sessions that skip headless expansion
+also default to async GS. Direct runner and strict replay diagnostics retain
+the historical field join by default, and deterministic policies override the
+throughput setting. This is a practical approximation: a field can present
+older graphics; visual latency, animation and audio require actual gameplay
+review. No PCSX2 cycle estimate is copied, and no arbitrary VU cycle deadline
+is introduced.
+
+`tools_r5900/run_gameplay_throughput.py` builds one isolated runner with the
+existing authenticated static inventory and O5 EE DLL, runs repeated A/A/B
+comparisons with both workers enabled, records the same poll-index button
+script without requiring identical poll timing, and compares guest fields
+and actual presents per second over a requested field window. Input hashes,
+native execution, worker failures, VIF execution failures, complete budget
+and progress are checked. Dispatch traces, PAD logs, terminal reports and
+framebuffer images are archived, not required to hash identically across
+scheduling policies. Visual confirmation of comparable gameplay scenes
+and no regressions remains mandatory; the tool does not infer correctness
+from frame rate. Strict arithmetic and device regression fixtures are not
+relaxed. Native VIF double-buffer preparation and overlapping UNPACK remain
+follow-up work, not a claimed port of another project's implementation.

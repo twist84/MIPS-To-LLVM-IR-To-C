@@ -393,6 +393,14 @@ if /I "%EE_WEBGPU_WINDOW%"=="1" (
 rem Reuse the pinned MSVC SDK in build\_deps or download it once.
 rem Set this outside the block: cmd.exe expands %%VARS%% before executing
 rem a parenthesized block, so setting and reading inside it passes an empty root.
+rem Normal rendered gameplay uses the VU1 worker and publishes completed
+rem work as it becomes available. Explicit diagnostic overrides still win.
+if /I "%REQUESTED_SESSION_MODE%"=="full" if "%EE_WEBGPU_MODE%"=="ON" (
+    if not defined PS2_VU1_ASYNC set "PS2_VU1_ASYNC=1"
+    if not defined PS2_VU1_JOIN_AT_FIELD set "PS2_VU1_JOIN_AT_FIELD=0"
+    if not defined PS2_VU1_NATIVE_OVERLAP_PROFILE set "PS2_VU1_NATIVE_OVERLAP_PROFILE=0"
+)
+if /I "%REQUESTED_SESSION_MODE%"=="full" if "%EE_WEBGPU_MODE%"=="ON" if "%PS2_SKIP_HEADLESS_EXPANSION%"=="1" if not defined PS2_GS_ASYNC set "PS2_GS_ASYNC=1"
 if "%EE_WEBGPU_MODE%"=="ON" if not defined EE_WEBGPU_ROOT set "EE_WEBGPU_ROOT=%CD%\build\_deps\wgpu-native"
 if "%EE_WEBGPU_MODE%"=="ON" (
     python "tools_r5900\ensure_wgpu_native.py" --root "%EE_WEBGPU_ROOT%"
