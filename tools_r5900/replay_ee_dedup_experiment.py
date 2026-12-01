@@ -297,7 +297,7 @@ def validate_libraries(profile, experiment, elf):
         raise ValueError("boot ELF differs from baseline translation provenance")
     if inputs.get("native_alu_certificate_mode") != hashlib.sha256(b"0").hexdigest():
         raise ValueError("baseline must have native ALU certificates disabled")
-    if (plan.get("mode") not in ("experimental_owner_coalescing", "experimental_selective_native_size", "experimental_shared_observation", "experimental_shared_counter", "experimental_shared_quadword", "experimental_shared_cop1_mul", "experimental_shared_cop1_add", "experimental_selective_scalar_memory", "experimental_expanded_scalar_memory", "experimental_shared_scalar_memory", "experimental_residual_shared_scalar", "experimental_selective_alignment_merge", "experimental_expanded_alignment_merge", "experimental_selective_entry_rotation", "experimental_expanded_entry_rotation", "experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail", "experimental_execution_residency", "experimental_execution_state_memory", "experimental_execution_block_chain", "experimental_execution_execution_combined") or
+    if (plan.get("mode") not in ("experimental_owner_coalescing", "experimental_selective_native_size", "experimental_shared_observation", "experimental_shared_counter", "experimental_shared_quadword", "experimental_shared_cop1_mul", "experimental_shared_cop1_add", "experimental_selective_scalar_memory", "experimental_expanded_scalar_memory", "experimental_shared_scalar_memory", "experimental_residual_shared_scalar", "experimental_selective_alignment_merge", "experimental_expanded_alignment_merge", "experimental_selective_entry_rotation", "experimental_expanded_entry_rotation", "experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail", "experimental_execution_residency", "experimental_execution_state_memory", "experimental_execution_block_chain", "experimental_execution_execution_combined", "experimental_execution_source_cop1", "experimental_execution_source_vu0", "experimental_execution_source_accounting", "experimental_execution_source_combined") or
             not plan.get("runtime_validation_required") or
             plan.get("metadata_sha256") != translation.get("metadata_sha256")):
         raise ValueError("experiment and normal translation metadata do not match")
@@ -306,7 +306,7 @@ def validate_libraries(profile, experiment, elf):
             hashes["dedup"] != plan.get("linked_library_sha256") or
             candidate.stat().st_size != plan.get("linked_library_bytes")):
         raise ValueError("library identity differs from recorded manifest")
-    if (plan.get("mode") in ("experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail", "experimental_execution_residency", "experimental_execution_state_memory", "experimental_execution_block_chain", "experimental_execution_execution_combined") and
+    if (plan.get("mode") in ("experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail", "experimental_execution_residency", "experimental_execution_state_memory", "experimental_execution_block_chain", "experimental_execution_execution_combined", "experimental_execution_source_cop1", "experimental_execution_source_vu0", "experimental_execution_source_accounting", "experimental_execution_source_combined") and
             plan.get("baseline_library_sha256") != hashes["baseline"]):
         raise ValueError("EE optimization pilot baseline library differs")
     if baseline.resolve() == candidate.resolve() or hashes["baseline"] == hashes["dedup"]:
@@ -532,6 +532,15 @@ def main():
     parser.add_argument("--profile", type=Path, required=True)
     variant = parser.add_mutually_exclusive_group(required=True)
     variant.add_argument("--experiment", type=Path)
+    variant.add_argument("--successor-links-only", action="store_true",
+                         help="compare native successor links with identical scheduler boundaries")
+    variant.add_argument("--vu1-runner-only", action="store_true",
+                         help="compare matched static VU1 inventories with the same EE DLL")
+    parser.add_argument("--source-execution-check", action="store_true")
+    parser.add_argument("--with-successor-links", action="store_true")
+    parser.add_argument("--candidate-runner", type=Path)
+    parser.add_argument("--vu1-control-receipt", type=Path)
+    parser.add_argument("--vu1-candidate-receipt", type=Path)
     variant.add_argument("--event-budget-only", action="store_true",
                          help="compare the same production DLL with exact clock-offset reuse")
     parser.add_argument("--execution-check", action="store_true",
@@ -594,7 +603,8 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=40000000)
     parser.add_argument("--timeout-seconds", type=int, default=600)
     args = parser.parse_args()
-    for key in ("runner", "elf", "disc", "profile", "experiment", "output", "recording"):
+    for key in ("runner", "elf", "disc", "profile", "experiment", "output", "recording",
+                "candidate_runner", "vu1_control_receipt", "vu1_candidate_receipt"):
         value = getattr(args, key)
         if value is not None:
             setattr(args, key, value.resolve())
@@ -603,10 +613,20 @@ def main():
         cadence_mode = (args.trace_stride_mask or args.report_clock_stride or
                         args.skip_disabled_profile_scopes or args.vif1_code_commit or
                         args.combined_host or args.iop_ready_cache_reuse)
-        if args.event_budget_only or args.with_event_budget_reuse:
+        if (args.source_execution_check or args.successor_links_only or args.with_successor_links or
+                args.vu1_runner_only or args.candidate_runner):
+            args.source_execution_check = True
+        if args.event_budget_only or args.with_event_budget_reuse or args.source_execution_check:
             args.execution_check = True
+        if args.vu1_runner_only and not args.candidate_runner:
+            raise ValueError("VU1-only arm requires a distinct candidate runner")
+        if bool(args.candidate_runner) != bool(args.vu1_control_receipt and args.vu1_candidate_receipt):
+            raise ValueError("candidate runner requires both matched static receipts")
+        if not args.candidate_runner and (args.vu1_control_receipt or args.vu1_candidate_receipt):
+            raise ValueError("static receipt options require a candidate runner")
         if args.execution_check and (not args.control or not args.sync or
-                not args.recording or (args.experiment is None and not args.event_budget_only) or
+                not args.recording or (args.experiment is None and not (args.event_budget_only or
+                    args.successor_links_only or args.vu1_runner_only)) or
                 prior_dir is not None or args.source_comparison is not None or
                 args.prior_source_comparison is not None or args.reference_sha256):
             raise ValueError("execution check requires --control --sync --recording and one candidate")
@@ -653,7 +673,7 @@ def main():
             raise ValueError("runner, ELF or disc path missing")
         if not 1 <= args.max_dispatches <= 0xffffffff or args.timeout_seconds < 1:
             raise ValueError("invalid dispatch or timeout budget")
-        if raster_mode or cadence_mode or args.event_budget_only:
+        if raster_mode or cadence_mode or args.event_budget_only or args.successor_links_only or args.vu1_runner_only:
             baseline, candidate, hashes = validate_raster_library(args.profile, args.elf)
             prior_library = None
         elif args.source_comparison is not None:
@@ -726,7 +746,11 @@ def main():
             if env["PS2_VU1_AOT"] != "static":
                 raise ValueError("execution check requires static VU1 AOT")
             env.update(PS2_EE_REUSE_EVENT_BUDGET="0", PS2_VU1_REQUIRE_NATIVE="1")
+        if args.source_execution_check:
+            env["PS2_EE_SUCCESSOR_LINKS"] = "0"
         candidate_env = dict(env)
+        if args.successor_links_only or args.with_successor_links:
+            candidate_env["PS2_EE_SUCCESSOR_LINKS"] = "1"
         if args.event_budget_only or args.with_event_budget_reuse:
             candidate_env["PS2_EE_REUSE_EVENT_BUDGET"] = "1"
         if args.iop_ready_cache_reuse:
@@ -764,6 +788,12 @@ def main():
             candidate_env.update(lean_overrides("boundary"))
         inputs = {"runner_sha256": sha(args.runner), "elf_sha256": sha(args.elf),
                   "library_sha256": hashes}
+        if args.candidate_runner:
+            from vu1_register_pilot import validate_pair
+            if args.runner.resolve() == args.candidate_runner.resolve() or sha(args.candidate_runner) == inputs["runner_sha256"]:
+                raise ValueError("VU1 runner identity must differ")
+            inputs["candidate_runner_sha256"] = sha(args.candidate_runner)
+            inputs["vu1_static"] = validate_pair(args.vu1_control_receipt, args.vu1_candidate_receipt)
         if args.source_comparison is not None:
             inputs["source_comparison_sha256"] = sha(args.source_comparison)
         if args.prior_source_comparison is not None:
@@ -876,7 +906,10 @@ def main():
                 receipt["prior"]["terminal_budget_reached"] = terminal_budget(
                     args.output / "prior", args.max_dispatches)
             print("Candidate: replaying the recorded PAD0 polls.", flush=True)
-            receipt["dedup"] = run_one(args, candidate, args.output / "dedup",
+            candidate_args = argparse.Namespace(**vars(args))
+            if args.candidate_runner:
+                candidate_args.runner = args.candidate_runner
+            receipt["dedup"] = run_one(candidate_args, candidate, args.output / "dedup",
                                        dict(candidate_env, PS2_PAD0_REPLAY=str(recording)))
             receipt["pad_replay"] = replay_summary(args.output / "dedup" / "stderr.log")
             receipt["dedup_trace"] = trace_comparison(
@@ -956,6 +989,16 @@ def main():
                 if len(report_hashes) != 1:
                     raise ValueError("execution terminal reports are not byte-identical")
                 receipt["execution_outputs"]["report_sha256"] = report_hashes.pop()
+                if args.source_execution_check:
+                    linked = args.successor_links_only or args.with_successor_links
+                    receipt["successor_outputs"] = validate_cadence_outputs(
+                        args.output, b"EE successor links: ", b"0", b"1" if linked else b"0")
+                    if linked:
+                        hits = re.findall(rb"(?m)^EE successor link hits: (\\d+)\\r?$",
+                                          (args.output / "dedup" / "stdout.log").read_bytes())
+                        if len(hits) != 1 or int(hits[0]) == 0:
+                            raise ValueError("successor link arm did not exercise a cached edge")
+                        receipt["successor_link_hits"] = int(hits[0])
             if args.combined_host:
                 receipt["combined_host_outputs"] = validate_combined_host_outputs(args.output)
                 for arm in ("baseline", "control", "dedup"):
@@ -1005,6 +1048,12 @@ def main():
             receipt["error"] = str(error)
         finally:
             receipt["runner_unchanged"] = sha(args.runner) == inputs["runner_sha256"]
+            if args.candidate_runner:
+                try:
+                    receipt["candidate_runner_unchanged"] = (sha(args.candidate_runner) == inputs["candidate_runner_sha256"] and
+                        validate_pair(args.vu1_control_receipt, args.vu1_candidate_receipt) == inputs["vu1_static"])
+                except (OSError, ValueError, KeyError):
+                    receipt["candidate_runner_unchanged"] = False
             if verify_inventory:
                 try:
                     receipt["vu1_inventory_unchanged"] = (
@@ -1029,6 +1078,7 @@ def main():
             archive = shutil.make_archive(str(args.output), "zip", args.output)
             print("Comparison archive:", archive, flush=True)
         if (receipt["error"] or not receipt["libraries_unchanged"] or not receipt["runner_unchanged"] or
+                not receipt.get("candidate_runner_unchanged", True) or
                 not receipt.get("memcard_unchanged", True) or
                 not receipt.get("recording_unchanged", True) or
                 not receipt.get("vu1_inventory_unchanged", True) or

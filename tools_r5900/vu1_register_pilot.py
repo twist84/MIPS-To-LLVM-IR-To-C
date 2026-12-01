@@ -1,0 +1,118 @@
+"""Authenticate static VU1 program identities and build matched host runners."""
+import hashlib
+import json
+from pathlib import Path
+import os
+import shutil
+import subprocess
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def receipt(path):
+    path = path.resolve(strict=True)
+    data = json.loads(path.read_bytes())
+    if data.get("profile_mul_corrections"):
+        raise ValueError("profiled VU1 inventory cannot be compared")
+    names = [row["capture"] for row in data["programs"]]
+    if not names or names != sorted(set(names)):
+        raise ValueError("VU1 inventory must have unique sorted captures")
+    for i, row in enumerate(data["programs"]):
+        name = row["object"]
+        if Path(name).name != name or name not in (f"program_{i}.obj", f"program_{i}.o"):
+            raise ValueError("invalid VU1 object name")
+        if (sha(path.parent / name) != row["object_sha256"] or
+                sha(path.parent / "ir" / f"program_{i}.ll") != row["ir_sha256"]):
+            raise ValueError("VU1 static IR/object differs: " + name)
+    ext = Path(data["programs"][0]["object"]).suffix
+    if sha(path.parent / ("table" + ext)) != data["table_sha256"]:
+        raise ValueError("VU1 static table differs")
+    return data
+
+
+def validate_pair(control_path, candidate_path):
+    control, candidate = receipt(control_path), receipt(candidate_path)
+    def identity(data):
+        return [(r["capture"], r["capture_sha256"], r["entry_pc"]) for r in data["programs"]]
+    if (control.get("register_pilots", 0) or candidate.get("register_pilots") not in (1, 2, 3) or
+            candidate["matched_static_receipt_sha256"] != sha(control_path) or
+            any(control[key] != candidate[key] for key in
+                ("compiler", "compiler_flags", "scalar_readiness", "table_sha256")) or
+            identity(control) != identity(candidate) or candidate["interpreter_only"]):
+        raise ValueError("VU1 static comparison inputs differ")
+    changed = sum(a["object_sha256"] != b["object_sha256"]
+                  for a, b in zip(control["programs"], candidate["programs"]))
+    if not changed:
+        raise ValueError("VU1 register pilot produced no changed native object")
+    return {"control_receipt_sha256": sha(control_path),
+            "candidate_receipt_sha256": sha(candidate_path),
+            "register_pilots": candidate["register_pilots"],
+            "programs": len(control["programs"]), "changed_objects": changed}
+
+
+def cmake_cache(path):
+    values = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(("//", "#")) or "=" not in line:
+            continue
+        key_type, value = line.split("=", 1)
+        if ":" in key_type:
+            key, kind = key_type.split(":", 1)
+            values[key] = (kind, value)
+    return values
+
+
+def host_configuration(root, active_build, isolated):
+    """Mirror a single-config Ninja Release host build, not its mutable cache."""
+    cache = cmake_cache(active_build / "CMakeCache.txt")
+    def value(key):
+        return cache.get(key, ("", ""))[1]
+    if (value("CMAKE_GENERATOR") != "Ninja" or
+            value("CMAKE_BUILD_TYPE") != "Release" or
+            value("EE_ENABLE_WEBGPU") not in ("ON", "TRUE", "1") or
+            value("EE_ENABLE_RAYLIB_WINDOW") not in ("ON", "TRUE", "1")):
+        raise ValueError("P5o host build requires existing Ninja Release native WebGPU/raylib configuration")
+    if Path(value("CMAKE_HOME_DIRECTORY")).resolve() not in (root, root / "r5900"):
+        raise ValueError("active CMake build belongs to another checkout")
+    manifest = Path(value("EE_VU1_AOT_STATIC_MANIFEST"))
+    if not manifest.is_absolute():
+        manifest = active_build / manifest
+    if not manifest.is_file():
+        raise ValueError("active build has no static VU1 manifest")
+    control = manifest.parent / "vu1-static-receipt.json"
+    receipt(control)
+    keys = {"CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER", "CMAKE_MAKE_PROGRAM",
+            "CMAKE_TOOLCHAIN_FILE", "CMAKE_BUILD_TYPE", "CMAKE_MSVC_RUNTIME_LIBRARY",
+            "Python3_EXECUTABLE", "EE_ENABLE_PROFILING_SYMBOLS",
+            "EE_MSVC_WARNINGS_AS_ERRORS", "EE_CLANG_WARNINGS_AS_ERRORS",
+            "EE_ENABLE_WEBGPU", "EE_ENABLE_RAYLIB_WINDOW", "EE_WEBGPU_ROOT"}
+    keys.update(key for key in cache if key.startswith((
+        "CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS", "CMAKE_EXE_LINKER_FLAGS",
+        "CMAKE_SHARED_LINKER_FLAGS", "CMAKE_MODULE_LINKER_FLAGS",
+        "FETCHCONTENT_SOURCE_DIR_")) and not key.endswith("_INIT"))
+    args = ["cmake", "-S", str(root / "r5900"), "-B", str(isolated), "-G", "Ninja"]
+    options = {key: value(key) for key in sorted(keys) if value(key)}
+    options.update(FETCHCONTENT_SOURCE_DIR_MIPS_SHARED=str(root),
+                   R5900_TESTS_DIR=str(root / "tests_r5900"),
+                   R5900_TOOLS_DIR=str(root / "tools_r5900"),
+                   R5900_WORKSPACE_DIR=str(root))
+    if not options.get("FETCHCONTENT_SOURCE_DIR_RAYLIB"):
+        deps = Path(value("FETCHCONTENT_BASE_DIR") or str(active_build / "_deps"))
+        if (deps / "raylib-src" / "src").is_dir():
+            options["FETCHCONTENT_SOURCE_DIR_RAYLIB"] = str(deps / "raylib-src")
+    args.extend("-D" + key + "=" + val for key, val in options.items())
+    return args, control
+
+
+def save_runner(build, destination):
+    executable = build / ("ee_game_runner.exe" if os.name == "nt" else "ee_game_runner")
+    if not executable.is_file():
+        raise ValueError("isolated host runner was not built")
+    destination.mkdir()
+    shutil.copy2(executable, destination / executable.name)
+    for library in build.glob("*.dll"):
+        shutil.copy2(library, destination / library.name)
+    return destination / executable.name

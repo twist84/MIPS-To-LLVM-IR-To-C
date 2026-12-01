@@ -278,7 +278,8 @@ def build_static(args, clang, recomp, captures, out):
             ir = ir_dir / f"program_{index}.ll"
             result = subprocess.run(
                 [str(recomp.resolve()), str(capture.resolve()), hex(start), str(ir)] +
-                (["--scalar-readiness"] if args.scalar_readiness else []),
+                (["--scalar-readiness"] if args.scalar_readiness else []) +
+                ([f"--register-pilots={args.register_pilots}"] if args.register_pilots else []),
                 capture_output=True, text=True)
             if result.returncode == 3:
                 ir.unlink(missing_ok=True)
@@ -325,6 +326,7 @@ def build_static(args, clang, recomp, captures, out):
             "compiler": subprocess.check_output([clang, "--version"], text=True),
             "compiler_flags": flags, "recompiler_sha256": digest(recomp),
             "scalar_readiness": args.scalar_readiness,
+            "register_pilots": args.register_pilots,
             "profile_mul_corrections": args.profile_mul_corrections,
             "matched_static_receipt_sha256": digest(args.match_static_receipt) if args.match_static_receipt else None,
             "programs": inventory, "table_sha256": digest(stage / ("table" + ext)),
@@ -386,6 +388,8 @@ def main():
     parser.add_argument("--static-only", action="store_true", help="Build only the static inventory")
     parser.add_argument("--scalar-readiness", action="store_true",
                         help="experimental Q/P readiness IR analysis; requires matched static inventory")
+    parser.add_argument("--register-pilots", type=int, choices=(0, 1, 2, 3), default=0,
+                        help="explicit VF/ACC (1), VI (2), or both (3) staging; matched static only")
     parser.add_argument("--match-static-receipt", type=Path,
                         help="build exactly the supported captures authenticated by a static receipt")
     parser.add_argument("--opt", choices=("0", "1", "2", "3"), default="3")
@@ -399,6 +403,8 @@ def main():
     parser.add_argument("--package-set", action="store_true",
                         help="build matched individual, static and combined configurations")
     args = parser.parse_args()
+    if args.register_pilots and args.match_static_receipt is None:
+        parser.error("--register-pilots requires --match-static-receipt")
     if args.scalar_readiness and args.match_static_receipt is None:
         parser.error("--scalar-readiness requires --match-static-receipt")
     if args.match_static_receipt is not None and (
@@ -456,6 +462,18 @@ def main():
         parser.error("--jobs must be positive")
     if args.static_only:
         try:
+            if args.register_pilots:
+                control = json.loads(args.match_static_receipt.read_text(encoding="utf-8"))
+                flags = [f"-O{args.opt}", "-Wno-override-module"]
+                if args.march == "native":
+                    flags.append("-march=native")
+                if os.name != "nt":
+                    flags.append("-fPIC")
+                if (control.get("register_pilots", 0) or control.get("profile_mul_corrections") or
+                        control["compiler_flags"] != flags or
+                        control["compiler"] != subprocess.check_output([clang, "--version"], text=True) or
+                        control["scalar_readiness"] != args.scalar_readiness):
+                    raise ValueError("VU1 register pilot compiler or control flags differ")
             return build_static(args, clang, recomp, captures, out)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             parser.error(str(error))
