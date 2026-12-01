@@ -302,7 +302,7 @@ def capture_hot_ee_ir(a, folder, root):
 
 def authenticate_p10(a, hashes, env):
     """Authenticate a completed P10 capture before an isolated EE experiment."""
-    with zipfile.ZipFile(a.ee_vu0_packed or a.ee_hot_layout) as archive:
+    with zipfile.ZipFile(a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics) as archive:
         capture = json.loads(archive.read("gameplay-throughput.json"))
         if (capture["schema"] != "ps2-gameplay-throughput-v1" or capture["error"] is not None
                 or not capture["attribution_only"] or len(capture["runs"]) != 1):
@@ -438,6 +438,26 @@ def prepare_ee_hot_layout(a, hashes, env, library):
     return control, candidate, plan, reference
 
 
+def diagnostic_evidence(folder, trace, snapshot_ms):
+    stdout = (folder / "stdout.log").read_bytes()
+    stderr = (folder / "stderr.log").read_bytes()
+    trace_lines = len(re.findall(rb"(?m)^dispatch=\d+ pc=0x[0-9a-fA-F]+ -> ", stdout))
+    buffered = b"EE trace output: buffered (64 KiB; flushed at progress checkpoints)" in stdout
+    if buffered != trace or bool(trace_lines) != trace:
+        raise ValueError("verbose dispatch trace policy not exercised")
+    snapshot = re.findall(rb"(?m)^EE report snapshots: every (\d+) ms \(native dispatch slice unchanged\)\r?$", stderr)
+    if snapshot != [str(snapshot_ms).encode()]:
+        raise ValueError("requested report snapshot interval not selected")
+    progress = re.findall(rb"(?m)^EE progress: dispatched=(\d+) [^\r\n]*? report_ms=([0-9.]+) ", stderr)
+    if not progress or any(int(b[0]) <= int(a[0]) for a, b in zip(progress, progress[1:])):
+        raise ValueError("missing or non-monotonic progress evidence")
+    if b"EE progress reporting stride: 8192 (snapshots and history unchanged)" not in stdout:
+        raise ValueError("progress reporting cadence changed")
+    return {"trace": trace, "snapshot_ms": snapshot_ms, "dispatch_trace_lines": trace_lines,
+            "stdout_bytes": len(stdout), "stderr_bytes": len(stderr),
+            "progress_samples": len(progress), "last_progress_report_ms": float(progress[-1][1])}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("profile", "elf", "disc", "out"):
@@ -453,6 +473,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--lean-diagnostics", type=Path, metavar="P10_ARCHIVE",
+                          help="compare trace-off and 60s snapshots independently on identical P6 runtime")
     variants.add_argument("--ee-hot-layout", type=Path, metavar="P10_ARCHIVE",
                           help="compare identical freshly relinked EE objects with hot modules grouped first")
     variants.add_argument("--ee-vu0-packed", type=Path, metavar="P10_ARCHIVE",
@@ -487,7 +509,7 @@ def main():
             setattr(a, key, value.resolve())
     if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
         p.error("invalid field range or build job count")
-    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout) and a.max_dispatches <= 5000000:
+    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics) and a.max_dispatches <= 5000000:
         p.error("attribution requires more than 5M dispatches")
     if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
         p.error("duplicate poll strides")
@@ -532,11 +554,11 @@ def main():
                   "static_manifest": manifest, "memcard": card}
         if a.recording:
             inputs["recording"] = a.recording
-        if a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout:
+        if a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
             inputs["translation_cache"] = a.profile / "translation-cache.json"
             inputs["ee_metadata"] = a.profile / "ir" / "ee_functions.json"
-        if a.ee_vu0_packed or a.ee_hot_layout:
-            inputs["p10_capture"] = a.ee_vu0_packed or a.ee_hot_layout
+        if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
+            inputs["p10_capture"] = a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics
         if a.ee_hot_layout:
             inputs["ee_object_manifest"] = a.profile / "objects" / "objects.json"
         hashes = {key: sha(path) for key, path in inputs.items()}
@@ -556,7 +578,7 @@ def main():
         candidate_library = None
         relinked_library = None
         p10_reference = None
-        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout:
+        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
             from vu1_mul_cache import build_inventory
             from build_vu1_aot import table_object_identity
             clang = shutil.which("clang")
@@ -625,7 +647,18 @@ def main():
                 summary["expanded_packed_correction_runner_sha256"] = sha(expanded_runner)
                 if sha(expanded_runner) == sha(candidate_runner):
                     raise ValueError("expanded runner identical to P6")
-        if a.ee_hot_layout:
+        if a.lean_diagnostics:
+            if len(changed) != len(P6_TARGETS):
+                raise ValueError("P6 control did not reproduce both native object changes")
+            arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "trace-off", "snapshot-60s")]
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
+                       PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
+                       PS2_PROFILE_EE_PHASES="0", PS2_TRACE_BUFFERED="1",
+                       PS2_REPORT_SNAPSHOT_MS="2000", PS2_REPORT_PROGRESS_EVERY="8192")
+            _, p10_reference = authenticate_p10(a, hashes, env)
+            summary["p10_reference_image_sha256"] = p10_reference["image_sha256"]
+        elif a.ee_hot_layout:
             if len(changed) != len(P6_TARGETS):
                 raise ValueError("P6 control did not reproduce both native object changes")
             arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "candidate", "original")]
@@ -698,7 +731,7 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(bool(a.ee_hot_layout or a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(bool(a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
@@ -727,23 +760,26 @@ def main():
                     if not ee_profile:
                         arm_env["PS2_VU1_WORKER_PROFILE_WINDOW"] = (
                             f"{a.max_dispatches - 5000000},{a.max_dispatches - 500000}")
+                if a.lean_diagnostics:
+                    arm_env["PS2_REPORT_SNAPSHOT_MS"] = "60000" if name == "snapshot-60s" else "2000"
                 if a.iop_service:
                     arm_env.update(PS2_IOP_FAST_QUIET_TURNS=str(int(name == "quiet")),
                                    PS2_SPU2_CLOCK_FAST_PATH=str(int(name == "spu2-clock")))
                 if a.extend_packed_correction or a.attribute_packed:
                     a.runner = expanded_runner if name in ("candidate", "vu1-expanded-profile") else candidate_runner
                 else:
-                    a.runner = (candidate_runner if a.ee_hot_layout or a.ee_vu0_packed or a.capture_ee_hot_ir or a.iop_service or
+                    a.runner = (candidate_runner if a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed or a.capture_ee_hot_ir or a.iop_service or
                                 (a.packed_correction and name == "candidate") else control_runner)
                 if a.ee_hot_layout:
                     arm_library = (candidate_library if name == "candidate" else
                                    library if name == "original" else relinked_library)
                 else:
                     arm_library = candidate_library if a.ee_vu0_packed and name == "candidate" else library
-                row = run_one(a, arm_library, folder, arm_env)
-                if a.ee_vu0_packed or a.ee_hot_layout:
+                trace = not (a.lean_diagnostics and name == "trace-off")
+                row = run_one(a, arm_library, folder, arm_env, trace=trace)
+                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
                     row["ee_library_sha256"] = sha(arm_library)
-                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout:
+                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
                     row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
@@ -763,7 +799,7 @@ def main():
                             read_json(folder / "report.json"), P6_TARGETS | P8_EXTRA_TARGETS)
                         row["iop_service"] = iop_service_evidence(
                             (folder / "stdout.log").read_bytes(), a.max_dispatches, False, False)
-                    if a.ee_vu0_packed or a.ee_hot_layout:
+                    if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
                         row["packed_target_work"] = packed_target_work(
                             read_json(folder / "report.json"), P6_TARGETS)
                         row["iop_service"] = iop_service_evidence(
@@ -776,6 +812,9 @@ def main():
                             (row["native_pairs"] / p10_reference["native_pairs"] - 1) * 100)
                         row["reference_vif_start_delta_percent"] = (
                             (row["vif1_starts"] / p10_reference["vif1_starts"] - 1) * 100)
+                    if a.lean_diagnostics:
+                        row["diagnostics"] = diagnostic_evidence(
+                            folder, trace, int(arm_env["PS2_REPORT_SNAPSHOT_MS"]))
                     if a.iop_service:
                         row["iop_service"] = iop_service_evidence(
                             (folder / "stdout.log").read_bytes(), a.max_dispatches,
@@ -830,7 +869,7 @@ def main():
                     mean = statistics.mean((x, y))
                     comparison["wall_seconds"] = {"aa_percent": abs(x-y)/mean*100,
                                                    "gain_percent": (mean-z)/mean*100}
-                if a.extend_packed_correction or a.ee_vu0_packed or a.ee_hot_layout:
+                if a.extend_packed_correction or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
                     for key, values in (
                             ("wall_seconds", [row["wall_seconds"] for row in
                                               (group[0], group[1], candidate)]),
@@ -842,11 +881,13 @@ def main():
                             raise ValueError("missing performance measurement: " + key)
                         comparison[key] = {"aa_percent": abs(x-y)/mean*100,
                                            "gain_percent": (mean-z)/mean*100}
-                if a.ee_vu0_packed or a.ee_hot_layout:
+                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics:
                     comparison["reference_images_match"] = all(row["reference_image_match"] for row in group)
                     comparison["reference_work_matches"] = all(row["reference_work_match"] for row in group)
+                if a.lean_diagnostics:
+                    comparison["diagnostics"] = candidate["diagnostics"]
                 group_result[candidate["arm"]] = comparison
-            summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits or a.iop_service or a.ee_hot_layout else group_result["candidate"])
+            summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits or a.iop_service or a.ee_hot_layout or a.lean_diagnostics else group_result["candidate"])
         if hashes != {key: sha(path) for key, path in inputs.items()} or inventory != receipt(control):
             raise ValueError("source assets changed")
     except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:

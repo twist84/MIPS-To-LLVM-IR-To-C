@@ -552,17 +552,19 @@ def replay_environment(root):
     return env
 
 
-def run_one(args, library, directory, env):
+def run_one(args, library, directory, env, *, trace=True):
     directory.mkdir()
     command = [str(args.runner), str(args.elf), str(library),
                "--disc-folder=" + str(args.disc),
                "--hle-startup", "--kseg-ram", "--memcard-discard-writes",
                "--ee-clock=reference-compat", "--loop-budget=1000000",
                "--loop-yield-resumes=16", "--sif-poll-limit=2048",
-               f"--max-dispatches={args.max_dispatches}", "--trace",
+               f"--max-dispatches={args.max_dispatches}",
                "--report=" + str(directory / "report.json"),
                "--gs-webgpu-snapshot=" + str(directory / "gs-webgpu.ppm"),
                "--gs-webgpu-window", "--speed-percent=0"]
+    if trace:
+        command.insert(command.index(f"--max-dispatches={args.max_dispatches}") + 1, "--trace")
     start = time.monotonic()
     with (directory / "stdout.log").open("wb") as out, (directory / "stderr.log").open("wb") as err:
         try:

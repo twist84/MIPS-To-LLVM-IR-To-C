@@ -650,3 +650,39 @@ comparisons against relinked A/A; original is not a second A/A
 control. Same P6 runner, batch 8, stride 1, field join off, P7
 disabled. No active cache mutation, no IR recovery, no default
 promotion. Windows full retail links and performance pending.
+
+### P12 result and P13 diagnostic overhead isolation
+
+P12 8/8 complete, exact reference framebuffer SHA-256 independently
+verified in every arm, 2509 fields, 2446 PAD polls, 582 scripted,
+382023 VIF1 starts, zero worker faults/rejections/blocking waits or
+IOP debt; one identical P6 runner hash. Both raw linker maps match
+their recorded SHA-256. Both linked libraries retain 16074 guest
+entries and 109995520 bytes, identical 64 dispatcher + 6 runtime
+objects. 29 selected entry span 18168448 -> 385760 bytes (-97.88%),
+4KiB entry pages 27 -> 25, 64KiB regions 17 -> 5. Placement proven,
+not measured cache-miss reduction. Relinked A/A / hot / original
+mean wall 35.03175/34.88250/34.98400s, field window
+34.99511/35.60627/35.11783Hz, final-5M 34.75704/35.20877/34.98679Hz,
+worker execution 12.68898/12.53614/12.62862s. Hot final-5M gains
+2.877/-0.239% vs A/A 0.244/0.105%; second repeat fails all gates.
+Retain layout tooling opt-in, no promotion. P12 CI 8/8 passed.
+
+P13 --lean-diagnostics P10_ARCHIVE compares baseline/control with
+independent trace-off and snapshot-60s arms (two serial repeats).
+P12 r1 baseline stdout contains 375042 lines, ~25MB including
+169585 dispatch lines; stderr retains ~4882 progress samples.
+Measure host diagnostic overhead separately from guest execution.
+Use original authenticated EE DLL and identical P6 static runner,
+batch 8, stride 1, field join off, P7 options disabled; maintain
+8192-dispatch progress and present reporting, terminal report,
+history, timing, and scheduler boundaries. Trace-off omits --trace
+only; snapshot-60s changes existing 2000ms interval to 60000ms
+only (0 would instead restore legacy 128-dispatch snapshots).
+Check actual trace marker and dispatch lines, snapshot interval,
+progress cadence/count and last reported snapshot time; record
+stdout/stderr byte counts. Authenticate P10 input/workload and
+compare images and work, wall/field/late-window and worker timing.
+No new guest semantics, no IR change or cache mutation. Not a
+combined optimisation; require repeated gain over A/A variation.
+No performance result claimed until retail replay.
