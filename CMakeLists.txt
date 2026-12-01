@@ -42,5 +42,8 @@ if(MIPS_BUILD_R5900)
         add_test(NAME ee_host_core_accounting
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_host_core_evidence.py")
+        add_test(NAME ee_fastmem_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_fastmem_evidence.py")
     endif()
 endif()

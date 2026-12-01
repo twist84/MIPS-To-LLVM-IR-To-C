@@ -19,6 +19,7 @@ from vu1_register_pilot import host_configuration, receipt, save_runner
 from packed_profile_compare import P6_TARGETS, P8_EXTRA_TARGETS, compare_packed_profiles
 from ee_boundary_attribution import horizon_evidence, overlap_evidence
 from ee_host_core_evidence import host_core_evidence
+from ee_fastmem_evidence import fastmem_environment, fastmem_evidence, static_fastmem_inventory
 
 
 def recording_script(raw):
@@ -304,7 +305,7 @@ def capture_hot_ee_ir(a, folder, root):
 
 def authenticate_p10(a, hashes, env):
     """Authenticate a completed P10 capture before an isolated EE experiment."""
-    with zipfile.ZipFile(a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement) as archive:
+    with zipfile.ZipFile(a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem) as archive:
         capture = json.loads(archive.read("gameplay-throughput.json"))
         if (capture["schema"] != "ps2-gameplay-throughput-v1" or capture["error"] is not None
                 or not capture["attribution_only"] or len(capture["runs"]) != 1):
@@ -475,6 +476,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--ee-fastmem", type=Path, metavar="P10_ARCHIVE",
+                          help="compare existing guarded word, scalar and quad RAM paths on P6")
     variants.add_argument("--host-core-placement", type=Path, metavar="P10_ARCHIVE",
                           help="compare unrestricted and separate shared-L3 physical cores for EE/VU1")
     variants.add_argument("--attribute-boundary", type=Path, metavar="P10_ARCHIVE",
@@ -515,7 +518,7 @@ def main():
             setattr(a, key, value.resolve())
     if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
         p.error("invalid field range or build job count")
-    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement) and a.max_dispatches <= 5000000:
+    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem) and a.max_dispatches <= 5000000:
         p.error("attribution requires more than 5M dispatches")
     if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
         p.error("duplicate poll strides")
@@ -560,11 +563,11 @@ def main():
                   "static_manifest": manifest, "memcard": card}
         if a.recording:
             inputs["recording"] = a.recording
-        if a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement:
+        if a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
             inputs["translation_cache"] = a.profile / "translation-cache.json"
             inputs["ee_metadata"] = a.profile / "ir" / "ee_functions.json"
-        if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement:
-            inputs["p10_capture"] = a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement
+        if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
+            inputs["p10_capture"] = a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem
         if a.ee_hot_layout:
             inputs["ee_object_manifest"] = a.profile / "objects" / "objects.json"
         hashes = {key: sha(path) for key, path in inputs.items()}
@@ -584,7 +587,7 @@ def main():
         candidate_library = None
         relinked_library = None
         p10_reference = None
-        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement:
+        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
             from vu1_mul_cache import build_inventory
             from build_vu1_aot import table_object_identity
             clang = shutil.which("clang")
@@ -653,7 +656,22 @@ def main():
                 summary["expanded_packed_correction_runner_sha256"] = sha(expanded_runner)
                 if sha(expanded_runner) == sha(candidate_runner):
                     raise ValueError("expanded runner identical to P6")
-        if a.host_core_placement:
+        if a.ee_fastmem:
+            if len(changed) != len(P6_TARGETS):
+                raise ValueError("P6 control did not reproduce both native object changes")
+            arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "word", "scalar", "quad")]
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
+                       PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
+                       PS2_PROFILE_EE_PHASES="0", PS2_EE_REUSE_EVENT_BUDGET="0",
+                       PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="0")
+            selection, p10_reference = authenticate_p10(a, hashes, env)
+            with zipfile.ZipFile(selection) as archive:
+                capture_receipt = json.loads(archive.read("selection.json"))
+                summary["fastmem_static_inventory"] = static_fastmem_inventory(
+                    archive, capture_receipt, a.profile / "ir")
+            summary["p10_reference_image_sha256"] = p10_reference["image_sha256"]
+        elif a.host_core_placement:
             if len(changed) != len(P6_TARGETS):
                 raise ValueError("P6 control did not reproduce both native object changes")
             arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "candidate")]
@@ -759,7 +777,7 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(bool(a.host_core_placement or a.attribute_boundary or a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(bool(a.ee_fastmem or a.host_core_placement or a.attribute_boundary or a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
@@ -790,6 +808,8 @@ def main():
                             f"{a.max_dispatches - 5000000},{a.max_dispatches - 500000}")
                 # No inherited affinity setting may leak into another arm.
                 arm_env.pop("PS2_HOST_CORE_PLACEMENT", None)
+                if a.ee_fastmem:
+                    arm_env.update(fastmem_environment(name))
                 if a.host_core_placement:
                     arm_env["PS2_HOST_CORE_PLACEMENT"] = "shared-l3" if name == "candidate" else "unrestricted"
                 if a.attribute_boundary:
@@ -803,7 +823,7 @@ def main():
                 if a.extend_packed_correction or a.attribute_packed:
                     a.runner = expanded_runner if name in ("candidate", "vu1-expanded-profile") else candidate_runner
                 else:
-                    a.runner = (candidate_runner if a.host_core_placement or a.attribute_boundary or a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed or a.capture_ee_hot_ir or a.iop_service or
+                    a.runner = (candidate_runner if a.ee_fastmem or a.host_core_placement or a.attribute_boundary or a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed or a.capture_ee_hot_ir or a.iop_service or
                                 (a.packed_correction and name == "candidate") else control_runner)
                 if a.ee_hot_layout:
                     arm_library = (candidate_library if name == "candidate" else
@@ -812,9 +832,9 @@ def main():
                     arm_library = candidate_library if a.ee_vu0_packed and name == "candidate" else library
                 trace = not (a.lean_diagnostics and name == "trace-off")
                 row = run_one(a, arm_library, folder, arm_env, trace=trace)
-                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement:
+                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
                     row["ee_library_sha256"] = sha(arm_library)
-                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement:
+                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
                     row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
@@ -834,7 +854,7 @@ def main():
                             read_json(folder / "report.json"), P6_TARGETS | P8_EXTRA_TARGETS)
                         row["iop_service"] = iop_service_evidence(
                             (folder / "stdout.log").read_bytes(), a.max_dispatches, False, False)
-                    if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement:
+                    if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
                         row["packed_target_work"] = packed_target_work(
                             read_json(folder / "report.json"), P6_TARGETS)
                         row["iop_service"] = iop_service_evidence(
@@ -847,6 +867,8 @@ def main():
                             (row["native_pairs"] / p10_reference["native_pairs"] - 1) * 100)
                         row["reference_vif_start_delta_percent"] = (
                             (row["vif1_starts"] / p10_reference["vif1_starts"] - 1) * 100)
+                    if a.ee_fastmem:
+                        row["fastmem"] = fastmem_evidence((folder / "stdout.log").read_bytes(), name)
                     if a.host_core_placement:
                         row["host_core"] = host_core_evidence(
                             (folder / "stdout.log").read_bytes(), arm_env["PS2_HOST_CORE_PLACEMENT"])
@@ -924,7 +946,7 @@ def main():
                     mean = statistics.mean((x, y))
                     comparison["wall_seconds"] = {"aa_percent": abs(x-y)/mean*100,
                                                    "gain_percent": (mean-z)/mean*100}
-                if a.extend_packed_correction or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.host_core_placement:
+                if a.extend_packed_correction or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.host_core_placement or a.ee_fastmem:
                     for key, values in (
                             ("wall_seconds", [row["wall_seconds"] for row in
                                               (group[0], group[1], candidate)]),
@@ -936,9 +958,11 @@ def main():
                             raise ValueError("missing performance measurement: " + key)
                         comparison[key] = {"aa_percent": abs(x-y)/mean*100,
                                            "gain_percent": (mean-z)/mean*100}
-                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.host_core_placement:
+                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.host_core_placement or a.ee_fastmem:
                     comparison["reference_images_match"] = all(row["reference_image_match"] for row in group)
                     comparison["reference_work_matches"] = all(row["reference_work_match"] for row in group)
+                if a.ee_fastmem:
+                    comparison["fastmem"] = candidate["fastmem"]
                 if a.host_core_placement:
                     comparison["host_core"] = candidate["host_core"]
                     for key in ("ee_cpu_100ns", "vu1_cpu_100ns", "process_cpu_100ns"):
@@ -949,7 +973,7 @@ def main():
                 if a.lean_diagnostics:
                     comparison["diagnostics"] = candidate["diagnostics"]
                 group_result[candidate["arm"]] = comparison
-            summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits or a.iop_service or a.ee_hot_layout or a.lean_diagnostics else group_result["candidate"])
+            summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits or a.iop_service or a.ee_hot_layout or a.lean_diagnostics or a.ee_fastmem else group_result["candidate"])
         if hashes != {key: sha(path) for key, path in inputs.items()} or inventory != receipt(control):
             raise ValueError("source assets changed")
     except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:

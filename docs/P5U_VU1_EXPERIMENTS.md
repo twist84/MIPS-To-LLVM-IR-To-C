@@ -772,3 +772,46 @@ regression added. Authenticate P10 image/work/input evidence,
 record actual masks and wall/field/late/CPU timing. No new guest
 arithmetic, no IR recovery, no production default. Windows
 retail placement/throughput and CI remain unverified.
+
+### P15 measured result and P16 existing guarded EE RAM paths
+
+P15 6/6 complete, 40M dispatches, 2509 fields, 2446/582 PAD
+polls, 382023 VIF1 starts, identical P6 runner and O5 DLL
+hashes; independently verified all six actual framebuffer hashes
+against P5u reference. No worker failure/rejection/fallback/wait
+or IOP debt. Shared-L3 masks 1/4, L3 3f both repeats.
+Unrestricted/pinned means wall 34.91425/35.64850s (+2.103% time),
+field window 35.30782/35.31733Hz, final-5M 34.86657/35.23287Hz,
+worker execution 12.522384/12.109207s (-3.30% time),
+worker queue .123675/.357628s (+189.17% time). Repeat 2 late
+gain -0.217%, wall regresses both repeats; reject affinity for
+default. OS CPU times EE 28.777344/28.484375s, VU1
+12.640625/12.382813s, process 43.167969/42.781250s,
+approximate residual 1.75/1.914063s. EE accounts for 66.66%
+of unrestricted process CPU time. Main loop elapsed 30.08615s
+mean in controls; CPU endpoints are separately sampled and
+not precisely aligned to that loop. Evidence supports primarily
+CPU-bound main thread, not a measured GPU stall. P15 parent CI
+8/8 passed.
+
+P16 --ee-fastmem P10_ARCHIVE checks existing IR direct-RAM paths.
+P15 stdout shows no fastmem enable markers; replay_environment
+preserves caller flags rather than selecting these paths. Earlier
+graphics experiments used fastmem with a different workload.
+Authenticated P10 29-module capture contains 746 word, 138
+other-scalar and 156 quad direct-path labels in 22/12/17
+modules respectively; static sites, not dynamic executions.
+Recheck all captured module bytes against receipt and current
+source before replay. Reuse original DLL and P6 static runner,
+same memory map, no IR regeneration, no source/runtime changes.
+Five serial arms in each of two repeats: all flags explicitly
+off for both A/A controls; word-only; scalar (existing runner
+enables word plus 8/16/64-bit); quad-only. Scalar is a superset
+of word and not an independent other-scalar-only switch.
+Validate actual startup markers and exact reference image/work,
+native and IOP safety, wall/field/final-5M and worker metrics.
+Keep existing bounds and fallback/MMIO handling, no strict-MMU
+or ROM0 use. No change in default flags. No performance or
+dynamic-hit claim until tested. Parser/source-evidence tests
+registered with CTest. No combined scalar+quad experiment until
+independent results establish whether it is worthwhile.
