@@ -858,3 +858,47 @@ total wall improves. Retain raw evidence even on mismatch.
 No regeneration, no guest source or scheduler changes, no
 new default. Parser/ordering regression extended; retail
 and CI pending.
+
+### P17 measured quad confirmation and P18 host IPO
+
+P17 9/9 complete, Latin rotation, actual framebuffer SHA-256
+independently matches P5u in every run, 40M dispatches, 2509
+fields, 2446/582 PAD polls, 43 script steps, 382023 VIF1
+starts, no native fallback, IOP fault, worker failures or
+blocking waits, zero IOP debt. All nine have identical
+runner and EE DLL hashes. Native pairs vary only 446451219
+to 446491038; final pending job in each run. P17 tooling
+incorrectly compared VIF1 starts to instrumented P10
+(382637); all nine reference_work_match flags therefore
+false despite identical field/PAD/launch work among arms.
+Correct the gate to preserve P10 field/PAD/image checks and
+require exact positive VIF1 counts between each candidate
+and its two same-repeat A/A controls. No retrospective
+claim of exact asynchronous trace equivalence.
+
+A/A / quad mean wall 32.744833/32.682000s, common field
+37.150161/37.195177Hz, final-5M 36.593034/36.862305Hz,
+worker 12.070093/12.040933s, EE CPU 27.213542/27.020833s,
+VU1 CPU 12.114583/12.140625s, process CPU
+41.002604/41.078125s. EE CPU gains 0.288/1.004/0.832%
+exceed respective A/A variations 0/0.057/0.631%; final-5M
+gains 1.501/0.218/0.493% exceed noise only in R2.
+No quad promotion. P17 CI 8/8 passed.
+
+P18 --host-ipo P10_ARCHIVE --repeats 3 tests matched Release
+host compiler IPO on ee_core, iop_cpu, ee_game_runner only.
+New opt-in R5900 EE_HOST_RUNTIME_IPO uses CheckIPOSupported
+and INTERPROCEDURAL_OPTIMIZATION_RELEASE; default OFF.
+Controls explicitly disable CMake IPO. Candidate reconfigures
+same isolated build, same host compiler/flags, P6 external
+native VU1 objects, original EE DLL; compiler-generated
+host IPO only, no new guest source IR, runtime algorithm or
+graphics backend changes. Refuse unsupported toolchain,
+identical executable or changed guest inputs/shared DLLs.
+Save both runners and verbose candidate build log, Ninja
+rules, hashes. Three Latin-rotated A/A/B repeats, all
+fastmem modes OFF, unrestricted CPU accounting, P7 disabled.
+Validate per-arm actual image/work and candidate-local VIF1
+gate; compare CPU, worker, wall and field throughput.
+No production promotion or Windows build claim before
+local and CI evidence.

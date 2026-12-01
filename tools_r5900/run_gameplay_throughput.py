@@ -306,7 +306,7 @@ def capture_hot_ee_ir(a, folder, root):
 
 def authenticate_p10(a, hashes, env):
     """Authenticate a completed P10 capture before an isolated EE experiment."""
-    with zipfile.ZipFile(a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem) as archive:
+    with zipfile.ZipFile(a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem or a.host_ipo) as archive:
         capture = json.loads(archive.read("gameplay-throughput.json"))
         if (capture["schema"] != "ps2-gameplay-throughput-v1" or capture["error"] is not None
                 or not capture["attribution_only"] or len(capture["runs"]) != 1):
@@ -477,6 +477,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--host-ipo", type=Path, metavar="P10_ARCHIVE",
+                          help="compare matched Release host runtime builds with IPO off/on")
     variants.add_argument("--ee-fastmem", type=Path, metavar="P10_ARCHIVE",
                           help="compare existing guarded word, scalar and quad RAM paths on P6")
     variants.add_argument("--host-core-placement", type=Path, metavar="P10_ARCHIVE",
@@ -516,6 +518,8 @@ def main():
     p.add_argument("--quad-confirm", action="store_true",
                    help="with --ee-fastmem and --repeats 3, counterbalance quad-only vs A/A and measure host CPU time")
     a = p.parse_args()
+    if a.host_ipo and a.repeats != 3:
+        p.error("--host-ipo requires --repeats 3")
     if a.quad_confirm and (not a.ee_fastmem or a.repeats != 3):
         p.error("--quad-confirm requires --ee-fastmem and --repeats 3")
     for key, value in vars(a).items():
@@ -523,7 +527,7 @@ def main():
             setattr(a, key, value.resolve())
     if not 0 < a.first_field < a.last_field or not 1 <= a.jobs <= 16:
         p.error("invalid field range or build job count")
-    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem) and a.max_dispatches <= 5000000:
+    if (a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem or a.host_ipo) and a.max_dispatches <= 5000000:
         p.error("attribution requires more than 5M dispatches")
     if a.poll_strides and len(set(a.poll_strides)) != len(a.poll_strides):
         p.error("duplicate poll strides")
@@ -541,6 +545,10 @@ def main():
     try:
         library, _, _ = validate_raster_library(a.profile, a.elf)
         config, control = host_configuration(root, a.build_dir, a.out / "host-build")
+        if a.host_ipo:
+            config += ["-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
+                       "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF",
+                       "-DEE_HOST_RUNTIME_IPO=OFF"]
         inventory = receipt(control)
         if inventory["register_pilots"] or inventory["interpreter_only"]:
             raise ValueError("unmodified native static inventory required")
@@ -568,11 +576,11 @@ def main():
                   "static_manifest": manifest, "memcard": card}
         if a.recording:
             inputs["recording"] = a.recording
-        if a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
+        if a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem or a.host_ipo:
             inputs["translation_cache"] = a.profile / "translation-cache.json"
             inputs["ee_metadata"] = a.profile / "ir" / "ee_functions.json"
-        if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
-            inputs["p10_capture"] = a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem
+        if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem or a.host_ipo:
+            inputs["p10_capture"] = a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem or a.host_ipo
         if a.ee_hot_layout:
             inputs["ee_object_manifest"] = a.profile / "objects" / "objects.json"
         hashes = {key: sha(path) for key, path in inputs.items()}
@@ -589,10 +597,11 @@ def main():
         control_runner = a.runner
         candidate_runner = None
         expanded_runner = None
+        ipo_runner = None
         candidate_library = None
         relinked_library = None
         p10_reference = None
-        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
+        if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem or a.host_ipo:
             from vu1_mul_cache import build_inventory
             from build_vu1_aot import table_object_identity
             clang = shutil.which("clang")
@@ -619,6 +628,42 @@ def main():
                     subprocess.run(list(map(str, command)), env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
             candidate_runner = save_runner(a.out / "host-build", a.out / "runner-packed")
             summary["packed_correction_runner_sha256"] = sha(candidate_runner)
+            if a.host_ipo:
+                # Preserve the exact P6 guest inventory while rebuilding only
+                # the host targets in the isolated configuration.
+                guest_inputs = sorted(path for path in candidate.rglob("*") if path.is_file())
+                guest_hashes = {path.relative_to(candidate).as_posix(): sha(path)
+                                for path in guest_inputs}
+                ipo_config = [arg for arg in config if arg != "-DEE_HOST_RUNTIME_IPO=OFF"]
+                ipo_config += ["-DEE_HOST_RUNTIME_IPO=ON",
+                               "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(candidate / "vu1-objects.cmake")]
+                for name, command in (
+                        ("configure-ipo", ipo_config),
+                        ("build-ipo", ["cmake", "--build", a.out / "host-build", "--config", "Release",
+                                       "--target", "ee_game_runner", "--parallel", a.jobs, "--verbose"])):
+                    with (a.out / (name + ".log")).open("wb") as log:
+                        subprocess.run(list(map(str, command)), env=env, stdout=log,
+                                       stderr=subprocess.STDOUT, check=True)
+                if b"Host runtime IPO: ee_core iop_cpu ee_game_runner (Release)" not in (
+                        a.out / "configure-ipo.log").read_bytes():
+                    raise ValueError("host IPO configuration marker missing")
+                ipo_runner = save_runner(a.out / "host-build", a.out / "runner-ipo")
+                if sha(ipo_runner) == sha(candidate_runner):
+                    raise ValueError("IPO runner identical to control")
+                dependencies = lambda runner: {path.name: sha(path)
+                    for path in runner.parent.glob("*.dll")}
+                if dependencies(candidate_runner) != dependencies(ipo_runner):
+                    raise ValueError("host IPO changed shared dependencies")
+                if guest_hashes != {path.relative_to(candidate).as_posix(): sha(path)
+                                    for path in candidate.rglob("*") if path.is_file()}:
+                    raise ValueError("host IPO changed P6 guest inputs")
+                shutil.copy2(a.out / "host-build" / "CMakeFiles" / "rules.ninja", a.out / "host-ipo-rules.log")
+                summary["host_ipo_build"] = {
+                    "control_runner_sha256": sha(candidate_runner),
+                    "candidate_runner_sha256": sha(ipo_runner),
+                    "guest_input_sha256": guest_hashes,
+                    "shared_dependency_sha256": dependencies(ipo_runner),
+                    "targets": ["ee_core", "iop_cpu", "ee_game_runner"]}
             if a.extend_packed_correction or a.attribute_packed:
                 if len(changed) != len(P6_TARGETS):
                     raise ValueError("P6 control did not reproduce both changed native objects")
@@ -661,7 +706,18 @@ def main():
                 summary["expanded_packed_correction_runner_sha256"] = sha(expanded_runner)
                 if sha(expanded_runner) == sha(candidate_runner):
                     raise ValueError("expanded runner identical to P6")
-        if a.ee_fastmem:
+        if a.host_ipo:
+            if len(changed) != len(P6_TARGETS):
+                raise ValueError("P6 control did not reproduce both native object changes")
+            arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "candidate")]
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
+                       PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
+                       PS2_PROFILE_EE_PHASES="0", PS2_EE_REUSE_EVENT_BUDGET="0",
+                       PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="0")
+            _, p10_reference = authenticate_p10(a, hashes, env)
+            summary["p10_reference_image_sha256"] = p10_reference["image_sha256"]
+        elif a.ee_fastmem:
             if len(changed) != len(P6_TARGETS):
                 raise ValueError("P6 control did not reproduce both native object changes")
             names = ("baseline", "control", "quad") if a.quad_confirm else (
@@ -785,14 +841,14 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(bool(a.ee_fastmem or a.host_core_placement or a.attribute_boundary or a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(bool(a.host_ipo or a.ee_fastmem or a.host_core_placement or a.attribute_boundary or a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed) or a.capture_ee_hot_ir or a.attribute_batched or a.attribute_packed or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
         for repeat in range(1, (1 if a.batch_vu1_probe or a.attribute_batched or a.attribute_packed or a.capture_ee_hot_ir or a.attribute_boundary else a.repeats) + 1):
             group = []
-            scheduled_arms = quad_confirmation_order(arms, repeat) if a.quad_confirm else arms
-            if a.quad_confirm:
+            scheduled_arms = quad_confirmation_order(arms, repeat, "candidate" if a.host_ipo else "quad") if (a.quad_confirm or a.host_ipo) else arms
+            if a.quad_confirm or a.host_ipo:
                 summary.setdefault("execution_order", []).append([arm[0] for arm in scheduled_arms])
             for name, join, stride, prepare_unpack, reuse_code, batch_vu1, batch_limit in scheduled_arms:
                 folder = a.out / f"r{repeat}-{name}"
@@ -819,6 +875,9 @@ def main():
                             f"{a.max_dispatches - 5000000},{a.max_dispatches - 500000}")
                 # No inherited affinity setting may leak into another arm.
                 arm_env.pop("PS2_HOST_CORE_PLACEMENT", None)
+                if a.host_ipo:
+                    arm_env.update(fastmem_environment("baseline"))
+                    arm_env["PS2_HOST_CORE_PLACEMENT"] = "unrestricted"
                 if a.ee_fastmem:
                     arm_env.update(fastmem_environment(name))
                     if a.quad_confirm:
@@ -833,7 +892,9 @@ def main():
                 if a.iop_service:
                     arm_env.update(PS2_IOP_FAST_QUIET_TURNS=str(int(name == "quiet")),
                                    PS2_SPU2_CLOCK_FAST_PATH=str(int(name == "spu2-clock")))
-                if a.extend_packed_correction or a.attribute_packed:
+                if a.host_ipo:
+                    a.runner = ipo_runner if name == "candidate" else candidate_runner
+                elif a.extend_packed_correction or a.attribute_packed:
                     a.runner = expanded_runner if name in ("candidate", "vu1-expanded-profile") else candidate_runner
                 else:
                     a.runner = (candidate_runner if a.ee_fastmem or a.host_core_placement or a.attribute_boundary or a.lean_diagnostics or a.ee_hot_layout or a.ee_vu0_packed or a.capture_ee_hot_ir or a.iop_service or
@@ -845,9 +906,9 @@ def main():
                     arm_library = candidate_library if a.ee_vu0_packed and name == "candidate" else library
                 trace = not (a.lean_diagnostics and name == "trace-off")
                 row = run_one(a, arm_library, folder, arm_env, trace=trace)
-                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
+                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem or a.host_ipo:
                     row["ee_library_sha256"] = sha(arm_library)
-                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
+                if a.packed_correction or a.iop_service or a.extend_packed_correction or a.attribute_packed or a.capture_ee_hot_ir or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem or a.host_ipo:
                     row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
@@ -867,7 +928,7 @@ def main():
                             read_json(folder / "report.json"), P6_TARGETS | P8_EXTRA_TARGETS)
                         row["iop_service"] = iop_service_evidence(
                             (folder / "stdout.log").read_bytes(), a.max_dispatches, False, False)
-                    if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem:
+                    if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.attribute_boundary or a.host_core_placement or a.ee_fastmem or a.host_ipo:
                         row["packed_target_work"] = packed_target_work(
                             read_json(folder / "report.json"), P6_TARGETS)
                         row["iop_service"] = iop_service_evidence(
@@ -882,10 +943,13 @@ def main():
                             (row["vif1_starts"] / p10_reference["vif1_starts"] - 1) * 100)
                     if a.ee_fastmem:
                         row["fastmem"] = fastmem_evidence((folder / "stdout.log").read_bytes(), name)
-                        row["reference_work_match"] &= row["vif1_starts"] == p10_reference["vif1_starts"]
                         if a.quad_confirm:
                             row["host_core"] = host_core_evidence(
                                 (folder / "stdout.log").read_bytes(), "unrestricted")
+                    if a.host_ipo:
+                        row["fastmem"] = fastmem_evidence((folder / "stdout.log").read_bytes(), "baseline")
+                        row["host_core"] = host_core_evidence(
+                            (folder / "stdout.log").read_bytes(), "unrestricted")
                     if a.host_core_placement:
                         row["host_core"] = host_core_evidence(
                             (folder / "stdout.log").read_bytes(), arm_env["PS2_HOST_CORE_PLACEMENT"])
@@ -910,9 +974,10 @@ def main():
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
                 group.append(row)
-            if a.quad_confirm:
+            if a.quad_confirm or a.host_ipo:
                 # Comparisons use named controls, regardless of execution order.
-                group.sort(key=lambda row: ("baseline", "control", "quad").index(row["arm"]))
+                names = ("baseline", "control", "candidate" if a.host_ipo else "quad")
+                group.sort(key=lambda row: names.index(row["arm"]))
             if a.attribute_boundary:
                 summary["attribution_only"] = True
                 summary["boundary_attribution"] = {
@@ -966,7 +1031,7 @@ def main():
                     mean = statistics.mean((x, y))
                     comparison["wall_seconds"] = {"aa_percent": abs(x-y)/mean*100,
                                                    "gain_percent": (mean-z)/mean*100}
-                if a.extend_packed_correction or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.host_core_placement or a.ee_fastmem:
+                if a.extend_packed_correction or a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.host_core_placement or a.ee_fastmem or a.host_ipo:
                     for key, values in (
                             ("wall_seconds", [row["wall_seconds"] for row in
                                               (group[0], group[1], candidate)]),
@@ -978,13 +1043,13 @@ def main():
                             raise ValueError("missing performance measurement: " + key)
                         comparison[key] = {"aa_percent": abs(x-y)/mean*100,
                                            "gain_percent": (mean-z)/mean*100}
-                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.host_core_placement or a.ee_fastmem:
+                if a.ee_vu0_packed or a.ee_hot_layout or a.lean_diagnostics or a.host_core_placement or a.ee_fastmem or a.host_ipo:
                     comparison["reference_images_match"] = all(row["reference_image_match"] for row in group)
                     comparison["reference_work_matches"] = all(row["reference_work_match"] for row in group)
-                if a.ee_fastmem:
+                if a.ee_fastmem or a.host_ipo:
                     comparison["fastmem"] = candidate["fastmem"]
                     comparison.update(fastmem_comparability(group[:2], candidate))
-                    if a.quad_confirm:
+                    if a.quad_confirm or a.host_ipo:
                         comparison["host_core"] = candidate["host_core"]
                         for key in ("ee_cpu_100ns", "vu1_cpu_100ns", "process_cpu_100ns"):
                             x, y, z = (row["host_core"][key] for row in (group[0], group[1], candidate))

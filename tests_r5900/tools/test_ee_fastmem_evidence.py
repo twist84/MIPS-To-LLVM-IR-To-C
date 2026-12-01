@@ -34,12 +34,17 @@ class FastmemEvidenceTest(unittest.TestCase):
         self.assertEqual(orders[2][0][0], "quad")
         with self.assertRaises(ValueError):
             quad_confirmation_order(arms, 4)
-        controls = [dict(arm=name, reference_image_match=True, reference_work_match=True)
+        controls = [dict(arm=name, reference_image_match=True, reference_work_match=True, vif1_starts=382023)
                     for name in ("baseline", "control")]
-        candidate = dict(arm="quad", reference_image_match=True, reference_work_match=True)
+        candidate = dict(arm="quad", reference_image_match=True, reference_work_match=True, vif1_starts=382023)
         self.assertTrue(fastmem_comparability(controls, candidate)["performance_comparable"])
         self.assertFalse(fastmem_comparability(controls, dict(candidate, reference_work_match=False))["performance_comparable"])
         self.assertFalse(fastmem_comparability(controls, dict(candidate, reference_image_match=False))["performance_comparable"])
+        self.assertFalse(fastmem_comparability(controls, dict(candidate, vif1_starts=382637))["performance_comparable"])
+        controls[0]["vif1_starts"] = 382637
+        self.assertFalse(fastmem_comparability(controls, candidate)["performance_comparable"])
+        controls[0]["vif1_starts"] = 382023
+        self.assertEqual(quad_confirmation_order([("baseline", 0), ("control", 0), ("candidate", 0)], 3, "candidate")[0][0], "candidate")
         controls[0]["reference_work_match"] = False
         self.assertFalse(fastmem_comparability(controls, candidate)["performance_comparable"])
 

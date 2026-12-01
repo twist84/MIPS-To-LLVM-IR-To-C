@@ -60,9 +60,9 @@ def static_fastmem_inventory(archive, receipt, ir_dir):
             "module_sites": rows, "dynamic_hit_counts_measured": False}
 
 
-def quad_confirmation_order(arms, repeat):
+def quad_confirmation_order(arms, repeat, candidate="quad"):
     """Latin rotation puts each arm in each serial position exactly once."""
-    if [arm[0] for arm in arms] != ["baseline", "control", "quad"] or repeat not in (1, 2, 3):
+    if [arm[0] for arm in arms] != ["baseline", "control", candidate] or repeat not in (1, 2, 3):
         raise ValueError("invalid quad confirmation schedule")
     offset = repeat - 1
     return arms[offset:] + arms[:offset]
@@ -75,5 +75,8 @@ def fastmem_comparability(controls, candidate):
     rows = [*controls, candidate]
     images = all(row["reference_image_match"] for row in rows)
     work = all(row["reference_work_match"] for row in rows)
+    launches = [row["vif1_starts"] for row in rows]
+    vif_match = all(type(value) is int and value > 0 for value in launches) and len(set(launches)) == 1
     return {"reference_images_match": images, "reference_work_matches": work,
-            "performance_comparable": images and work}
+            "control_vif_starts_match": vif_match,
+            "performance_comparable": images and work and vif_match}
