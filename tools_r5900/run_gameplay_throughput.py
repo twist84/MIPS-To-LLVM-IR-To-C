@@ -506,6 +506,12 @@ def prepare_host_pgo(a, env, config, inventory_dir, thin_runner, library,
             raise ValueError("missing host PGO/ThinLTO build evidence")
         if mode == "USE" and b"-fprofile-instr-generate" in log:
             raise ValueError("instrumentation leaked into PGO-use build")
+        if mode == "USE":
+            # Missing static-library coverage is allowed, not hidden.
+            # Preserve the diagnostics in the result as well as the raw log.
+            summary["host_pgo_unprofiled_warnings"] = [
+                line.decode("utf-8", errors="replace") for line in log.splitlines()
+                if b"warning:" in line and b"[-Wprofile-instr-unprofiled]" in line]
         return save_runner(a.out / "host-build", a.out / ("runner-pgo-" + mode.lower()))
 
     generated = build("GENERATE")

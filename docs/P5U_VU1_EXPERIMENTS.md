@@ -945,3 +945,30 @@ reference/candidate gates. Same retail workload used for
 training/evaluation; cannot infer generalization to other games.
 No guest IR generation, production default change, or verified
 Windows PGO result yet.
+
+### P19 training success and profile-use build repair
+
+P19 archive: training completed 40M dispatches in 125.562s,
+2509 fields, 2446/582 PAD polls, 43 script steps, 382637 VIF1
+starts; actual framebuffer SHA-256 independently verified
+79318e59dacd3080625ba1d5d7c5ab570970a1a9f8a05a59366ad4b75931edfe.
+No worker failures/rejections/waits or IOP debt. Clang and
+llvm-profdata 22.1.8; raw 406712 bytes, merged 419200 bytes;
+1792 functions, 19324 blocks, total count 25175393046.
+Raw SHA-256 03974ebc15ed14dca42c716cb105def39df4f74c80a013d8ac4a096e7aed31ce;
+merged SHA-256 3f3b7765a3b766e3965614ac4090f36f506de74044646496761caa4d83bc2983.
+Profile-use build failed with -Werror,-Wprofile-instr-unprofiled
+on six ee_core translation units before any timed runs.
+Missing static archive coverage is expected when members
+are not linked into the training executable. Demote only
+profile-instr-unprofiled on ee_core and iop_cpu in Release
+PGO USE mode; explicitly require coverage on ee_game_runner
+and keep profile-instr-out-of-date fatal on all three targets.
+Preserve warnings in build log and summary. A local Clang 17
+fixture reproduced and demoted missing-coverage diagnostics;
+a wholly mismatched function can also be reported unprofiled,
+so the warning exception alone does not certify profile freshness.
+Use fresh same-source training and merge, not arbitrary old data.
+P19 original parent CI 8/8 and standalone CI passed; default
+PGO OFF builds did not test the profile-use path. Retry in fresh
+p19-repair directory; no measured PGO result yet.
