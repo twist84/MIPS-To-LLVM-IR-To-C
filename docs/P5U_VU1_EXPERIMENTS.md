@@ -972,3 +972,52 @@ Use fresh same-source training and merge, not arbitrary old data.
 P19 original parent CI 8/8 and standalone CI passed; default
 PGO OFF builds did not test the profile-use path. Retry in fresh
 p19-repair directory; no measured PGO result yet.
+
+### P19 repaired PGO result and P20 deterministic diagnostic
+
+P19 repair 9/9 completed. Training 124.218s, 1792 functions,
+19324 blocks, count 25179738799, exact reference image.
+Independently verified raw/merged profile hashes, actual
+ten PPMs. USE log 54 profile-use and 55 ThinLTO flag
+occurrences, ten unprofiled ee_core TUs, successful build.
+Receipt records unchanged 114 guest input hashes and shared
+wgpu_native.dll. Six controls match reference. Three PGO
+candidates share alternative PPM SHA-256
+bada25a23c485a458db536255208b930073c10d3b559c0915c2d5eae9e8b954c;
+65.246% pixels differ. Candidate fields 2514/2512/2514
+vs 2509, PAD 2451/2449/2451 vs 2446, scripted 582, steps
+43, VIF1 starts 382023 in all nine. No worker rejection,
+fault, wait or IOP debt. Mean ThinLTO/PGO wall
+33.544167/29.875000s, field 37.496656/38.370159Hz,
+late 37.159855/38.149487Hz, EE CPU 27.755208/23.822917s,
+process CPU 41.684896/37.822917s, worker execution
+12.188156/12.073333s. All 12 primary timing comparisons
+beat A/A spread but all candidate equivalence gates fail.
+Reject promotion; async timing vs semantic defect unresolved.
+Sampled transitions differ between same-runner controls
+from ~11M dispatches, PGO vs r1 baseline first common
+mismatch 11196416 in all three candidates. Not proof of
+compiler fault or timing-only cause. P19 repair CI 8/8
+and standalone passed.
+
+P20 replay_host_pgo_audit.py reuses exact saved P19
+runner-ipo and runner-pgo-use executables plus DLLs,
+authenticated by P19 archive hashes; verify original O5
+EE DLL/ELF/metadata/cache/card/recording and script.
+Three serial diagnostic runs, A/A/B, 40M dispatches,
+first-service VU1 deterministic join, GS async off, field
+join on, stride one, batching off (required by join policy),
+all fastmem off, P7 disabled. This changes scheduling policy
+equally in all arms; not a throughput comparison or a proof
+of accurate PS2 timing. Require actual join exercise,
+native safety, no debt, full replay, capture raw images,
+reports and sampled transitions; compare normalized reports
+(removes established host timing fields only), trace and
+image between both controls and both candidate comparisons.
+Do not require old asynchronous P5u image. If A/A diverges,
+audit is inconclusive; if A/A matches and candidate differs,
+investigate before enabling PGO; if all match, evidence
+supports scheduling sensitivity but does not prove full
+semantic equivalence. No rebuild/retraining, defaults unchanged.
+Saved local P19 directory required alongside archive. New
+diagnostic not yet executed on Windows.
