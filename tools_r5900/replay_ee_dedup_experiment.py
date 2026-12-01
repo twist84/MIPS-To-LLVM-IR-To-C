@@ -538,6 +538,8 @@ def main():
                          help="compare full VIF1 publication against unchanged code-bank copy elision")
     variant.add_argument("--skip-disabled-profile-scopes", action="store_true",
                          help="compare construction vs bypass of inactive runner scopes")
+    variant.add_argument("--iop-ready-cache-reuse", action="store_true",
+                         help="compare ready-cache reuse across non-mutating IOP syscalls")
     variant.add_argument("--combined-host", action="store_true",
                          help="compare report clock stride 256 and disabled scope bypass together")
     variant.add_argument("--report-clock-stride", action="store_true",
@@ -594,7 +596,7 @@ def main():
         prior_dir = args.prior_experiment.resolve() if args.prior_experiment else None
         cadence_mode = (args.trace_stride_mask or args.report_clock_stride or
                         args.skip_disabled_profile_scopes or args.vif1_code_commit or
-                        args.combined_host)
+                        args.combined_host or args.iop_ready_cache_reuse)
         if args.async_report_clock and (not args.report_clock_stride or args.sync):
             raise ValueError("--async-report-clock requires --report-clock-stride without --sync")
         if cadence_mode and (not args.control or
@@ -703,7 +705,13 @@ def main():
                        PS2_REPORT_BOUNDARY_TIMING="0", PS2_VU1_WORKER_PROFILE="0",
                        PS2_VU1_NATIVE_OVERLAP_PROFILE="0",
                        PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0")
+        if args.iop_ready_cache_reuse:
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_FAST_QUIET_TURNS="0",
+                       PS2_IOP_COALESCE_IDLE_TURNS="0", PS2_REPORT_CLOCK_STRIDE="256",
+                       PS2_SKIP_DISABLED_PROFILE_SCOPES="1")
         candidate_env = dict(env)
+        if args.iop_ready_cache_reuse:
+            candidate_env["PS2_IOP_REUSE_READY_CACHE"] = "1"
         if args.trace_stride_mask:
             candidate_env["PS2_TRACE_STRIDE_MASK"] = "1"
         if args.report_clock_stride or args.combined_host:
@@ -772,7 +780,8 @@ def main():
             receipt["candidate_environment_overrides"] = {
                 key: value for key, value in candidate_env.items() if env.get(key) != value}
         if cadence_mode:
-            receipt["experiment_mode"] = ("combined_host" if args.combined_host
+            receipt["experiment_mode"] = ("iop_ready_cache_reuse" if args.iop_ready_cache_reuse
+                                          else "combined_host" if args.combined_host
                                           else "report_clock_stride" if args.report_clock_stride
                                           else "vif1_code_commit" if args.vif1_code_commit
                                           else "skip_disabled_profile_scopes" if args.skip_disabled_profile_scopes
@@ -792,6 +801,10 @@ def main():
                 key: value for key, value in candidate_env.items() if env.get(key) != value}
             if args.combined_host:
                 receipt["environment"]["PS2_VU1_REQUIRE_NATIVE"] = env["PS2_VU1_REQUIRE_NATIVE"]
+            if args.iop_ready_cache_reuse:
+                receipt["environment"].update({key: env[key] for key in (
+                    "PS2_IOP_REUSE_READY_CACHE", "PS2_IOP_FAST_QUIET_TURNS",
+                    "PS2_IOP_COALESCE_IDLE_TURNS")})
         if args.recording:
             receipt["external_recording"] = str(args.recording)
         if prior_library is not None:
@@ -910,6 +923,24 @@ def main():
                             aot["interpreter_fallbacks"] or report["vu1_worker"]["enabled"] or
                             report["timing_observer_failed"] or report["m2_iop_guest_fault"]):
                         raise ValueError("combined host native execution or timing gate failed: " + arm)
+            if args.iop_ready_cache_reuse:
+                receipt["iop_ready_cache_outputs"] = validate_cadence_outputs(
+                    args.output, b"IOP reuse ready cache: ", b"0", b"1")
+                cache_counts = {}
+                for arm in ("baseline", "control", "dedup"):
+                    matches = re.findall(
+                        rb"(?m)^IOP ready cache totals: rebuilds=(\d+) syscall_reuses=(\d+)\r?$",
+                        (args.output / arm / "stdout.log").read_bytes())
+                    if len(matches) != 1:
+                        raise ValueError("missing IOP ready-cache totals: " + arm)
+                    rebuilds, reuses = map(int, matches[0])
+                    cache_counts[arm] = {"rebuilds": rebuilds, "syscall_reuses": reuses}
+                receipt["iop_ready_cache_counts"] = cache_counts
+                if (cache_counts["baseline"] != cache_counts["control"] or
+                        cache_counts["baseline"]["syscall_reuses"] != 0 or
+                        cache_counts["dedup"]["syscall_reuses"] == 0 or
+                        cache_counts["dedup"]["rebuilds"] >= cache_counts["baseline"]["rebuilds"]):
+                    raise ValueError("IOP ready-cache reuse was not exercised or did not reduce rebuilds")
             if args.trace_stride_mask:
                 receipt["trace_stride_outputs"] = validate_trace_stride_outputs(args.output)
             if args.skip_disabled_profile_scopes:
