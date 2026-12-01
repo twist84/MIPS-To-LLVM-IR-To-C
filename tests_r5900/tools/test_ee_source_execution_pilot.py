@@ -263,11 +263,12 @@ entry:
                     native.read_counts(counts)
                     assert list(counts) == [2, 2, 4]
     print("P5s exact ordered multiply keys, mixed table and direct memory footprint fixtures passed")
-    from vu1_mul_cache import instrument as cache_instrument, MODES
+    from vu1_mul_cache import instrument as cache_instrument, MODES, P5U_MODES
+    vector_modes = (*MODES[:-2], "mul-cache-shared-256", "mul-cache-packed-256", MODES[-2])
     import random
     vector_source = (ROOT / "r5900/src/runtime/ee_vu_fmac4_ir.h").read_text(
         encoding="utf-8").split('R"IR(', 1)[1].split(')IR";', 1)[0]
-    for mode in MODES[:-1]:
+    for mode in vector_modes:
         cached, metadata = cache_instrument(vector_source, 0, mode)
         assert metadata["exact_ordered_key"] and metadata["thread_local"]
         assert "label %hit, label %miss" in cached
@@ -334,7 +335,7 @@ entry:
                 return ctypes.CDLL(str(lib))
             reference = compile_native("original", vector_source + wrappers)
             candidates = []
-            for mode in MODES[:-1]:
+            for mode in vector_modes:
                 cached, _ = cache_instrument(vector_source, 0, mode)
                 # Only the test build counts actual hit-path execution.
                 assert cached.count("\nhit:\n") == 1
@@ -393,5 +394,57 @@ entry:
             counts = (u64 * 3)()
             scalar_native.read_counts(counts)
             assert list(counts) == [3, 1, 1]
-    print("P5t exact vector/Booth cache differential and scalar recurrence fixtures passed")
+
+            # Test the actual integer PS2 helper, including range flags, not a host float substitute.
+            scalar_source = "\n".join(
+                (ROOT / path).read_text(encoding="utf-8").split('R"IR(', 1)[1].split(')IR";', 1)[0]
+                for path in ("r5900/src/llvm/ee_cop1_add_ir.h", "r5900/src/llvm/ee_cop1_mul_ir.h"))
+            scalar_source += """
+define void @probe_scalar(i32 %a, i32 %b, ptr %out) {
+entry:
+  br label %product
+product:
+  %p = call { i32, i1, i1 } @ee_cop1_mul_bits(i32 %a, i32 %b)
+  %bits = extractvalue { i32, i1, i1 } %p, 0
+  %o = extractvalue { i32, i1, i1 } %p, 1
+  %u = extractvalue { i32, i1, i1 } %p, 2
+  %ov = zext i1 %o to i32
+  %uv = zext i1 %u to i32
+  %p1 = getelementptr i32, ptr %out, i32 1
+  %p2 = getelementptr i32, ptr %out, i32 2
+  store i32 %bits, ptr %out, align 4
+  store i32 %ov, ptr %p1, align 4
+  store i32 %uv, ptr %p2, align 4
+  ret void
+}
+"""
+            scalar_reference = compile_native("scalar-original", scalar_source)
+            scalar_reference.probe_scalar.argtypes = [u32, u32, ctypes.POINTER(u32)]
+            scalar_reference.probe_scalar.restype = None
+            for mode in P5U_MODES[:3]:
+                transformed, detail = cache_instrument(scalar_source, 0, mode)
+                assert detail["entry_bytes"] == 16 and detail["key_bits"] == 64
+                rejected(lambda: cache_instrument(transformed, 0, mode))
+                transformed = ("@test_hits = internal thread_local global i64 0\n" +
+                    transformed.replace("\nhit:\n", "\nhit:\n"
+                        "  %test_old = load i64, ptr @test_hits\n"
+                        "  %test_new = add i64 %test_old, 1\n"
+                        "  store i64 %test_new, ptr @test_hits\n", 1) +
+                    "\ndefine i64 @hit_count() {\nentry:\n"
+                    "  %v = load i64, ptr @test_hits\n  ret i64 %v\n}\n")
+                native = compile_native(mode, transformed)
+                native.probe_scalar.argtypes = [u32, u32, ctypes.POINTER(u32)]
+                native.probe_scalar.restype = None
+                native.hit_count.restype = u64
+                pairs = [(a, b) for a in edges for b in edges]
+                pairs += [(rng.getrandbits(32), rng.getrandbits(32)) for _ in range(4096)]
+                for a, b in pairs:
+                    for lhs, rhs in ((a, b), (b, a)):
+                        expected, actual = (u32 * 3)(), (u32 * 3)()
+                        scalar_reference.probe_scalar(lhs, rhs, expected)
+                        for _ in range(2):
+                            native.probe_scalar(lhs, rhs, actual)
+                            assert list(actual) == list(expected), (mode, lhs, rhs)
+                assert native.hit_count() >= 2 * len(pairs)
+    print("P5t/P5u exact vector/Booth and scalar cache differential fixtures passed")
     print("P5p/P5q accounting, VU1 provenance, flag folding and asynchronous gate fixtures passed")

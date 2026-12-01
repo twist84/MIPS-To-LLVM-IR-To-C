@@ -11,6 +11,8 @@ from vu1_register_pilot import receipt
 from vu1_reuse_probe import code_identity, counter, accessor, mixed_table, TRANSPORT_FIELDS
 
 MODES = ("mul-cache-64", "mul-cache-256", "mul-cache-1024", "booth-cache-1024", "scalar-reuse")
+P5U_MODES = ("scalar-cache-16", "scalar-cache-64", "scalar-cache-256",
+             "mul-cache-256", "mul-cache-shared-256", "mul-cache-packed-256")
 SCALAR_COUNTERS = ("scalar_mul_calls", "exact_hits_64", "exact_hits_1024")
 MUL_TYPE = "{ <4 x i32>, <4 x i1>, <4 x i1> }"
 MUL_ARGS = "<4 x i32> %lhs, <4 x i32> %rhs"
@@ -163,11 +165,105 @@ def scalar_probe(ir, index):
         "diagnostic_only": True, "ordered_key_bits": 64, "entries": [64, 1024]}
 
 
+def scalar_cache(ir, entries):
+    """Wrap only the scalar VU FMAC product, not unrelated COP1 callers."""
+    if entries not in (16, 64, 256):
+        raise ValueError("unsupported scalar capacity")
+    anchor = "product:\n  %p = call { i32, i1, i1 } @ee_cop1_mul_bits(i32 %a, i32 %b)\n"
+    if ir.count(anchor) != 1:
+        raise ValueError("unexpected scalar VU FMAC multiply site")
+    ir = ir.replace(anchor, anchor.replace("@ee_cop1_mul_bits", "@p5u_scalar_mul"), 1)
+    table = f"[{entries} x {{i64, i64}}]"
+    ty = "{ i32, i1, i1 }"
+    lines = [
+        f"@p5u_scalar_table = internal thread_local global {table} zeroinitializer, align 16",
+        f"define internal {ty} @p5u_scalar_mul(i32 %a, i32 %b) noinline {{",
+        "entry:",
+        "  %a64 = zext i32 %a to i64",
+        "  %b64 = zext i32 %b to i64",
+        "  %upper = shl i64 %a64, 32",
+        "  %key = or i64 %upper, %b64",
+        "  %hash0 = mul i64 %key, 6364136223846793005",
+        "  %hash1 = lshr i64 %hash0, 33",
+        "  %hash = xor i64 %hash0, %hash1",
+        f"  %slot = and i64 %hash, {entries - 1}",
+        f"  %entry = getelementptr {table}, ptr @p5u_scalar_table, i64 0, i64 %slot",
+        "  %key_ptr = getelementptr {i64, i64}, ptr %entry, i32 0, i32 0",
+        "  %payload_ptr = getelementptr {i64, i64}, ptr %entry, i32 0, i32 1",
+        "  %old_key = load i64, ptr %key_ptr, align 8",
+        "  %old_payload = load i64, ptr %payload_ptr, align 8",
+        "  %eq = icmp eq i64 %old_key, %key",
+        "  %valid_bits = and i64 %old_payload, 17179869184",
+        "  %valid = icmp ne i64 %valid_bits, 0",
+        "  %matched = and i1 %eq, %valid",
+        "  br i1 %matched, label %hit, label %miss",
+        "hit:",
+        "  %bits = trunc i64 %old_payload to i32",
+        "  %oshift = lshr i64 %old_payload, 32",
+        "  %ushift = lshr i64 %old_payload, 33",
+        "  %o = trunc i64 %oshift to i1",
+        "  %u = trunc i64 %ushift to i1",
+        f"  %r0 = insertvalue {ty} poison, i32 %bits, 0",
+        f"  %r1 = insertvalue {ty} %r0, i1 %o, 1",
+        f"  %r2 = insertvalue {ty} %r1, i1 %u, 2",
+        f"  ret {ty} %r2",
+        "miss:",
+        f"  %computed = call {ty} @ee_cop1_mul_bits(i32 %a, i32 %b)",
+        f"  %result = extractvalue {ty} %computed, 0",
+        f"  %overflow = extractvalue {ty} %computed, 1",
+        f"  %underflow = extractvalue {ty} %computed, 2",
+        "  %bits64 = zext i32 %result to i64",
+        "  %o64 = zext i1 %overflow to i64",
+        "  %u64 = zext i1 %underflow to i64",
+        "  %opack = shl i64 %o64, 32",
+        "  %upack = shl i64 %u64, 33",
+        "  %flags = or i64 %opack, %upack",
+        "  %raw = or i64 %bits64, %flags",
+        "  %payload = or i64 %raw, 17179869184",
+        "  store i64 %key, ptr %key_ptr, align 8",
+        "  store i64 %payload, ptr %payload_ptr, align 8",
+        f"  ret {ty} %computed",
+        "}", "",
+    ]
+    return "\n".join(lines) + ir, {
+        "helper": "vu_fmac product", "entries": entries, "entry_bytes": 16,
+        "exact_ordered_key": True, "key_bits": 64, "thread_local": True,
+        "preserved_outputs": ["result_bits", "overflow", "underflow"],
+        "instrumented_counters": False, "miss": "ee_cop1_mul_bits",
+    }
+
+
+def vector_layout_candidate(ir, mode):
+    transformed, detail = wrap_cache(ir, 256)
+    if mode == "mul-cache-shared-256":
+        signature = f"define internal {MUL_TYPE} @vu_mul4({MUL_ARGS}) alwaysinline"
+        if transformed.count(signature) != 1:
+            raise ValueError("unexpected vector cache wrapper")
+        transformed = transformed.replace(signature, signature.replace("alwaysinline", "noinline"), 1)
+        detail["experiment"] = "shared wrapper; unchanged layout and hash"
+    elif mode == "mul-cache-packed-256":
+        original = "{i128, i128, i8, <4 x i32>, i8, i8}"
+        table = f"[256 x {original}]"
+        if transformed.count(table) != 7:
+            raise ValueError("unexpected vector cache table references")
+        transformed = transformed.replace(table, f"[256 x <{original}>]")
+        detail["experiment"] = "packed entry; unchanged hash and wrapper"
+        detail["entry_bytes"] = 51
+    else:
+        raise ValueError("unsupported vector layout experiment")
+    return transformed, detail
+
+
 def instrument(ir, index, mode):
-    if mode not in MODES or "@p5t_" in ir or "@p5s_" in ir or "@ee_vu1_mul_profile_" in ir:
+    if mode not in (*MODES, *P5U_MODES) or any(marker in ir for marker in
+            ("@p5t_", "@p5s_", "@p5u_", "@ee_vu1_mul_profile_")):
         raise ValueError("unexpected mode or previously instrumented IR")
     if mode == "scalar-reuse":
         return scalar_probe(ir, index)
+    if mode.startswith("scalar-cache-"):
+        return scalar_cache(ir, int(mode.rsplit("-", 1)[1]))
+    if mode in ("mul-cache-shared-256", "mul-cache-packed-256"):
+        return vector_layout_candidate(ir, mode)
     return wrap_cache(ir, int(mode.rsplit("-", 1)[1]), mode.startswith("booth-"))
 
 
@@ -202,7 +298,7 @@ def build_inventory(control, out, targets, mode, clang):
             if digest(dest) != row["ir_sha256"] or digest(obj) != row["object_sha256"]:
                 raise ValueError("untouched object or IR differs")
     if {tuple(x["identity"]) for x in selected.values()} != targets:
-        raise ValueError("both exact hot identities required")
+        raise ValueError("all selected exact program identities required")
     ext = Path(data["programs"][0]["object"]).suffix
     table = out / "ir" / "table.ll"
     if mode == "scalar-reuse":

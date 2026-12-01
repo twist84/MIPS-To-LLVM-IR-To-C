@@ -16,7 +16,7 @@ from replay_ee_dedup_experiment import (
 )
 from run_p5r_memo_shadow import architectural_report, trace_identity
 from vu1_register_pilot import host_configuration, receipt, save_runner
-from vu1_mul_cache import build_inventory, MODES, SCALAR_COUNTERS, TRANSPORT_FIELDS
+from vu1_mul_cache import build_inventory, MODES, P5U_MODES, SCALAR_COUNTERS, TRANSPORT_FIELDS
 
 
 def differing_fields(left, right, prefix=""):
@@ -153,7 +153,7 @@ def run_group(a, library, runners, env, name, recording, vu_async, gs_async, joi
     return phase
 
 
-def main():
+def main(p5u=False):
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("profile", "elf", "disc", "recording", "out"):
         p.add_argument("--" + key, required=True, type=Path)
@@ -161,7 +161,10 @@ def main():
     p.add_argument("--async-recording", type=Path)
     p.add_argument("--sync-only", action="store_true")
     p.add_argument("--repeats", type=int, choices=(2, 3), default=2)
-    p.add_argument("--modes", nargs="+", choices=MODES, default=list(MODES))
+    modes = P5U_MODES if p5u else MODES
+    p.add_argument("--modes", nargs="+", choices=modes, default=list(modes))
+    if p5u:
+        p.add_argument("--scalar-target", default="0620:a915d89f3ba0632f")
     p.add_argument("--both-async", action="store_true", help="also test first-service join with GS async enabled")
     p.add_argument("--targets", nargs=2, default=("0730:80e18246ed4922d9", "0620:a915d89f3ba0632f"))
     p.add_argument("--jobs", type=int, default=8)
@@ -183,9 +186,15 @@ def main():
     a.targets = {(int(target[:4], 16), target[5:].lower()) for target in a.targets}
     if any(pc >= 0x4000 or pc & 7 for pc, _ in a.targets):
         p.error("unaligned or out-of-range PC")
+    if p5u:
+        if not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{16}", a.scalar_target):
+            p.error("invalid scalar target identity")
+        scalar_target = (int(a.scalar_target[:4], 16), a.scalar_target[5:].lower())
+        if scalar_target not in a.targets:
+            p.error("scalar target must be one of the authenticated program identities")
     root = Path(__file__).resolve().parents[1]
     a.out.mkdir(parents=True)
-    summary = {"schema": "ee-p5t-mul-cache-v1", "production_promotion": False,
+    summary = {"schema": "ee-p5u-batch-v1" if p5u else "ee-p5t-mul-cache-v1", "production_promotion": False,
                "phases": {}, "inventories": {}, "candidates": {}, "error": None}
     try:
         library, _, _ = validate_raster_library(a.profile, a.elf)
@@ -219,6 +228,18 @@ def main():
         if "memcard" not in files or not files["memcard"].is_file():
             raise ValueError("set PS2_MEMCARD to the reference memory card")
         summary["inputs"] = {key: sha(path) for key, path in files.items()}
+        if p5u:
+            expected = {
+                "elf": "1b213a85a2c305dc0f893c007a502c93e0851d1bb7db6164f9e0b72adb074a16",
+                "dll": "4f4dbcf3928713cbd08350b404b76a3754121b70a52a5ef592f81fc5f4219cec",
+                "recording": "a80796a633bb0db7d65e3288b33e75f53c3441901b1e522a6f01ed65a8fb3ce4",
+                "memcard": "0de2dc51044a887d0c0fc2d0379eb72dced9435aea0c8675086c4b5e40885ffe",
+            }
+            if any(summary["inputs"][k] != v for k, v in expected.items()):
+                raise ValueError("P5u reference input identity differs")
+            if len(inventory["programs"]) != 55:
+                raise ValueError("P5u reference native inventory differs")
+            summary["scalar_target"] = scalar_target
         summary["static_programs"] = len(inventory["programs"])
         summary["targets"] = sorted(a.targets)
         summary["environment"] = {k: v for k, v in env.items() if k.startswith("PS2_")}
@@ -252,7 +273,8 @@ def main():
         for mode in dict.fromkeys(a.modes):
             try:
                 out = a.out / ("inventory-" + mode)
-                summary["inventories"][mode] = build_inventory(control, out, a.targets, mode, clang)
+                targets = {scalar_target} if p5u and mode.startswith("scalar-cache-") else a.targets
+                summary["inventories"][mode] = build_inventory(control, out, targets, mode, clang)
                 runner = build(mode, out / "vu1-objects.cmake")
             except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
                 summary["inventories"][mode] = {"error": str(error)}
@@ -294,7 +316,7 @@ def main():
             raise ValueError("authenticated source inputs changed")
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         summary["error"] = str(error)
-    result = a.out / "p5t-mul-cache.json"
+    result = a.out / ("p5u-batch.json" if p5u else "p5t-mul-cache.json")
     result.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     archive = a.out.with_suffix(".zip")
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as z:
@@ -303,7 +325,7 @@ def main():
             paths.extend(path for path in (a.out / phase).rglob("*") if path.is_file())
         for path in sorted(paths):
             z.write(path, path.relative_to(a.out).as_posix())
-    print("P5t multiply cache archive:", archive, flush=True)
+    print("P5u batch archive:" if p5u else "P5t multiply cache archive:", archive, flush=True)
     return int(bool(summary["error"]) or len(summary["inventories"]) != len(set(a.modes)) or
                not summary.get("sync_cross_arm_identity_match", False) or
                any("error" in row for row in summary["inventories"].values()) or
