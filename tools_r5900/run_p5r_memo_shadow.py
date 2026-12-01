@@ -33,7 +33,7 @@ def trace_identity(path):
     return {"samples": len(rows), "sha256": hashlib.sha256(b"\n".join(rows)).hexdigest()}
 
 
-def check_run(folder, run, polls, limit, asynchronous, shadow):
+def check_run(folder, run, polls, limit, asynchronous, shadow, targets):
     pad = replay_summary(folder / "stderr.log")
     if (run["returncode"] != 4 or not terminal_budget(folder, limit) or
             pad != {"consumed": polls, "total": polls, "valid": True}):
@@ -49,7 +49,7 @@ def check_run(folder, run, polls, limit, asynchronous, shadow):
                  **p["memo_shadow"]} for p in aot["program_profiles"]
                 if "memo_shadow" in p]
     if shadow:
-        if {p["pc"] for p in profiles} != {0x0730, 0x0620}:
+        if {(p["pc"], p["code_fnv1a64"]) for p in profiles} != targets:
             raise ValueError("hot VU1 identities not both observed")
         for p in profiles:
             if (p["rejected"] or not p["full"]["attempts"] or
@@ -66,6 +66,8 @@ def check_run(folder, run, polls, limit, asynchronous, shadow):
             sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
         "late": late_execution_window(folder / "stderr.log", limit, require_presents=True),
         "memo_profiles": profiles,
+        "native_profiles": [p for p in aot["program_profiles"]
+                            if (p["pc"], p["code_fnv1a64"]) in targets],
     }
 
 
@@ -86,7 +88,8 @@ def run_phase(a, library, runner, env, name, recording):
             folder = directory / arm
             row = run_one(args, library, folder, dict(env, PS2_VU1_MEMO_SHADOW=str(int(arm == "shadow"))))
             phase["runs"][arm] = row
-            row.update(check_run(folder, row, polls, a.max_dispatches, asynchronous, arm == "shadow"))
+            row.update(check_run(folder, row, polls, a.max_dispatches, asynchronous,
+                                 arm == "shadow", a.targets))
             if arm != "baseline":
                 base = phase["runs"]["baseline"]
                 trace = trace_comparison(directory / "baseline" / "stdout.log", folder / "stdout.log")
@@ -111,6 +114,8 @@ def main():
     p.add_argument("--async-recording", type=Path,
                    help="independently captured complete async PAD recording; default uses sync recording")
     p.add_argument("--sync-only", action="store_true")
+    p.add_argument("--targets", nargs=2, default=("0730:80e18246ed4922d9", "0620:a915d89f3ba0632f"),
+                   help="two PC:code_fnv1a64 identities; defaults are the P5q late-window hotspots")
     p.add_argument("--jobs", type=int, default=8)
     p.add_argument("--max-dispatches", type=int, default=40000000)
     a = p.parse_args()
@@ -124,6 +129,13 @@ def main():
             a.out.is_relative_to(path) or path.is_relative_to(a.out)
             for path in (a.profile, a.disc, a.build_dir, a.recording)):
         p.error("fresh isolated output required")
+    if (any(not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{16}", target) for target in a.targets) or
+            len(set(target.lower() for target in a.targets)) != 2):
+        p.error("two distinct 4-digit PC:16-digit code identity pairs required")
+    target_env = ",".join(target.lower() for target in a.targets)
+    a.targets = {(int(target[:4], 16), target[5:].lower()) for target in a.targets}
+    if any(pc >= 0x4000 or pc & 7 for pc, _ in a.targets):
+        p.error("target PC must be aligned and within VU1 micro memory")
     root = Path(__file__).resolve().parents[1]
     a.out.mkdir(parents=True)
     summary = {"schema": "ee-p5r-memo-shadow-v1", "production_promotion": False,
@@ -144,6 +156,7 @@ def main():
                    PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_FAST_QUIET_TURNS="0",
                    PS2_IOP_COALESCE_IDLE_TURNS="0", PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="0",
                    PS2_P5Q_PRESENT_PROGRESS="1", PS2_VU1_MEMO_SHADOW="0",
+                   PS2_VU1_MEMO_TARGETS=target_env,
                    PS2_VU1_NATIVE_OVERLAP_PROFILE="0")
         env.pop("PS2_VU1_WORKER_PROFILE_WINDOW", None)
         for key in ("PS2_PROFILE_PCS", "PS2_PROFILE_HORIZON", "PS2_REPORT_HOTSPOTS",
@@ -159,6 +172,7 @@ def main():
             raise ValueError("set PS2_MEMCARD to the existing reference memory card")
         summary["inputs"] = {key: sha(path) for key, path in files.items()}
         summary["static_programs"] = len(inventory["programs"])
+        summary["targets"] = target_env
         summary["environment"] = {k: v for k, v in env.items() if k.startswith("PS2_")}
         for name, command in (
                 ("configure", [*config, "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(files["static_manifest"])]),
