@@ -15,6 +15,7 @@ import zipfile
 from ee_vector_discard import vector_discard
 from ee_counter_tail import counter_tail
 from ee_execution_pilot import MODES as EXECUTION_MODES, PIPELINES
+from ee_source_execution_pilot import SOURCE_MODES, regenerate
 
 PILOT = (0x1068e0, 0x106a20, 0x106950, 0x106aa0)
 DISCARD_PILOT = (0x108220, *PILOT)
@@ -111,7 +112,18 @@ def execution_trial(task):
     return name, control, candidate
 
 
-def stage(selection, ir, profile, output, mode="inline", jobs=8):
+def source_trial(task):
+    from benchmark_ee_native_size import emit_native
+    name, before, after, triple, symbol, expected, destination = task
+    control = emit_native(before, triple, symbol, "O5")
+    if control["sha256"] != expected:
+        raise ValueError("O5 source control did not reproduce original: " + name)
+    candidate = emit_native(after, triple, symbol, "O5", object_output=destination)
+    return name, control, candidate
+
+
+def stage(selection, ir, profile, output, mode="inline", jobs=8,
+          recompiler=None, elf=None):
     from benchmark_ee_native_size import emit_native
     from link_native_objects import load_inputs
     from verify_ir import native_target_identity, ir_pipeline_id
@@ -159,7 +171,19 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
     paths = {Path(fn["ir_path"]).name: path for fn, path in zip(functions, linked)}
     trials = {}
     replacements = {}
-    if mode in ("inline", "hot-o3", "counter-tail") + EXECUTION_MODES:
+    source_evidence = None
+    source_changed = {}
+    if mode in SOURCE_MODES:
+        if elf is None or sha(elf.read_bytes()) != translation["inputs"]["ELF"]:
+            raise ValueError("source pilot ELF differs from active cache")
+        if not 1 <= len(selected) <= 1000 or not 1 <= jobs <= 16:
+            raise ValueError("source pilot requires 1–1000 modules and 1–16 jobs")
+        source_changed, source_evidence = regenerate(
+            recompiler, elf, ir, selected, mode, json.loads(meta_bytes))
+        if not source_changed:
+            print(json.dumps(source_evidence, indent=2), flush=True)
+            raise ValueError("no source module with reproduced control and changed candidate")
+    if mode in ("inline", "hot-o3", "counter-tail") + EXECUTION_MODES + tuple(SOURCE_MODES):
         if not 1 <= len(selected) <= 1000:
             raise ValueError("profile-selected pilot requires 1–1000 selected modules")
         if (mode == "hot-o3" or mode in EXECUTION_MODES) and not 1 <= jobs <= 16:
@@ -167,7 +191,9 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
         by_name = {Path(fn["ir_path"]).name: fn for fn in functions}
         if not set(selected).issubset(by_name):
             raise ValueError("selected module is absent from production metadata")
-        if mode == "inline":
+        if mode in SOURCE_MODES:
+            names = sorted(source_changed)
+        elif mode == "inline":
             names = select_inline_modules(selected)
         elif mode == "counter-tail":
             names = sorted(name for name, raw in selected.items() if counter_tail(raw)[1])
@@ -186,7 +212,9 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
         if (raw != selected.get(name) or sha(raw) != record["ir_sha256"]
                 or sha(original) != record["sha256"]):
             raise ValueError("hot source/object mismatch: " + name)
-        if mode == "hot-o3" or mode in EXECUTION_MODES:
+        if mode in SOURCE_MODES:
+            trials[name] = (source_changed[name], [mode], None, fn["host_symbol"])
+        elif mode == "hot-o3" or mode in EXECUTION_MODES:
             trials[name] = (raw, [], None, fn["host_symbol"])
         else:
             changed, helpers = (vector_discard(raw) if mode == "vector-discard"
@@ -203,13 +231,18 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
     staged.mkdir()
     rows = []
     compiled = {}
-    parallel = mode == "hot-o3" or mode in EXECUTION_MODES
+    parallel = mode == "hot-o3" or mode in EXECUTION_MODES or mode in SOURCE_MODES
     if parallel:
         tasks = [(name, raw, manifest["target_triple"], symbol, records[name]["sha256"],
                   staged / (Path(name).stem + "." + mode + ".o"))
                  + ((mode,) if mode in EXECUTION_MODES else ())
                  for name, (raw, _, _, symbol) in trials.items()]
         worker = execution_trial if mode in EXECUTION_MODES else hot_o3_trial
+        if mode in SOURCE_MODES:
+            tasks = [(name, selected[name], raw, manifest["target_triple"], symbol,
+                      records[name]["sha256"], staged / (Path(name).stem + "." + mode + ".o"))
+                     for name, (raw, _, _, symbol) in trials.items()]
+            worker = source_trial
         # Bounded worker lifetimes, as LLVM can retain substantial per-process memory.
         for first in range(0, len(tasks), 64 * jobs):
             with ProcessPoolExecutor(max_workers=jobs) as pool:
@@ -225,7 +258,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
                                     "O5", object_output=destination)
         # A speed-oriented discard branch can cost some static bytes.
         # Bound growth per module; keep the original stricter inline gate.
-        size_percent = 110 if mode in EXECUTION_MODES else {"inline": 100, "vector-discard": 110, "hot-o3": 150, "counter-tail": 110}[mode]
+        size_percent = 110 if mode in EXECUTION_MODES or mode in SOURCE_MODES else {"inline": 100, "vector-discard": 110, "hot-o3": 150, "counter-tail": 110}[mode]
         accepted = (candidate["sha256"] != control["sha256"]
                     and candidate["object_bytes"] * 100 <= control["object_bytes"] * size_percent
                     and candidate["executable_bytes"] * 100 <= control["executable_bytes"] * size_percent)
@@ -259,7 +292,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
                                                 "vector-discard": "O5-vector-discard",
                                                 "hot-o3": "O5-profile-selected-O3",
                                                 "counter-tail": "O5-counter-tail",
-                                                **{m: "O5-" + m for m in EXECUTION_MODES}}[mode],
+                                                **{m: "O5-" + m for m in EXECUTION_MODES + tuple(SOURCE_MODES)}}[mode],
                    production_cache_compatible=False)
     (staged / "objects.json").write_text(json.dumps(overlay, indent=2) + "\n", encoding="utf-8")
     (output / "ee_functions.json").write_bytes(meta_bytes)
@@ -274,7 +307,8 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
                  "vector-discard": "experimental_vector_discard",
                  "hot-o3": "experimental_hot_o3",
                  "counter-tail": "experimental_counter_tail",
-                 **{m: "experimental_execution_" + m.replace("-", "_") for m in EXECUTION_MODES}}[mode],
+                 **{m: "experimental_execution_" + m.replace("-", "_") for m in EXECUTION_MODES + tuple(SOURCE_MODES)}}[mode],
+        **({"source_regeneration": source_evidence} if source_evidence is not None else {}),
         "selection_profile_sha256": receipt["profile_sha256"],
         "selected_modules": len(selected),
         "eligible_modules": len(pilot),
@@ -307,11 +341,14 @@ def main():
     parser.add_argument("--ir", type=Path, required=True)
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--mode", choices=("inline", "vector-discard", "hot-o3", "counter-tail") + EXECUTION_MODES, default="inline")
+    parser.add_argument("--mode", choices=("inline", "vector-discard", "hot-o3", "counter-tail") + EXECUTION_MODES + tuple(SOURCE_MODES), default="inline")
     parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--recompiler", type=Path)
+    parser.add_argument("--elf", type=Path)
     args = parser.parse_args()
     try:
-        stage(args.selection, args.ir, args.profile, args.out, args.mode, args.jobs)
+        stage(args.selection, args.ir, args.profile, args.out, args.mode, args.jobs,
+              args.recompiler, args.elf)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError,
             zipfile.BadZipFile, subprocess.CalledProcessError) as error:
         print(f"EE optimization pilot refused: {error}", file=sys.stderr)
