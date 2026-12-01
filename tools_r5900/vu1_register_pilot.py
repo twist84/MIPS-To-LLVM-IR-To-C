@@ -100,7 +100,7 @@ def host_configuration(root, active_build, isolated):
         "CMAKE_SHARED_LINKER_FLAGS", "CMAKE_MODULE_LINKER_FLAGS",
         "FETCHCONTENT_SOURCE_DIR_")) and not key.endswith("_INIT"))
     args = ["cmake", "-S", str(root / "r5900"), "-B", str(isolated), "-G", "Ninja"]
-    options = {key: value(key) for key in sorted(keys) if value(key)}
+    options = {key: value(key) for key in sorted(keys) if value(key) and cache[key][0] not in ("INTERNAL", "STATIC")}
     options.update(FETCHCONTENT_SOURCE_DIR_MIPS_SHARED=str(root),
                    R5900_TESTS_DIR=str(root / "tests_r5900"),
                    R5900_TOOLS_DIR=str(root / "tools_r5900"),

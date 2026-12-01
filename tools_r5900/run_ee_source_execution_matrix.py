@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""P5o: build independently isolated EE/VU1 source candidates and replay all arms."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import zipfile
+
+from ee_source_execution_pilot import SOURCE_MODES
+from vu1_register_pilot import host_configuration, receipt, save_runner, sha, validate_pair
+
+ARMS = ("source-cop1", "source-vu0", "source-accounting", "successor-links",
+        "vu1-vf-acc", "vu1-vi", "source-combined")
+VU1_MASKS = {"vu1-vf-acc": 1, "vu1-vi": 2, "source-combined": 3}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ("selection", "ir", "profile", "elf", "disc", "recording", "out"):
+        p.add_argument("--" + key, required=True, type=Path)
+    p.add_argument("--build-dir", type=Path, default=Path("build"))
+    p.add_argument("--vu1-capture", type=Path)
+    p.add_argument("--jobs", type=int, default=8)
+    p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
+    p.add_argument("--max-dispatches", type=int, default=40000000)
+    p.add_argument("--modes", nargs="+", choices=ARMS, default=ARMS)
+    a = p.parse_args()
+    for key, value in vars(a).items():
+        if isinstance(value, Path):
+            setattr(a, key, value.resolve())
+    if (os.name != "nt" or not 1 <= a.jobs <= 16 or
+            not 1 <= a.max_dispatches <= 0xffffffff):
+        p.error("Windows native O5, 1–16 jobs and a valid dispatch limit required")
+    if a.out.exists() or a.out.with_suffix(".zip").exists() or any(
+            a.out.is_relative_to(path) or path.is_relative_to(a.out)
+            for path in (a.profile, a.ir.parent, a.disc, a.build_dir)):
+        p.error("fresh matrix output outside active cache, disc and build required")
+    root = Path(__file__).resolve().parents[1]
+    tool = root / "tools_r5900"
+    host = a.out / "host-build"
+    config, control_receipt = host_configuration(root, a.build_dir, host)
+    control_receipt = control_receipt.resolve(strict=True)
+    control_vu1 = receipt(control_receipt)
+    if a.out.is_relative_to(control_receipt.parent):
+        p.error("matrix output must not be inside the static VU1 inventory")
+    capture = a.vu1_capture or control_receipt.parent.parent / "capture"
+    if a.out.is_relative_to(capture) or capture.is_relative_to(a.out):
+        p.error("matrix output must be outside captured VU1 inputs")
+    env = os.environ.copy()
+    env.update(PS2_NATIVE_ALU_CERTIFICATES="0", PS2_VU1_AOT="static",
+               PS2_VU1_REQUIRE_NATIVE="1", PS2_REPORT_CLOCK_STRIDE="256",
+               PS2_SKIP_DISABLED_PROFILE_SCOPES="1", PS2_EE_REUSE_EVENT_BUDGET="0",
+               PS2_EE_SUCCESSOR_LINKS="0", PS2_IOP_REUSE_READY_CACHE="0",
+               PS2_IOP_FAST_QUIET_TURNS="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
+               PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="0")
+    for key in ("PS2_RUNTIME_PROFILE", "PS2_PROFILE_EE_PHASES", "PS2_PROFILE_PCS",
+                "PS2_PROFILE_HORIZON", "PS2_REPORT_HOTSPOTS", "PS2_REPORT_BOUNDARY_TIMING",
+                "PS2_VU1_WORKER_PROFILE", "PS2_VU1_NATIVE_OVERLAP_PROFILE",
+                "PS2_PROFILE_IOP_SERVICE", "PS2_PROFILE_IOP_KERNEL"):
+        env[key] = "0"
+    a.out.mkdir(parents=True)
+    rows = {mode: {"build": None, "runs": [], "error": None}
+            for mode in ARMS if mode in a.modes}
+    attachments = []
+    errors = []
+    host_info = {"configure": config, "control_static_receipt": str(control_receipt),
+                 "control_static_sha256": sha(control_receipt), "runners": {}}
+    def run(command, log):
+        print(f"Running {log.name}", flush=True)
+        with log.open("wb") as stream:
+            result = subprocess.run(list(map(str, command)), env=env, stdout=stream,
+                                    stderr=subprocess.STDOUT, check=False)
+        attachments.append(log)
+        return result.returncode
+
+    def script(name, args, log):
+        return run([sys.executable, tool / name, *args], log)
+
+    def build_host(manifest, name, initial=False):
+        command = [*config, "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(manifest)]
+        if run(command, a.out / (name + "-configure.log")):
+            raise ValueError("isolated host configure refused: " + name)
+        targets = ["ee_game_runner", "ee_recomp", "vu1_recomp"] if initial else ["ee_game_runner"]
+        if run(["cmake", "--build", host, "--config", "Release", "--target",
+                *targets, "--parallel", a.jobs], a.out / (name + "-host-build.log")):
+            raise ValueError("isolated host build refused: " + name)
+        executable = save_runner(host, a.out / ("runner-" + name))
+        host_info["runners"][name] = {"sha256": sha(executable), "manifest": str(manifest),
+            "manifest_sha256": sha(manifest)}
+        return executable
+
+    try:
+        control_runner = build_host(control_receipt.parent / "vu1-objects.cmake",
+                                    "control", initial=True)
+        recompiler = host / "ee_recomp.exe"
+        host_info["ee_recompiler_sha256"] = sha(recompiler)
+        host_info["vu1_recompiler_sha256"] = sha(host / "vu1_recomp.exe")
+        attachments.append(control_receipt)
+        candidates = {}
+        # All builds complete before benchmarking; host executables share
+        # one isolated build and differ only by selected static manifest.
+        for mode, row in rows.items():
+            try:
+                if mode in SOURCE_MODES:
+                    out = a.out / ("ee-" + mode)
+                    code = script("build_ee_fmac_inline_experiment.py",
+                        [a.selection, "--ir", a.ir, "--profile", a.profile,
+                         "--out", out, "--mode", mode, "--jobs", a.jobs,
+                         "--recompiler", recompiler, "--elf", a.elf],
+                        a.out / (mode + "-ee-build.log"))
+                    plan = out / "helper-plan.json"
+                    if plan.is_file():
+                        attachments.append(plan)
+                    if code:
+                        raise ValueError("EE source candidate build refused")
+                if mode in VU1_MASKS:
+                    vu1 = a.out / ("vu1-" + mode)
+                    flags = control_vu1["compiler_flags"]
+                    opts = [flag[2:] for flag in flags if flag in ("-O0", "-O1", "-O2", "-O3")]
+                    if len(opts) != 1:
+                        raise ValueError("unsupported control VU1 optimization flags")
+                    cmd = ["--build-dir", host, "--capture", capture,
+                           "--out", vu1, "--static-only", "--match-static-receipt",
+                           control_receipt, "--opt", opts[0], "--march",
+                           "native" if "-march=native" in flags else "generic",
+                           "--jobs", a.jobs, "--register-pilots", VU1_MASKS[mode]]
+                    if control_vu1["scalar_readiness"]:
+                        cmd.append("--scalar-readiness")
+                    if script("build_vu1_aot.py", cmd, a.out / (mode + "-vu1-build.log")):
+                        raise ValueError("matched VU1 register candidate build refused")
+                    candidate_receipt = vu1 / "vu1-static-receipt.json"
+                    attachments.append(candidate_receipt)
+                    row["vu1_static"] = validate_pair(control_receipt, candidate_receipt)
+                    candidates[mode] = (build_host(vu1 / "vu1-objects.cmake", mode),
+                                        candidate_receipt)
+                row["build"] = 0
+            except (OSError, ValueError, KeyError) as error:
+                row["build"] = 1
+                row["error"] = str(error)
+        for mode, row in rows.items():
+            if row["error"]:
+                continue
+            if mode == "source-combined" and any(
+                    rows[m]["error"] for m in ARMS[:-1] if m in rows):
+                row["error"] = "combined replay withheld after independent failure"
+                continue
+            for repeat in range(1, a.repeats + 1):
+                name = mode + "-r" + str(repeat)
+                target = a.out / name
+                if mode in SOURCE_MODES:
+                    variant = ["--experiment", a.out / ("ee-" + mode)]
+                elif mode == "successor-links":
+                    variant = ["--successor-links-only"]
+                else:
+                    variant = ["--vu1-runner-only"]
+                if mode in candidates:
+                    runner, candidate_receipt = candidates[mode]
+                    variant += ["--candidate-runner", runner, "--vu1-control-receipt",
+                                control_receipt, "--vu1-candidate-receipt", candidate_receipt]
+                if mode == "source-combined":
+                    variant.append("--with-successor-links")
+                code = script("replay_ee_dedup_experiment.py",
+                    ["--runner", control_runner, "--elf", a.elf, "--disc", a.disc,
+                     "--profile", a.profile, "--recording", a.recording,
+                     "--output", target, "--max-dispatches", a.max_dispatches,
+                     "--control", "--sync", "--source-execution-check", *variant],
+                    a.out / (name + ".log"))
+                archive = target.with_suffix(".zip")
+                if archive.is_file():
+                    attachments.append(archive)
+                path = target / "comparison.json"
+                trial = {"returncode": code}
+                if path.is_file():
+                    data = json.loads(path.read_bytes())
+                    trial.update(inputs=data.get("inputs"), outputs=data.get("execution_outputs"),
+                                 error=data.get("error"), link_hits=data.get("successor_link_hits"))
+                    if all(data.get(k) for k in ("baseline", "control", "dedup")):
+                        aa, ab, b = (data[k]["wall_seconds"] for k in ("baseline", "control", "dedup"))
+                        mean = (aa + ab) / 2
+                        trial.update(seconds=[aa, ab, b], aa_percent=abs(aa-ab)/mean*100,
+                                     improvement_percent=(mean-b)/mean*100)
+                row["runs"].append(trial)
+                if code or not trial.get("outputs"):
+                    row["error"] = "replay correctness gate failed"
+                    break
+            row["repeatable_gain"] = (not row["error"] and len(row["runs"]) >= 2 and
+                all(r.get("improvement_percent", 0) > r.get("aa_percent", 0) for r in row["runs"]))
+    except (OSError, ValueError, KeyError) as error:
+        errors.append(str(error))
+    matched = True
+    identity = None
+    for row in rows.values():
+        for trial in row["runs"]:
+            if not trial.get("outputs"):
+                continue
+            inputs, outputs = trial["inputs"], trial["outputs"]
+            current = (inputs["runner_sha256"], inputs["elf_sha256"],
+                inputs["library_sha256"]["baseline"], inputs.get("recording_sha256"),
+                inputs.get("memcard_sha256"), outputs["report_sha256"], outputs["image_sha256"])
+            if identity is None:
+                identity = current
+            elif identity != current:
+                matched = False
+    summary = a.out / "matrix.json"
+    summary.write_text(json.dumps({"schema": "ee-source-execution-matrix-v1",
+        "cross_arm_identity_match": matched and identity is not None,
+        "host": host_info, "errors": errors, "arms": rows}, indent=2) + "\n", encoding="utf-8")
+    with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as z:
+        z.write(summary, "matrix.json")
+        for path in attachments:
+            name = path.relative_to(a.out).as_posix() if path.is_relative_to(a.out) else "control-vu1-static-receipt.json"
+            z.write(path, name)
+    print("P5o matrix archive:", a.out.with_suffix(".zip"), flush=True)
+    return int(bool(errors) or not matched or identity is None or
+               any(row["error"] or row["build"] != 0 or len(row["runs"]) != a.repeats
+                   for row in rows.values()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
