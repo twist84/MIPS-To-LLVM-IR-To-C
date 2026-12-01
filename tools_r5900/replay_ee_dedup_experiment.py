@@ -534,6 +534,7 @@ def replay_environment(root):
         "PS2_VIF1_PREPARE_NARROW_UNPACK": "0",
         "PS2_VIF1_REUSE_STAGED_CODE": "0",
         "PS2_VIF1_BATCH_VU1_LAUNCHES": "0",
+        "PS2_VIF1_BATCH_VU1_PROBE": "0",
         "PS2_VIF1_LAUNCH_SUFFIX_PROFILE": "0",
         "PS2_GIF_IMAGE_DIGEST": "0", "PS2_NATIVE_ALU_CERTIFICATES": "0",
         "PS2_SCALE": "1",

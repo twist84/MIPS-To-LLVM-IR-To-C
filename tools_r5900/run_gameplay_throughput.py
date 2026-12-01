@@ -99,7 +99,7 @@ def gameplay_window(raw, first, last):
             "dispatches_per_second": (b[0] - a[0]) / seconds}
 
 
-def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack, reuse_code, suffix_profile, batch_vu1):
+def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack, reuse_code, suffix_profile, batch_vu1, batch_probe):
     if run["returncode"] != 4 or not terminal_budget(folder, limit):
         raise ValueError("runner failed or did not reach requested dispatch budget")
     report = read_json(folder / "report.json")
@@ -113,6 +113,8 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
         raise ValueError("requested field policy not selected")
     if f"VU1 background poll stride: {poll_stride}".encode() not in stdout:
         raise ValueError("requested VU1 background poll cadence not selected")
+    if f"VIF1 batch VU1 probe: {batch_probe}".encode() not in stdout:
+        raise ValueError("requested VU1 batch probe policy not selected")
     if f"VIF1 batch VU1 launches: {batch_vu1}".encode() not in stdout:
         raise ValueError("requested VU1 batching policy not selected")
     if f"VIF1 reuse staged code: {reuse_code}".encode() not in stdout:
@@ -147,6 +149,23 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
             not 0 <= batched_jobs <= worker["collected_jobs"] or
             not batched_jobs <= extra_launches <= 7 * batched_jobs):
         raise ValueError("invalid VU1 batch accounting")
+    probe = None
+    if batch_probe:
+        rows = re.findall(rb"(?m)^VIF1 batch probe: launches=(\d+) path2_prefix=(\d+) original_eligible=(\d+) relaxed_eligible=(\d+) relaxed_extra=(\d+)\r?$", raw)
+        if len(rows) != 1:
+            raise ValueError("missing VU1 batch probe accounting")
+        launches, path2, original, relaxed, extra = map(int, rows[0])
+        stops = re.findall(rb"(?m)^VIF1 batch probe stop: reason=(\d+) count=(\d+)\r?$", raw)
+        reasons = {int(reason): int(count) for reason, count in stops}
+        if (launches != worker["submitted_jobs"] or len(reasons) != len(stops) or
+                sum(reasons.values()) != launches or not 0 <= path2 <= launches or
+                not 0 <= original <= relaxed <= launches or relaxed - original > path2 or
+                not relaxed <= extra <= 7 * relaxed or
+                any(not 0 <= reason <= 137 or count <= 0 for reason, count in reasons.items())):
+            raise ValueError("invalid VU1 batch probe accounting")
+        probe = {"launches": launches, "path2_prefix": path2,
+                 "original_eligible": original, "relaxed_eligible": relaxed,
+                 "relaxed_extra_overlapping": extra, "stop_reasons": reasons}
     suffix_rows = re.findall(rb"(?m)^VIF1 launch suffix: opcode=(\d+) count=(\d+)\r?$", raw)
     suffixes = {int(op): int(count) for op, count in suffix_rows}
     if suffix_profile and (len(suffixes) != len(suffix_rows) or
@@ -159,7 +178,7 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
             "prepared_unpack_commands": commands, "prepared_unpack_vectors": vectors,
             "staged_code_copies": code_copies, "staged_code_reuses": code_reuses,
             "launch_suffix_opcodes": suffixes, "batched_jobs": batched_jobs,
-            "extra_launches": extra_launches, **pad,
+            "extra_launches": extra_launches, "batch_probe": probe, **pad,
             "final_pc": report["final_pc"],
             "final_fields": report["gs_fields_started"], "worker": worker,
             "vif1_starts": vif["vu_program_starts"], "native_pairs": aot["native_pairs"],
@@ -182,6 +201,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--batch-vu1-probe", action="store_true",
+                          help="one shadow-only run measuring original and PATH2-relaxed planner eligibility")
     variants.add_argument("--batch-vu1", action="store_true",
                           help="compare bounded same-packet VU1 worker batches")
     variants.add_argument("--reuse-staged-code", action="store_true",
@@ -248,7 +269,9 @@ def main():
         a.runner = save_runner(a.out / "host-build", a.out / "runner")
         a.timeout_seconds = 600
         summary["runner_sha256"] = sha(a.runner)
-        if a.batch_vu1:
+        if a.batch_vu1_probe:
+            arms = [("probe", 0, 1, 0, 0)]
+        elif a.batch_vu1:
             arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
         elif a.reuse_staged_code:
             arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 0, 1)]
@@ -261,7 +284,7 @@ def main():
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
         arms = [(*arm, int(a.batch_vu1 and arm[0] == "candidate")) for arm in arms]
         summary["arms"] = arms
-        for repeat in range(1, a.repeats + 1):
+        for repeat in range(1, (1 if a.batch_vu1_probe else a.repeats) + 1):
             group = []
             for name, join, stride, prepare_unpack, reuse_code, batch_vu1 in arms:
                 folder = a.out / f"r{repeat}-{name}"
@@ -271,20 +294,25 @@ def main():
                               PS2_VIF1_PREPARE_NARROW_UNPACK=str(prepare_unpack),
                               PS2_VIF1_REUSE_STAGED_CODE=str(reuse_code),
                               PS2_VIF1_BATCH_VU1_LAUNCHES=str(batch_vu1),
+                              PS2_VIF1_BATCH_VU1_PROBE=str(int(a.batch_vu1_probe)),
                               PS2_VIF1_LAUNCH_SUFFIX_PROFILE=str(int(a.reuse_staged_code)),
                               PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0"))
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
-                           batch_vu1=batch_vu1, folder=folder.name)
+                           batch_vu1=batch_vu1, batch_vu1_probe=int(a.batch_vu1_probe), folder=folder.name)
                 summary["runs"].append(row)
                 try:
                     row.update(validate_gameplay(folder, row, a.max_dispatches,
                                                  a.first_field, a.last_field, join, stride, prepare_unpack,
-                                                 reuse_code, a.reuse_staged_code, batch_vu1))
+                                                 reuse_code, a.reuse_staged_code, batch_vu1,
+                                                 int(a.batch_vu1_probe)))
                 except (OSError, KeyError, ValueError) as error:
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
                 group.append(row)
+            if a.batch_vu1_probe:
+                summary["batch_probe"] = group[0]["batch_probe"]
+                continue
             group_result = {}
             for candidate in group[2:]:
                 comparison = {}

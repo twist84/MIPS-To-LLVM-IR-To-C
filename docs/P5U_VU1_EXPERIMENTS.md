@@ -263,3 +263,33 @@ counts collected jobs and extra launches attempted (including discarded
 jobs); compare actual execution counts, images, field-window and
 final-5M throughput. A zero-extra-launch candidate did not exercise
 the optimization. No default promotion.
+
+### P5 retail result and P5a shadow eligibility probe
+
+P5: all six complete, zero reported worker rejection, host failure,
+VIF start rejection or IOP fault; 582 scripted polls in all six.
+Both candidates submitted ~383k jobs, batched zero and avoided zero
+submissions. Final-5M candidate/control gains -0.592/+0.800%;
+A/A variation 0.334/1.555%. Mean candidate 34.843 Hz versus 34.808 Hz
+controls. No batching speed conclusion because no work was batched.
+First candidate committed 371149 MSCNT, 11898 MSCALF, zero MSCAL,
+387949 UNPACK, 219570 DIRECT/DIRECTHL, 199853 FLUSHA. The V4-32
+suffix histogram alone is insufficient to establish eligible sequences.
+
+P5a --batch-vu1-probe runs one existing-workload execution with actual
+batching OFF. It uses the same planner in shadow mode, dropping every
+planned descriptor before submission. It counts original eligibility
+and hypothetical eligibility if an already-staged PATH2 prefix were
+permitted; no actual PATH2 restriction is relaxed. It records presence
+of PATH2 prefixes and exclusive planner stop reasons (0–127 = blocking
+VIF opcode, 128 = packet end, 129 = step bound, 130 = launch bound,
+131 = nonzero STMOD, 132 = initial IRQ, 133 = initial MSCALF,
+134 = incompatible policy/host, 135 = CL/WL mismatch, 136 = incomplete
+payload, 137 = suffix IRQ). Stop reason describes the end of planning,
+not necessarily a failed plan: a valid prefix can precede the stop.
+The relaxed extra-launch count overlaps across consecutive observed
+launches; it is NOT a prediction of actual avoided submissions.
+No performance comparison or production change. Existing batch fixture
+checks shadow eligibility and sequential output equivalence. One run
+is sufficient to decide whether a larger batching implementation is
+worth pursuing, without spending another six executions on zero coverage.
