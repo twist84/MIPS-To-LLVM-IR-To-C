@@ -1,4 +1,5 @@
 #include "ee_vu1_ready_plan.h"
+#include "ee_vu1_memo_shadow.h"
 
 #include <cstdio>
 
@@ -153,6 +154,51 @@ int main()
     {
         return 8;
     }
+    {
+        ee::c_vu1_memo_shadow cache;
+        cache.observe("first", "output", 100u);
+        cache.observe("first", "output", 100u);
+        if (cache.hits(0) != 1u || cache.verified(0) != 1u)
+        {
+            return 9;
+        }
+        for (uint32_t i = 0u; i < 16u; ++i)
+        {
+            cache.observe(std::to_string(i), "output", 10u);
+        }
+        cache.observe("first", "output", 100u);
+        if (cache.hits(0) != 1u || cache.verified(1) != 2u)
+        {
+            return 10;
+        }
+        cache.observe("first", "different", 100u);
+        if (cache.hits(0) != 2u || cache.verified(0) != 1u || cache.mismatches() != 1u)
+        {
+            return 11;
+        }
+        ee::s_ee_vu1_state state{};
+        ee::c_vu1_memo_shadow::t_data data{};
+        const auto full = ee::c_vu1_memo_shadow::input(state, data, 1u, 2u, 3u, true);
+        const auto projected = ee::c_vu1_memo_shadow::input(state, data, 1u, 2u, 3u, false);
+        state.m_acc_overflow_mask = 1u;
+        if (full == ee::c_vu1_memo_shadow::input(state, data, 1u, 2u, 3u, true) ||
+            projected != ee::c_vu1_memo_shadow::input(state, data, 1u, 2u, 3u, false) ||
+            projected == ee::c_vu1_memo_shadow::input(state, data, 1u, 2u, 4u, false))
+        {
+            return 12;
+        }
+        const std::vector<uint8_t> path{1u, 2u, 3u};
+        const auto output = ee::c_vu1_memo_shadow::output(state, data, 2u, 3u, 8u,
+            {4u, 5u}, path, 1u);
+        if (output == ee::c_vu1_memo_shadow::output(state, data, 2u, 3u, 8u,
+                {5u, 4u}, path, 1u) ||
+            output == ee::c_vu1_memo_shadow::output(state, data, 2u, 4u, 8u,
+                {4u, 5u}, path, 1u))
+        {
+            return 13;
+        }
+    }
+    std::puts("VU1 shadow memoisation: exact keys, output consistency, LRU rank and ordered kicks");
     std::puts("VU1 bounded readiness: 50000 concrete transfers, 200000 interval plans, correlated states and MAC liveness proofs");
     return 0;
 }
