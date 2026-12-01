@@ -80,6 +80,15 @@ def validate_report_clock_outputs(directory, asynchronous=False):
                                     asynchronous=asynchronous)
 
 
+def validate_combined_host_outputs(directory):
+    clock = validate_report_clock_outputs(directory)
+    scope = validate_disabled_scope_outputs(directory)
+    for marker in (b"EE dispatch trace stride mask: ",
+                   b"VIF1 skip unchanged code commit: "):
+        validate_cadence_outputs(directory, marker, b"0", b"0")
+    return {"clock": clock, "scopes": scope, "other_pilots_disabled": True}
+
+
 def validate_raster_outputs(directory, tile8=False, async_raster=False, lean=False, early_depth=False, bilinear_coords=False, plot_address_cache=False, gpu_regular_timestamps_off=False, raster_dense_workgroup=False, gs_packed_direct=False):
     """Require actual pipeline selection and identical terminal outputs."""
     arms = ("baseline", "control", "dedup")
@@ -529,6 +538,8 @@ def main():
                          help="compare full VIF1 publication against unchanged code-bank copy elision")
     variant.add_argument("--skip-disabled-profile-scopes", action="store_true",
                          help="compare construction vs bypass of inactive runner scopes")
+    variant.add_argument("--combined-host", action="store_true",
+                         help="compare report clock stride 256 and disabled scope bypass together")
     variant.add_argument("--report-clock-stride", action="store_true",
                          help="compare report deadline polling every 1 vs 256 boundary visits")
     variant.add_argument("--raster-lazy-setup", action="store_true",
@@ -582,7 +593,8 @@ def main():
     try:
         prior_dir = args.prior_experiment.resolve() if args.prior_experiment else None
         cadence_mode = (args.trace_stride_mask or args.report_clock_stride or
-                        args.skip_disabled_profile_scopes or args.vif1_code_commit)
+                        args.skip_disabled_profile_scopes or args.vif1_code_commit or
+                        args.combined_host)
         if args.async_report_clock and (not args.report_clock_stride or args.sync):
             raise ValueError("--async-report-clock requires --report-clock-stride without --sync")
         if cadence_mode and (not args.control or
@@ -659,8 +671,10 @@ def main():
             env.update(PS2_VU1_ASYNC="0", PS2_GS_ASYNC="0")
         elif async_mode or args.async_report_clock:
             env.update(PS2_VU1_ASYNC="1", PS2_GS_ASYNC="1")
-        if args.async_report_clock and env["PS2_VU1_AOT"] != "static":
-            raise ValueError("asynchronous report-clock comparison requires PS2_VU1_AOT=static (inventory embedded in runner)")
+        if (args.async_report_clock or args.combined_host) and env["PS2_VU1_AOT"] != "static":
+            raise ValueError("this comparison requires PS2_VU1_AOT=static (inventory embedded in runner)")
+        if args.combined_host:
+            env["PS2_VU1_REQUIRE_NATIVE"] = "1"
         if raster_mode:
             env.update(PS2_RASTER_LAZY_SETUP="0", PS2_RASTER_EARLY_DEPTH="0",
                        PS2_RASTER_BILINEAR_COORDS="0", PS2_RASTER_PLOT_ADDRESS_CACHE="0",
@@ -692,9 +706,9 @@ def main():
         candidate_env = dict(env)
         if args.trace_stride_mask:
             candidate_env["PS2_TRACE_STRIDE_MASK"] = "1"
-        if args.report_clock_stride:
+        if args.report_clock_stride or args.combined_host:
             candidate_env["PS2_REPORT_CLOCK_STRIDE"] = "256"
-        if args.skip_disabled_profile_scopes:
+        if args.skip_disabled_profile_scopes or args.combined_host:
             candidate_env["PS2_SKIP_DISABLED_PROFILE_SCOPES"] = "1"
         if args.vif1_code_commit:
             candidate_env["PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT"] = "1"
@@ -758,7 +772,8 @@ def main():
             receipt["candidate_environment_overrides"] = {
                 key: value for key, value in candidate_env.items() if env.get(key) != value}
         if cadence_mode:
-            receipt["experiment_mode"] = ("report_clock_stride" if args.report_clock_stride
+            receipt["experiment_mode"] = ("combined_host" if args.combined_host
+                                          else "report_clock_stride" if args.report_clock_stride
                                           else "vif1_code_commit" if args.vif1_code_commit
                                           else "skip_disabled_profile_scopes" if args.skip_disabled_profile_scopes
                                           else "trace_stride_mask")
@@ -775,6 +790,8 @@ def main():
                                          "PS2_PROFILE_IOP_SERVICE", "PS2_PROFILE_IOP_KERNEL")})
             receipt["candidate_environment_overrides"] = {
                 key: value for key, value in candidate_env.items() if env.get(key) != value}
+            if args.combined_host:
+                receipt["environment"]["PS2_VU1_REQUIRE_NATIVE"] = env["PS2_VU1_REQUIRE_NATIVE"]
         if args.recording:
             receipt["external_recording"] = str(args.recording)
         if prior_library is not None:
@@ -884,6 +901,15 @@ def main():
                     receipt["dedup_trace"]["different_common_samples"] or
                     receipt["dedup_trace"]["unpaired_samples"]):
                 raise ValueError("sampled dispatch transitions differ; not a matched comparison")
+            if args.combined_host:
+                receipt["combined_host_outputs"] = validate_combined_host_outputs(args.output)
+                for arm in ("baseline", "control", "dedup"):
+                    report = read_json(args.output / arm / "report.json")
+                    aot = report["vu1_aot"]
+                    if (not aot["programs"] or not aot["native_pairs"] or
+                            aot["interpreter_fallbacks"] or report["vu1_worker"]["enabled"] or
+                            report["timing_observer_failed"] or report["m2_iop_guest_fault"]):
+                        raise ValueError("combined host native execution or timing gate failed: " + arm)
             if args.trace_stride_mask:
                 receipt["trace_stride_outputs"] = validate_trace_stride_outputs(args.output)
             if args.skip_disabled_profile_scopes:

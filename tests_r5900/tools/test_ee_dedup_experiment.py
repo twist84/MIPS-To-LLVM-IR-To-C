@@ -592,7 +592,54 @@ def vif1_code_commit_validation():
             path.write_bytes(original)
 
 
+def combined_host_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_combined_host_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            candidate = arm == "dedup"
+            (folder / "stdout.log").write_text(
+                f"EE report clock stride: {256 if candidate else 1}\n"
+                f"EE skip disabled profile scopes: {int(candidate)}\n"
+                "EE dispatch trace stride mask: 0\n"
+                "VIF1 skip unchanged code commit: 0\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_combined_host_outputs(root)["other_pilots_disabled"]
+        path = root / "dedup" / "stdout.log"
+        original = path.read_text()
+        for before, after in (("stride: 256", "stride: 1"),
+                              ("profile scopes: 1", "profile scopes: 0"),
+                              ("stride mask: 0", "stride mask: 1"),
+                              ("code commit: 0", "code commit: 1")):
+            path.write_text(original.replace(before, after))
+            try:
+                validate_combined_host_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect combined host marker accepted: " + before)
+        path.write_text(original)
+        for filename, changed in (("report.json", b'{"dispatches": 41}'),
+                                  ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / filename
+            old_bytes = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_combined_host_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect combined host output accepted: " + filename)
+            path.write_bytes(old_bytes)
+
+
 if __name__ == "__main__":
+    combined_host_validation()
     vif1_code_commit_validation()
     disabled_scope_validation()
     async_report_clock_validation()
