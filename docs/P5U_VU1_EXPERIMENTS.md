@@ -412,3 +412,51 @@ unchanged. Both arms use 8-launch batching, stride 1, field join off.
 Two A/A/B repeats; no promotion or measured gain yet. No source IR
 regeneration or cache recovery is required. Parent-only tooling and
 tests; R5900/R3000A pins unchanged. Do not combine with cache probes.
+
+### P6 results and P7 IOP service comparison
+
+P6 six of six executions reached 40M dispatches, 2509 fields, 2446 PAD
+polls and 582 scripted polls. All six framebuffer SHA-256 hashes
+match the original P5u reference. No worker rejection, host failure,
+VIF start rejection, guest fault, native fallback or blocking worker
+wait. A/A versus candidate mean wall 35.6565/34.9995s (-1.84%),
+field window 34.554/35.685 Hz (+3.28%), final-5M 34.473/35.434 Hz
+(+2.79%). Both repeats beat A/A variation in all three metrics.
+Worker execution 12.9363/12.4466s (-3.79%), native pairs
+446.519/446.570M (+0.0114%), submissions 83063/83072. Worker
+compiled-specific counters were disabled, not measured zero.
+0x0620 object 108622 -> 108023 bytes; 0x0730 189824 -> 188225.
+Both objects changed, remaining 53 and registration table unchanged
+by authenticated inventory builder. Prior P6 CI 7/7 parent workflows
+passed (R5900 unchanged). Retain as validated workload opt-in; not
+production default or evidence of general-game compatibility.
+
+Batched attribution recorded 36,286,655 IOP service batches, of
+which 25,239,969 (69.56%) executed no guest instructions, and
+11,046,686 executed guest work. 40,021,550 checkpoints, 7,668,793
+with no debt. Sampled no-guest kernel costs include ready lookup,
+idle deadline and device advance; instrumentation overhead is
+substantial. SPU2 active with ~2.008M elapsed samples even with host
+audio disabled. This establishes a service-cost target, not actual
+eligibility for quiet advance or proof of a SPU2 bottleneck.
+
+P7 R5900 adds opt-in PS2_SPU2_CLOCK_FAST_PATH=1: after updating the
+absolute clock, if old/new timestamps lie in the same 256-cycle block
+then no 768-cycle sample boundary or u64 wrap could occur. Skip the
+two sample quotient calculations and leave IRQ cache unchanged; all
+other advances take the original path. Host-only successful-path
+counter records coverage; no audio, guest cycle or service cadence
+changes. Tests compare all 768 starting phases, zero/unit/exact/
+multi-sample steps, inactive/active/reset, IRQ and mixer counters
+against original SPU2. Local arithmetic guard checked 39,936
+combinations including near u64 wrap; full C++ fixture pending CI.
+No change to generated guest LLVM IR or active inventory.
+
+--iop-service compares existing quiet IOP turns and new SPU2 clock
+fast path independently against shared A/A controls, using the exact
+same isolated P6 packed-correction runner in every arm. Eight runs
+at two repeats; 8-launch VU1 batching, stride 1, field join off;
+coalescing and ready-cache experiments disabled. Parse actual policy,
+quiet attempts/advances/cycles, SPU2 coverage, logical turns and debt.
+Zero-coverage candidates are not evidence of optimisation benefit.
+Do not combine or promote until measured. New CI pending.

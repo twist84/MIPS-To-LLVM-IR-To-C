@@ -69,6 +69,32 @@ def scripted_polls(raw, expected_polls):
     return {"pad_polls": polls, "scripted_polls": pressed, "script_steps": steps}
 
 
+def iop_service_evidence(raw, limit, quiet, clock):
+    totals = re.findall(
+        rb"(?m)^IOP scheduler totals: dispatches=(\d+) logical_turns=(\d+) "
+        rb"service_batches=(\d+) kernel_runs=(\d+) quiet_advances=(\d+) debt=(\d+)\r?$", raw)
+    fast = re.findall(
+        rb"(?m)^IOP SPU2 clock fast path: enabled=(\d+) advances=(\d+)\r?$", raw)
+    quiet_rows = re.findall(
+        rb"(?m)^IOP clock quiet: enabled=1 attempts=(\d+) advanced=(\d+) "
+        rb"fallback=(\d+) cycles=(\d+)\r?$", raw)
+    if len(totals) != 1 or len(fast) != 1 or len(quiet_rows) != int(quiet):
+        raise ValueError("missing IOP service policy or accounting")
+    dispatched, turns, batches, runs, advances, debt = map(int, totals[0])
+    enabled, clock_advances = map(int, fast[0])
+    if (dispatched != limit or turns != batches or runs + advances != batches or
+            not batches or enabled != int(clock) or (not clock and clock_advances) or
+            (not quiet and advances)):
+        raise ValueError("unexpected IOP service accounting or policy")
+    attempts, advanced, fallback, cycles = map(int, quiet_rows[0]) if quiet else (0, 0, 0, 0)
+    if (advanced != advances or attempts != advanced + fallback or attempts > batches or
+            cycles < advanced or cycles > 256 * advanced):
+        raise ValueError("inconsistent quiet cycle accounting")
+    return {"logical_turns": turns, "service_batches": batches, "kernel_runs": runs,
+            "quiet_attempts": attempts, "quiet_advances": advanced, "quiet_cycles": cycles,
+            "spu2_clock_fast_advances": clock_advances, "debt": debt}
+
+
 def gameplay_window(raw, first, last):
     rows = [(int(d), float(ms), int(f)) for d, ms, f in re.findall(
         rb"(?m)^EE progress: dispatched=(\d+) pc=0x[0-9a-fA-F]+ "
@@ -247,6 +273,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--iop-service", action="store_true",
+                          help="compare quiet IOP turns and SPU2 sub-sample clock independently on the P6 runner")
     variants.add_argument("--packed-correction", action="store_true",
                           help="compare exact packed Booth correction on the two hottest native VU1 programs")
     variants.add_argument("--attribute-batched", action="store_true",
@@ -327,7 +355,7 @@ def main():
         summary["runner_sha256"] = sha(a.runner)
         control_runner = a.runner
         candidate_runner = None
-        if a.packed_correction:
+        if a.packed_correction or a.iop_service:
             from vu1_mul_cache import build_inventory
             from build_vu1_aot import table_object_identity
             clang = shutil.which("clang")
@@ -354,7 +382,14 @@ def main():
                     subprocess.run(list(map(str, command)), env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
             candidate_runner = save_runner(a.out / "host-build", a.out / "runner-packed")
             summary["packed_correction_runner_sha256"] = sha(candidate_runner)
-        if a.attribute_batched:
+        if a.iop_service:
+            # All arms use the exact same isolated P6 runner and inventory.
+            arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "quiet", "spu2-clock")]
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
+                       PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
+                       PS2_PROFILE_EE_PHASES="0")
+        elif a.attribute_batched:
             arms = [("ee-profile", 0, 1, 0, 0), ("vu1-profile", 0, 1, 0, 0)]
         elif a.batch_vu1_limits:
             arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0)] + [
@@ -372,7 +407,7 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(a.attribute_batched or a.packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(a.attribute_batched or a.packed_correction or a.iop_service or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
@@ -401,9 +436,13 @@ def main():
                     if not ee_profile:
                         arm_env["PS2_VU1_WORKER_PROFILE_WINDOW"] = (
                             f"{a.max_dispatches - 5000000},{a.max_dispatches - 500000}")
-                a.runner = candidate_runner if a.packed_correction and name == "candidate" else control_runner
+                if a.iop_service:
+                    arm_env.update(PS2_IOP_FAST_QUIET_TURNS=str(int(name == "quiet")),
+                                   PS2_SPU2_CLOCK_FAST_PATH=str(int(name == "spu2-clock")))
+                a.runner = (candidate_runner if a.iop_service or
+                            (a.packed_correction and name == "candidate") else control_runner)
                 row = run_one(a, library, folder, arm_env)
-                if a.packed_correction:
+                if a.packed_correction or a.iop_service:
                     row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
@@ -417,6 +456,10 @@ def main():
                                                  int(a.batch_vu1_probe), batch_limit))
                     if a.attribute_batched:
                         row["attribution"] = profile_attribution(folder, name, a.max_dispatches)
+                    if a.iop_service:
+                        row["iop_service"] = iop_service_evidence(
+                            (folder / "stdout.log").read_bytes(), a.max_dispatches,
+                            name == "quiet", name == "spu2-clock")
                 except (OSError, KeyError, ValueError) as error:
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
@@ -451,8 +494,17 @@ def main():
                 comparison["staged_code_bytes_not_copied"] = candidate["staged_code_reuses"] * 16384
                 polls = statistics.mean(row["worker"]["controller_poll_calls"] for row in group[:2])
                 comparison["poll_reduction_percent"] = (polls - candidate["worker"]["controller_poll_calls"]) / polls * 100 if polls else None
+                if a.iop_service:
+                    evidence = candidate["iop_service"]
+                    key = "quiet_advances" if candidate["arm"] == "quiet" else "spu2_clock_fast_advances"
+                    comparison["iop_optimization_exercised"] = evidence[key] > 0
+                    comparison["iop_optimization_advances"] = evidence[key]
+                    x, y, z = (row["wall_seconds"] for row in (group[0], group[1], candidate))
+                    mean = statistics.mean((x, y))
+                    comparison["wall_seconds"] = {"aa_percent": abs(x-y)/mean*100,
+                                                   "gain_percent": (mean-z)/mean*100}
                 group_result[candidate["arm"]] = comparison
-            summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits else group_result["candidate"])
+            summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits or a.iop_service else group_result["candidate"])
         if hashes != {key: sha(path) for key, path in inputs.items()} or inventory != receipt(control):
             raise ValueError("source assets changed")
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
