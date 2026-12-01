@@ -99,7 +99,7 @@ def gameplay_window(raw, first, last):
             "dispatches_per_second": (b[0] - a[0]) / seconds}
 
 
-def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack, reuse_code, suffix_profile):
+def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack, reuse_code, suffix_profile, batch_vu1):
     if run["returncode"] != 4 or not terminal_budget(folder, limit):
         raise ValueError("runner failed or did not reach requested dispatch budget")
     report = read_json(folder / "report.json")
@@ -113,6 +113,8 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
         raise ValueError("requested field policy not selected")
     if f"VU1 background poll stride: {poll_stride}".encode() not in stdout:
         raise ValueError("requested VU1 background poll cadence not selected")
+    if f"VIF1 batch VU1 launches: {batch_vu1}".encode() not in stdout:
+        raise ValueError("requested VU1 batching policy not selected")
     if f"VIF1 reuse staged code: {reuse_code}".encode() not in stdout:
         raise ValueError("requested VIF1 code reuse policy not selected")
     if f"VIF1 prepare narrow UNPACK: {prepare_unpack}".encode() not in stdout:
@@ -137,6 +139,14 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
     code_copies, code_reuses = map(int, copies[0])
     if not reuse_code and (code_copies or code_reuses):
         raise ValueError("unexpected private code reuse accounting")
+    batches = re.findall(rb"(?m)^VIF1 batched VU1: jobs=(\d+) extra_launches=(\d+)\r?$", raw)
+    if len(batches) != 1:
+        raise ValueError("missing VU1 batching accounting")
+    batched_jobs, extra_launches = map(int, batches[0])
+    if ((not batch_vu1 and (batched_jobs or extra_launches)) or
+            not 0 <= batched_jobs <= worker["collected_jobs"] or
+            not batched_jobs <= extra_launches <= 7 * batched_jobs):
+        raise ValueError("invalid VU1 batch accounting")
     suffix_rows = re.findall(rb"(?m)^VIF1 launch suffix: opcode=(\d+) count=(\d+)\r?$", raw)
     suffixes = {int(op): int(count) for op, count in suffix_rows}
     if suffix_profile and (len(suffixes) != len(suffix_rows) or
@@ -148,7 +158,8 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
     return {"window": gameplay_window(raw, first, last), "final_dispatch_window": final_window,
             "prepared_unpack_commands": commands, "prepared_unpack_vectors": vectors,
             "staged_code_copies": code_copies, "staged_code_reuses": code_reuses,
-            "launch_suffix_opcodes": suffixes, **pad,
+            "launch_suffix_opcodes": suffixes, "batched_jobs": batched_jobs,
+            "extra_launches": extra_launches, **pad,
             "final_pc": report["final_pc"],
             "final_fields": report["gs_fields_started"], "worker": worker,
             "vif1_starts": vif["vu_program_starts"], "native_pairs": aot["native_pairs"],
@@ -171,6 +182,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--batch-vu1", action="store_true",
+                          help="compare bounded same-packet VU1 worker batches")
     variants.add_argument("--reuse-staged-code", action="store_true",
                           help="compare revision-stamped private code snapshots and unchanged code publication")
     variants.add_argument("--prepare-unpack", action="store_true",
@@ -235,7 +248,9 @@ def main():
         a.runner = save_runner(a.out / "host-build", a.out / "runner")
         a.timeout_seconds = 600
         summary["runner_sha256"] = sha(a.runner)
-        if a.reuse_staged_code:
+        if a.batch_vu1:
+            arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
+        elif a.reuse_staged_code:
             arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 0, 1)]
         elif a.prepare_unpack:
             arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 1, 0)]
@@ -244,25 +259,28 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
+        arms = [(*arm, int(a.batch_vu1 and arm[0] == "candidate")) for arm in arms]
         summary["arms"] = arms
         for repeat in range(1, a.repeats + 1):
             group = []
-            for name, join, stride, prepare_unpack, reuse_code in arms:
+            for name, join, stride, prepare_unpack, reuse_code, batch_vu1 in arms:
                 folder = a.out / f"r{repeat}-{name}"
-                print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride} prepare unpack={prepare_unpack} reuse code={reuse_code}", flush=True)
+                print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride} prepare unpack={prepare_unpack} reuse code={reuse_code} batch VU1={batch_vu1}", flush=True)
                 row = run_one(a, library, folder, dict(env, PS2_VU1_JOIN_AT_FIELD=str(join),
                               PS2_VU1_BACKGROUND_POLL_STRIDE=str(stride),
                               PS2_VIF1_PREPARE_NARROW_UNPACK=str(prepare_unpack),
                               PS2_VIF1_REUSE_STAGED_CODE=str(reuse_code),
+                              PS2_VIF1_BATCH_VU1_LAUNCHES=str(batch_vu1),
                               PS2_VIF1_LAUNCH_SUFFIX_PROFILE=str(int(a.reuse_staged_code)),
                               PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0"))
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
-                           prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code, folder=folder.name)
+                           prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
+                           batch_vu1=batch_vu1, folder=folder.name)
                 summary["runs"].append(row)
                 try:
                     row.update(validate_gameplay(folder, row, a.max_dispatches,
                                                  a.first_field, a.last_field, join, stride, prepare_unpack,
-                                                 reuse_code, a.reuse_staged_code))
+                                                 reuse_code, a.reuse_staged_code, batch_vu1))
                 except (OSError, KeyError, ValueError) as error:
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
@@ -281,6 +299,8 @@ def main():
                         mean = statistics.mean((x, y))
                         comparison["final_dispatch_" + key] = {
                             "aa_percent": abs(x-y)/mean*100, "gain_percent": (z-mean)/mean*100}
+                comparison["batch_vu1_exercised"] = candidate["extra_launches"] > 0
+                comparison["worker_submissions_avoided"] = candidate["extra_launches"]
                 comparison["prepared_unpack_exercised"] = candidate["prepared_unpack_commands"] > 0
                 comparison["staged_code_reuse_exercised"] = candidate["staged_code_reuses"] > 0
                 comparison["staged_code_bytes_not_copied"] = candidate["staged_code_reuses"] * 16384

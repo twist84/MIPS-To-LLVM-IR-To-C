@@ -223,3 +223,43 @@ noninterrupting NOP/STCYCL words; bucket 128 means no substantive
 opcode in this bounded prefix. This is not a complete VIF command
 trace or evidence that a later DMA can be overlapped. Use the data
 to choose subsequent VIF pipeline changes. No default promotion yet.
+
+### P4 results and P5 bounded worker batching
+
+P4: all six runs complete, zero reported faults, rejected DMA or fallback.
+Control/candidate means: wall 35.3555/34.4065 s, field-window presents/s
+32.941/33.527, final-5M presents/s 32.672/33.948. Final-window gains
++8.070/+0.089%, A/A variation 8.777/0.484%; not repeatably noise-beating.
+Candidates each copied one initial 16 KiB code snapshot and reused
+2501/2499 snapshots (mean 39.0625 MiB initial copies avoided). All six
+terminal images show the same training scene. Keep P4 opt-in.
+
+Of 2,306,854 submitted jobs, first substantive same-packet suffix opcode
+was V4-32 (0x6c) 1,767,305 times (76.61%), FLUSHA (0x13) 268,848
+(11.65%), and no substantive opcode within prefix 270,701 (11.73%).
+No narrow UNPACK suffixes observed. Approximately 384k launches per run,
+but only ~2500 transaction snapshots.
+
+P5 opt-in PS2_VIF1_BATCH_VU1_LAUNCHES=1 plans a bounded same-packet
+prefix through at most eight launches total and 64 suffix commands.
+Whitelist: noninterrupting NOP, STCYCL, ITOP, unmasked V4-32 with
+STMOD=0, CL=WL, little endian, MSCAL/MSCNT. No PATH2 prefix; stop
+at FLUSH/FLUSHA, MPG, MSCALF, IRQs, masked or unsupported commands,
+incomplete data and other dependencies. If no additional launch is
+found, existing single-job path remains. Worker applies the writes
+between launches to its private resident, uses actual sequential
+TOPS/ITOP values and retains PATH1 order; EE thread replays metadata
+and publishes through the original transaction path. Packet payload
+pointers refer only to the immutable owned staged vector; blocking
+cancel/destructor retains the vector until worker collection. Failed
+transactions do not publish. Tests cover sequential V4-32 wrap and
+TOPS, rejection, cancellation and XGKICK input visibility. No change
+to guest IR, no general double-buffering or cycle accuracy claim.
+
+Use --batch-vu1 with two repeats (six executions). All arms use stride
+1, field join off, P3/P4 disabled; suffix profiling is off because
+the existing histogram counts individual submissions. Batch summary
+counts collected jobs and extra launches attempted (including discarded
+jobs); compare actual execution counts, images, field-window and
+final-5M throughput. A zero-extra-launch candidate did not exercise
+the optimization. No default promotion.
