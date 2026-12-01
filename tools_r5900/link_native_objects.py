@@ -816,6 +816,8 @@ def main():
                         help="emit a Windows linker map for actual guest entry placement")
     parser.add_argument("--guest-ir-pgo-training", action="store_true",
                         help="link Clang IR instrumentation runtime for isolated guest training objects")
+    parser.add_argument("--guest-thinlto-jobs", type=int,
+                        help="link isolated guest LLVM ThinLTO objects with bounded LLD jobs")
     args = parser.parse_args()
 
     source_root = args.source_root.resolve()
@@ -843,6 +845,16 @@ def main():
                 object_manifest.get("experimental_mixed_pipeline") != "clang-ir-pgo-generate" or
                 object_manifest.get("production_cache_compatible") is not False):
             raise ValueError("guest IR PGO training requires isolated Windows instrumentation objects")
+        if args.guest_thinlto_jobs is not None:
+            if (sys.platform != "win32" or not 1 <= args.guest_thinlto_jobs <= 16 or
+                    args.guest_ir_pgo_training or
+                    object_manifest.get("experimental_mixed_pipeline") != "clang-ir-pgo-thinlto" or
+                    object_manifest.get("production_cache_compatible") is not False):
+                raise ValueError("ThinLTO requires isolated Windows bitcode inventory")
+            for path in objects:
+                with path.open("rb") as stream:
+                    if stream.read(4) not in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b"):
+                        raise ValueError("non-bitcode guest object: " + str(path))
         if args.guest_link_map and sys.platform != "win32":
             raise ValueError("guest link map requires Windows COFF")
         if args.guest_link_order:
@@ -969,6 +981,9 @@ def main():
             command += ["-Xlinker", "/MAP:" + str(map_path.resolve())]
         if args.guest_ir_pgo_training:
             command.append("-fprofile-generate")
+        if args.guest_thinlto_jobs is not None:
+            command += ["-fuse-ld=lld", "-flto=thin", "-Xlinker",
+                        "/opt:lldltojobs=" + str(args.guest_thinlto_jobs)]
         command += include_args
         command.append("@" + str(response_path))
         command += [str(path) for path in runtime_objects]
@@ -1027,6 +1042,9 @@ def main():
         }
         if args.guest_ir_pgo_training:
             link_manifest["experimental_guest_ir_pgo_training"] = True
+        if args.guest_thinlto_jobs is not None:
+            link_manifest["experimental_guest_thinlto"] = True
+            link_manifest["guest_thinlto_jobs"] = args.guest_thinlto_jobs
         if args.guest_link_order:
             link_manifest["experimental_guest_link_order"] = requested
         if map_path is not None:

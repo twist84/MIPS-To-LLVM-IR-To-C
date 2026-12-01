@@ -1110,3 +1110,40 @@ excluded from performance. Compile in bounded parallel batches,
 new coverage/reuse regression registered with CTest. Full inventory
 compilation is substantially larger than P21; no Windows full-build
 or performance claim yet. Production cache and defaults unchanged.
+
+### P22 full EE IR PGO success; P23 guest-only ThinLTO
+
+P22 5/5 deterministic executions, all actual PPM hashes,
+normalized reports and 169570 sampled transitions independently
+match. Full 16074 module coverage; 5051 exercised, 11023 cold.
+All 5051 profile-use objects changed; all 11023 matched Clang
+cold objects unchanged across archived manifests. Profile
+53119 functions, 1928690 counters, count 2842199604.
+Raw/merged 21506104/22015200 bytes independently hash-verified.
+Original/Clang A/A mean/PGO wall 44.875/43.3125/42.0s;
+EE CPU 28.0/27.234375/25.375s; process CPU
+41.78125/40.28125/38.65625s; worker 11.920975/11.946649/12.038889s.
+PGO-specific wall/EE/process gains 3.030/6.827/4.034%
+vs A/A noise .649/.918/.776%. Full guest native object bytes
+178138899/282137777/175053247 control/generate/use;
+DLL bytes 141029888/192142336/139921920. Single deterministic
+A/A/B group, no async or default promotion. P22 CI 8/8 green.
+
+P23 --guest-thinlto-prior P22_ARCHIVE reuses exact saved P22
+unprofiled Clang control DLL and same P19 ThinLTO host runner.
+Requires full successful P22 receipt, identical input/source/
+staged IR/toolchain identities. Authenticate and copy native
+dispatcher/runtime glue from saved P22 directory against
+archived receipts, reverify after candidate link. Compile full
+inventory with same Clang O2 CPU/triple plus -flto=thin,
+require LLVM bitcode and external guest definitions. Isolated
+Windows LLD link with -flto=thin and bounded /opt:lldltojobs.
+No PGO profile-use or training in P23. Four deterministic
+replays original O5, A/A saved Clang, candidate; refuse
+candidate build if original and A/A fail equivalence. Preserve
+all existing metadata and source/cache files. Local LLVM 17
+cross-target COFF smoke test linked a ThinLTO IR object with
+lld-link and /opt:lldltojobs; not a full LLVM 22 Windows build.
+Record full bitcode inventory and DLL hash, compare final
+DLL size (bitcode size not equivalent to native code size).
+No production cache mutation or default promotion.

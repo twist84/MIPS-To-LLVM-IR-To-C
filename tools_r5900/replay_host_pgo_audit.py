@@ -46,10 +46,14 @@ def main():
     parser.add_argument("--guest-pgo-capture", type=Path, help="P10 capture; isolate EE IR PGO on 29 hot modules")
     parser.add_argument("--guest-pgo-all", action="store_true",
                         help="instrument the complete EE inventory and optimize exercised modules")
+    parser.add_argument("--guest-thinlto-prior", type=Path,
+                        help="successful P22 archive and saved directory; compare full guest ThinLTO without PGO")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
     if a.guest_pgo_all and not a.guest_pgo_capture:
         parser.error("--guest-pgo-all requires --guest-pgo-capture")
+    if a.guest_thinlto_prior and not a.guest_pgo_all:
+        parser.error("--guest-thinlto-prior requires --guest-pgo-all")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -61,6 +65,8 @@ def main():
     input_paths = [saved, a.profile, a.disc, a.elf, a.recording, a.prior]
     if a.guest_pgo_capture:
         input_paths.append(a.guest_pgo_capture)
+    if a.guest_thinlto_prior:
+        input_paths.extend((a.guest_thinlto_prior, a.guest_thinlto_prior.with_suffix("")))
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
            for path in input_paths):
         parser.error("output overlaps input")
@@ -137,13 +143,22 @@ def main():
             inputs["p10_capture"] = a.guest_pgo_capture
             hashes["p10_capture"] = sha(a.guest_pgo_capture)
             guest = GuestPgo(a, env, prior, library)
-            guest.preflight()
-            control_library = guest.build("control")
-            training_library = None if a.guest_pgo_all else guest.build("generate")
-            raw_profile = guest.root / "gameplay.profraw"
-            arms = [("original", control, library), ("baseline", control, control_library),
-                    ("control", control, control_library), ("training", control, training_library),
-                    ("candidate", control, None)]
+            if a.guest_thinlto_prior:
+                summary["schema"] = "ps2-guest-ir-thinlto-audit-v1"
+                control_library = guest.adopt_thinlto_control(a.guest_thinlto_prior, hashes)
+                inputs["p22_archive"] = a.guest_thinlto_prior
+                inputs["p22_control_library"] = control_library
+                hashes.update({key: sha(inputs[key]) for key in ("p22_archive", "p22_control_library")})
+                arms = [("original", control, library), ("baseline", control, control_library),
+                        ("control", control, control_library), ("candidate", control, None)]
+            else:
+                guest.preflight()
+                control_library = guest.build("control")
+                training_library = None if a.guest_pgo_all else guest.build("generate")
+                raw_profile = guest.root / "gameplay.profraw"
+                arms = [("original", control, library), ("baseline", control, control_library),
+                        ("control", control, control_library), ("training", control, training_library),
+                        ("candidate", control, None)]
         else:
             arms = [("baseline", control, library), ("control", control, library),
                     ("candidate", candidate, library)]
@@ -159,7 +174,15 @@ def main():
                         raise ValueError("full Clang baseline changed observed guest execution; training refused")
                     arm_library = guest.build("generate")
                 arm_env["LLVM_PROFILE_FILE"] = str(raw_profile)
-            if guest is not None and name == "candidate":
+            if guest is not None and name == "candidate" and a.guest_thinlto_prior:
+                summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
+                summary["aa"] = compare(a.out / "baseline", a.out / "control")
+                if not all(summary[key]["observed_equivalence"] for key in ("original_baseline", "aa")):
+                    raise ValueError("ThinLTO control equivalence failed")
+                arm_library = guest.build("thinlto")
+                if sha(arm_library) == sha(control_library):
+                    raise ValueError("ThinLTO candidate identical to control")
+            elif guest is not None and name == "candidate":
                 if a.guest_pgo_all:
                     summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
                     if not summary["training_baseline"]["observed_equivalence"]:
@@ -216,9 +239,10 @@ def main():
                                                for key in ("aa", "ab", "control_candidate"))
         if guest is not None:
             summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
-            summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
-            summary["observed_equivalence"] &= (summary["original_baseline"]["observed_equivalence"] and
-                                                  summary["training_baseline"]["observed_equivalence"])
+            summary["observed_equivalence"] &= summary["original_baseline"]["observed_equivalence"]
+            if not a.guest_thinlto_prior:
+                summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
+                summary["observed_equivalence"] &= summary["training_baseline"]["observed_equivalence"]
             guest.verify()
             summary["guest_pgo"] = guest.receipt
         if hashes != {key: sha(path) for key, path in inputs.items()}:

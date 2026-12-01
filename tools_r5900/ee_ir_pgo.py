@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -262,6 +263,78 @@ declare i32 @cold_target(i32)
             raise ValueError("expected IR-level instrumentation profile")
         return raw
 
+    def adopt_thinlto_control(self, prior_archive, input_hashes):
+        """Reuse exact P22 Clang control and authenticated native glue."""
+        saved = prior_archive.with_suffix("") / "guest-ir-pgo"
+        with zipfile.ZipFile(prior_archive) as archive:
+            prior = json.loads(archive.read("host-pgo-audit.json"))
+            receipt = prior["guest_pgo"]
+            if (prior["error"] is not None or prior["observed_equivalence"] is not True or
+                    receipt["full_inventory"] is not True or len(prior["runs"]) != 5):
+                raise ValueError("successful full P22 diagnostic required")
+            if any(prior["input_sha256"].get(key) != digest for key, digest in input_hashes.items()):
+                raise ValueError("P22 input identity differs")
+            for key in ("source_sha256", "staged_ir_sha256", "compiler_flags",
+                        "tool_versions", "original_native_target", "selection_sha256",
+                        "original_manifest_sha256"):
+                if receipt[key] != self.receipt[key]:
+                    raise ValueError("P22 compilation identity differs: " + key)
+            control = saved / "control" / self.library_name
+            build = receipt["builds"]["control"]
+            if (len(build["selected_objects"]) != len(self.records) or
+                    set(build["selected_objects"]) != set(self.records) or
+                    sha(control) != build["library_sha256"]):
+                raise ValueError("saved P22 control DLL or inventory differs")
+            for row in prior["runs"]:
+                if row["arm"] in ("baseline", "control"):
+                    if (row["ee_library_sha256"] != build["library_sha256"] or
+                            row["image_sha256"] != hashlib.sha256(
+                                archive.read(row["folder"] + "/gs-webgpu.ppm")).hexdigest()):
+                        raise ValueError("P22 control evidence differs")
+            # Copy only authenticated native dispatcher/runtime objects and
+            # their cache receipts. No writes into the previous experiment.
+            glue = {}
+            prefix = "guest-ir-pgo/"
+            dispatcher = sorted(name for name in archive.namelist()
+                                if name.startswith(prefix + "common-cache.dll.dispatch")
+                                and name.endswith(".o.json"))
+            if not dispatcher:
+                raise ValueError("P22 dispatcher receipts missing")
+            for name in dispatcher:
+                data = archive.read(name)
+                relative = name[len(prefix):]
+                obj = relative[:-5]
+                glue[obj] = json.loads(data)["object_sha256"]
+                target = self.root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            runtime = "common-cache.dll.runtime-cache/runtime-objects.json"
+            data = archive.read(prefix + runtime)
+            runtime_rows = json.loads(data)["objects"]
+            if len(runtime_rows) != 6:
+                raise ValueError("P22 runtime inventory differs")
+            target = self.root / runtime
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            for row in runtime_rows:
+                glue["common-cache.dll.runtime-cache/" + row["path"]] = row["sha256"]
+            for relative, digest in glue.items():
+                source = saved / relative
+                if sha(source) != digest:
+                    raise ValueError("saved P22 native glue differs: " + relative)
+                shutil.copy2(source, self.root / relative)
+        self.receipt["thinlto_control"] = {"library_sha256": sha(control),
+                                           "native_glue_sha256": glue,
+                                           "prior_archive_sha256": sha(prior_archive),
+                                           "prior_library_bytes": control.stat().st_size}
+        self.save_receipt()
+        return control
+
+    def verify_thinlto_glue(self):
+        for relative, digest in self.receipt["thinlto_control"]["native_glue_sha256"].items():
+            if sha(self.root / relative) != digest:
+                raise ValueError("ThinLTO changed native dispatcher/runtime glue: " + relative)
+
     def build(self, mode, profile=None):
         directory = self.root / mode
         directory.mkdir()
@@ -272,6 +345,10 @@ declare i32 @cold_target(i32)
             flags += ["-fprofile-generate", "-fprofile-update=atomic"]
         elif mode == "use":
             flags += ["-fprofile-use=" + str(profile), "-Werror=profile-instr-unprofiled"]
+        elif mode == "thinlto":
+            if not self.full or "thinlto_control" not in self.receipt:
+                raise ValueError("ThinLTO requires authenticated full control")
+            flags += ["-flto=thin"]
         elif mode != "control":
             raise ValueError("invalid guest PGO build mode")
 
@@ -280,6 +357,10 @@ declare i32 @cold_target(i32)
             obj = obj_dir / (name + ".o")
             run_logged([self.clang, *flags, "-c", source, "-o", obj],
                        directory / (name + ".log"), self.env)
+            if mode == "thinlto":
+                with obj.open("rb") as stream:
+                    if stream.read(4) not in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b"):
+                        raise ValueError("Clang did not produce LLVM bitcode: " + name)
             symbols = subprocess.check_output([str(self.nm), "--defined-only", "--extern-only",
                                                str(obj)], env=self.env, stderr=subprocess.STDOUT)
             defined = {line.split()[-1].decode("ascii") for line in symbols.splitlines()
@@ -323,11 +404,17 @@ declare i32 @cold_target(i32)
                    "--cache-base", self.root / "common-cache.dll"]
         if mode == "generate":
             command += ["--guest-ir-pgo-training"]
+        if mode == "thinlto":
+            command += ["--guest-thinlto-jobs", str(self.jobs)]
         run_logged(command, directory / "link.log", self.env)
         link = json.loads(library.with_suffix(library.suffix + ".link.json").read_bytes())
         if (link["function_count"] != len(self.paths) or link["object_count"] != len(self.paths)
                 or link["library_sha256"] != sha(library)):
             raise ValueError("guest PGO link inventory differs")
+        if mode == "thinlto":
+            if link.get("experimental_guest_thinlto") is not True:
+                raise ValueError("ThinLTO link receipt missing")
+            self.verify_thinlto_glue()
         self.receipt["builds"][mode] = {
             "flags": flags, "library_sha256": sha(library),
             "library_bytes": library.stat().st_size,
@@ -367,10 +454,15 @@ declare i32 @cold_target(i32)
             for record in build["selected_objects"].values():
                 if sha(directory / "objects" / record["object"]) != record["sha256"]:
                     raise ValueError("experimental object changed: " + mode)
-        profile = self.receipt["training_profile"]
-        if (sha(self.root / "gameplay.profraw") != profile["raw_sha256"] or
-                sha(self.root / "gameplay.profdata") != profile["merged_sha256"]):
-            raise ValueError("guest training profile changed")
+        if "training_profile" in self.receipt:
+            profile = self.receipt["training_profile"]
+            if (sha(self.root / "gameplay.profraw") != profile["raw_sha256"] or
+                    sha(self.root / "gameplay.profdata") != profile["merged_sha256"]):
+                raise ValueError("guest training profile changed")
+        elif "thinlto" in self.receipt["builds"]:
+            self.verify_thinlto_glue()
+        else:
+            raise ValueError("missing training evidence")
         if sha(self.original / "objects.json") != self.original_manifest_sha256:
             raise ValueError("production object manifest changed")
         load_inputs(self.metadata_path, self.original)
