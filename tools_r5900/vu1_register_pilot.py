@@ -30,7 +30,42 @@ def receipt(path):
     ext = Path(data["programs"][0]["object"]).suffix
     if sha(path.parent / ("table" + ext)) != data["table_sha256"]:
         raise ValueError("VU1 static table differs")
+    # Legacy receipts predate these optional flags. Do not rewrite their bytes.
+    data.setdefault("scalar_readiness", False)
+    data.setdefault("register_pilots", 0)
+    data.setdefault("profile_mul_corrections", False)
     return data
+
+
+def verify_regenerated_control(control_path, rebuilt_path):
+    from build_vu1_aot import table_object_identity
+    control, rebuilt = receipt(control_path), receipt(rebuilt_path)
+    if (control["register_pilots"] or rebuilt["register_pilots"] or
+            rebuilt["matched_static_receipt_sha256"] != sha(control_path) or
+            any(control[key] != rebuilt[key] for key in
+                ("compiler", "compiler_flags", "scalar_readiness")) or
+            rebuilt["interpreter_only"] or len(control["programs"]) != len(rebuilt["programs"])):
+        raise ValueError("regenerated VU1 control provenance differs")
+    for a, b in zip(control["programs"], rebuilt["programs"]):
+        if any(a[key] != b[key] for key in
+               ("capture", "capture_sha256", "entry_pc", "ir_sha256", "object")) or (
+            table_object_identity(control_path.parent / a["object"]) !=
+            table_object_identity(rebuilt_path.parent / b["object"])):
+            raise ValueError("regenerated VU1 control differs: " + a["capture"])
+    ext = Path(control["programs"][0]["object"]).suffix
+    if table_object_identity(control_path.parent / ("table" + ext)) != table_object_identity(
+            rebuilt_path.parent / ("table" + ext)):
+        raise ValueError("regenerated VU1 registration table differs")
+    return {"programs": len(control["programs"]),
+            "original_sha256": sha(control_path), "regenerated_sha256": sha(rebuilt_path)}
+
+
+def successor_link_hits(raw):
+    import re
+    hits = re.findall(rb"(?m)^EE successor link hits: (\d+)\r?$", raw)
+    if len(hits) != 1 or int(hits[0]) == 0:
+        raise ValueError("successor link arm did not exercise a cached edge")
+    return int(hits[0])
 
 
 def validate_pair(control_path, candidate_path):

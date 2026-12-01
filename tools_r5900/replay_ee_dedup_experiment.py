@@ -994,11 +994,9 @@ def main():
                     receipt["successor_outputs"] = validate_cadence_outputs(
                         args.output, b"EE successor links: ", b"0", b"1" if linked else b"0")
                     if linked:
-                        hits = re.findall(rb"(?m)^EE successor link hits: (\\d+)\\r?$",
-                                          (args.output / "dedup" / "stdout.log").read_bytes())
-                        if len(hits) != 1 or int(hits[0]) == 0:
-                            raise ValueError("successor link arm did not exercise a cached edge")
-                        receipt["successor_link_hits"] = int(hits[0])
+                        from vu1_register_pilot import successor_link_hits
+                        receipt["successor_link_hits"] = successor_link_hits(
+                            (args.output / "dedup" / "stdout.log").read_bytes())
             if args.combined_host:
                 receipt["combined_host_outputs"] = validate_combined_host_outputs(args.output)
                 for arm in ("baseline", "control", "dedup"):

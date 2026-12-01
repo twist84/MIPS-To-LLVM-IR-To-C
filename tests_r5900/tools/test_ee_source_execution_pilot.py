@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools_r5900"))
 from ee_source_execution_pilot import owner, SOURCE_MODES
-from vu1_register_pilot import validate_pair, sha
+from vu1_register_pilot import validate_pair, sha, verify_regenerated_control, successor_link_hits
 
 
 def rejected(fn):
@@ -48,6 +48,15 @@ if __name__ == "__main__":
     with TemporaryDirectory() as temp:
         root = Path(temp)
         a = fixture(root / "a", 0)
+        # Real legacy receipts omit the optional scalar-readiness field.
+        data = json.loads(a.read_bytes())
+        for key in ("scalar_readiness", "register_pilots", "profile_mul_corrections"):
+            del data[key]
+        a.write_text(json.dumps(data))
+        reproduced = fixture(root / "reproduced", 0, a)
+        assert verify_regenerated_control(a, reproduced)["programs"] == 1
+        mismatched = fixture(root / "mismatch", 1, a)
+        rejected(lambda: verify_regenerated_control(a, mismatched))
         b = fixture(root / "b", 3, a)
         assert validate_pair(a, b)["changed_objects"] == 1
         (b.parent / "program_0.o").write_bytes(b"tamper")
@@ -57,4 +66,9 @@ if __name__ == "__main__":
         data["programs"][0]["entry_pc"] = 8
         b.write_text(json.dumps(data))
         rejected(lambda: validate_pair(a, b))
+    for eol in (b"\n", b"\r\n"):
+        assert successor_link_hits(b"prefix" + eol + b"EE successor link hits: 30482758" + eol) == 30482758
+    for raw in (b"", b"EE successor link hits: 0\n",
+                b"EE successor link hits: 1\nEE successor link hits: 2\n"):
+        rejected(lambda: successor_link_hits(raw))
     print("P5o source and VU1 provenance fixtures passed")

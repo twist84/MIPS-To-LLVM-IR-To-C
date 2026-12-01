@@ -9,7 +9,8 @@ import sys
 import zipfile
 
 from ee_source_execution_pilot import SOURCE_MODES
-from vu1_register_pilot import host_configuration, receipt, save_runner, sha, validate_pair
+from vu1_register_pilot import (host_configuration, receipt, save_runner, sha,
+                                validate_pair, verify_regenerated_control)
 
 ARMS = ("source-cop1", "source-vu0", "source-accounting", "successor-links",
         "vu1-vf-acc", "vu1-vi", "source-combined")
@@ -99,6 +100,29 @@ def main():
         host_info["vu1_recompiler_sha256"] = sha(host / "vu1_recomp.exe")
         attachments.append(control_receipt)
         candidates = {}
+        vu1_control_error = None
+        if any(mode in VU1_MASKS for mode in rows):
+            try:
+                flags = control_vu1["compiler_flags"]
+                opts = [flag[2:] for flag in flags if flag in ("-O0", "-O1", "-O2", "-O3")]
+                if len(opts) != 1:
+                    raise ValueError("unsupported control VU1 optimization flags")
+                reproduced = a.out / "vu1-control-reproduced"
+                vu1_args = ["--build-dir", host, "--capture", capture, "--static-only",
+                            "--match-static-receipt", control_receipt, "--opt", opts[0],
+                            "--march", "native" if "-march=native" in flags else "generic",
+                            "--jobs", a.jobs]
+                if control_vu1["scalar_readiness"]:
+                    vu1_args.append("--scalar-readiness")
+                if script("build_vu1_aot.py", [*vu1_args, "--out", reproduced],
+                          a.out / "vu1-control-reproduction.log"):
+                    raise ValueError("matched VU1 control rebuild refused")
+                rebuilt_receipt = reproduced / "vu1-static-receipt.json"
+                attachments.append(rebuilt_receipt)
+                host_info["vu1_control_reproduction"] = verify_regenerated_control(
+                    control_receipt, rebuilt_receipt)
+            except (OSError, ValueError, KeyError) as error:
+                vu1_control_error = str(error)
         # All builds complete before benchmarking; host executables share
         # one isolated build and differ only by selected static manifest.
         for mode, row in rows.items():
@@ -117,17 +141,9 @@ def main():
                         raise ValueError("EE source candidate build refused")
                 if mode in VU1_MASKS:
                     vu1 = a.out / ("vu1-" + mode)
-                    flags = control_vu1["compiler_flags"]
-                    opts = [flag[2:] for flag in flags if flag in ("-O0", "-O1", "-O2", "-O3")]
-                    if len(opts) != 1:
-                        raise ValueError("unsupported control VU1 optimization flags")
-                    cmd = ["--build-dir", host, "--capture", capture,
-                           "--out", vu1, "--static-only", "--match-static-receipt",
-                           control_receipt, "--opt", opts[0], "--march",
-                           "native" if "-march=native" in flags else "generic",
-                           "--jobs", a.jobs, "--register-pilots", VU1_MASKS[mode]]
-                    if control_vu1["scalar_readiness"]:
-                        cmd.append("--scalar-readiness")
+                    if vu1_control_error:
+                        raise ValueError(vu1_control_error)
+                    cmd = [*vu1_args, "--out", vu1, "--register-pilots", VU1_MASKS[mode]]
                     if script("build_vu1_aot.py", cmd, a.out / (mode + "-vu1-build.log")):
                         raise ValueError("matched VU1 register candidate build refused")
                     candidate_receipt = vu1 / "vu1-static-receipt.json"

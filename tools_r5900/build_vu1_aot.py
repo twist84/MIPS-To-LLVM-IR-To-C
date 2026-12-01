@@ -463,7 +463,8 @@ def main():
     if args.static_only:
         try:
             if args.register_pilots:
-                control = json.loads(args.match_static_receipt.read_text(encoding="utf-8"))
+                from vu1_register_pilot import receipt
+                control = receipt(args.match_static_receipt)
                 flags = [f"-O{args.opt}", "-Wno-override-module"]
                 if args.march == "native":
                     flags.append("-march=native")
