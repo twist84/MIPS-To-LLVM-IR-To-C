@@ -263,4 +263,135 @@ entry:
                     native.read_counts(counts)
                     assert list(counts) == [2, 2, 4]
     print("P5s exact ordered multiply keys, mixed table and direct memory footprint fixtures passed")
+    from vu1_mul_cache import instrument as cache_instrument, MODES
+    import random
+    vector_source = (ROOT / "r5900/src/runtime/ee_vu_fmac4_ir.h").read_text(
+        encoding="utf-8").split('R"IR(', 1)[1].split(')IR";', 1)[0]
+    for mode in MODES[:-1]:
+        cached, metadata = cache_instrument(vector_source, 0, mode)
+        assert metadata["exact_ordered_key"] and metadata["thread_local"]
+        assert "label %hit, label %miss" in cached
+        assert "thread_local global" in cached
+        assert "call " in cached and "@p5t_exact_" in cached
+        rejected(lambda: cache_instrument(cached, 0, mode))
+    scalar = """define internal { i32, i1, i1 } @ee_cop1_mul_bits(i32 %a, i32 %b) alwaysinline {
+entry:
+  %p = mul i32 %a, %b
+  %r = insertvalue { i32, i1, i1 } zeroinitializer, i32 %p, 0
+  ret { i32, i1, i1 } %r
+}
+define i32 @scalar(i32 %a, i32 %b) {
+entry:
+  br label %product
+product:
+  %p = call { i32, i1, i1 } @ee_cop1_mul_bits(i32 %a, i32 %b)
+  %v = extractvalue { i32, i1, i1 } %p, 0
+  ret i32 %v
+}
+"""
+    scalar_ir, scalar_info = cache_instrument(scalar, 0, "scalar-reuse")
+    assert scalar_info["ordered_key_bits"] == 64
+    assert "call void @p5t_scalar_observe(i32 %a, i32 %b)" in scalar_ir
+    if clang and sys.platform.startswith("linux"):
+        wrappers = """
+define void @probe_mul(ptr %a, ptr %b, ptr %out) {
+entry:
+  %av = load <4 x i32>, ptr %a, align 1
+  %bv = load <4 x i32>, ptr %b, align 1
+  %r = call { <4 x i32>, <4 x i1>, <4 x i1> } @vu_mul4(<4 x i32> %av, <4 x i32> %bv)
+  %bits = extractvalue { <4 x i32>, <4 x i1>, <4 x i1> } %r, 0
+  %o = extractvalue { <4 x i32>, <4 x i1>, <4 x i1> } %r, 1
+  %u = extractvalue { <4 x i32>, <4 x i1>, <4 x i1> } %r, 2
+  %ov = zext <4 x i1> %o to <4 x i32>
+  %uv = zext <4 x i1> %u to <4 x i32>
+  %p1 = getelementptr i32, ptr %out, i32 4
+  %p2 = getelementptr i32, ptr %out, i32 8
+  store <4 x i32> %bits, ptr %out, align 1
+  store <4 x i32> %ov, ptr %p1, align 1
+  store <4 x i32> %uv, ptr %p2, align 1
+  ret void
+}
+define void @probe_booth(ptr %a, ptr %b, ptr %full, i32 %mask, ptr %out) {
+entry:
+  %av = load <4 x i32>, ptr %a, align 1
+  %bv = load <4 x i32>, ptr %b, align 1
+  %fv = load <4 x i64>, ptr %full, align 1
+  %m4 = trunc i32 %mask to i4
+  %mv = bitcast i4 %m4 to <4 x i1>
+  %r = call <4 x i64> @vu_mul_correct4(<4 x i32> %av, <4 x i32> %bv, <4 x i64> %fv, <4 x i1> %mv)
+  store <4 x i64> %r, ptr %out, align 1
+  ret void
+}
+"""
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            def compile_native(name, source):
+                ir = folder / (name + ".ll")
+                lib = folder / (name + ".so")
+                ir.write_text(source, encoding="utf-8")
+                subprocess.run([clang, "-O3", "-shared", "-fPIC", "-Wno-override-module",
+                                str(ir), "-o", str(lib)], check=True)
+                return ctypes.CDLL(str(lib))
+            reference = compile_native("original", vector_source + wrappers)
+            candidates = []
+            for mode in MODES[:-1]:
+                cached, _ = cache_instrument(vector_source, 0, mode)
+                # Only the test build counts actual hit-path execution.
+                assert cached.count("\nhit:\n") == 1
+                cached = ("@test_hits = internal thread_local global i64 0\n" +
+                          cached.replace("\nhit:\n", "\nhit:\n"
+                              "  %test_old = load i64, ptr @test_hits\n"
+                              "  %test_new = add i64 %test_old, 1\n"
+                              "  store i64 %test_new, ptr @test_hits\n", 1) +
+                          "\ndefine i64 @hit_count() {\nentry:\n"
+                          "  %v = load i64, ptr @test_hits\n  ret i64 %v\n}\n")
+                lib = compile_native(mode, cached + wrappers)
+                lib.hit_count.restype = ctypes.c_uint64
+                candidates.append((mode, lib))
+            u32, u64 = ctypes.c_uint32, ctypes.c_uint64
+            for lib in [reference, *(lib for _, lib in candidates)]:
+                lib.probe_mul.argtypes = [ctypes.POINTER(u32)] * 3
+                lib.probe_mul.restype = None
+                lib.probe_booth.argtypes = [ctypes.POINTER(u32), ctypes.POINTER(u32),
+                                           ctypes.POINTER(u64), u32, ctypes.POINTER(u64)]
+                lib.probe_booth.restype = None
+            rng = random.Random(0x5900)
+            edges = [0, 1, 0x007fffff, 0x00800000, 0x80000000, 0x3f800000,
+                     0xbf800000, 0x7f800000, 0x7fffffff, 0xffffffff]
+            for i in range(4096):
+                a = (u32 * 4)(*(rng.choice(edges) if i < 256 else rng.getrandbits(32) for _ in range(4)))
+                b = (u32 * 4)(*(rng.choice(edges) if i < 256 else rng.getrandbits(32) for _ in range(4)))
+                expected = (u32 * 12)()
+                reference.probe_mul(a, b, expected)
+                for mode, lib in candidates:
+                    actual = (u32 * 12)()
+                    for _ in range(2):
+                        lib.probe_mul(a, b, actual)
+                        assert list(actual) == list(expected), (mode, i)
+                # Revisit the same mantissas with different masks and products.
+                # This verifies that the correction cache keys every argument.
+                if i < 512:
+                    ma = (u32 * 4)(*(0x800000 | (v & 0x7fffff) for v in a))
+                    mb = (u32 * 4)(*(0x800000 | (v & 0x7fffff) for v in b))
+                    for mask in (0, 1, 5, 15):
+                        for delta in (0, 32768):
+                            full = (u64 * 4)(*(ma[j] * mb[j] + delta for j in range(4)))
+                            expected64, actual64 = (u64 * 4)(), (u64 * 4)()
+                            reference.probe_booth(ma, mb, full, mask, expected64)
+                            booth = candidates[-1][1]
+                            for _ in range(2):
+                                booth.probe_booth(ma, mb, full, mask, actual64)
+                                assert list(actual64) == list(expected64)
+            assert all(lib.hit_count() >= 4096 for _, lib in candidates)
+            scalar_native = compile_native("scalar-reuse", scalar_ir + wrapper)
+            scalar_native.scalar.argtypes = [u32, u32]
+            scalar_native.scalar.restype = u32
+            scalar_native.read_counts.argtypes = [ctypes.POINTER(u64)]
+            scalar_native.read_counts.restype = None
+            assert scalar_native.scalar(3, 7) == scalar_native.scalar(3, 7) == 21
+            assert scalar_native.scalar(7, 3) == 21
+            counts = (u64 * 3)()
+            scalar_native.read_counts(counts)
+            assert list(counts) == [3, 1, 1]
+    print("P5t exact vector/Booth cache differential and scalar recurrence fixtures passed")
     print("P5p/P5q accounting, VU1 provenance, flag folding and asynchronous gate fixtures passed")
