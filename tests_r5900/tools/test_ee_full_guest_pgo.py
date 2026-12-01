@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from ee_ir_pgo import exercised_guest_modules, profile_use_entries
+from ee_ir_pgo import exercised_guest_modules, profile_use_entries, validate_thinlto_records
 
 
 class FullGuestPgoTest(unittest.TestCase):
@@ -21,6 +21,19 @@ class FullGuestPgoTest(unittest.TestCase):
             exercised_guest_modules(raw + b"  guest_a:\n    Block counts: [1]\n", symbols)
         with self.assertRaises(ValueError):
             exercised_guest_modules(raw.replace(b"[0, 7]", b"[bad]"), symbols)
+
+    def test_thinlto_reuse_identity(self):
+        records = {"a.ll": {"ir_sha256": "a"}}
+        symbols = {"a.ll": ["guest_a"]}
+        row = {"object": "a.ll.o", "experimental_ir_pgo": "thinlto",
+               "ir_sha256": "a", "defined_symbols": ["guest_a"]}
+        validate_thinlto_records(records, {"a.ll": row}, symbols)
+        for change in ({"ir_sha256": "b"}, {"object": "../a.ll.o"},
+                       {"experimental_ir_pgo": "use"}, {"defined_symbols": ["other"]}):
+            with self.assertRaises(ValueError):
+                validate_thinlto_records(records, {"a.ll": dict(row, **change)}, symbols)
+        with self.assertRaises(ValueError):
+            validate_thinlto_records(records, {}, symbols)
 
     def test_cold_reuse(self):
         original = {"a": {"object": "old-a.o"}, "b": {"object": "old-b.o"}}

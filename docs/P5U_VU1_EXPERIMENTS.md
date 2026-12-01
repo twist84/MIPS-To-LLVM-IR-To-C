@@ -1147,3 +1147,10 @@ lld-link and /opt:lldltojobs; not a full LLVM 22 Windows build.
 Record full bitcode inventory and DLL hash, compare final
 DLL size (bitcode size not equivalent to native code size).
 No production cache mutation or default promotion.
+
+
+## P23 guest-only ThinLTO results and P24 combined pilot
+
+P23 completed all four deterministic replays: exact framebuffer bytes, 169591 identical raw dispatch lines (169570 audit samples), and terminal reports differing only in worker timing counters. Clang 22.1.8 compiled 16074 guest bitcode objects; manifest and receipt agree, 64 dispatcher and six runtime objects reused according to link receipts. Native DLL 133538816 bytes vs matched O2 141029888 (-5.312%). Mean A/A wall/EE/process/worker 42.930/26.7890625/39.8203125/11.83914035 s, candidate 44.203/27.21875/40.671875/12.0758798 s; regressions 2.965/1.604/2.139/2.000%, all exceed A/A spread. No promotion. P23 CI 8/8 passed.
+
+P24 opt-in --guest-combined-prior P23_ARCHIVE additionally authenticates P22 profile bytes and coverage, P22 PGO DLL, P23 bitcode manifest, every saved object hash/header and ThinLTO DLL. Reuse cold P23 bitcode, recompile exercised modules with strict profile-use and ThinLTO diagnostics, link all bitcode with unchanged native glue. Six deterministic executions: original, matched A/A, saved PGO, saved ThinLTO, combined. Refuse candidate if single-variable controls differ; profile diagnostics fail closed (fresh matched training would be a separate repair if incompatible). No production cache or default changes. Windows build and execution pending.

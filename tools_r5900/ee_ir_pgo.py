@@ -70,6 +70,17 @@ def profile_use_entries(records, control_records, replacements, control_director
             for name in records]
 
 
+def validate_thinlto_records(records, prior_records, public_symbols):
+    if set(records) != set(prior_records) or set(records) != set(public_symbols):
+        raise ValueError("ThinLTO reuse inventory differs")
+    for name, row in prior_records.items():
+        if (row["object"] != name + ".o" or
+                row["experimental_ir_pgo"] != "thinlto" or
+                row["ir_sha256"] != records[name]["ir_sha256"] or
+                row["defined_symbols"] != public_symbols[name]):
+            raise ValueError("ThinLTO reuse record differs: " + name)
+
+
 class GuestPgo:
     def __init__(self, a, env, prior, library):
         if os.name != "nt":
@@ -330,6 +341,101 @@ declare i32 @cold_target(i32)
         self.save_receipt()
         return control
 
+    def adopt_combined_inputs(self, p22_archive, p23_archive, input_hashes):
+        """Authenticate previous profiles, bitcode and both single-variable DLLs."""
+        p22_saved = p22_archive.with_suffix("") / "guest-ir-pgo"
+        p23_saved = p23_archive.with_suffix("") / "guest-ir-pgo"
+        with zipfile.ZipFile(p22_archive) as archive:
+            p22 = json.loads(archive.read("host-pgo-audit.json"))
+            receipt = p22["guest_pgo"]
+            profile_receipt = receipt["training_profile"]
+            raw = archive.read("guest-ir-pgo/gameplay.profraw")
+            merged = archive.read("guest-ir-pgo/gameplay.profdata")
+            if (hashlib.sha256(raw).hexdigest() != profile_receipt["raw_sha256"] or
+                    hashlib.sha256(merged).hexdigest() != profile_receipt["merged_sha256"]):
+                raise ValueError("P22 archived profile differs")
+            if (sha(p22_saved / "gameplay.profdata") != profile_receipt["merged_sha256"] or
+                    receipt["builds"]["use"]["flags"] != self.flags + [
+                        "-fprofile-use=" + str(p22_saved / "gameplay.profdata"),
+                        "-Werror=profile-instr-unprofiled"]):
+                raise ValueError("P22 saved profile or compiler flags differ")
+            profile = self.root / "gameplay.profdata"
+            profile.write_bytes(merged)
+            counts = self.counts(profile, self.root / "counts.log")
+            self.exercised = exercised_guest_modules(counts, self.symbols)
+            coverage = receipt["profile_coverage"]
+            if (not self.exercised or coverage["instrumented_modules"] != len(self.records) or
+                    coverage["exercised_module_names"] != self.exercised or
+                    coverage["exercised_modules"] != len(self.exercised) or
+                    coverage["unexercised_modules"] != len(self.records) - len(self.exercised)):
+                raise ValueError("P22 profile coverage differs")
+            pgo = p22_saved / "use" / self.library_name
+            if (sha(pgo) != receipt["builds"]["use"]["library_sha256"] or
+                    set(receipt["builds"]["use"]["selected_objects"]) != set(self.exercised)):
+                raise ValueError("P22 PGO candidate differs")
+            for row in p22["runs"]:
+                if row["arm"] == "candidate":
+                    if (row["ee_library_sha256"] != sha(pgo) or row["image_sha256"] !=
+                            hashlib.sha256(archive.read(row["folder"] + "/gs-webgpu.ppm")).hexdigest()):
+                        raise ValueError("P22 PGO replay identity differs")
+        with zipfile.ZipFile(p23_archive) as archive:
+            p23 = json.loads(archive.read("host-pgo-audit.json"))
+            receipt = p23["guest_pgo"]
+            if (p23["error"] is not None or p23["observed_equivalence"] is not True or
+                    len(p23["runs"]) != 4 or p23["input_sha256"] != input_hashes or
+                    receipt["thinlto_control"] != self.receipt["thinlto_control"] or
+                    json.loads(archive.read("guest-ir-pgo/receipt.json")) != receipt):
+                raise ValueError("successful matching P23 audit required")
+            for key in ("source_sha256", "staged_ir_sha256", "compiler_flags",
+                        "tool_versions", "original_native_target", "selection_sha256",
+                        "original_manifest_sha256"):
+                if receipt[key] != self.receipt[key]:
+                    raise ValueError("P23 compilation identity differs: " + key)
+            build = receipt["builds"]["thinlto"]
+            if build["flags"] != self.flags + ["-flto=thin"]:
+                raise ValueError("P23 ThinLTO compiler flags differ")
+            self.thinlto_records = build["selected_objects"]
+            validate_thinlto_records(self.records, self.thinlto_records, self.public_symbols)
+            self.thinlto_objects = p23_saved / "thinlto" / "objects"
+            manifest_bytes = archive.read("guest-ir-pgo/thinlto/objects/objects.json")
+            if (self.thinlto_objects / "objects.json").read_bytes() != manifest_bytes:
+                raise ValueError("P23 saved object manifest differs")
+            manifest = json.loads(manifest_bytes)
+            if ({Path(row["input"]).name: row for row in manifest["objects"]} != self.thinlto_records or
+                    manifest.get("experimental_mixed_pipeline") != "clang-ir-pgo-thinlto" or
+                    manifest.get("production_cache_compatible") is not False):
+                raise ValueError("P23 object manifest differs")
+            thinlto = p23_saved / "thinlto" / self.library_name
+            if sha(thinlto) != build["library_sha256"]:
+                raise ValueError("P23 saved ThinLTO DLL differs")
+            for row in p23["runs"]:
+                if row["image_sha256"] != hashlib.sha256(
+                        archive.read(row["folder"] + "/gs-webgpu.ppm")).hexdigest():
+                    raise ValueError("P23 framebuffer evidence differs")
+                if row["arm"] == "candidate" and row["ee_library_sha256"] != sha(thinlto):
+                    raise ValueError("P23 ThinLTO replay identity differs")
+        self.verify_combined_objects()
+        self.receipt["combined_profile"] = {
+            "p22_archive_sha256": sha(p22_archive),
+            "p23_archive_sha256": sha(p23_archive),
+            "merged_sha256": sha(profile), "raw_sha256": profile_receipt["raw_sha256"],
+            "pgo_library_sha256": sha(pgo), "thinlto_library_sha256": sha(thinlto),
+            "thinlto_object_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "exercised_modules": len(self.exercised),
+            "exercised_module_names": self.exercised,
+            "cold_modules": len(self.records) - len(self.exercised)}
+        self.save_receipt()
+        return profile, pgo, thinlto
+
+    def verify_combined_objects(self):
+        for name, record in self.thinlto_records.items():
+            path = self.thinlto_objects / record["object"]
+            if sha(path) != record["sha256"]:
+                raise ValueError("saved P23 bitcode differs: " + name)
+            with path.open("rb") as stream:
+                if stream.read(4) not in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b"):
+                    raise ValueError("saved P23 object is not bitcode: " + name)
+
     def verify_thinlto_glue(self):
         for relative, digest in self.receipt["thinlto_control"]["native_glue_sha256"].items():
             if sha(self.root / relative) != digest:
@@ -349,6 +455,11 @@ declare i32 @cold_target(i32)
             if not self.full or "thinlto_control" not in self.receipt:
                 raise ValueError("ThinLTO requires authenticated full control")
             flags += ["-flto=thin"]
+        elif mode == "use-thinlto":
+            if not self.full or "combined_profile" not in self.receipt or profile is None:
+                raise ValueError("combined PGO/ThinLTO requires authenticated profile")
+            flags += ["-fprofile-use=" + str(profile), "-Werror=profile-instr-unprofiled",
+                      "-flto=thin"]
         elif mode != "control":
             raise ValueError("invalid guest PGO build mode")
 
@@ -357,7 +468,7 @@ declare i32 @cold_target(i32)
             obj = obj_dir / (name + ".o")
             run_logged([self.clang, *flags, "-c", source, "-o", obj],
                        directory / (name + ".log"), self.env)
-            if mode == "thinlto":
+            if mode in ("thinlto", "use-thinlto"):
                 with obj.open("rb") as stream:
                     if stream.read(4) not in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b"):
                         raise ValueError("Clang did not produce LLVM bitcode: " + name)
@@ -373,7 +484,7 @@ declare i32 @cold_target(i32)
                               size_bytes=obj.stat().st_size, experimental_ir_pgo=mode)
 
         selected = self.selected
-        if mode == "use" and self.full:
+        if mode in ("use", "use-thinlto") and self.full:
             if not self.exercised:
                 raise ValueError("full PGO requires nonzero guest profile coverage")
             selected = {name: self.selected[name] for name in self.exercised}
@@ -388,6 +499,9 @@ declare i32 @cold_target(i32)
             control_records = self.receipt["builds"]["control"]["selected_objects"]
             entries = profile_use_entries(self.records, control_records, replacements,
                                           self.root / "control" / "objects")
+        elif mode == "use-thinlto":
+            entries = profile_use_entries(self.records, self.thinlto_records, replacements,
+                                          self.thinlto_objects)
         else:
             entries = [replacements.get(name, dict(record, object=str(self.paths[name])))
                        for name, record in self.records.items()]
@@ -404,14 +518,14 @@ declare i32 @cold_target(i32)
                    "--cache-base", self.root / "common-cache.dll"]
         if mode == "generate":
             command += ["--guest-ir-pgo-training"]
-        if mode == "thinlto":
+        if mode in ("thinlto", "use-thinlto"):
             command += ["--guest-thinlto-jobs", str(self.jobs)]
         run_logged(command, directory / "link.log", self.env)
         link = json.loads(library.with_suffix(library.suffix + ".link.json").read_bytes())
         if (link["function_count"] != len(self.paths) or link["object_count"] != len(self.paths)
                 or link["library_sha256"] != sha(library)):
             raise ValueError("guest PGO link inventory differs")
-        if mode == "thinlto":
+        if mode in ("thinlto", "use-thinlto"):
             if link.get("experimental_guest_thinlto") is not True:
                 raise ValueError("ThinLTO link receipt missing")
             self.verify_thinlto_glue()
@@ -419,7 +533,8 @@ declare i32 @cold_target(i32)
             "flags": flags, "library_sha256": sha(library),
             "library_bytes": library.stat().st_size,
             "selected_objects": replacements, "unchanged_objects": len(entries) - len(replacements),
-            "unchanged_object_source": ("matched-clang-control" if self.full and mode == "use"
+            "unchanged_object_source": ("matched-clang-thinlto" if mode == "use-thinlto"
+                                        else "matched-clang-control" if self.full and mode == "use"
                                         else "production-o5")}
         self.save_receipt()
         return library
@@ -459,6 +574,13 @@ declare i32 @cold_target(i32)
             if (sha(self.root / "gameplay.profraw") != profile["raw_sha256"] or
                     sha(self.root / "gameplay.profdata") != profile["merged_sha256"]):
                 raise ValueError("guest training profile changed")
+        elif "use-thinlto" in self.receipt["builds"]:
+            combined = self.receipt["combined_profile"]
+            if (sha(self.root / "gameplay.profdata") != combined["merged_sha256"] or
+                    sha(self.thinlto_objects / "objects.json") != combined["thinlto_object_manifest_sha256"]):
+                raise ValueError("combined profile or bitcode manifest changed")
+            self.verify_combined_objects()
+            self.verify_thinlto_glue()
         elif "thinlto" in self.receipt["builds"]:
             self.verify_thinlto_glue()
         else:

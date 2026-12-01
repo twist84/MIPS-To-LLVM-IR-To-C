@@ -48,12 +48,16 @@ def main():
                         help="instrument the complete EE inventory and optimize exercised modules")
     parser.add_argument("--guest-thinlto-prior", type=Path,
                         help="successful P22 archive and saved directory; compare full guest ThinLTO without PGO")
+    parser.add_argument("--guest-combined-prior", type=Path,
+                        help="successful P23 archive and saved directory; add P22 PGO to ThinLTO")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
     if a.guest_pgo_all and not a.guest_pgo_capture:
         parser.error("--guest-pgo-all requires --guest-pgo-capture")
     if a.guest_thinlto_prior and not a.guest_pgo_all:
         parser.error("--guest-thinlto-prior requires --guest-pgo-all")
+    if a.guest_combined_prior and not a.guest_thinlto_prior:
+        parser.error("--guest-combined-prior requires --guest-thinlto-prior")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -67,6 +71,8 @@ def main():
         input_paths.append(a.guest_pgo_capture)
     if a.guest_thinlto_prior:
         input_paths.extend((a.guest_thinlto_prior, a.guest_thinlto_prior.with_suffix("")))
+    if a.guest_combined_prior:
+        input_paths.extend((a.guest_combined_prior, a.guest_combined_prior.with_suffix("")))
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
            for path in input_paths):
         parser.error("output overlaps input")
@@ -151,6 +157,15 @@ def main():
                 hashes.update({key: sha(inputs[key]) for key in ("p22_archive", "p22_control_library")})
                 arms = [("original", control, library), ("baseline", control, control_library),
                         ("control", control, control_library), ("candidate", control, None)]
+                if a.guest_combined_prior:
+                    summary["schema"] = "ps2-guest-ir-pgo-thinlto-audit-v1"
+                    merged, pgo_library, thinlto_library = guest.adopt_combined_inputs(
+                        a.guest_thinlto_prior, a.guest_combined_prior, hashes)
+                    inputs.update(p23_archive=a.guest_combined_prior, p22_pgo_library=pgo_library,
+                                  p23_thinlto_library=thinlto_library)
+                    hashes.update({key: sha(inputs[key]) for key in (
+                        "p23_archive", "p22_pgo_library", "p23_thinlto_library")})
+                    arms[-1:-1] = [("pgo", control, pgo_library), ("thinlto", control, thinlto_library)]
             else:
                 guest.preflight()
                 control_library = guest.build("control")
@@ -179,7 +194,15 @@ def main():
                 summary["aa"] = compare(a.out / "baseline", a.out / "control")
                 if not all(summary[key]["observed_equivalence"] for key in ("original_baseline", "aa")):
                     raise ValueError("ThinLTO control equivalence failed")
-                arm_library = guest.build("thinlto")
+                if a.guest_combined_prior:
+                    summary["combined_controls"] = {
+                        key: compare(a.out / "baseline", a.out / key)
+                        for key in ("pgo", "thinlto")}
+                    if not all(item["observed_equivalence"] for item in summary["combined_controls"].values()):
+                        raise ValueError("combined single-variable control equivalence failed")
+                    arm_library = guest.build("use-thinlto", merged)
+                else:
+                    arm_library = guest.build("thinlto")
                 if sha(arm_library) == sha(control_library):
                     raise ValueError("ThinLTO candidate identical to control")
             elif guest is not None and name == "candidate":
@@ -243,6 +266,12 @@ def main():
             if not a.guest_thinlto_prior:
                 summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
                 summary["observed_equivalence"] &= summary["training_baseline"]["observed_equivalence"]
+            if a.guest_combined_prior:
+                summary["combined_comparisons"] = {
+                    key: compare(a.out / key, a.out / "candidate")
+                    for key in ("pgo", "thinlto")}
+                summary["observed_equivalence"] &= all(
+                    item["observed_equivalence"] for item in summary["combined_comparisons"].values())
             guest.verify()
             summary["guest_pgo"] = guest.receipt
         if hashes != {key: sha(path) for key, path in inputs.items()}:

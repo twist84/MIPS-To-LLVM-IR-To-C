@@ -848,7 +848,8 @@ def main():
         if args.guest_thinlto_jobs is not None:
             if (sys.platform != "win32" or not 1 <= args.guest_thinlto_jobs <= 16 or
                     args.guest_ir_pgo_training or
-                    object_manifest.get("experimental_mixed_pipeline") != "clang-ir-pgo-thinlto" or
+                    object_manifest.get("experimental_mixed_pipeline") not in (
+                        "clang-ir-pgo-thinlto", "clang-ir-pgo-use-thinlto") or
                     object_manifest.get("production_cache_compatible") is not False):
                 raise ValueError("ThinLTO requires isolated Windows bitcode inventory")
             for path in objects:
