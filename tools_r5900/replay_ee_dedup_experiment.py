@@ -297,7 +297,7 @@ def validate_libraries(profile, experiment, elf):
         raise ValueError("boot ELF differs from baseline translation provenance")
     if inputs.get("native_alu_certificate_mode") != hashlib.sha256(b"0").hexdigest():
         raise ValueError("baseline must have native ALU certificates disabled")
-    if (plan.get("mode") not in ("experimental_owner_coalescing", "experimental_selective_native_size", "experimental_shared_observation", "experimental_shared_counter", "experimental_shared_quadword", "experimental_shared_cop1_mul", "experimental_shared_cop1_add", "experimental_selective_scalar_memory", "experimental_expanded_scalar_memory", "experimental_shared_scalar_memory", "experimental_residual_shared_scalar", "experimental_selective_alignment_merge", "experimental_expanded_alignment_merge", "experimental_selective_entry_rotation", "experimental_expanded_entry_rotation", "experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail") or
+    if (plan.get("mode") not in ("experimental_owner_coalescing", "experimental_selective_native_size", "experimental_shared_observation", "experimental_shared_counter", "experimental_shared_quadword", "experimental_shared_cop1_mul", "experimental_shared_cop1_add", "experimental_selective_scalar_memory", "experimental_expanded_scalar_memory", "experimental_shared_scalar_memory", "experimental_residual_shared_scalar", "experimental_selective_alignment_merge", "experimental_expanded_alignment_merge", "experimental_selective_entry_rotation", "experimental_expanded_entry_rotation", "experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail", "experimental_execution_residency", "experimental_execution_state_memory", "experimental_execution_block_chain", "experimental_execution_execution_combined") or
             not plan.get("runtime_validation_required") or
             plan.get("metadata_sha256") != translation.get("metadata_sha256")):
         raise ValueError("experiment and normal translation metadata do not match")
@@ -306,7 +306,7 @@ def validate_libraries(profile, experiment, elf):
             hashes["dedup"] != plan.get("linked_library_sha256") or
             candidate.stat().st_size != plan.get("linked_library_bytes")):
         raise ValueError("library identity differs from recorded manifest")
-    if (plan.get("mode") in ("experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail") and
+    if (plan.get("mode") in ("experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail", "experimental_execution_residency", "experimental_execution_state_memory", "experimental_execution_block_chain", "experimental_execution_execution_combined") and
             plan.get("baseline_library_sha256") != hashes["baseline"]):
         raise ValueError("EE optimization pilot baseline library differs")
     if baseline.resolve() == candidate.resolve() or hashes["baseline"] == hashes["dedup"]:
@@ -532,6 +532,12 @@ def main():
     parser.add_argument("--profile", type=Path, required=True)
     variant = parser.add_mutually_exclusive_group(required=True)
     variant.add_argument("--experiment", type=Path)
+    variant.add_argument("--event-budget-only", action="store_true",
+                         help="compare the same production DLL with exact clock-offset reuse")
+    parser.add_argument("--execution-check", action="store_true",
+                        help="require exact P5n terminal reports, image and native execution")
+    parser.add_argument("--with-event-budget-reuse", action="store_true",
+                        help="enable clock-offset reuse only in an execution-check candidate")
     variant.add_argument("--trace-stride-mask", action="store_true",
                          help="compare exact modulo/mask cadence on the same O5 DLL")
     variant.add_argument("--vif1-code-commit", action="store_true",
@@ -597,6 +603,13 @@ def main():
         cadence_mode = (args.trace_stride_mask or args.report_clock_stride or
                         args.skip_disabled_profile_scopes or args.vif1_code_commit or
                         args.combined_host or args.iop_ready_cache_reuse)
+        if args.event_budget_only or args.with_event_budget_reuse:
+            args.execution_check = True
+        if args.execution_check and (not args.control or not args.sync or
+                not args.recording or (args.experiment is None and not args.event_budget_only) or
+                prior_dir is not None or args.source_comparison is not None or
+                args.prior_source_comparison is not None or args.reference_sha256):
+            raise ValueError("execution check requires --control --sync --recording and one candidate")
         if args.async_report_clock and (not args.report_clock_stride or args.sync):
             raise ValueError("--async-report-clock requires --report-clock-stride without --sync")
         if cadence_mode and (not args.control or
@@ -640,7 +653,7 @@ def main():
             raise ValueError("runner, ELF or disc path missing")
         if not 1 <= args.max_dispatches <= 0xffffffff or args.timeout_seconds < 1:
             raise ValueError("invalid dispatch or timeout budget")
-        if raster_mode or cadence_mode:
+        if raster_mode or cadence_mode or args.event_budget_only:
             baseline, candidate, hashes = validate_raster_library(args.profile, args.elf)
             prior_library = None
         elif args.source_comparison is not None:
@@ -709,7 +722,13 @@ def main():
             env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_FAST_QUIET_TURNS="0",
                        PS2_IOP_COALESCE_IDLE_TURNS="0", PS2_REPORT_CLOCK_STRIDE="256",
                        PS2_SKIP_DISABLED_PROFILE_SCOPES="1")
+        if args.execution_check:
+            if env["PS2_VU1_AOT"] != "static":
+                raise ValueError("execution check requires static VU1 AOT")
+            env.update(PS2_EE_REUSE_EVENT_BUDGET="0", PS2_VU1_REQUIRE_NATIVE="1")
         candidate_env = dict(env)
+        if args.event_budget_only or args.with_event_budget_reuse:
+            candidate_env["PS2_EE_REUSE_EVENT_BUDGET"] = "1"
         if args.iop_ready_cache_reuse:
             candidate_env["PS2_IOP_REUSE_READY_CACHE"] = "1"
         if args.trace_stride_mask:
@@ -805,6 +824,12 @@ def main():
                 receipt["environment"].update({key: env[key] for key in (
                     "PS2_IOP_REUSE_READY_CACHE", "PS2_IOP_FAST_QUIET_TURNS",
                     "PS2_IOP_COALESCE_IDLE_TURNS")})
+        if args.execution_check:
+            receipt["execution_check"] = True
+            receipt["environment"].update({key: value for key, value in sorted(env.items())
+                                           if key.startswith("PS2_")})
+            receipt["candidate_environment_overrides"] = {
+                key: value for key, value in candidate_env.items() if env.get(key) != value}
         if args.recording:
             receipt["external_recording"] = str(args.recording)
         if prior_library is not None:
@@ -914,6 +939,23 @@ def main():
                     receipt["dedup_trace"]["different_common_samples"] or
                     receipt["dedup_trace"]["unpaired_samples"]):
                 raise ValueError("sampled dispatch transitions differ; not a matched comparison")
+            if args.execution_check:
+                expected = b"1" if args.event_budget_only or args.with_event_budget_reuse else b"0"
+                receipt["execution_outputs"] = validate_cadence_outputs(
+                    args.output, b"EE event budget offset reuse: ", b"0", expected)
+                report_hashes = set()
+                for arm in ("baseline", "control", "dedup"):
+                    folder = args.output / arm
+                    report = read_json(folder / "report.json")
+                    report_hashes.add(sha(folder / "report.json"))
+                    aot = report["vu1_aot"]
+                    if (not aot["programs"] or not aot["native_pairs"] or
+                            aot["interpreter_fallbacks"] or report["vu1_worker"]["enabled"] or
+                            report["timing_observer_failed"] or report["m2_iop_guest_fault"]):
+                        raise ValueError("execution native/timing gate failed: " + arm)
+                if len(report_hashes) != 1:
+                    raise ValueError("execution terminal reports are not byte-identical")
+                receipt["execution_outputs"]["report_sha256"] = report_hashes.pop()
             if args.combined_host:
                 receipt["combined_host_outputs"] = validate_combined_host_outputs(args.output)
                 for arm in ("baseline", "control", "dedup"):

@@ -60,6 +60,14 @@ jobs:
       - name: Validate isolated EE counter tail experiment
         run: .venv/bin/python tests_r5900/tools/test_ee_counter_tail.py
 
+      - name: Validate independent EE execution pipelines
+        run: .venv/bin/python tests_r5900/tools/test_ee_execution_pilot.py
+
+      - name: Validate EE event-budget clock-offset reuse
+        run: |
+          c++ -std=c++17 -O2 -I r5900/src/tools tests_r5900/tools/ee_event_budget_offset_cache_test.cpp -o /tmp/ee-event-budget-test
+          /tmp/ee-event-budget-test
+
       - name: Configure
         run: |
           cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release \

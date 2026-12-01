@@ -14,6 +14,7 @@ import zipfile
 
 from ee_vector_discard import vector_discard
 from ee_counter_tail import counter_tail
+from ee_execution_pilot import MODES as EXECUTION_MODES, PIPELINES
 
 PILOT = (0x1068e0, 0x106a20, 0x106950, 0x106aa0)
 DISCARD_PILOT = (0x108220, *PILOT)
@@ -99,6 +100,17 @@ def hot_o3_trial(task):
     return name, control, candidate
 
 
+def execution_trial(task):
+    from benchmark_ee_native_size import emit_native
+    name, raw, triple, symbol, expected, destination, mode = task
+    control = emit_native(raw, triple, symbol, "O5")
+    if control["sha256"] != expected:
+        raise ValueError("O5 control did not reproduce original: " + name)
+    candidate = emit_native(raw, triple, symbol, "O5", object_output=destination,
+                            extra_pipeline=mode)
+    return name, control, candidate
+
+
 def stage(selection, ir, profile, output, mode="inline", jobs=8):
     from benchmark_ee_native_size import emit_native
     from link_native_objects import load_inputs
@@ -147,11 +159,11 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
     paths = {Path(fn["ir_path"]).name: path for fn, path in zip(functions, linked)}
     trials = {}
     replacements = {}
-    if mode in ("inline", "hot-o3", "counter-tail"):
+    if mode in ("inline", "hot-o3", "counter-tail") + EXECUTION_MODES:
         if not 1 <= len(selected) <= 1000:
             raise ValueError("profile-selected pilot requires 1–1000 selected modules")
-        if mode == "hot-o3" and not 1 <= jobs <= 16:
-            raise ValueError("hot O3 pilot requires 1–16 jobs")
+        if (mode == "hot-o3" or mode in EXECUTION_MODES) and not 1 <= jobs <= 16:
+            raise ValueError("parallel pilot requires 1–16 jobs")
         by_name = {Path(fn["ir_path"]).name: fn for fn in functions}
         if not set(selected).issubset(by_name):
             raise ValueError("selected module is absent from production metadata")
@@ -174,7 +186,7 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
         if (raw != selected.get(name) or sha(raw) != record["ir_sha256"]
                 or sha(original) != record["sha256"]):
             raise ValueError("hot source/object mismatch: " + name)
-        if mode == "hot-o3":
+        if mode == "hot-o3" or mode in EXECUTION_MODES:
             trials[name] = (raw, [], None, fn["host_symbol"])
         else:
             changed, helpers = (vector_discard(raw) if mode == "vector-discard"
@@ -191,26 +203,29 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
     staged.mkdir()
     rows = []
     compiled = {}
-    if mode == "hot-o3":
+    parallel = mode == "hot-o3" or mode in EXECUTION_MODES
+    if parallel:
         tasks = [(name, raw, manifest["target_triple"], symbol, records[name]["sha256"],
                   staged / (Path(name).stem + "." + mode + ".o"))
+                 + ((mode,) if mode in EXECUTION_MODES else ())
                  for name, (raw, _, _, symbol) in trials.items()]
+        worker = execution_trial if mode in EXECUTION_MODES else hot_o3_trial
         # Bounded worker lifetimes, as LLVM can retain substantial per-process memory.
         for first in range(0, len(tasks), 64 * jobs):
             with ProcessPoolExecutor(max_workers=jobs) as pool:
-                for name, control, candidate in pool.map(hot_o3_trial, tasks[first:first + 64 * jobs]):
+                for name, control, candidate in pool.map(worker, tasks[first:first + 64 * jobs]):
                     compiled[name] = (control, candidate)
-                    print(f"[{len(compiled)}/{len(tasks)}] O3 {name}", flush=True)
+                    print(f"[{len(compiled)}/{len(tasks)}] {mode} {name}", flush=True)
     for name, (changed, helpers, control, symbol) in trials.items():
         destination = staged / (Path(name).stem + "." + mode + ".o")
-        if mode == "hot-o3":
+        if parallel:
             control, candidate = compiled[name]
         else:
             candidate = emit_native(changed, manifest["target_triple"], symbol,
                                     "O5", object_output=destination)
         # A speed-oriented discard branch can cost some static bytes.
         # Bound growth per module; keep the original stricter inline gate.
-        size_percent = {"inline": 100, "vector-discard": 110, "hot-o3": 150, "counter-tail": 110}[mode]
+        size_percent = 110 if mode in EXECUTION_MODES else {"inline": 100, "vector-discard": 110, "hot-o3": 150, "counter-tail": 110}[mode]
         accepted = (candidate["sha256"] != control["sha256"]
                     and candidate["object_bytes"] * 100 <= control["object_bytes"] * size_percent
                     and candidate["executable_bytes"] * 100 <= control["executable_bytes"] * size_percent)
@@ -225,7 +240,10 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
                                       experimental_fmac_inline=(mode == "inline"),
                                       experimental_vector_discard=(mode == "vector-discard"),
                                       experimental_hot_o3=(mode == "hot-o3"),
-                                      experimental_counter_tail=(mode == "counter-tail"))
+                                      experimental_counter_tail=(mode == "counter-tail"),
+                                      **({"experimental_execution_pipeline": mode,
+                                          "optimized_ir_sha256": candidate["optimized_ir_sha256"]}
+                                         if mode in EXECUTION_MODES else {}))
         else:
             destination.unlink()
         print(f"{name}: {control['executable_bytes']} -> "
@@ -240,7 +258,8 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
                    experimental_mixed_pipeline={"inline": "O5-single-use-fmac-inline",
                                                 "vector-discard": "O5-vector-discard",
                                                 "hot-o3": "O5-profile-selected-O3",
-                                                "counter-tail": "O5-counter-tail"}[mode],
+                                                "counter-tail": "O5-counter-tail",
+                                                **{m: "O5-" + m for m in EXECUTION_MODES}}[mode],
                    production_cache_compatible=False)
     (staged / "objects.json").write_text(json.dumps(overlay, indent=2) + "\n", encoding="utf-8")
     (output / "ee_functions.json").write_bytes(meta_bytes)
@@ -254,13 +273,16 @@ def stage(selection, ir, profile, output, mode="inline", jobs=8):
         "mode": {"inline": "experimental_single_use_fmac_inline",
                  "vector-discard": "experimental_vector_discard",
                  "hot-o3": "experimental_hot_o3",
-                 "counter-tail": "experimental_counter_tail"}[mode],
+                 "counter-tail": "experimental_counter_tail",
+                 **{m: "experimental_execution_" + m.replace("-", "_") for m in EXECUTION_MODES}}[mode],
         "selection_profile_sha256": receipt["profile_sha256"],
         "selected_modules": len(selected),
         "eligible_modules": len(pilot),
         "selection_exclusive_ns": receipt["selected_exclusive_ns"],
         "profile_exclusive_ns": receipt["total_exclusive_ns"],
-        "jobs": jobs if mode == "hot-o3" else 1,
+        "jobs": jobs if parallel else 1,
+        **({"extra_pipeline": mode, "pipeline_passes": PIPELINES[mode]}
+           if mode in EXECUTION_MODES else {}),
         "size_gate_percent": size_percent,
         "metadata_sha256": sha(meta_bytes),
         "source_manifest_sha256": sha((objects / "objects.json").read_bytes()),
@@ -285,7 +307,7 @@ def main():
     parser.add_argument("--ir", type=Path, required=True)
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--mode", choices=("inline", "vector-discard", "hot-o3", "counter-tail"), default="inline")
+    parser.add_argument("--mode", choices=("inline", "vector-discard", "hot-o3", "counter-tail") + EXECUTION_MODES, default="inline")
     parser.add_argument("--jobs", type=int, default=8)
     args = parser.parse_args()
     try:
