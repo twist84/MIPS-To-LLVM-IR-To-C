@@ -34,13 +34,14 @@ def analyse_sites(ir, index):
         for dst in edges[node]:
             pred[dst].add(node)
     bits = {node: 1 << i for i, node in enumerate(sorted(reachable))}
-    dom = {node: sum(bits.values()) for node in reachable}
+    all_bits = (1 << len(bits)) - 1
+    dom = {node: all_bits for node in reachable}
     dom["entry"] = bits["entry"]
     changed = True
     while changed:
         changed = False
         for node in sorted(reachable - {"entry"}):
-            v = sum(bits.values())
+            v = all_bits
             for p in pred[node]:
                 v &= dom[p]
             v |= bits[node]

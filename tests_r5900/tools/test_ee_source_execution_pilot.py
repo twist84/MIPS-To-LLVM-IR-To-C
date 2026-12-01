@@ -304,6 +304,44 @@ entry:
             native.read_counts(counts)
             assert list(counts) == [6, 1, 3]
 
+
+    vector_site_fixture = """define dso_local i32 @ee_vu1_program_0(i32 %a, i32 %b) {
+entry:
+  %av = insertelement <4 x i32> zeroinitializer, i32 %a, i32 0
+  %bv = insertelement <4 x i32> zeroinitializer, i32 %b, i32 0
+  br label %body_24
+body_24:
+  %result = call { <4 x i32>, <4 x i1>, <4 x i1>, <4 x i32> } @vu_fmac4(i32 2, <4 x i32> zeroinitializer, <4 x i32> %av, <4 x i32> %bv, <4 x i1> zeroinitializer)
+  %vec = extractvalue { <4 x i32>, <4 x i1>, <4 x i1>, <4 x i32> } %result, 0
+  %value = extractelement <4 x i32> %vec, i32 0
+  ret i32 %value
+}
+define internal { <4 x i32>, <4 x i1>, <4 x i1>, <4 x i32> } @vu_fmac4(i32 %kind, <4 x i32> %acc, <4 x i32> %a, <4 x i32> %b, <4 x i1> %flag) {
+entry:
+  %v = mul <4 x i32> %a, %b
+  %r = insertvalue { <4 x i32>, <4 x i1>, <4 x i1>, <4 x i32> } zeroinitializer, <4 x i32> %v, 0
+  ret { <4 x i32>, <4 x i1>, <4 x i1>, <4 x i32> } %r
+}
+"""
+    vector_observed, vector_detail = instrument_site(vector_site_fixture, 0, (24, 0))
+    assert vector_detail["selected_site"]["width"] == 128
+    if clang and sys.platform.startswith("linux"):
+        with TemporaryDirectory() as temp:
+            ll = Path(temp) / "vector-site.ll"
+            lib = Path(temp) / "vector-site.so"
+            ll.write_text(vector_observed + wrapper, encoding="utf-8")
+            subprocess.run([clang, "-shared", "-fPIC", "-O2", str(ll), "-o", str(lib)], check=True)
+            native = ctypes.CDLL(str(lib))
+            native.ee_vu1_program_0.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+            native.ee_vu1_program_0.restype = ctypes.c_uint32
+            native.read_counts.argtypes = [ctypes.POINTER(ctypes.c_uint64)]
+            native.read_counts.restype = None
+            for lhs, rhs in [(3, 7), (3, 7), (5, 7), (7, 3), (3, 7)]:
+                assert native.ee_vu1_program_0(lhs, rhs) == lhs * rhs
+            counts = (ctypes.c_uint64 * 3)()
+            native.read_counts(counts)
+            assert list(counts) == [5, 1, 2]
+
     print("P5s/P5u exact ordered keys, site reuse, CFG and direct memory footprint fixtures passed")
     from vu1_mul_cache import instrument as cache_instrument, MODES, P5U_MODES
     vector_modes = (*MODES[:-2], "mul-cache-shared-256", "mul-cache-packed-256", MODES[-2])

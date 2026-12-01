@@ -65,11 +65,7 @@ No upstream timing shortcut or arithmetic replacement was ported.
 
 ## Remaining work
 
-Per-site recurrence and proven loop-invariant elimination require mapping
-emitted FMAC operations to exact guest PCs and accounting for all dynamic
-branch, ACC, flag and memory dependencies. Neither is implemented by
-this checkpoint. No arithmetic cache or scheduling policy has yet passed
-retail performance and exact equivalence gates.
+Full dynamic per-site recurrence and proven loop-invariant elimination require accounting for all dynamic branch, ACC, flag and memory dependencies. The limited diagnostic below does not prove these invariants. No arithmetic cache or scheduling policy has yet passed retail performance and exact equivalence gates.
 
 ## Site-local reuse and loop audit (P5u-D/E)
 
