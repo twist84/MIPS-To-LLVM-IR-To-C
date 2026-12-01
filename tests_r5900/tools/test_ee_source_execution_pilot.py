@@ -8,7 +8,11 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools_r5900"))
 from ee_source_execution_pilot import owner, SOURCE_MODES
-from vu1_register_pilot import validate_pair, sha, verify_regenerated_control, successor_link_hits
+from vu1_register_pilot import validate_pair, sha, verify_regenerated_control, successor_link_hits, NoNativeChange
+from run_ee_source_execution_matrix import winning_configuration
+from collect_ee_hot_ir import collect
+import zipfile
+import hashlib
 
 
 def rejected(fn):
@@ -71,4 +75,61 @@ if __name__ == "__main__":
     for raw in (b"", b"EE successor link hits: 0\n",
                 b"EE successor link hits: 1\nEE successor link hits: 2\n"):
         rejected(lambda: successor_link_hits(raw))
-    print("P5o source and VU1 provenance fixtures passed")
+    for mac in range(65536):
+        fold = mac | (mac >> 1)
+        nibble = (fold | (fold >> 2)) & 0x1111
+        actual = (nibble | (nibble >> 3) | (nibble >> 6) | (nibble >> 9)) & 15
+        expected = sum(1 << group for group in range(4) if mac & (15 << (group * 4)))
+        assert actual == expected, (mac, actual, expected)
+    assert winning_configuration({
+        "source-accounting": {"repeatable_gain": True},
+        "vu1-ready-prune": {"repeatable_gain": True},
+        "vu1-fixed-stalls": {"repeatable_gain": False},
+        "vu1-deferred-mac": {"repeatable_gain": True},
+    }) == (["source-accounting", "vu1-ready-prune", "vu1-deferred-mac"], True, 20)
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        a = fixture(root / "a", 0)
+        b = fixture(root / "b", 124, a)
+        assert validate_pair(a, b)["register_pilots"] == 124
+        c = fixture(root / "c", 4, a)
+        (c.parent / "program_0.o").write_bytes(b"control")
+        data = json.loads(c.read_bytes())
+        data["programs"][0]["object_sha256"] = sha(c.parent / "program_0.o")
+        c.write_text(json.dumps(data))
+        try:
+            validate_pair(a, c)
+        except NoNativeChange:
+            pass
+        else:
+            raise AssertionError("identical native candidate was not detected")
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        ir = root / "ir"
+        ir.mkdir()
+        metadata = json.dumps({"functions": [
+            {"vaddr": "0x100", "ir_path": "first.ll", "block_pcs": ["0x100"]},
+            {"vaddr": "0x200", "ir_path": "second.ll", "block_pcs": ["0x200"]},
+        ]}).encode()
+        (ir / "ee_functions.json").write_bytes(metadata)
+        modules = {}
+        for name in ("first.ll", "second.ll"):
+            (ir / name).write_bytes(name.encode())
+            modules[name] = sha(ir / name)
+        md = hashlib.sha256(metadata).hexdigest()
+        cache = {"metadata_sha256": md, "ir_hashes": modules}
+        (root / "translation-cache.json").write_text(json.dumps(cache))
+        profile = (b"pc,calls,dispatches,instructions,idle_charged,native_boundary_ns,nested_ns\n"
+                   b"0x100,5,5,50,0,100,0\n0x200,3,3,30,0,50,0\n")
+        replay = root / "profile.zip"
+        with zipfile.ZipFile(replay, "w") as z:
+            z.writestr("first-boot.json.pc-profile.csv", profile)
+            z.writestr("translation-cache.json", json.dumps(cache))
+            z.writestr("replay-provenance.json", json.dumps({"git_head": "test"}))
+        selection = root / "selection.zip"
+        assert len(collect(replay, ir, selection, 1)["modules"]) == 1
+        expanded = root / "expanded.zip"
+        assert len(collect(selection, ir, expanded, 2)["modules"]) == 2
+        (ir / "second.ll").write_bytes(b"tampered")
+        rejected(lambda: collect(selection, ir, root / "bad.zip", 2))
+    print("P5p accounting selection, VU1 provenance, flag folding and combination fixtures passed")

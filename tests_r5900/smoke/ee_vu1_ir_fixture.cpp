@@ -245,6 +245,14 @@ int main(int argc, char** argv)
             append((1u << 25u) | (15u << 21u) | (24u << 11u) |
                 (0x140u + j), k_upper);
         }
+        // VF0.xyz is +0; preserve signed zero for special and normal
+        // operands, and preserve inactive lanes.
+        for (uint32_t j = 0u; j < 3u; ++j)
+        {
+            append(k_nop, upper(0x18u + j, 24u, 21u, 0u, j == 1u ? 5u : 15u));
+            append((1u << 25u) | (15u << 21u) | (24u << 11u) |
+                (0x180u + j), k_upper);
+        }
         append(k_nop, upper(0x29u, 22u, 21u, 22u, 10u));
         append(k_nop, upper(0x2du, 0u, 21u, 22u, 15u));
         append(k_nop, accumulator(0x2eu, 21u, 22u, 1u));
