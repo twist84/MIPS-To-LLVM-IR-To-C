@@ -378,3 +378,37 @@ inconsistent profile checkpoints. These are intrusive diagnostic
 measurements, not A/A/B timing or additive wall-time estimates.
 Choose next implementation target based on measured attribution.
 No native source or IR changes; P5c CI all eight passed.
+
+### Batched attribution and P6 packed Booth correction
+
+Both diagnostic runs reached 40M dispatches, 2509 fields and the exact
+P5u framebuffer hash; 55 native programs, no worker failure or fallback.
+EE/VU1 profile wall 43.751/36.641s, final-5M 28.845/32.993 Hz; these
+are intrusive diagnostics, not timing arms. EE late intervals cover
+35,558,455–40,000,000 dispatches, 3.477s runner wall, 99 presents.
+Exclusive EE native boundary 1.098s (31.58%), uninstrumented 1.026s
+(29.51%), IOP service 392ms, device service 204ms, GIF consume 151ms,
+GS transaction 135ms. VU1 differential 35,004,416–39,501,824 dispatches:
+2.151s exclusive compiled, 73,351,493 pairs, 61,640 invocations.
+0x0730: 1.243s (57.81%), 0x0620: 353ms (16.43%), 0x0130: 177ms,
+0x0420: 162ms, 0x05A0: 148ms. Top five 96.91%. Worker waits zero.
+The two thread measurements are not additive; hot-program attribution
+does not establish an individual arithmetic opcode's cost.
+
+P6 opt-in --packed-correction replaces the wide corrected-product phi
+in the two authenticated hottest VU1 modules with a packed 32-bit
+significand phi. Original Booth row/CSA and eligibility logic retained:
+eligible product remainder below 2^15 means subtracting the original
+0 or 2^15 correction decrements product >> 23 by exactly 0 or 1.
+The cold helper accepts only full_low, returns four narrow decrements;
+normalization, flags, overflow and underflow remain unchanged.
+This is not memoization. Original helper remains in candidate IR for
+independent probes and is not called by the candidate multiply path.
+Exact differential tests compile original and transformed helpers at
+O0/O3 with targeted boundary products, mixed signs and exponents.
+Only isolated candidate native objects change; active generated assets,
+registration table, other program objects and compiler flags stay
+unchanged. Both arms use 8-launch batching, stride 1, field join off.
+Two A/A/B repeats; no promotion or measured gain yet. No source IR
+regeneration or cache recovery is required. Parent-only tooling and
+tests; R5900/R3000A pins unchanged. Do not combine with cache probes.

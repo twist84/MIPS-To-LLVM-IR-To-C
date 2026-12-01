@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import statistics
+import shutil
 import subprocess
 import zipfile
 
@@ -246,6 +247,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--packed-correction", action="store_true",
+                          help="compare exact packed Booth correction on the two hottest native VU1 programs")
     variants.add_argument("--attribute-batched", action="store_true",
                           help="two diagnostic runs with validated eight-launch batches: EE and worker profiles")
     variants.add_argument("--batch-vu1-limits", nargs="+", type=int, choices=(16, 32),
@@ -322,6 +325,35 @@ def main():
         a.runner = save_runner(a.out / "host-build", a.out / "runner")
         a.timeout_seconds = 600
         summary["runner_sha256"] = sha(a.runner)
+        control_runner = a.runner
+        candidate_runner = None
+        if a.packed_correction:
+            from vu1_mul_cache import build_inventory
+            from build_vu1_aot import table_object_identity
+            clang = shutil.which("clang")
+            if clang is None:
+                fallback = Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "LLVM/bin/clang.exe"
+                if fallback.is_file():
+                    clang = str(fallback)
+            if clang is None:
+                raise ValueError("control clang is required")
+            targets = {(0x0730, "80e18246ed4922d9"), (0x0620, "a915d89f3ba0632f")}
+            candidate = a.out / "packed-correction"
+            detail = build_inventory(control, candidate, targets, "packed-correction", clang)
+            summary["packed_correction_inventory"] = detail
+            changed = [index for index in detail["selected"]
+                       if table_object_identity(control.parent / inventory["programs"][index]["object"]) !=
+                       table_object_identity(candidate / inventory["programs"][index]["object"])]
+            if not changed:
+                raise ValueError("packed correction produced no changed native objects")
+            summary["packed_correction_changed_objects"] = changed
+            for name, command in (("configure-packed", [*config, "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(candidate / "vu1-objects.cmake")]),
+                                  ("build-packed", ["cmake", "--build", a.out / "host-build", "--config", "Release",
+                                                    "--target", "ee_game_runner", "--parallel", a.jobs])):
+                with (a.out / (name + ".log")).open("wb") as log:
+                    subprocess.run(list(map(str, command)), env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+            candidate_runner = save_runner(a.out / "host-build", a.out / "runner-packed")
+            summary["packed_correction_runner_sha256"] = sha(candidate_runner)
         if a.attribute_batched:
             arms = [("ee-profile", 0, 1, 0, 0), ("vu1-profile", 0, 1, 0, 0)]
         elif a.batch_vu1_limits:
@@ -329,7 +361,7 @@ def main():
                 (f"batch-{limit}", 0, 1, 0, 0) for limit in a.batch_vu1_limits]
         elif a.batch_vu1_probe:
             arms = [("probe", 0, 1, 0, 0)]
-        elif a.batch_vu1:
+        elif a.batch_vu1 or a.packed_correction:
             arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
         elif a.reuse_staged_code:
             arms = [("baseline", 0, 1, 0, 0), ("control", 0, 1, 0, 0), ("candidate", 0, 1, 0, 1)]
@@ -340,7 +372,7 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(a.attribute_batched or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(a.attribute_batched or a.packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
@@ -369,7 +401,10 @@ def main():
                     if not ee_profile:
                         arm_env["PS2_VU1_WORKER_PROFILE_WINDOW"] = (
                             f"{a.max_dispatches - 5000000},{a.max_dispatches - 500000}")
+                a.runner = candidate_runner if a.packed_correction and name == "candidate" else control_runner
                 row = run_one(a, library, folder, arm_env)
+                if a.packed_correction:
+                    row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
                            batch_vu1=batch_vu1, batch_limit=batch_limit,
@@ -426,6 +461,7 @@ def main():
     result.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as z:
         for path in [result, *a.out.glob("*.log"),
+                     *a.out.glob("packed-correction/p5t-inventory.json"),
                      *(path for row in summary["runs"] for path in (a.out / row["folder"]).rglob("*") if path.is_file())]:
             z.write(path, path.relative_to(a.out).as_posix())
     print("Gameplay comparison archive:", a.out.with_suffix(".zip"), flush=True)

@@ -257,6 +257,9 @@ def vector_layout_candidate(ir, mode):
 
 
 def instrument(ir, index, mode, selector=None):
+    if mode == "packed-correction":
+        from vu1_packed_correction import packed_correction
+        return packed_correction(ir)
     if mode not in (*MODES, *P5U_MODES) or any(marker in ir for marker in
             ("@p5t_", "@p5s_", "@p5u_", "@ee_vu1_mul_profile_")):
         raise ValueError("unexpected mode or previously instrumented IR")
