@@ -69,6 +69,28 @@ def scripted_polls(raw, expected_polls):
     return {"pad_polls": polls, "scripted_polls": pressed, "script_steps": steps}
 
 
+# Authenticated exact microprogram identities from the late-game attribution
+# and P7 native inventory. Do not select by entry PC alone.
+P6_TARGETS = {(0x0730, "80e18246ed4922d9"), (0x0620, "a915d89f3ba0632f")}
+P8_EXTRA_TARGETS = {(0x0130, "d24243d85623a7b6"),
+                    (0x0420, "98852bb5a156b5ea"),
+                    (0x05a0, "bf5c11d796155398")}
+
+
+def packed_target_work(report, targets):
+    rows = {}
+    for row in report["vu1_aot"]["program_profiles"]:
+        identity = (row["pc"], row["code_fnv1a64"])
+        if identity in targets:
+            if identity in rows or row["native_pairs"] <= 0 or row["native_runs"] <= 0:
+                raise ValueError("duplicate or unexercised packed correction target")
+            rows[identity] = {"pc": identity[0], "code_fnv1a64": identity[1],
+                              "native_pairs": row["native_pairs"], "native_runs": row["native_runs"]}
+    if set(rows) != targets:
+        raise ValueError("missing authenticated packed correction target")
+    return [rows[identity] for identity in sorted(rows)]
+
+
 def iop_service_evidence(raw, limit, quiet, clock):
     totals = re.findall(
         rb"(?m)^IOP scheduler totals: dispatches=(\d+) logical_turns=(\d+) "
@@ -273,6 +295,8 @@ def main():
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
     variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--extend-packed-correction", action="store_true",
+                          help="compare five hot packed-correction modules against the validated two-module P6 inventory")
     variants.add_argument("--iop-service", action="store_true",
                           help="compare quiet IOP turns and SPU2 sub-sample clock independently on the P6 runner")
     variants.add_argument("--packed-correction", action="store_true",
@@ -355,7 +379,8 @@ def main():
         summary["runner_sha256"] = sha(a.runner)
         control_runner = a.runner
         candidate_runner = None
-        if a.packed_correction or a.iop_service:
+        expanded_runner = None
+        if a.packed_correction or a.iop_service or a.extend_packed_correction:
             from vu1_mul_cache import build_inventory
             from build_vu1_aot import table_object_identity
             clang = shutil.which("clang")
@@ -365,7 +390,7 @@ def main():
                     clang = str(fallback)
             if clang is None:
                 raise ValueError("control clang is required")
-            targets = {(0x0730, "80e18246ed4922d9"), (0x0620, "a915d89f3ba0632f")}
+            targets = P6_TARGETS
             candidate = a.out / "packed-correction"
             detail = build_inventory(control, candidate, targets, "packed-correction", clang)
             summary["packed_correction_inventory"] = detail
@@ -382,7 +407,55 @@ def main():
                     subprocess.run(list(map(str, command)), env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
             candidate_runner = save_runner(a.out / "host-build", a.out / "runner-packed")
             summary["packed_correction_runner_sha256"] = sha(candidate_runner)
-        if a.iop_service:
+            if a.extend_packed_correction:
+                if len(changed) != len(P6_TARGETS):
+                    raise ValueError("P6 control did not reproduce both changed native objects")
+                expanded = a.out / "packed-correction-expanded"
+                expanded_detail = build_inventory(
+                    control, expanded, P6_TARGETS | P8_EXTRA_TARGETS,
+                    "packed-correction", clang)
+                summary["expanded_packed_correction_inventory"] = expanded_detail
+                common = set(detail["selected"])
+                extra = set(expanded_detail["selected"]) - common
+                if (not common <= set(expanded_detail["selected"]) or
+                        len(extra) != len(P8_EXTRA_TARGETS) or
+                        expanded_detail["table_sha256"] != detail["table_sha256"]):
+                    raise ValueError("expanded packed correction inventory mismatch")
+                changed_extra = []
+                for index, program in enumerate(inventory["programs"]):
+                    before = candidate / program["object"]
+                    after = expanded / program["object"]
+                    before_ir = candidate / "ir" / f"program_{index}.ll"
+                    after_ir = expanded / "ir" / f"program_{index}.ll"
+                    if index in extra:
+                        if table_object_identity(before) != table_object_identity(after):
+                            changed_extra.append(index)
+                    elif (sha(before_ir) != sha(after_ir) or
+                            table_object_identity(before) != table_object_identity(after)):
+                        raise ValueError("non-target P6 object or IR differs: " + program["object"])
+                if not changed_extra:
+                    raise ValueError("no incremental native object change")
+                summary["expanded_packed_correction_changed_objects"] = changed_extra
+                for name, command in (
+                        ("configure-expanded", [*config, "-DEE_VU1_AOT_STATIC_MANIFEST=" +
+                                                str(expanded / "vu1-objects.cmake")]),
+                        ("build-expanded", ["cmake", "--build", a.out / "host-build",
+                                            "--config", "Release", "--target",
+                                            "ee_game_runner", "--parallel", a.jobs])):
+                    with (a.out / (name + ".log")).open("wb") as log:
+                        subprocess.run(list(map(str, command)), env=env, stdout=log,
+                                       stderr=subprocess.STDOUT, check=True)
+                expanded_runner = save_runner(a.out / "host-build", a.out / "runner-expanded")
+                summary["expanded_packed_correction_runner_sha256"] = sha(expanded_runner)
+                if sha(expanded_runner) == sha(candidate_runner):
+                    raise ValueError("expanded runner identical to P6")
+        if a.extend_packed_correction:
+            arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "candidate")]
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
+                       PS2_IOP_FAST_QUIET_TURNS="0", PS2_SPU2_CLOCK_FAST_PATH="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
+                       PS2_PROFILE_EE_PHASES="0")
+        elif a.iop_service:
             # All arms use the exact same isolated P6 runner and inventory.
             arms = [(name, 0, 1, 0, 0) for name in ("baseline", "control", "quiet", "spu2-clock")]
             env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_COALESCE_IDLE_TURNS="0",
@@ -407,7 +480,7 @@ def main():
                 (f"poll-{stride}", 0, stride, 0, 0) for stride in a.poll_strides]
         else:
             arms = [("baseline", 1, 1, 0, 0), ("control", 1, 1, 0, 0), ("candidate", 0, 1, 0, 0)]
-        arms = [(*arm, int(a.attribute_batched or a.packed_correction or a.iop_service or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
+        arms = [(*arm, int(a.attribute_batched or a.packed_correction or a.iop_service or a.extend_packed_correction or bool(a.batch_vu1_limits) or (a.batch_vu1 and arm[0] == "candidate")),
                  int(arm[0].split("-")[1]) if arm[0].startswith("batch-") else 8)
                 for arm in arms]
         summary["arms"] = arms
@@ -439,10 +512,13 @@ def main():
                 if a.iop_service:
                     arm_env.update(PS2_IOP_FAST_QUIET_TURNS=str(int(name == "quiet")),
                                    PS2_SPU2_CLOCK_FAST_PATH=str(int(name == "spu2-clock")))
-                a.runner = (candidate_runner if a.iop_service or
-                            (a.packed_correction and name == "candidate") else control_runner)
+                if a.extend_packed_correction:
+                    a.runner = expanded_runner if name == "candidate" else candidate_runner
+                else:
+                    a.runner = (candidate_runner if a.iop_service or
+                                (a.packed_correction and name == "candidate") else control_runner)
                 row = run_one(a, library, folder, arm_env)
-                if a.packed_correction or a.iop_service:
+                if a.packed_correction or a.iop_service or a.extend_packed_correction:
                     row["runner_sha256"] = sha(a.runner)
                 row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
                            prepare_unpack=prepare_unpack, reuse_staged_code=reuse_code,
@@ -456,6 +532,11 @@ def main():
                                                  int(a.batch_vu1_probe), batch_limit))
                     if a.attribute_batched:
                         row["attribution"] = profile_attribution(folder, name, a.max_dispatches)
+                    if a.extend_packed_correction:
+                        row["packed_target_work"] = packed_target_work(
+                            read_json(folder / "report.json"), P6_TARGETS | P8_EXTRA_TARGETS)
+                        row["iop_service"] = iop_service_evidence(
+                            (folder / "stdout.log").read_bytes(), a.max_dispatches, False, False)
                     if a.iop_service:
                         row["iop_service"] = iop_service_evidence(
                             (folder / "stdout.log").read_bytes(), a.max_dispatches,
@@ -503,6 +584,18 @@ def main():
                     mean = statistics.mean((x, y))
                     comparison["wall_seconds"] = {"aa_percent": abs(x-y)/mean*100,
                                                    "gain_percent": (mean-z)/mean*100}
+                if a.extend_packed_correction:
+                    for key, values in (
+                            ("wall_seconds", [row["wall_seconds"] for row in
+                                              (group[0], group[1], candidate)]),
+                            ("worker_execution_ns", [row["worker"]["worker_execution_ns"] for row in
+                                                     (group[0], group[1], candidate)])):
+                        x, y, z = values
+                        mean = statistics.mean((x, y))
+                        if mean <= 0:
+                            raise ValueError("missing performance measurement: " + key)
+                        comparison[key] = {"aa_percent": abs(x-y)/mean*100,
+                                           "gain_percent": (mean-z)/mean*100}
                 group_result[candidate["arm"]] = comparison
             summary.setdefault("comparisons", []).append(group_result if a.poll_strides or a.batch_vu1_limits or a.iop_service else group_result["candidate"])
         if hashes != {key: sha(path) for key, path in inputs.items()} or inventory != receipt(control):
@@ -514,6 +607,7 @@ def main():
     with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as z:
         for path in [result, *a.out.glob("*.log"),
                      *a.out.glob("packed-correction/p5t-inventory.json"),
+                     *a.out.glob("packed-correction-expanded/p5t-inventory.json"),
                      *(path for row in summary["runs"] for path in (a.out / row["folder"]).rglob("*") if path.is_file())]:
             z.write(path, path.relative_to(a.out).as_posix())
     print("Gameplay comparison archive:", a.out.with_suffix(".zip"), flush=True)

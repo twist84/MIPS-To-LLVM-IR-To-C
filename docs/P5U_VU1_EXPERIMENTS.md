@@ -460,3 +460,37 @@ coalescing and ready-cache experiments disabled. Parse actual policy,
 quiet attempts/advances/cycles, SPU2 coverage, logical turns and debt.
 Zero-coverage candidates are not evidence of optimisation benefit.
 Do not combine or promote until measured. New CI pending.
+
+### P7 results and P8 incremental packed correction coverage
+
+P7 8/8 complete, no archive error; every framebuffer matches P5u,
+2509 fields, 2446 PAD polls, 582 scripted polls, 55 native programs,
+zero worker rejection/failure/wait, fallback or IOP debt. All eight
+runner hashes match. A/A/quiet/clock means: wall 34.93775/34.95350/
+34.71950s, field-window 35.37893/35.58972/35.40436 Hz, final-5M
+35.16418/35.28407/35.16108 Hz. Quiet skipped 22.677M/22.679M
+kernel invocations (62.5% of service batches); clock fast path exercised
+93.296M/93.301M times. Neither improves sustained gameplay beyond
+A/A noise in both repeats. Clock whole-process gains 0.604/0.646%
+are not sustained gameplay evidence. Quiet final-5M gains
+0.539/0.143% versus A/A 0.104/0.190%. Keep both opt-in, do not
+combine or promote. P7 parent and standalone R5900 CI 8/8 green.
+
+P8 --extend-packed-correction tests incremental coverage of the
+already validated exact narrow Booth correction. Use the authenticated
+P6 two-module inventory in A/A controls and a five-module inventory
+in B. Additional exact PC:hash pairs 0130:d24243d85623a7b6,
+0420:98852bb5a156b5ea, 05a0:bf5c11d796155398. Prior differential
+window attributes 22.67% of compiled VU1 worker execution time to
+these three; top five 96.91%. Program attribution is not evidence
+that individual multiply sites dominate. Reuse original static
+receipt, original compiler flags and table, require both P6 objects
+changed vs original and same IR/normalized objects in both arms;
+50 non-target objects preserved and at least one additional object
+must actually change. Archive both inventories and exact work
+counts, compare worker execution and total wall plus both gameplay
+windows. All five target identities must execute natively in each
+run. Two A/A/B repeats; eight-launch batches, stride 1, field join
+off; P7 IOP options disabled. No new arithmetic semantics, no source
+lowering change, no active inventory overwrite or IR recovery.
+No measured incremental gain or default promotion yet.
