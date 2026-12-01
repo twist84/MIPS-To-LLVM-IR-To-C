@@ -43,6 +43,24 @@ normalize:
         pass
     else:
         raise SystemExit("profile instrumentation accepted IR without vu_mul4")
+    import json
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        capture = root / "0620-test.bin"
+        capture.write_bytes(bytes(16384))
+        receipt = root / "receipt.json"
+        receipt.write_text(json.dumps({"programs": [{
+            "capture": capture.name, "capture_sha256": MODULE.digest(capture),
+            "entry_pc": 0x620}]}))
+        assert MODULE.matching_static_captures(root, receipt) == [capture]
+        capture.write_bytes(b"changed")
+        try:
+            MODULE.matching_static_captures(root, receipt)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("changed static capture accepted")
     print("VU1 multiply correction profile instrumentation: PASS")
 
 

@@ -259,7 +259,8 @@ def build_static(args, clang, recomp, captures, out):
             start = int(capture.stem.split("-", 1)[0], 16)
             ir = ir_dir / f"program_{index}.ll"
             result = subprocess.run(
-                [str(recomp.resolve()), str(capture.resolve()), hex(start), str(ir)],
+                [str(recomp.resolve()), str(capture.resolve()), hex(start), str(ir)] +
+                (["--scalar-readiness"] if args.scalar_readiness else []),
                 capture_output=True, text=True)
             if result.returncode == 3:
                 ir.unlink(missing_ok=True)
@@ -279,6 +280,8 @@ def build_static(args, clang, recomp, captures, out):
         supported = [row for row in lifted if row is not None]
         if not supported:
             raise ValueError("no supported VU1 captures")
+        if args.match_static_receipt is not None and len(supported) != len(captures):
+            raise ValueError("matched static inventory lost a supported program")
         def emit_one(item):
             index, (_, capture, capture_hash, start, source) = item
             ir = ir_dir / f"program_{index}.ll"
@@ -287,7 +290,9 @@ def build_static(args, clang, recomp, captures, out):
             obj = stage / f"program_{index}{ext}"
             subprocess.run([clang, *flags, "-c", str(ir), "-o", str(obj)], check=True)
             return {"capture": capture, "capture_sha256": capture_hash, "entry_pc": start,
-                    "ir_sha256": digest(ir), "object": obj.name, "object_sha256": digest(obj)}
+                    "ir_sha256": digest(ir), "object": obj.name, "object_sha256": digest(obj),
+                    "q_sync_sites": source.count("call void @vu_q_sync("),
+                    "p_sync_sites": source.count("call void @vu_scalar_sync(")}
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             inventory = list(pool.map(emit_one, enumerate(supported)))
         table = ir_dir / "table.ll"
@@ -301,6 +306,9 @@ def build_static(args, clang, recomp, captures, out):
         (stage / receipt_name).write_text(json.dumps({
             "compiler": subprocess.check_output([clang, "--version"], text=True),
             "compiler_flags": flags, "recompiler_sha256": digest(recomp),
+            "scalar_readiness": args.scalar_readiness,
+            "profile_mul_corrections": args.profile_mul_corrections,
+            "matched_static_receipt_sha256": digest(args.match_static_receipt) if args.match_static_receipt else None,
             "programs": inventory, "table_sha256": digest(stage / ("table" + ext)),
             "interpreter_only": [capture.name for capture, row in zip(captures, lifted) if row is None],
         }, indent=2) + "\n", encoding="utf-8")
@@ -315,6 +323,25 @@ def build_static(args, clang, recomp, captures, out):
             raise
     print(f"VU1 static AOT: {len(inventory)}/{len(captures)} captures compiled in {out}")
     return 0
+
+
+def matching_static_captures(capture_dir, receipt_path):
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    rows = receipt["programs"]
+    names = [row["capture"] for row in rows]
+    if not names or names != sorted(set(names)):
+        raise ValueError("static receipt must contain unique sorted captures")
+    captures = []
+    for row in rows:
+        name = row["capture"]
+        if Path(name).name != name or not name.endswith(".bin"):
+            raise ValueError("invalid static capture name")
+        path = capture_dir / name
+        if (not path.is_file() or digest(path) != row["capture_sha256"] or
+                int(path.stem.split("-", 1)[0], 16) != row["entry_pc"]):
+            raise ValueError("static receipt capture differs: " + name)
+        captures.append(path)
+    return captures
 
 
 def matching_captures(capture_dir, baseline, suffix, march):
@@ -339,6 +366,10 @@ def main():
     parser.add_argument("--capture", type=Path)
     parser.add_argument("--out", type=Path, help="Explicit output for experimental packaging")
     parser.add_argument("--static-only", action="store_true", help="Build only the static inventory")
+    parser.add_argument("--scalar-readiness", action="store_true",
+                        help="experimental Q/P readiness IR analysis; requires matched static inventory")
+    parser.add_argument("--match-static-receipt", type=Path,
+                        help="build exactly the supported captures authenticated by a static receipt")
     parser.add_argument("--opt", choices=("0", "1", "2", "3"), default="3")
     parser.add_argument("--march", choices=("generic", "native"), default="generic",
                         help="native tunes for this host only; use a separate output directory")
@@ -350,6 +381,12 @@ def main():
     parser.add_argument("--package-set", action="store_true",
                         help="build matched individual, static and combined configurations")
     args = parser.parse_args()
+    if args.scalar_readiness and args.match_static_receipt is None:
+        parser.error("--scalar-readiness requires --match-static-receipt")
+    if args.match_static_receipt is not None and (
+            not args.static_only or args.out is None or args.match_inventory is not None or
+            args.package_set or args.profile_mul_corrections):
+        parser.error("--match-static-receipt requires --static-only and fresh explicit --out")
     suffix = ".dll" if os.name == "nt" else ".so"
     executable = "vu1_recomp.exe" if os.name == "nt" else "vu1_recomp"
     recomp = args.build_dir / executable
@@ -376,7 +413,15 @@ def main():
     if args.static_only and args.package_set:
         parser.error("--static-only and --package-set are mutually exclusive")
     out = args.out.resolve()
-    if args.match_inventory is not None:
+    if args.match_static_receipt is not None:
+        if out.exists() or args.match_static_receipt.resolve().is_relative_to(out):
+            parser.error("--match-static-receipt requires a fresh output directory")
+        try:
+            captures = matching_static_captures(args.capture, args.match_static_receipt)
+        except (KeyError, OSError, ValueError) as error:
+            parser.error(str(error))
+        print(f"Matched static VU1 inventory: {len(captures)} captures", flush=True)
+    elif args.match_inventory is not None:
         baseline = args.match_inventory.resolve()
         if out == baseline or (out.exists() and any(out.iterdir())):
             parser.error("--match-inventory requires a fresh output directory")
