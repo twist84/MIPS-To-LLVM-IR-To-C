@@ -81,8 +81,8 @@ def mul_probe(ir):
             f"  %{q}_a = getelementptr [{size} x {{i128, i128, i8}}], ptr @p5s_cache{slot}, i64 0, i64 %{q}_idx, i32 0",
             f"  %{q}_b = getelementptr [{size} x {{i128, i128, i8}}], ptr @p5s_cache{slot}, i64 0, i64 %{q}_idx, i32 1",
             f"  %{q}_valid = getelementptr [{size} x {{i128, i128, i8}}], ptr @p5s_cache{slot}, i64 0, i64 %{q}_idx, i32 2",
-            f"  %{q}_old_a = load i128, ptr %{q}_a, align 16",
-            f"  %{q}_old_b = load i128, ptr %{q}_b, align 16",
+            f"  %{q}_old_a = load i128, ptr %{q}_a, align 1",
+            f"  %{q}_old_b = load i128, ptr %{q}_b, align 1",
             f"  %{q}_old_valid = load i8, ptr %{q}_valid, align 1",
             f"  %{q}_eq_a = icmp eq i128 %{q}_old_a, %ak",
             f"  %{q}_eq_b = icmp eq i128 %{q}_old_b, %bk",
@@ -91,8 +91,8 @@ def mul_probe(ir):
             f"  %{q}_hit = and i1 %{q}_eq, %{q}_v",
             f"  %{q}_inc = zext i1 %{q}_hit to i64",
             counter(slot, q + "_count", f"%{q}_inc").rstrip(),
-            f"  store i128 %ak, ptr %{q}_a, align 16",
-            f"  store i128 %bk, ptr %{q}_b, align 16",
+            f"  store i128 %ak, ptr %{q}_a, align 1",
+            f"  store i128 %bk, ptr %{q}_b, align 1",
             f"  store i8 1, ptr %{q}_valid, align 1"]
     return "\n".join(prefix) + "\n" + "\n".join(body + ["  ret void", "}", ""]) + ir, {
         "vector_mul_entry_sites": 1, "static_vector_mul_call_sites": ir.count("call { <4 x i32>, <4 x i1>, <4 x i1> } @vu_mul4("),
@@ -126,7 +126,7 @@ def memory_probe(ir, index):
         if not match and used:
             access = re.fullmatch(
                 r"  (?:(?:%[-\w.]+ = load (i32|<4 x i32>)), ptr (%[-\w.]+), align 1|"
-                r"store (i32|<4 x i32>) [^,]+, ptr (%[-\w.]+), align 1)", line)
+                r"store (i32|<4 x i32>) .+, ptr (%[-\w.]+), align 1)", line)
             if not access or len(used) != 1:
                 raise ValueError("unclassified derived memory-pointer use: " + line)
             read = access[1] is not None
@@ -176,6 +176,8 @@ exit:
 
 
 def instrument(ir, index, mode):
+    if mode not in COUNTERS:
+        raise ValueError("unknown IR probe mode")
     if "@p5s_" in ir or "@ee_vu1_mul_profile_" in ir:
         raise ValueError("expected uninstrumented packaged IR")
     source, detail = mul_probe(ir) if mode == "mul-reuse" else memory_probe(ir, index)

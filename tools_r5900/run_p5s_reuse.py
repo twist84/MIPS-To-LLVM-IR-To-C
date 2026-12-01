@@ -163,7 +163,7 @@ def main():
         p.error("Windows native O5, 1–16 jobs and a complete late dispatch window required")
     if a.out.exists() or a.out.with_suffix(".zip").exists() or any(
             a.out.is_relative_to(path) or path.is_relative_to(a.out)
-            for path in (a.profile, a.disc, a.build_dir, a.recording, a.elf)):
+            for path in (a.profile, a.disc, a.build_dir, a.recording, a.elf, a.async_recording) if path is not None):
         p.error("fresh isolated output required")
     if (any(not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{16}", target) for target in a.targets) or
             len(set(target.lower() for target in a.targets)) != 2):

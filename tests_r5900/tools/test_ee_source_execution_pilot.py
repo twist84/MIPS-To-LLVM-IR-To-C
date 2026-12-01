@@ -165,4 +165,102 @@ if __name__ == "__main__":
     assert execution_report_digest(report, True) == execution_report_digest(altered, True)
     altered["guest_instruction_attempts"] += 1
     assert execution_report_digest(report, True) != execution_report_digest(altered, True)
+    from vu1_reuse_probe import instrument, mixed_table, code_identity
+    from run_p5s_reuse import differing_fields
+    import ctypes
+    import shutil
+    import subprocess
+    assert code_identity('@vu1_code = private constant [1 x i8] c"\\00"') == "af63bd4c8601b7df"
+    rejected(lambda: code_identity('@vu1_code = private constant [2 x i8] c"\\00"'))
+    table = mixed_table(3, {1})
+    assert table.count("ptr null") == 2
+    assert "ptr @ee_vu1_program_1, ptr @ee_vu1_mul_profile_1" in table
+    assert differing_fields({"worker": {"polls": 3}}, {"worker": {"polls": 5}}) == {
+        "worker.polls": [3, 5]}
+    mul = """define internal { <4 x i32>, <4 x i1>, <4 x i1> } @vu_mul4(<4 x i32> %lhs, <4 x i32> %rhs) alwaysinline {
+entry:
+  %value = mul <4 x i32> %lhs, %rhs
+  %r = insertvalue { <4 x i32>, <4 x i1>, <4 x i1> } zeroinitializer, <4 x i32> %value, 0
+  ret { <4 x i32>, <4 x i1>, <4 x i1> } %r
+}
+define i32 @probe(i32 %a, i32 %b) {
+entry:
+  %av0 = insertelement <4 x i32> zeroinitializer, i32 %a, i32 0
+  %bv0 = insertelement <4 x i32> zeroinitializer, i32 %b, i32 0
+  %av = shufflevector <4 x i32> %av0, <4 x i32> zeroinitializer, <4 x i32> zeroinitializer
+  %bv = shufflevector <4 x i32> %bv0, <4 x i32> zeroinitializer, <4 x i32> zeroinitializer
+  %r = call { <4 x i32>, <4 x i1>, <4 x i1> } @vu_mul4(<4 x i32> %av, <4 x i32> %bv)
+  %v = extractvalue { <4 x i32>, <4 x i1>, <4 x i1> } %r, 0
+  %lane = extractelement <4 x i32> %v, i32 0
+  ret i32 %lane
+}
+"""
+    mem = """define dso_local hidden i32 @ee_vu1_program_0(ptr %data) {
+entry:
+  %p0 = getelementptr i8, ptr %data, i32 0
+  %a = load i32, ptr %p0, align 1
+  %p1 = getelementptr i8, ptr %data, i32 0
+  store i32 9, ptr %p1, align 1
+  %p2 = getelementptr i8, ptr %data, i32 4
+  store i32 7, ptr %p2, align 1
+  %p3 = getelementptr i8, ptr %data, i32 4
+  %b = load i32, ptr %p3, align 1
+  %p4 = getelementptr i8, ptr %data, i32 0
+  %c = load i32, ptr %p4, align 1
+  %sum = add i32 %a, %b
+  ret i32 %sum
+}
+define i32 @probe(ptr %data) {
+entry:
+  %v = call i32 @ee_vu1_program_0(ptr %data)
+  ret i32 %v
+}
+"""
+    observed_mul, detail = instrument(mul, 0, "mul-reuse")
+    assert detail["static_vector_mul_call_sites"] == 1
+    assert "icmp eq i128" in observed_mul and "@p5s_cache2" in observed_mul
+    observed_mem, detail = instrument(mem, 0, "memory-footprint")
+    assert detail["direct_load_sites"] == 3 and detail["direct_store_sites"] == 2
+    rejected(lambda: instrument(mem.replace("ret i32 %sum", "call void @unknown(ptr %data)\n  ret i32 %sum"),
+                                0, "memory-footprint"))
+    rejected(lambda: instrument(observed_mul, 0, "mul-reuse"))
+    # Exercise actual generated instructions when Clang is available on Linux.
+    # The fixture uses only opaque-pointer LLVM IR and no production dependencies.
+    clang = shutil.which("clang")
+    if clang and sys.platform.startswith("linux"):
+        wrapper = """
+define void @read_counts(ptr %out) {
+entry:
+  call void @ee_vu1_mul_profile_0(ptr %out)
+  ret void
+}
+"""
+        with TemporaryDirectory() as temp:
+            for mode, source in (("mul", observed_mul), ("mem", observed_mem)):
+                ir = Path(temp) / (mode + ".ll")
+                lib = Path(temp) / (mode + ".so")
+                ir.write_text(source + wrapper)
+                subprocess.run([clang, "-O2", "-shared", "-fPIC", "-Wno-override-module",
+                                str(ir), "-o", str(lib)], check=True)
+                native = ctypes.CDLL(str(lib))
+                counts = (ctypes.c_uint64 * 3)()
+                native.read_counts.argtypes = [ctypes.POINTER(ctypes.c_uint64)]
+                native.read_counts.restype = None
+                if mode == "mul":
+                    native.probe.argtypes = [ctypes.c_int32, ctypes.c_int32]
+                    native.probe.restype = ctypes.c_int32
+                    assert native.probe(3, 7) == native.probe(3, 7) == 21
+                    assert native.probe(7, 3) == 21  # ordered inputs are distinct
+                    native.read_counts(counts)
+                    assert list(counts) == [3, 1, 1]
+                else:
+                    native.probe.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
+                    native.probe.restype = ctypes.c_int32
+                    data = (ctypes.c_uint32 * 4096)()
+                    data[0] = 5
+                    assert native.probe(data) == 12
+                    assert native.probe(data) == 16
+                    native.read_counts(counts)
+                    assert list(counts) == [2, 2, 4]
+    print("P5s exact ordered multiply keys, mixed table and direct memory footprint fixtures passed")
     print("P5p/P5q accounting, VU1 provenance, flag folding and asynchronous gate fixtures passed")
