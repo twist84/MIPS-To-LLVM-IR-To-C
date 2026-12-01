@@ -462,6 +462,124 @@ def diagnostic_evidence(folder, trace, snapshot_ms):
             "progress_samples": len(progress), "last_progress_report_ms": float(progress[-1][1])}
 
 
+def prepare_host_pgo(a, env, config, inventory_dir, thin_runner, library,
+                     reference, guest_hashes, summary):
+    """Train a separate Clang host build and retain ThinLTO-only controls."""
+    compilers = [arg.split("=", 1)[1] for arg in config
+                 if arg.startswith("-DCMAKE_CXX_COMPILER=")]
+    if len(compilers) != 1:
+        raise ValueError("host PGO requires an explicit configured Clang compiler")
+    compiler = Path(compilers[0]).resolve()
+    profdata_tool = compiler.with_name("llvm-profdata.exe" if os.name == "nt" else "llvm-profdata")
+    if not compiler.is_file() or not profdata_tool.is_file():
+        raise ValueError("host PGO requires llvm-profdata beside the configured Clang compiler")
+    versions = {}
+    for name, tool in (("clang", compiler), ("llvm-profdata", profdata_tool)):
+        raw = subprocess.check_output([str(tool), "--version"], env=env, stderr=subprocess.STDOUT)
+        versions[name] = raw.decode("utf-8", errors="replace")
+    version_numbers = [re.search(r"(?i)\bversion\s+(\d+\.\d+\.\d+)", value)
+                       for value in versions.values()]
+    if not all(version_numbers) or version_numbers[0][1] != version_numbers[1][1]:
+        raise ValueError("Clang and llvm-profdata versions do not match")
+    (a.out / "host-pgo-tools.log").write_text(json.dumps(versions, indent=2) + "\n", encoding="utf-8")
+    base = [arg for arg in config if arg not in (
+        "-DEE_HOST_RUNTIME_IPO=OFF", "-DEE_HOST_RUNTIME_PGO=OFF")]
+    base += ["-DEE_HOST_RUNTIME_IPO=ON",
+             "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(inventory_dir / "vu1-objects.cmake")]
+
+    def build(mode, profile=None):
+        args = [*base, "-DEE_HOST_RUNTIME_PGO=" + mode]
+        if profile is not None:
+            args.append("-DEE_HOST_RUNTIME_PGO_DATA=" + str(profile))
+        for name, command in (
+                ("configure", args),
+                ("build", ["cmake", "--build", a.out / "host-build", "--config", "Release",
+                           "--target", "ee_game_runner", "--parallel", a.jobs, "--verbose"])):
+            with (a.out / ("host-pgo-" + mode.lower() + "-" + name + ".log")).open("wb") as log:
+                subprocess.run(list(map(str, command)), env=env, stdout=log,
+                               stderr=subprocess.STDOUT, check=True)
+        marker = ("Host runtime PGO: " + mode + " (Release)").encode()
+        log = (a.out / ("host-pgo-" + mode.lower() + "-build.log")).read_bytes()
+        flag = b"-fprofile-instr-generate" if mode == "GENERATE" else b"-fprofile-instr-use="
+        if (marker not in (a.out / ("host-pgo-" + mode.lower() + "-configure.log")).read_bytes()
+                or flag not in log or b"-flto=thin" not in log):
+            raise ValueError("missing host PGO/ThinLTO build evidence")
+        if mode == "USE" and b"-fprofile-instr-generate" in log:
+            raise ValueError("instrumentation leaked into PGO-use build")
+        return save_runner(a.out / "host-build", a.out / ("runner-pgo-" + mode.lower()))
+
+    generated = build("GENERATE")
+    profile_dir = a.out / "host-pgo-profile"
+    profile_dir.mkdir()
+    raw_profile = profile_dir / "training.profraw"
+    merged = profile_dir / "training.profdata"
+    training_env = dict(env, LLVM_PROFILE_FILE=str(raw_profile),
+                        PS2_VU1_JOIN_AT_FIELD="0", PS2_VU1_BACKGROUND_POLL_STRIDE="1",
+                        PS2_VIF1_PREPARE_NARROW_UNPACK="0", PS2_VIF1_REUSE_STAGED_CODE="0",
+                        PS2_VIF1_BATCH_VU1_LAUNCHES="1", PS2_VIF1_BATCH_VU1_LIMIT="8",
+                        PS2_VIF1_BATCH_VU1_PROBE="0", PS2_VIF1_LAUNCH_SUFFIX_PROFILE="0",
+                        PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0",
+                        PS2_HOST_CORE_PLACEMENT="unrestricted")
+    training_env.update(fastmem_environment("baseline"))
+    a.runner = generated
+    folder = a.out / "host-pgo-training"
+    print("Host PGO training replay (excluded from measured comparisons)", flush=True)
+    row = run_one(a, library, folder, training_env)
+    summary["host_pgo_training"] = row
+    row["runner_sha256"] = sha(generated)
+    row.update(validate_gameplay(folder, row, a.max_dispatches, a.first_field,
+                                 a.last_field, 0, 1, 0, 0, False, 1, 0, 8))
+    row["fastmem"] = fastmem_evidence((folder / "stdout.log").read_bytes(), "baseline")
+    row["iop_service"] = iop_service_evidence((folder / "stdout.log").read_bytes(),
+                                              a.max_dispatches, False, False)
+    row["reference_image_match"] = row["image_sha256"] == reference["image_sha256"]
+    row["reference_work_match"] = all(row[key] == reference[key] for key in
+                                      ("final_fields", "pad_polls", "scripted_polls", "script_steps"))
+    # Instrumentation can perturb asynchronous work. Require the recorded
+    # script to finish and a comparable field count, but keep image/work
+    # discrepancies visible rather than treating training as a benchmark.
+    if (row["script_steps"] != reference["script_steps"] or
+            abs(row["final_fields"] - reference["final_fields"]) > reference["final_fields"] * .01 or
+            row["iop_service"]["debt"] or row["worker"]["controller_wait_calls"]):
+        raise ValueError("host PGO training workload or safety gate failed")
+    if not raw_profile.is_file() or not raw_profile.stat().st_size:
+        raise ValueError("training executable did not emit an instrumentation profile")
+    with (a.out / "host-pgo-merge.log").open("wb") as log:
+        subprocess.run([str(profdata_tool), "merge", "-o", str(merged), str(raw_profile)],
+                       env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+    counts = subprocess.check_output([str(profdata_tool), "show", "--counts", str(merged)],
+                                     env=env, stderr=subprocess.STDOUT)
+    (a.out / "host-pgo-profile-counts.log").write_bytes(counts)
+    for pattern in (rb"Total functions:\s*([0-9]+)", rb"Maximum function count:\s*([0-9]+)"):
+        match = re.search(pattern, counts)
+        if not match or not int(match[1]):
+            raise ValueError("merged host profile has no measured function counts")
+    profile_hashes = {"raw": sha(raw_profile), "merged": sha(merged)}
+    trained = build("USE", merged)
+    if len({sha(thin_runner), sha(generated), sha(trained)}) != 3:
+        raise ValueError("host PGO runners must differ")
+    dependencies = lambda runner: {path.name: sha(path) for path in runner.parent.glob("*.dll")}
+    if any(dependencies(runner) != dependencies(thin_runner) for runner in (generated, trained)):
+        raise ValueError("host PGO changed shared dependencies")
+    if guest_hashes != {path.relative_to(inventory_dir).as_posix(): sha(path)
+                        for path in inventory_dir.rglob("*") if path.is_file()}:
+        raise ValueError("host PGO changed P6 guest inputs")
+    if profile_hashes != {"raw": sha(raw_profile), "merged": sha(merged)}:
+        raise ValueError("host PGO profile changed during compilation")
+    summary["host_pgo_build"] = {
+        "control_runner_sha256": sha(thin_runner),
+        "training_runner_sha256": sha(generated),
+        "candidate_runner_sha256": sha(trained),
+        "profile_sha256": profile_hashes,
+        "shared_dependency_sha256": dependencies(trained),
+        "guest_input_sha256": guest_hashes,
+        "training_excluded_from_comparisons": True,
+        "same_workload_training": True,
+        "tool_versions": versions}
+    env.pop("LLVM_PROFILE_FILE", None)
+    return thin_runner, trained, {"host_pgo_raw": raw_profile, "host_pgo_merged": merged}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("profile", "elf", "disc", "out"):
@@ -515,9 +633,13 @@ def main():
                           help="compare input-only narrow UNPACK preparation at stride 1")
     variants.add_argument("--poll-strides", nargs="+", type=int, choices=(8, 32, 64),
                    help="compare these cadences against shared A/A stride-1 controls; all arms use field join off")
+    p.add_argument("--host-pgo", action="store_true",
+                   help="with --host-ipo, compare trained host PGO against ThinLTO-only controls")
     p.add_argument("--quad-confirm", action="store_true",
                    help="with --ee-fastmem and --repeats 3, counterbalance quad-only vs A/A and measure host CPU time")
     a = p.parse_args()
+    if a.host_pgo and not a.host_ipo:
+        p.error("--host-pgo requires --host-ipo")
     if a.host_ipo and a.repeats != 3:
         p.error("--host-ipo requires --repeats 3")
     if a.quad_confirm and (not a.ee_fastmem or a.repeats != 3):
@@ -548,7 +670,7 @@ def main():
         if a.host_ipo:
             config += ["-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
                        "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF",
-                       "-DEE_HOST_RUNTIME_IPO=OFF"]
+                       "-DEE_HOST_RUNTIME_IPO=OFF", "-DEE_HOST_RUNTIME_PGO=OFF"]
         inventory = receipt(control)
         if inventory["register_pilots"] or inventory["interpreter_only"]:
             raise ValueError("unmodified native static inventory required")
@@ -717,6 +839,15 @@ def main():
                        PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="0")
             _, p10_reference = authenticate_p10(a, hashes, env)
             summary["p10_reference_image_sha256"] = p10_reference["image_sha256"]
+            if a.host_pgo:
+                # P18's verified IPO runner is now the A/A control.
+                # Train separately; never time the instrumented executable
+                # as part of the performance comparison.
+                candidate_runner, ipo_runner, pgo_inputs = prepare_host_pgo(
+                    a, env, config, candidate, ipo_runner, library,
+                    p10_reference, guest_hashes, summary)
+                inputs.update(pgo_inputs)
+                hashes.update({key: sha(path) for key, path in pgo_inputs.items()})
         elif a.ee_fastmem:
             if len(changed) != len(P6_TARGETS):
                 raise ValueError("P6 control did not reproduce both native object changes")
@@ -1075,6 +1206,8 @@ def main():
     result.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as z:
         for path in [result, *a.out.glob("*.log"),
+                     *a.out.glob("host-pgo-training/*"),
+                     *a.out.glob("host-pgo-profile/*.profraw"), *a.out.glob("host-pgo-profile/*.profdata"),
                      *a.out.glob("packed-correction/p5t-inventory.json"),
                      *a.out.glob("packed-correction-expanded/p5t-inventory.json"),
                      *a.out.glob("ee-hot-ir.zip"), *a.out.glob("ee-hot-profile-input.zip"),

@@ -902,3 +902,46 @@ Validate per-arm actual image/work and candidate-local VIF1
 gate; compare CPU, worker, wall and field throughput.
 No production promotion or Windows build claim before
 local and CI evidence.
+
+### P18 accepted opt-in ThinLTO and P19 host instrumentation PGO
+
+P18 nine Latin-rotated runs complete, all actual PPM SHA-256
+independently match reference, 40M dispatches, 2509 fields,
+2446/582 PAD polls, 43 script steps, 382023 VIF1 starts.
+Corrected candidate-local work gate passes 3/3. No worker
+failures/rejections/waits or IOP debt. Build log confirms
+55 -flto=thin occurrences; receipt records 114 identical P6
+guest-input files and unchanged wgpu_native.dll hash.
+Original binaries not in archive. A/A vs ThinLTO mean wall
+34.481667/33.937000s (-1.58% time), common field
+35.746526/36.363243Hz (+1.73%), final-5M
+35.360345/36.195310Hz (+2.36%), EE CPU
+28.375000/27.953125s (-1.49%), process CPU
+42.656250/42.119792s (-1.26%), VU1 worker
+12.407224/12.413722s (+0.052% time).
+All 12 primary wall/field/late/EE CPU comparisons exceed
+same-repeat A/A variation. Retain validated opt-in ThinLTO;
+default OFF pending broader compatibility. P18 parent 8/8
+and R5900 standalone CI green.
+
+P19 --host-ipo P10_ARCHIVE --host-pgo --repeats 3 keeps
+P18 ThinLTO-only runner as A/A and compares host Clang
+instrumentation PGO-use. New optional R5900 CMake modes
+OFF/GENERATE/USE on the same three host targets, require
+Clang GNU-style driver plus IPO, use atomic instrumentation
+updates during training and reject out-of-date profile data.
+Require llvm-profdata alongside the configured compiler,
+matching version, nonempty raw and merged profile counts.
+One separate training replay excluded from timed comparisons,
+same P6 inventory and original EE DLL, script completion,
+safe native workload and field count within 1% of reference.
+Record actual training image/work flags; training may differ
+due to instrumentation. Save raw/merged data and verbose
+generate/use logs, verify P6 guest inputs, shared DLL and
+profile hashes unchanged, separate runners and actual flags.
+Nine uninstrumented measured runs with Latin rotation, all
+fastmem disabled, unrestricted CPU accounting, corrected
+reference/candidate gates. Same retail workload used for
+training/evaluation; cannot infer generalization to other games.
+No guest IR generation, production default change, or verified
+Windows PGO result yet.
