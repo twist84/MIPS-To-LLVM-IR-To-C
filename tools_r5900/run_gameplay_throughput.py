@@ -11,6 +11,7 @@ import zipfile
 
 from replay_ee_dedup_experiment import (
     read_json, replay_environment, run_one, sha, terminal_budget, validate_raster_library,
+    late_execution_window,
 )
 from vu1_register_pilot import host_configuration, receipt, save_runner
 
@@ -98,7 +99,7 @@ def gameplay_window(raw, first, last):
             "dispatches_per_second": (b[0] - a[0]) / seconds}
 
 
-def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride):
+def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack):
     if run["returncode"] != 4 or not terminal_budget(folder, limit):
         raise ValueError("runner failed or did not reach requested dispatch budget")
     report = read_json(folder / "report.json")
@@ -112,6 +113,8 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride):
         raise ValueError("requested field policy not selected")
     if f"VU1 background poll stride: {poll_stride}".encode() not in stdout:
         raise ValueError("requested VU1 background poll cadence not selected")
+    if f"VIF1 prepare narrow UNPACK: {prepare_unpack}".encode() not in stdout:
+        raise ValueError("requested VIF1 preparation policy not selected")
     if b"VU1 deterministic first-service join: 0" not in stdout or b"VU1 deterministic observation join: 0" not in stdout:
         raise ValueError("deterministic diagnostic policy unexpectedly selected")
     raw = (folder / "stderr.log").read_bytes()
@@ -120,7 +123,16 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride):
     if not report["m2_gs_presentation"]["window_present_succeeded"]:
         raise ValueError("no successful window presentation")
     pad = scripted_polls(raw, report["m2_iop_sio2"]["pad0_polls"])
-    return {"window": gameplay_window(raw, first, last), **pad,
+    prepared = re.findall(rb"(?m)^VIF1 prepared narrow UNPACK: commands=(\d+) vectors=(\d+)\r?$", raw)
+    if len(prepared) != 1:
+        raise ValueError("missing prepared UNPACK summary")
+    commands, vectors = map(int, prepared[0])
+    if (not prepare_unpack and (commands or vectors)) or vectors < commands or vectors > 256 * commands:
+        raise ValueError("invalid prepared UNPACK accounting")
+    final_window = (late_execution_window(folder / "stderr.log", limit,
+                      begin=limit - 5000000, require_presents=True) if limit > 5000000 else None)
+    return {"window": gameplay_window(raw, first, last), "final_dispatch_window": final_window,
+            "prepared_unpack_commands": commands, "prepared_unpack_vectors": vectors, **pad,
             "final_pc": report["final_pc"],
             "final_fields": report["gs_fields_started"], "worker": worker,
             "vif1_starts": vif["vu_program_starts"], "native_pairs": aot["native_pairs"],
@@ -142,7 +154,10 @@ def main():
     p.add_argument("--max-dispatches", type=int, default=40000000)
     p.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     p.add_argument("--jobs", type=int, default=8)
-    p.add_argument("--poll-strides", nargs="+", type=int, choices=(8, 32, 64),
+    variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--prepare-unpack", action="store_true",
+                          help="compare input-only narrow UNPACK preparation at stride 1")
+    variants.add_argument("--poll-strides", nargs="+", type=int, choices=(8, 32, 64),
                    help="compare these cadences against shared A/A stride-1 controls; all arms use field join off")
     a = p.parse_args()
     for key, value in vars(a).items():
@@ -202,24 +217,28 @@ def main():
         a.runner = save_runner(a.out / "host-build", a.out / "runner")
         a.timeout_seconds = 600
         summary["runner_sha256"] = sha(a.runner)
-        if a.poll_strides:
-            arms = [("baseline", 0, 1), ("control", 0, 1)] + [
-                (f"poll-{stride}", 0, stride) for stride in a.poll_strides]
+        if a.prepare_unpack:
+            arms = [("baseline", 0, 1, 0), ("control", 0, 1, 0), ("candidate", 0, 1, 1)]
+        elif a.poll_strides:
+            arms = [("baseline", 0, 1, 0), ("control", 0, 1, 0)] + [
+                (f"poll-{stride}", 0, stride, 0) for stride in a.poll_strides]
         else:
-            arms = [("baseline", 1, 1), ("control", 1, 1), ("candidate", 0, 1)]
+            arms = [("baseline", 1, 1, 0), ("control", 1, 1, 0), ("candidate", 0, 1, 0)]
         summary["arms"] = arms
         for repeat in range(1, a.repeats + 1):
             group = []
-            for name, join, stride in arms:
+            for name, join, stride, prepare_unpack in arms:
                 folder = a.out / f"r{repeat}-{name}"
-                print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride}", flush=True)
+                print(f"Gameplay r{repeat} {name}: field join={join} poll stride={stride} prepare unpack={prepare_unpack}", flush=True)
                 row = run_one(a, library, folder, dict(env, PS2_VU1_JOIN_AT_FIELD=str(join),
-                              PS2_VU1_BACKGROUND_POLL_STRIDE=str(stride)))
-                row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride, folder=folder.name)
+                              PS2_VU1_BACKGROUND_POLL_STRIDE=str(stride),
+                              PS2_VIF1_PREPARE_NARROW_UNPACK=str(prepare_unpack)))
+                row.update(repeat=repeat, arm=name, field_join=join, poll_stride=stride,
+                           prepare_unpack=prepare_unpack, folder=folder.name)
                 summary["runs"].append(row)
                 try:
                     row.update(validate_gameplay(folder, row, a.max_dispatches,
-                                                 a.first_field, a.last_field, join, stride))
+                                                 a.first_field, a.last_field, join, stride, prepare_unpack))
                 except (OSError, KeyError, ValueError) as error:
                     row["error"] = str(error)
                     raise ValueError(f"{folder.name}: {error}") from error
@@ -231,6 +250,14 @@ def main():
                     x, y, z = (row["window"][key] for row in (group[0], group[1], candidate))
                     mean = statistics.mean((x, y))
                     comparison[key] = {"aa_percent": abs(x-y)/mean*100, "gain_percent": (z-mean)/mean*100}
+                if candidate["final_dispatch_window"] is not None:
+                    for key in ("guest_fields_per_second", "presents_per_second"):
+                        x, y, z = (row["final_dispatch_window"][key]
+                                   for row in (group[0], group[1], candidate))
+                        mean = statistics.mean((x, y))
+                        comparison["final_dispatch_" + key] = {
+                            "aa_percent": abs(x-y)/mean*100, "gain_percent": (z-mean)/mean*100}
+                comparison["prepared_unpack_exercised"] = candidate["prepared_unpack_commands"] > 0
                 polls = statistics.mean(row["worker"]["controller_poll_calls"] for row in group[:2])
                 comparison["poll_reduction_percent"] = (polls - candidate["worker"]["controller_poll_calls"]) / polls * 100 if polls else None
                 group_result[candidate["arm"]] = comparison

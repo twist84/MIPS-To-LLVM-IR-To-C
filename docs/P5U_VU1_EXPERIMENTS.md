@@ -154,3 +154,37 @@ runtime policy marker and records poll reduction separately from field
 and presentation throughput. Evaluate same-scene snapshots and ensure
 no device faults before selecting a cadence. Prioritize VIF UNPACK
 overlap if polling is not materially faster.
+
+### P2 results and P3 bounded UNPACK preparation
+
+P2: all eight executions reached the dispatch limit, zero reported
+worker failures, VIF rejects, IOP faults or native fallbacks. Stride
+1/8/32 mean field-window presents/s were 32.99/89.16/59.57; mean full
+process wall time 35.71/36.14/68.62 s. Worker poll reductions averaged
+approximately 89% and 97%. These are not comparable workload speedups:
+stride 8 reached field 2784.5 versus 2516.25 and executed ~9% fewer
+native VU pairs, with ~19% fewer committed GPU draws. Its final 5M
+dispatches averaged 30.06 Hz versus 32.76 Hz for stride 1. Stride 32
+finished at character selection in repeat 1 and a different costume
+in repeat 2. No polling cadence promotion. Retain stride 1.
+
+P3 adds opt-in PS2_VIF1_PREPARE_NARROW_UNPACK=1. After successful worker
+handoff, look ahead at up to eight commands in the same staged DMA
+packet, crossing only noninterrupting NOP/STCYCL. Decode one complete
+unmasked V4-8/16 packet with STMOD=0 and CL=WL into bounded controller
+scratch. Apply expanded data only after the detached worker result
+returns and the parser reaches the original command; use actual
+post-launch TOPS, wrap, counts and ordered publication. No concurrent
+writes to VU memory, no speculative guest state, no extra DMA accepted.
+Unsupported commands/formats retain existing behavior. Counter totals
+describe applied staged commands, not necessarily committed transactions
+or measured simultaneous worker execution. The fixture compares signed/
+unsigned 8/16-bit data, TOPS/DBF wrap and cancellation with the sequential
+reference. This is input-preparation overlap, not yet general VIF
+double buffering or independent DMA transaction overlap.
+
+Use --prepare-unpack with two repeats (six executions), all arms stride
+1, field join off. Archive and compare both the field window and final
+5M dispatch window. A candidate with zero prepared commands did not
+exercise the optimization. Final images still need scene review;
+neither window alone establishes identical work.
