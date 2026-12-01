@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""P5s: independent LLVM IR reuse/footprint probes and async control isolation."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import zipfile
+
+from replay_ee_dedup_experiment import (
+    late_execution_window, read_json, record_count, replay_environment, replay_summary,
+    run_one, sha, terminal_budget, trace_comparison, validate_raster_library,
+)
+from run_p5r_memo_shadow import architectural_report, trace_identity
+from vu1_register_pilot import host_configuration, receipt, save_runner
+from vu1_reuse_probe import build_inventory, COUNTERS, TRANSPORT_FIELDS
+
+
+def differing_fields(left, right, prefix=""):
+    if isinstance(left, dict) and isinstance(right, dict):
+        rows = {}
+        for key in sorted(left.keys() | right.keys()):
+            path = prefix + "." + key if prefix else key
+            if key not in left or key not in right:
+                rows[path] = [left.get(key), right.get(key)]
+            else:
+                rows.update(differing_fields(left[key], right[key], path))
+        return rows
+    if isinstance(left, list) and isinstance(right, list) and len(left) == len(right):
+        rows = {}
+        for i, (a, b) in enumerate(zip(left, right)):
+            rows.update(differing_fields(a, b, f"{prefix}[{i}]"))
+        return rows
+    return {prefix: [left, right]} if left != right else {}
+
+
+def validate_probe(report, mode, targets):
+    rows = {}
+    for program in report["vu1_aot"]["program_profiles"]:
+        identity = (program["pc"], program["code_fnv1a64"])
+        if "memo_shadow" in program:
+            raise ValueError("unexpected whole-invocation shadow profiler")
+        if "vu_mul_profile" not in program:
+            continue
+        if mode is None or identity not in targets or identity in rows:
+            raise ValueError("unexpected/duplicate IR probe export")
+        raw = program["vu_mul_profile"]
+        if set(raw) != set(TRANSPORT_FIELDS):
+            raise ValueError("unrecognized diagnostic transport")
+        values = [raw[field] for field in TRANSPORT_FIELDS]
+        if (any(type(value) is not int or value < 0 for value in values) or not values[0]):
+            raise ValueError("invalid/empty IR probe counts")
+        if mode == "mul-reuse":
+            if not 0 <= values[1] <= values[2] <= values[0]:
+                raise ValueError("inconsistent exact direct-mapped reuse counts")
+        elif mode == "memory-footprint":
+            if (values[0] != program["native_runs"] or
+                    any(value > values[0] * 4096 for value in values[1:])):
+                raise ValueError("inconsistent direct memory footprint")
+        else:
+            raise ValueError("unknown probe")
+        rows[identity] = {"pc": identity[0], "code_fnv1a64": identity[1],
+                          "native_runs": program["native_runs"],
+                          "compiled_exclusive_ns": program["compiled_exclusive_ns"],
+                          **dict(zip(COUNTERS[mode], values))}
+    if mode is not None and set(rows) != targets:
+        raise ValueError("missing exact probe targets")
+    normalized = architectural_report(report)
+    # Only this receipt-authenticated mode may remove these host-only counters.
+    for program in normalized["vu1_aot"]["program_profiles"]:
+        program.pop("vu_mul_profile", None)
+    return normalized, list(rows.values())
+
+
+def check_run(folder, row, polls, limit, vu_async, mode, targets):
+    pad = replay_summary(folder / "stderr.log")
+    if (row["returncode"] != 4 or not terminal_budget(folder, limit) or
+            pad != {"consumed": polls, "total": polls, "valid": True}):
+        raise ValueError("strict terminal/PAD gate failed: " + str(folder) + " " + str(pad))
+    report = read_json(folder / "report.json")
+    worker, aot = report["vu1_worker"], report["vu1_aot"]
+    if (not aot["native_pairs"] or aot["interpreter_fallbacks"] or
+            worker["enabled"] is not vu_async or (vu_async and not worker["collected_jobs"]) or
+            worker["host_failures"] or report["timing_observer_failed"] or report["m2_iop_guest_fault"]):
+        raise ValueError("native/timing gate failed: " + str(folder))
+    normalized, counts = validate_probe(report, mode, targets)
+    row.update(pad=pad, probes=counts, trace=trace_identity(folder / "stdout.log"),
+               image_sha256=sha(folder / "gs-webgpu.ppm"),
+               report_digest=hashlib.sha256(json.dumps(normalized,
+                   sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+               late=late_execution_window(folder / "stderr.log", limit, require_presents=True))
+    return normalized
+
+
+def run_group(a, library, runners, env, name, recording, vu_async, gs_async):
+    directory = a.out / name
+    directory.mkdir()
+    phase = {"runs": {}, "error": None, "admitted": False,
+             "vu1_async": vu_async, "gs_async": gs_async,
+             "recording_sha256": sha(recording)}
+    args = argparse.Namespace(elf=a.elf, disc=a.disc, max_dispatches=a.max_dispatches,
+                              timeout_seconds=600)
+    env = dict(env, PS2_VU1_ASYNC=str(int(vu_async)), PS2_GS_ASYNC=str(int(gs_async)),
+               PS2_PAD0_REPLAY=str(recording), PS2_VU1_WORKER_PROFILE=str(int(vu_async)))
+    try:
+        polls = record_count(recording)
+        reference = None
+        for arm, runner, mode in runners:
+            print(f"P5s {name}: {arm}", flush=True)
+            folder = directory / arm
+            args.runner = runner
+            row = run_one(args, library, folder, env)
+            phase["runs"][arm] = row
+            try:
+                normalized = check_run(folder, row, polls, a.max_dispatches, vu_async, mode, a.targets)
+                if reference is None:
+                    reference = normalized
+                else:
+                    base = phase["runs"]["baseline"]
+                    trace = trace_comparison(directory / "baseline" / "stdout.log", folder / "stdout.log")
+                    row["trace_comparison"] = trace
+                    row["report_differences"] = differing_fields(reference, normalized)
+                    if (not trace["common_samples"] or trace["different_common_samples"] or
+                            trace["unpaired_samples"] or any(row[k] != base[k] for k in
+                            ("image_sha256", "trace", "report_digest", "pad"))):
+                        raise ValueError("strict A/A or probe comparison failed: " + arm)
+                row["admitted"] = True
+            except (OSError, ValueError, KeyError) as error:
+                row["error"] = str(error)
+                row["admitted"] = False
+                # Independent probes can still be measured after another probe
+                # fails, but never run candidates after a failed A/A control.
+                if arm in ("baseline", "control"):
+                    raise
+        if sha(recording) != phase["recording_sha256"]:
+            raise ValueError("PAD input changed")
+        phase["admitted"] = all(row["admitted"] for row in phase["runs"].values())
+    except (OSError, ValueError, KeyError) as error:
+        phase["error"] = str(error)
+    return phase
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ("profile", "elf", "disc", "recording", "out"):
+        p.add_argument("--" + key, required=True, type=Path)
+    p.add_argument("--build-dir", type=Path, default=Path("build"))
+    p.add_argument("--async-recording", type=Path)
+    p.add_argument("--sync-only", action="store_true")
+    p.add_argument("--both-async", action="store_true", help="also repeat the already-divergent combined async controls")
+    p.add_argument("--targets", nargs=2, default=("0730:80e18246ed4922d9", "0620:a915d89f3ba0632f"))
+    p.add_argument("--jobs", type=int, default=8)
+    p.add_argument("--max-dispatches", type=int, default=40000000)
+    a = p.parse_args()
+    for key, value in vars(a).items():
+        if isinstance(value, Path):
+            setattr(a, key, value.resolve())
+    if (os.name != "nt" or not 1 <= a.jobs <= 16 or
+            not 27500000 < a.max_dispatches <= 0xffffffff):
+        p.error("Windows native O5, 1–16 jobs and a complete late dispatch window required")
+    if a.out.exists() or a.out.with_suffix(".zip").exists() or any(
+            a.out.is_relative_to(path) or path.is_relative_to(a.out)
+            for path in (a.profile, a.disc, a.build_dir, a.recording, a.elf)):
+        p.error("fresh isolated output required")
+    if (any(not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{16}", target) for target in a.targets) or
+            len(set(target.lower() for target in a.targets)) != 2):
+        p.error("two distinct PC:code identity pairs required")
+    a.targets = {(int(target[:4], 16), target[5:].lower()) for target in a.targets}
+    if any(pc >= 0x4000 or pc & 7 for pc, _ in a.targets):
+        p.error("unaligned or out-of-range PC")
+    root = Path(__file__).resolve().parents[1]
+    a.out.mkdir(parents=True)
+    summary = {"schema": "ee-p5s-reuse-v1", "production_promotion": False,
+               "phases": {}, "inventories": {}, "error": None}
+    try:
+        library, _, _ = validate_raster_library(a.profile, a.elf)
+        config, control = host_configuration(root, a.build_dir, a.out / "host-build")
+        if a.out.is_relative_to(control.parent) or control.is_relative_to(a.out):
+            raise ValueError("output overlaps static inventory")
+        inventory = receipt(control)
+        if inventory["register_pilots"] or inventory["interpreter_only"]:
+            raise ValueError("unmodified static VU1 control required")
+        env = replay_environment(root)
+        env.update(PS2_VU1_AOT="static", PS2_VU1_REQUIRE_NATIVE="1",
+                   PS2_RUNTIME_PROFILE="1", PS2_PROFILE_EE_PHASES="0",
+                   PS2_REPORT_CLOCK_STRIDE="256", PS2_SKIP_DISABLED_PROFILE_SCOPES="1",
+                   PS2_EE_REUSE_EVENT_BUDGET="0", PS2_EE_SUCCESSOR_LINKS="0",
+                   PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_FAST_QUIET_TURNS="0",
+                   PS2_IOP_COALESCE_IDLE_TURNS="0", PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="0",
+                   PS2_P5Q_PRESENT_PROGRESS="1", PS2_VU1_MEMO_SHADOW="0",
+                   PS2_VU1_NATIVE_OVERLAP_PROFILE="0")
+        env.pop("PS2_VU1_WORKER_PROFILE_WINDOW", None)
+        for key in ("PS2_PROFILE_PCS", "PS2_PROFILE_HORIZON", "PS2_REPORT_HOTSPOTS",
+                    "PS2_REPORT_BOUNDARY_TIMING", "PS2_PROFILE_IOP_SERVICE", "PS2_PROFILE_IOP_KERNEL"):
+            env[key] = "0"
+        manifest = control.parent / "vu1-objects.cmake"
+        files = {"elf": a.elf, "dll": library, "static_receipt": control,
+                 "static_manifest": manifest, "recording": a.recording}
+        if a.async_recording:
+            files["async_recording"] = a.async_recording
+        if env.get("PS2_MEMCARD"):
+            files["memcard"] = Path(env["PS2_MEMCARD"])
+        if "memcard" not in files or not files["memcard"].is_file():
+            raise ValueError("set PS2_MEMCARD to the reference memory card")
+        summary["inputs"] = {key: sha(path) for key, path in files.items()}
+        summary["static_programs"] = len(inventory["programs"])
+        summary["targets"] = sorted(a.targets)
+        summary["environment"] = {k: v for k, v in env.items() if k.startswith("PS2_")}
+        clang = shutil.which("clang")
+        if clang is None:
+            candidate = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM/bin/clang.exe"
+            if candidate.is_file():
+                clang = str(candidate)
+        if clang is None:
+            raise ValueError("control clang is required")
+
+        def build(name, manifest):
+            for action, command in (
+                    ("configure", [*config, "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(manifest)]),
+                    ("build", ["cmake", "--build", a.out / "host-build", "--config", "Release",
+                               "--target", "ee_game_runner", "--parallel", a.jobs])):
+                print(f"P5s {name}: {action}", flush=True)
+                with (a.out / f"{name}-{action}.log").open("wb") as log:
+                    if subprocess.run(list(map(str, command)), env=env, stdout=log,
+                                      stderr=subprocess.STDOUT, check=False).returncode:
+                        raise ValueError(f"isolated runner {name} {action} failed")
+            runner = save_runner(a.out / "host-build", a.out / ("runner-" + name))
+            files["runner_" + name] = runner
+            summary["inputs"]["runner_" + name] = sha(runner)
+            return runner
+
+        baseline = build("control", manifest)
+        controls = [("baseline", baseline, None), ("control", baseline, None)]
+        # Build independently against exact copied control objects. Never regenerate
+        # the active EE IR or VU1 objects. A failed arm does not prevent other arms.
+        sync = list(controls)
+        for mode in COUNTERS:
+            try:
+                out = a.out / ("inventory-" + mode)
+                summary["inventories"][mode] = build_inventory(control, out, a.targets, mode, clang)
+                runner = build(mode, out / "vu1-objects.cmake")
+                sync.append((mode, runner, mode))
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+                summary["inventories"][mode] = {"error": str(error)}
+        summary["phases"]["sync"] = run_group(a, library, sync, env, "sync",
+                                              a.recording, False, False)
+        if not a.sync_only:
+            recording = a.async_recording or a.recording
+            for name, vu, gs in (("vu1-only", True, False), ("gs-only", False, True),
+                                 *((("both-async", True, True),) if a.both_async else ())):
+                summary["phases"][name] = run_group(a, library, controls, env, name, recording, vu, gs)
+        if {key: sha(path) for key, path in files.items()} != summary["inputs"] or receipt(control) != inventory:
+            raise ValueError("authenticated source inputs changed")
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        summary["error"] = str(error)
+    result = a.out / "p5s-reuse.json"
+    result.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    archive = a.out.with_suffix(".zip")
+    with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as z:
+        paths = [result, *a.out.glob("*.log"), *a.out.glob("inventory-*/p5s-inventory.json")]
+        for phase in summary["phases"]:
+            paths.extend(path for path in (a.out / phase).rglob("*") if path.is_file())
+        for path in sorted(paths):
+            z.write(path, path.relative_to(a.out).as_posix())
+    print("P5s reuse archive:", archive, flush=True)
+    return int(bool(summary["error"]) or len(summary["inventories"]) != len(COUNTERS) or
+               any("error" in row for row in summary["inventories"].values()) or
+               not summary["phases"] or any(not phase["admitted"] for phase in summary["phases"].values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
