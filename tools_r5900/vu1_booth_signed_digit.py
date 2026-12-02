@@ -4,7 +4,7 @@ import re
 
 from vu1_clz_experiment import function, logged, require, PROGRAM_SHA
 
-ROW_SHA = "61231e816a758496d68178bb1ebc6a55bdb3a98dd267b27a9465501fd1fc489e"
+ROW_SHA = "a05a29d0d69de44cd26b2c90c06f8ade7ccd1c367b686b9401b86f965659585d"
 ROW = "vu_mul_booth_row4"
 DELTA = "vu_mul_correction_delta4"
 MUL = "vu_mul4"
