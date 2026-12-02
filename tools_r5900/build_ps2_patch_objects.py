@@ -14,6 +14,7 @@ import sys
 from audit_ps2_patch_ir import inspect_comparison, scan_modules
 from compare_ps2_patch_ir import authenticate_projection, comparison_key
 from r5900_layout import GENERATED_DIR, RUNTIME_DIR
+from audit_ps2_patch_gameplay import coverage_delta, production_inventory
 import run_game
 import shared_ee_ir as shared_ir
 
@@ -137,10 +138,16 @@ def main():
                       evidence["unobserved_projected_instruction_comments"],
                   "emission_complete": False, "runtime_executed": False,
                   "linked": False}
+        prod, _, _ = production_inventory(elf, game, sources,
+                                          receipt["input_hashes"]["recompiler"], [])
+        coverage = coverage_delta(prod, meta)
+        report["production_coverage_delta"] = coverage
         if not args.emit:
             print(json.dumps(report, indent=2))
             report = None
             return 0
+        if coverage["missing_dispatch_entries"] or coverage["missing_production_block_pcs"]:
+            raise ValueError("cold candidate omits production gameplay coverage")
         if len(misses) > args.max_emit:
             raise ValueError(f"{len(misses)} misses exceed --max-emit={args.max_emit}")
         destination = directory / f"native-o{args.opt}"
