@@ -1,4 +1,4 @@
-# PS2 patch support — P1/P2
+# PS2 patch support — P1/P2/P3
 
 The initial fixture is the maintainer-supplied DE2DF62D PNACH, stored byte-for-byte under tests_r5900/fixtures/patches. It is not automatically installed or enabled. Only this revision is an initial regression target.
 
@@ -35,3 +35,14 @@ py -3.12 tools_r5900\project_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widesc
 Each row identifies file-backed mapping status, original and replacement words, ELF file offset, executable flag and original timing. Non-file-backed, unmapped, ambiguous and aliased writes or ELF-header modifications are refused. The output includes patched.elf and projection.json; it is not a launchable production cache. No original files are replaced. Do not upload or commit patched.elf (retail content). Return projection.json only.
 
 The explicit static projection changes initial bytes, not continuous VSync scheduling. It is an inspection artifact, not an assertion of PNACH runtime equivalence. Do not boot the projected ELF or put it in the normal generated cache until P3 validates integration and P6 addresses timing.
+
+## P3a: isolated IR discovery comparison
+
+Run the regression tests and compare the existing P2 projection against the unchanged original ELF:
+
+```bat
+py -3.12 -W error tests_r5900\tools\test_ps2_patch_ir.py
+py -3.12 tools_r5900\compare_ps2_patch_ir.py PS2_GAME\SLUS_214.42 --projection runtime\SLUS_214.42_DE2DF62D\experiments\patch-p2-widescreen --build-dir build
+```
+
+The tool reconstructs the entire projected image from the original ELF and current CRC-matched PNACH, verifies the receipt and every output byte, and uses the same existing ee_recomp binary for full discovery in both arms. It creates a fresh directory under generated/patches/<original-game-key>/<24-hex-key>, keyed by full projection provenance, recompiler SHA-256 and lowering source fingerprints. No production cache or prior generation is reused or overwritten. Existing output is refused. The comparison report distinguishes unchanged, changed, added and removed IR modules, and reports block-PC ownership and uncovered patch writes. Raw IR differences alone are not proof of semantic differences. Discovery is not complete dynamic reachability, and no native object emission or execution is performed. Return comparison.json and, if discovery fails, the corresponding discovery.log only; do not upload retail ELF or generated IR.
