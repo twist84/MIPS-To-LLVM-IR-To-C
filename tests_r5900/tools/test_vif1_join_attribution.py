@@ -144,6 +144,75 @@ class JoinProfileTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize_repeat_pgo_batch(rows[:-1] + [rows[-2]])
 
+    def test_hot_vu1_rank_and_source_capture(self):
+        import hashlib
+        import json
+        import tempfile
+        import zipfile
+        from replay_vif1_join_attribution import rank_hot_programs, capture_ranked_ir
+
+        def program(i, attempts, pairs, ns):
+            return dict(library_index=i, pc=0, code_fnv1a64="same-pc-hash",
+                        attempts=attempts, attempted_pairs=pairs, native_runs=attempts, native_pairs=pairs,
+                        profiled_attempts=attempts, profiled_pairs=pairs, compiled_exclusive_ns=ns)
+
+        def aot(rows):
+            return dict(programs=len(rows), program_profiles=rows,
+                        native_runs=sum(row["native_runs"] for row in rows),
+                        native_pairs=sum(row["native_pairs"] for row in rows))
+
+        before = aot([program(0, 1, 10, 100), program(1, 1, 10, 50)])
+        after = aot([program(0, 3, 30, 200), program(1, 3, 30, 350)])
+        terminal = aot([program(0, 4, 40, 500), program(1, 4, 40, 400)])
+        report = dict(vu1_aot=terminal, gs_fields_started=2509, runtime_profile={"enabled": False},
+                      vu1_worker=dict(compiled_attempted_pairs=80, attempted_pairs=80,
+                                      compiled_exclusive_ns=900, xgkick_exclusive_ns=50,
+                                      worker_execution_ns=1000))
+        def stderr(first, last):
+            return ("\n".join(["[vu1] worker_profile=1",
+                               "[vu1] worker profile snapshot dispatch=35000000 fields=2250 aot=" + json.dumps(first),
+                               "[vu1] worker profile snapshot dispatch=39500000 fields=2480 aot=" + json.dumps(last)]) +
+                    "\n").encode()
+
+        ranking = rank_hot_programs(report, stderr(before, after), 40000000)
+        self.assertEqual([row["library_index"] for row in ranking["full"]], [0, 1])
+        self.assertEqual([row["library_index"] for row in ranking["late"]], [1, 0])
+        self.assertEqual(ranking["late"][0]["compiled_exclusive_ns"], 300)
+        self.assertEqual(ranking["late"][0]["ns_per_pair"], 15)
+        duplicate = aot([program(0, 3, 30, 200), program(0, 3, 30, 350)])
+        with self.assertRaises(ValueError):
+            rank_hot_programs(report, stderr(before, duplicate), 40000000)
+        invalid = aot([program(0, 3, 30, 501), program(1, 3, 30, 350)])
+        with self.assertRaises(ValueError):
+            rank_hot_programs(report, stderr(before, invalid), 40000000)
+        mismatch = dict(report, vu1_worker=dict(report["vu1_worker"], compiled_exclusive_ns=899))
+        with self.assertRaises(ValueError):
+            rank_hot_programs(mismatch, stderr(before, after), 40000000)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "ir").mkdir()
+            files = {"p5t-inventory.json": b"{}", "vu1-objects.cmake": b"# test\n"}
+            rows = []
+            for index in range(2):
+                rows.append(f"[4 x ptr] [ptr @ee_vu1_aot_info_{index}, ptr @ee_vu1_aot_code_{index}, "
+                            f"ptr @ee_vu1_program_{index}, ptr null]")
+                files[f"ir/program_{index}.ll"] = f"define hidden i32 @ee_vu1_program_{index}() {{ ret i32 0 }}\n".encode()
+                files[f"program_{index}.obj"] = f"object{index}".encode()
+            files["ir/table.ll"] = (",\n".join(rows) + "\n").encode()
+            hashes = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+            for name, data in files.items():
+                (root / name).write_bytes(data)
+            captured = capture_ranked_ir(root, hashes, ranking, root / "hot.zip")
+            self.assertEqual(len(captured["selected"]), 2)
+            with zipfile.ZipFile(root / "hot.zip") as archive:
+                self.assertEqual(archive.read("ir/program_0.ll"), files["ir/program_0.ll"])
+                self.assertEqual(json.loads(archive.read("selection.json")), captured)
+            bad_table = (",\n".join(reversed(rows)) + "\n").encode()
+            (root / "ir/table.ll").write_bytes(bad_table)
+            hashes["ir/table.ll"] = hashlib.sha256(bad_table).hexdigest()
+            with self.assertRaises(ValueError):
+                capture_ranked_ir(root, hashes, ranking, root / "bad.zip")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,7 @@ P33_SHA = "c570df219c8b5dd94c07378d5aa2d8168ea37c8b5c180cd3bb39d261d46d8bbf"
 P34_SHA = "03388628a5d510c9e64843341b5a217aaf93ac3f03a7aa6d261c8e31f9807f5f"
 P35_SHA = "89862109d95e1affc63b200c968b2be6633040cc086a3b682620393f7ab40da9"
 P36_SHA = "44b453f18baa5dbdfd14704afe145c8806fae3bacafda34521f98c39400923fd"
+P37_SHA = "74b22a39cac1d7460adc0e1cc980f10fa8af5da5e88da39499aff2089d9e680b"
 SOURCES = ("direct", "background", "field", "status_read", "ordered_read",
            "ordered_write", "crt", "dma_write", "path3_launch", "vu0_sync", "cmsar1")
 REASONS = ("requested", "dmac17", "dmac18", "intc0", "intc5", "path3_active")
@@ -605,6 +606,161 @@ def summarize_repeat_pgo_batch(rows):
                        for key in groups[0]["metrics"]}}
 
 
+def authenticate_p37(path, reference, frozen, inventory, p34, p36):
+    require(sha(path) == P37_SHA, "P37 archive identity mismatch")
+    with zipfile.ZipFile(path) as archive:
+        require(archive.testzip() is None, "P37 CRC failure")
+        audit = json.loads(archive.read("join-attribution.json"))
+        require(audit["schema"] == "ps2-vif1-repeat-pgo-batch-v1" and
+                audit["error"] is None and audit["observed_equivalence"] is True and
+                audit["saved_runner_only"] is True and not audit["host_pgo_retrained"] and
+                audit["inputs"] == frozen and audit["inventory_sha256"] == inventory and
+                audit["runner_sha256"] == p36["matched_host_pgo"]["runner_sha256"]["pgo"] and
+                audit["runner_dependency_sha256"] == p36["runner_dependency_sha256"] and
+                audit["p36_revalidation"] == {"archive_sha256": P36_SHA, "revalidated_runs": 15,
+                                             "training_revalidated": True}, "P37 receipt differs")
+        for name in ("report.json", "stdout.log", "gs-webgpu.ppm"):
+            require(archive.read("p22-reference/" + name) == (reference / name).read_bytes(),
+                    "P37 reference differs: " + name)
+        expected = normalize(json.loads((reference / "report.json").read_bytes()))
+        trace = raw_trace(reference / "stdout.log")
+        image = sha(reference / "gs-webgpu.ppm")
+        order = repeat_pgo_batch_order()
+        require(len(audit["runs"]) == len(order), "P37 run inventory differs")
+        for row, (group, arm, limit) in zip(audit["runs"], order):
+            name = f"g{group}-{arm}"
+            require(row["name"] == name and row["comparison_group"] == group and
+                    row["comparison_arm"] == arm and not row["profile_enabled"] and
+                    row["returncode"] == 4 and row["observed_equivalence"] and
+                    row["runner_sha256"] == audit["runner_sha256"], "P37 run receipt differs")
+            prefix = name + "/"
+            raw = archive.read(prefix + "report.json")
+            report = json.loads(raw)
+            require(hashlib.sha256(raw).hexdigest() == row["report_sha256"] and
+                    hashlib.sha256(archive.read(prefix + "gs-webgpu.ppm")).hexdigest() ==
+                    row["image_sha256"] == image and report["vu1_worker"] == row["worker"],
+                    "P37 report/image/worker receipt differs")
+            require([line for line in archive.read(prefix + "stdout.log").splitlines()
+                     if line.startswith(b"dispatch=")] == trace, "P37 raw trace differs")
+            actual = normalize(report)
+            if limit:
+                require(reconcile_batched_worker(actual, expected, row, limit) ==
+                        row["batch_transport"] == p34["runs"][2]["batch_transport"], "P37 transport differs")
+            require(actual == expected, "P37 architectural gate failed")
+        comparison = summarize_repeat_pgo_batch(audit["runs"])
+        require(comparison == audit["comparison"] and comparison["all_groups_above_noise"],
+                "P37 performance receipt differs")
+    return {"archive_sha256": P37_SHA, "revalidated_runs": 9}
+
+
+HOT_COUNTERS = ("profiled_attempts", "profiled_pairs", "compiled_exclusive_ns")
+
+
+def indexed_programs(aot):
+    rows = aot["program_profiles"]
+    indexed = {row["library_index"]: row for row in rows}
+    require(len(indexed) == len(rows) == aot["programs"] and
+            set(indexed) == set(range(len(rows))), "invalid native program inventory")
+    for row in rows:
+        for key in (*HOT_COUNTERS, "attempts", "attempted_pairs", "native_runs", "native_pairs"):
+            require(type(row[key]) is int and row[key] >= 0, "invalid native program counter")
+        require(row["profiled_attempts"] == row["attempts"] and
+                row["profiled_pairs"] == row["attempted_pairs"] and
+                row["attempts"] == row["native_runs"] and
+                row["attempted_pairs"] == row["native_pairs"],
+                "native profiling coverage or execution differs")
+        require(row["profiled_attempts"] > 0 or row["compiled_exclusive_ns"] == 0,
+                "unexecuted native program has attributed time")
+    return indexed
+
+
+def rank_hot_programs(report, stderr, limit):
+    from ee_host_guest_pgo import worker_profile_diagnostic
+    worker = report["vu1_worker"]
+    worker_profile_diagnostic(worker)
+    require(not report["runtime_profile"]["enabled"] and
+            b"[vu1] worker_profile=1" in stderr.splitlines(), "worker-only profiling not confirmed")
+    terminal = indexed_programs(report["vu1_aot"])
+    require(sum(row["profiled_attempts"] for row in terminal.values()) ==
+            report["vu1_aot"]["native_runs"] and
+            sum(row["profiled_pairs"] for row in terminal.values()) ==
+            report["vu1_aot"]["native_pairs"] == worker["compiled_attempted_pairs"] ==
+            worker["attempted_pairs"] and
+            sum(row["compiled_exclusive_ns"] for row in terminal.values()) ==
+            worker["compiled_exclusive_ns"], "terminal native profile does not reconcile")
+    matches = re.findall(
+        rb"(?m)^\[vu1\] worker profile snapshot dispatch=(\d+) fields=(\d+) aot=(\{[^\r\n]*\})\r?$",
+        stderr)
+    require(len(matches) == 2, "missing late worker checkpoints")
+    checkpoints = [(int(dispatch), int(fields), indexed_programs(json.loads(payload)))
+                   for dispatch, fields, payload in matches]
+    for (dispatch, fields, programs), target in zip(checkpoints, (limit - 5000000, limit - 500000)):
+        require(target <= dispatch <= target + 65536 and 0 <= fields <= report["gs_fields_started"] and
+                set(programs) == set(terminal), "late worker checkpoint differs")
+    before, after = checkpoints[0][2], checkpoints[1][2]
+    require(checkpoints[0][0] < checkpoints[1][0] and checkpoints[0][1] < checkpoints[1][1],
+            "empty late worker window")
+    full_rows, late_rows = [], []
+    for i, end in terminal.items():
+        first, last = before[i], after[i]
+        identity = (end["pc"], end["code_fnv1a64"])
+        require(all((row["pc"], row["code_fnv1a64"]) == identity for row in (first, last)),
+                "native program identity changed")
+        require(all(0 <= first[k] <= last[k] <= end[k] for k in HOT_COUNTERS),
+                "native profile counters regressed")
+        base = dict(library_index=i, pc=identity[0], code_fnv1a64=identity[1])
+        full_rows.append(dict(base, **{k: end[k] for k in HOT_COUNTERS}))
+        late_rows.append(dict(base, **{k: last[k] - first[k] for k in HOT_COUNTERS}))
+    for rows in (full_rows, late_rows):
+        total_ns = sum(row["compiled_exclusive_ns"] for row in rows)
+        require(total_ns > 0 and sum(row["profiled_pairs"] for row in rows) > 0, "empty worker profile")
+        for row in rows:
+            pairs, ns = row["profiled_pairs"], row["compiled_exclusive_ns"]
+            require(pairs or ns == 0, "native time without instruction pairs")
+            row.update(time_share=ns / total_ns, ns_per_pair=ns / pairs if pairs else None)
+        rows.sort(key=lambda row: (-row["compiled_exclusive_ns"], row["library_index"]))
+    return {"checkpoints": [{"dispatch": d, "fields": f} for d, f, _ in checkpoints],
+            "full": full_rows, "late": late_rows}
+
+
+def capture_ranked_ir(inventory, hashes, ranking, output):
+    # Package the exact source, not fresh regeneration or a speculative rewrite.
+    # The static table's array order is the runtime's library_index order.
+    table = inventory / "ir" / "table.ll"
+    count = len(ranking["full"])
+    require(sha(table) == hashes["ir/table.ll"], "static registration IR changed")
+    slots = re.findall(r"(?m)^\[4 x ptr\] \[ptr @ee_vu1_aot_info_(\d+), ptr @ee_vu1_aot_code_(\d+), "
+                       r"ptr @ee_vu1_program_(\d+), ptr null\],?$", table.read_text(encoding="utf-8"))
+    require([tuple(map(int, slot)) for slot in slots] == [(i, i, i) for i in range(count)],
+            "static registration table order differs")
+    chosen = {}
+    for scope in ("full", "late"):
+        for row in ranking[scope][:5]:
+            if not row["profiled_pairs"]:
+                continue
+            i = row["library_index"]
+            chosen.setdefault(i, dict(library_index=i, pc=row["pc"],
+                                      code_fnv1a64=row["code_fnv1a64"], ranked_in=[]))["ranked_in"].append(scope)
+    files = ["ir/table.ll", "p5t-inventory.json", "vu1-objects.cmake"]
+    for i, row in sorted(chosen.items()):
+        name = f"ir/program_{i}.ll"
+        path = inventory / name
+        require(sha(path) == hashes[name], "native source changed: " + name)
+        require(re.search(r"(?m)^define [^\n]*@ee_vu1_program_" + str(i) + r"\(",
+                          path.read_text(encoding="utf-8")) is not None, "program IR symbol differs")
+        row.update(ir=name, ir_sha256=hashes[name], object_sha256=hashes[f"program_{i}.obj"])
+        files.append(name)
+    receipt = {"schema": "ps2-vu1-hot-ir-capture-v1", "ranking": ranking,
+               "selected": [chosen[i] for i in sorted(chosen)],
+               "source_sha256": {name: hashes[name] for name in files}}
+    with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in files:
+            require(sha(inventory / name) == hashes[name], "hot capture source changed: " + name)
+            archive.write(inventory / name, name)
+        archive.writestr("selection.json", json.dumps(receipt, indent=2) + "\n")
+    return receipt
+
+
 def inventory_hashes(directory):
     return {path.relative_to(directory).as_posix(): sha(path)
             for path in sorted(directory.rglob("*")) if path.is_file()}
@@ -622,7 +778,9 @@ def main():
     parser.add_argument("--batch-comparison-prior", type=Path, help="P34 archive; reuse its retained runner for repeated A/A/B8/B32")
     parser.add_argument("--combined-batch-pgo-prior", type=Path, help="P35 archive; matched new host ThinLTO/PGO builds with deterministic batch32")
     parser.add_argument("--repeat-combined-pgo-prior", type=Path, help="P36 archive; repeat batching ablation using its saved PGO runner")
+    parser.add_argument("--hot-vu1-prior", type=Path, help="P37 archive; capture combined-pipeline hot native VU1 IR")
     a = parser.parse_args()
+    require(not a.hot_vu1_prior or a.repeat_combined_pgo_prior, "P38 requires P36 and earlier archives")
     require(not a.repeat_combined_pgo_prior or a.combined_batch_pgo_prior, "P37 requires P35 and earlier archives")
     require(not a.combined_batch_pgo_prior or a.batch_comparison_prior, "P36 requires P34, P33 and P32 archives")
     require(not a.batch_comparison_prior or a.deterministic_batch_prior, "P35 requires P33 and P32 archives")
@@ -636,7 +794,7 @@ def main():
     a.out.mkdir(parents=True)
     summary = {"schema": "ps2-vif1-join-attribution-v1", "diagnostic_only": True, "runs": [], "error": None}
     archived = []
-    stage = "P37" if a.repeat_combined_pgo_prior else "P36" if a.combined_batch_pgo_prior else "P35" if a.batch_comparison_prior else "P34" if a.deterministic_batch_prior else "P33" if a.dependency_shadow_prior else "P32"
+    stage = "P38" if a.hot_vu1_prior else "P37" if a.repeat_combined_pgo_prior else "P36" if a.combined_batch_pgo_prior else "P35" if a.batch_comparison_prior else "P34" if a.deterministic_batch_prior else "P33" if a.dependency_shadow_prior else "P32"
     if a.dependency_shadow_prior:
         summary["schema"] = "ps2-vif1-dependency-shadow-v1"
     if a.deterministic_batch_prior:
@@ -648,6 +806,8 @@ def main():
         summary["schema"] = "ps2-vif1-combined-batch-pgo-v1"
     if a.repeat_combined_pgo_prior:
         summary["schema"] = "ps2-vif1-repeat-pgo-batch-v1"
+    if a.hot_vu1_prior:
+        summary.update(schema="ps2-combined-vu1-hot-ir-v1", diagnostic_only=True)
     try:
         require(sha(a.p31) == P31_SHA, "P31 archive identity mismatch")
         with zipfile.ZipFile(a.p31) as archive:
@@ -728,6 +888,9 @@ def main():
                     require({x.name: sha(x) for x in a.runner.parent.glob("*.dll")} ==
                             p36["runner_dependency_sha256"], "retained P36 dependencies differ")
                     summary.update(host_pgo_retrained=False, host_pgo_used=True, saved_runner_only=True)
+                    if a.hot_vu1_prior:
+                        summary["p37_revalidation"] = authenticate_p37(a.hot_vu1_prior, reference, frozen,
+                                                                       frozen_inventory, p34, p36)
                 else:
                     thin, trained = build_matched_pgo(a, root, env, manifest,
                         build["shared_dependency_sha256"], archived, reference, prior, p34, summary)
@@ -783,8 +946,11 @@ def main():
             for group, arm, limit in order:
                 comparison[f"g{group}-{arm}"] = (group, arm, limit)
             arms = tuple((name, 1, 0, 0, limit or 8) for name, (_, _, limit) in comparison.items())
+        if a.hot_vu1_prior:
+            comparison = {}
+            arms = (("hot-vu1", 1, 0, 0, 32),)
         for name, observation, enabled, probe, limit in arms:
-            batch = int(bool(comparison[name][2]) if comparison else
+            batch = 1 if a.hot_vu1_prior else int(bool(comparison[name][2]) if comparison else
                         bool(a.deterministic_batch_prior) and name.startswith("batch-"))
             folder = a.out / name
             arm_env = dict(env, PS2_VU1_DETERMINISTIC_JOIN=str(1 - observation),
@@ -794,6 +960,8 @@ def main():
                            PS2_VIF1_BATCH_VU1_PROBE=str(probe), PS2_VIF1_BATCH_VU1_LIMIT=str(limit))
             if a.combined_batch_pgo_prior and not a.repeat_combined_pgo_prior:
                 a.runner = thin if comparison[name][1] in ("a", "a2") else trained
+            if a.hot_vu1_prior:
+                arm_env.update(PS2_VU1_WORKER_PROFILE="1", PS2_VU1_WORKER_PROFILE_WINDOW="35000000,39500000")
             print(stage + ":", name, flush=True)
             row = run_one(a, a.ee_library, folder, arm_env)
             archived.extend(path for path in folder.iterdir() if path.is_file())
@@ -831,12 +999,18 @@ def main():
                 require("vif1_join_profile" not in report and "vif1_dependency_profile" not in report,
                         "profiling leaked into disabled control")
             actual = normalize(report)
+            if a.hot_vu1_prior:
+                ranking = rank_hot_programs(report, (folder / "stderr.log").read_bytes(), a.max_dispatches)
+                require(expected_report["vu1_worker"]["compiled_attempted_pairs"] == 0,
+                        "unexpected reference profiling")
+                actual["vu1_worker"]["compiled_attempted_pairs"] = 0
+                row["hot_program_ranking"] = ranking
             if batch:
                 if enabled:
                     require(len(dependency["buckets"]) == 1 and dependency["buckets"][0]["mask"] == 57,
                             "batch changed the entry IRQ dependency histogram")
                 row["batch_transport"] = reconcile_batched_worker(actual, expected_report, row, limit)
-                if comparison:
+                if comparison or a.hot_vu1_prior:
                     require(row["batch_transport"] == p34["runs"][1 if limit == 8 else 2]["batch_transport"],
                             stage + " transport differs from P34")
             differences = sorted(k for k in actual.keys() | expected_report.keys()
@@ -852,7 +1026,13 @@ def main():
             require(sha(a.runner) == p36["matched_host_pgo"]["runner_sha256"]["pgo"] and
                     {x.name: sha(x) for x in a.runner.parent.glob("*.dll")} == p36["runner_dependency_sha256"],
                     "retained P36 PGO runner changed")
-            summary["comparison"] = summarize_repeat_pgo_batch(summary["runs"])
+            if a.hot_vu1_prior:
+                capture = a.out / "hot-vu1-ir.zip"
+                summary["hot_ir"] = capture_ranked_ir(inventory, frozen_inventory, ranking, capture)
+                archived.append(capture)
+                summary["hot_ir_sha256"] = sha(capture)
+            else:
+                summary["comparison"] = summarize_repeat_pgo_batch(summary["runs"])
         elif a.combined_batch_pgo_prior:
             for label, runner in (("thinlto", thin), ("pgo", trained)):
                 require(sha(runner) == summary["matched_host_pgo"]["runner_sha256"][label] and
