@@ -71,6 +71,41 @@ int main()
     {
         return fail("legacy full-word plan refused");
     }
+    // The guard must check the highest address even for unsorted plans,
+    // reject absent backing bytes even when the expected word is zero,
+    // and observe both direct backing-store and aliased writes.
+    ee::c_ee_patch_vsync guard;
+    ee::ee_memory guard_memory(0x100u);
+    ee::ee_memory short_guard_memory(0xffu);
+    guard_memory.set_kseg_ram_aliases(true);
+    if (!guard.parse("ps2-executable-vsync-v1\n2\n000000fc 00000000 11223344\n"
+                     "00000004 00000000 aabbccdd\n") ||
+        guard.matches(short_guard_memory) || !guard.matches(guard_memory) ||
+        !guard.apply_field(guard_memory) || !guard.matches(guard_memory))
+    {
+        return fail("guard backing span or unsorted address check failed");
+    }
+    guard_memory.write32(0x800000fcu, 0x11223345u);
+    if (guard.matches(guard_memory))
+    {
+        return fail("guard missed aliased executable write");
+    }
+    guard_memory.write32(0x800000fcu, 0x11223344u);
+    uint8_t* fast_bytes = guard_memory.physical_ram_span(4u, 4u);
+    if (fast_bytes == nullptr || !guard.matches(guard_memory))
+    {
+        return fail("guard failed after alias restoration");
+    }
+    fast_bytes[0] = 0x11u;
+    if (guard.matches(guard_memory))
+    {
+        return fail("guard missed direct physical RAM write");
+    }
+    fast_bytes[0] = 0xddu;
+    if (!guard.matches(guard_memory))
+    {
+        return fail("guard failed after direct RAM restoration");
+    }
     ee::c_ee_data_patch_vsync data_patch;
     const char* invalid_data[] = {
         "ps2-data-vsync-v1\n0\n",
