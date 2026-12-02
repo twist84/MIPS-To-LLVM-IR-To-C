@@ -141,6 +141,7 @@ def main(argv=None):
         "PS2_REPORT_BOUNDARY_TIMING": "0",
         "PS2_VU1_NATIVE_OVERLAP_PROFILE": "0",
     })
+    env.pop("PS2_IOP_ROM0", None)
     env["PS2_PAD0_REPLAY"] = str(recording)
     for name in (
         "PS2_VU1_AOT", "PS2_VU1_REQUIRE_NATIVE", "PS2_VU1_AOT_CAPTURE",
