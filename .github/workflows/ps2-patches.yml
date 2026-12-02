@@ -9,11 +9,13 @@ on:
       - 'tools_r5900/project_ps2_patches.py'
       - 'tools_r5900/compare_ps2_patch_ir.py'
       - 'tools_r5900/audit_ps2_patch_ir.py'
+      - 'tools_r5900/build_ps2_patch_objects.py'
       - 'tools_r5900/r5900_layout.py'
       - 'tests_r5900/tools/test_ps2_patches.py'
       - 'tests_r5900/tools/test_elf_patch_projection.py'
       - 'tests_r5900/tools/test_ps2_patch_ir.py'
       - 'tests_r5900/tools/test_ps2_patch_ir_audit.py'
+      - 'tests_r5900/tools/test_ps2_patch_objects.py'
       - 'tests_r5900/fixtures/patches/**'
       - '.github/workflows/ps2-patches.yml'
   push:
@@ -24,11 +26,13 @@ on:
       - 'tools_r5900/project_ps2_patches.py'
       - 'tools_r5900/compare_ps2_patch_ir.py'
       - 'tools_r5900/audit_ps2_patch_ir.py'
+      - 'tools_r5900/build_ps2_patch_objects.py'
       - 'tools_r5900/r5900_layout.py'
       - 'tests_r5900/tools/test_ps2_patches.py'
       - 'tests_r5900/tools/test_elf_patch_projection.py'
       - 'tests_r5900/tools/test_ps2_patch_ir.py'
       - 'tests_r5900/tools/test_ps2_patch_ir_audit.py'
+      - 'tests_r5900/tools/test_ps2_patch_objects.py'
       - 'tests_r5900/fixtures/patches/**'
       - '.github/workflows/ps2-patches.yml'
   workflow_dispatch:
@@ -52,3 +56,4 @@ jobs:
       - run: python -W error tests_r5900/tools/test_elf_patch_projection.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_ir.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_ir_audit.py
+      - run: python -W error tests_r5900/tools/test_ps2_patch_objects.py
