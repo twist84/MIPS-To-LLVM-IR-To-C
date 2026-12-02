@@ -149,6 +149,13 @@ def main(argv=None):
     })
     env["PS2_PAD0_REPLAY"] = str(recording)
     for name in (
+        "PS2_VU1_AOT", "PS2_VU1_REQUIRE_NATIVE", "PS2_VU1_AOT_CAPTURE",
+    ):
+        env.pop(name, None)
+    env["PS2_VU1_AOT_CAPTURE_MISSES"] = str(
+        work_dir / "vu1-capture-misses"
+    )
+    for name in (
         "PS2_PAD0_SCRIPT", "PS2_PAD0_RECORD",
         "PS2_PAD0_CROSS_FIRST_POLL", "PS2_PAD0_CROSS_POLL_COUNT",
     ):
