@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from audit_ee_jump_tables import match
+from audit_ee_jump_tables import match, match_indexed_offset
 
 
 class JumpTableTests(unittest.TestCase):
@@ -29,6 +29,30 @@ class JumpTableTests(unittest.TestCase):
             changed = dict(memory)
             changed[0x2004] = bad
             self.assertIsNone(match(words, pc, changed.get, executable))
+
+    def test_bounded_indexed_offset_with_delay_slot_scale(self):
+        pc = 0x1000
+        words = [0x2c620003, 0x10400020, 0x00031080, 0x3c040000,
+                 0x00822021, 0x8c852000, 0x00a00008, 0]
+        memory = {0x2000: 0x1100, 0x2004: 0x1120, 0x2008: 0x1140}
+        executable = lambda addr: 0x1000 <= addr < 0x2000 and addr % 4 == 0
+        site = match_indexed_offset(words, pc, memory.get, executable)
+        self.assertEqual(site, {'guard': pc, 'dispatch': pc + 24,
+                                'default': 0x1088, 'table': 0x2000,
+                                'targets': list(memory.values())})
+        for i, bad in [(0, 0x2c640003), (1, 0x14400020), (2, 0x000310c0),
+                       (4, 0x00822025), (5, 0x8c852004),
+                       (6, 0x00800008), (7, 0x24420001)]:
+            with self.subTest(index=i):
+                changed = words.copy()
+                changed[i] = bad
+                self.assertIsNone(match_indexed_offset(
+                    changed, pc, memory.get, executable))
+        for bad in (None, 0x1121, 0x3000):
+            changed = dict(memory)
+            changed[0x2004] = bad
+            self.assertIsNone(match_indexed_offset(
+                words, pc, changed.get, executable))
 
 
 if __name__ == '__main__':
