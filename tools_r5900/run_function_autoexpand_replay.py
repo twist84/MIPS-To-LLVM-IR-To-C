@@ -125,7 +125,6 @@ def main(argv=None):
         "PS2_MEMCARD": str(memcard),
         "PS2_RTC_FIXED_UTC": "1795671645",
         "PS2_IDLE_SKIP": "1",
-        "PS2_GS_PACKED_DIRECT": "1",
         "PS2_HOST_AUDIO": "0",
         "PS2_EE_DIRECT_DISPATCH": "1",
         "PS2_VU1_ASYNC": "1",
@@ -140,12 +139,7 @@ def main(argv=None):
         "PS2_RUNTIME_PROFILE": "0",
         "PS2_REPORT_HOTSPOTS": "0",
         "PS2_REPORT_BOUNDARY_TIMING": "0",
-        "PS2_PROFILE_PCS": "0",
-        "PS2_REPORT_CLOCK_STRIDE": "256",
-        "PS2_SKIP_DISABLED_PROFILE_SCOPES": "1",
-        "PS2_IOP_FAST_QUIET_TURNS": "0",
-        "PS2_IOP_COALESCE_IDLE_TURNS": "0",
-        "PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP": "0",
+        "PS2_VU1_NATIVE_OVERLAP_PROFILE": "0",
     })
     env["PS2_PAD0_REPLAY"] = str(recording)
     for name in (
