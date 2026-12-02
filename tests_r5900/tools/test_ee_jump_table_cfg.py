@@ -24,6 +24,26 @@ def fixture(table_target=0x10a0, bad_slot=False):
     return data
 
 
+
+def indexed_offset_fixture(targets=(0x10a0, 0x10b0, 0x10c0), bad_bound=False):
+    data = bytearray(0x30c)
+    data[:7] = b'\x7fELF\x01\x01\x01'
+    struct.pack_into('<HHIIIIIHHHHHH', data, 16, 2, 8, 1, 0x1000, 52, 0, 0,
+                     52, 32, 2, 0, 0, 0)
+    struct.pack_into('<8I', data, 52, 1, 0x100, 0x1000, 0x1000, 0x100, 0x100, 5, 4)
+    struct.pack_into('<8I', data, 84, 1, 0x300, 0x2000, 0x2000, 12, 12, 6, 4)
+    branch = 0x14400020 if bad_bound else 0x10400020
+    words = [0x2c620003, branch, 0x00031080, 0x3c040000,
+             0x00822021, 0x8c852000, 0x00a00008, 0]
+    struct.pack_into('<8I', data, 0x100, *words)
+    struct.pack_into('<2I', data, 0x188, 0x03e00008, 0)
+    for target in targets:
+        struct.pack_into('<3I', data, 0x100 + target - 0x1000,
+                         0x24020001, 0x03e00008, 0)
+    struct.pack_into('<3I', data, 0x300, *targets)
+    return data
+
+
 def run(recomp, elf, out, pilot=False):
     args = [str(recomp), str(elf), str(out)]
     if pilot:
