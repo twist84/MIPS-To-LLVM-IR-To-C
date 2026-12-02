@@ -16,7 +16,7 @@ from test_elf_patch_projection import fixture
 class DataLaunchTests(unittest.TestCase):
     def test_binding_and_refusal(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             elf = root / 'game.elf'
             elf.write_bytes(fixture())
             _, identity = launch.game_identity(elf)
@@ -51,7 +51,7 @@ class DataLaunchTests(unittest.TestCase):
 
     def test_explicit_pilot(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             args = (root, root, root, root, root, ['data'], root / 'runner', root, True, 42)
             plan = b'plan'
             receipt = {'schema': 'test'}
