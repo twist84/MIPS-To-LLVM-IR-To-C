@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from ee_ir_pgo import exercised_guest_modules, profile_use_entries, validate_thinlto_records
 
 
-from vu1_ir_pgo import profile_program_symbols, training_link_config, symbol_evidence
+from vu1_ir_pgo import profile_program_symbols, training_link_config, symbol_evidence, vu1_build_plan
 
 
 class FullGuestPgoTest(unittest.TestCase):
@@ -37,6 +37,14 @@ class FullGuestPgoTest(unittest.TestCase):
                                          defined, "generate")["accepted"])
         self.assertFalse(symbol_evidence(abi, original, defined,
                                          defined | {"__profc_guest"}, "use")["accepted"])
+
+    def test_vu1_thinlto_cold_reuse(self):
+        exercised = {"program_0.ll"}
+        for mode in ("control", "generate", "thinlto", "use", "use-thinlto"):
+            self.assertIsNone(vu1_build_plan(mode, "program_0.ll", exercised))
+        self.assertEqual(vu1_build_plan("use", "program_1.ll", exercised), "control")
+        self.assertEqual(vu1_build_plan("use-thinlto", "program_1.ll", exercised), "thinlto")
+        self.assertIsNone(vu1_build_plan("thinlto", "program_1.ll", exercised))
 
     def test_counts(self):
         raw = (b"Counters:\r\n  guest_a:\r\n    Hash: 0x1\r\n"

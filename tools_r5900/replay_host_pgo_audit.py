@@ -52,6 +52,8 @@ def main():
                         help="successful P23 archive and saved directory; add P22 PGO to ThinLTO")
     parser.add_argument("--vu1-pgo-build", type=Path,
                         help="active Ninja Release build; profile P19's authenticated P6 guest VU1 inventory")
+    parser.add_argument("--vu1-thinlto-prior", type=Path,
+                        help="P25 archive; compare VU1 ThinLTO and combined profile-use bitcode")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
     if a.guest_pgo_all and not a.guest_pgo_capture:
@@ -62,6 +64,8 @@ def main():
         parser.error("--guest-combined-prior requires --guest-thinlto-prior")
     if a.vu1_pgo_build and a.guest_pgo_capture:
         parser.error("VU1 PGO and EE guest PGO must be isolated")
+    if a.vu1_thinlto_prior and not a.vu1_pgo_build:
+        parser.error("--vu1-thinlto-prior requires --vu1-pgo-build")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -79,6 +83,8 @@ def main():
         input_paths.extend((a.guest_combined_prior, a.guest_combined_prior.with_suffix("")))
     if a.vu1_pgo_build:
         input_paths.append(a.vu1_pgo_build)
+    if a.vu1_thinlto_prior:
+        input_paths.append(a.vu1_thinlto_prior)
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
            for path in input_paths):
         parser.error("output overlaps input")
@@ -154,10 +160,17 @@ def main():
             from vu1_ir_pgo import Vu1Pgo
             summary["schema"] = "ps2-vu1-ir-pgo-audit-v1"
             vu1 = Vu1Pgo(a, env, prior, saved, control)
+            if a.vu1_thinlto_prior:
+                summary["schema"] = "ps2-vu1-ir-pgo-thinlto-audit-v1"
+                profile = vu1.adopt_profile(a.vu1_thinlto_prior, hashes, summary["prior_archive_sha256"])
+                inputs["p25_archive"] = a.vu1_thinlto_prior
+                hashes["p25_archive"] = sha(a.vu1_thinlto_prior)
             matched = vu1.build("control")
             arms = [("original", control, library), ("baseline", matched, library),
                     ("control", matched, library), ("training", None, library),
                     ("candidate", None, library)]
+            if a.vu1_thinlto_prior:
+                arms[3:4] = [("pgo", None, library), ("thinlto", None, library)]
         elif a.guest_pgo_capture:
             from ee_ir_pgo import GuestPgo
             summary["schema"] = "ps2-guest-ir-pgo-audit-v1"
@@ -202,7 +215,21 @@ def main():
                     raise ValueError("VU1 PGO control equivalence failed")
                 runner = vu1.build("generate")
                 arm_env["LLVM_PROFILE_FILE"] = str(vu1.root / "gameplay.profraw")
-            if vu1 is not None and name == "candidate":
+            if vu1 is not None and a.vu1_thinlto_prior and name in ("pgo", "thinlto", "candidate"):
+                summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
+                summary["aa"] = compare(a.out / "baseline", a.out / "control")
+                if not all(summary[key]["observed_equivalence"] for key in ("original_baseline", "aa")):
+                    raise ValueError("VU1 ThinLTO control equivalence failed")
+                if name == "candidate":
+                    summary["combined_controls"] = {
+                        key: compare(a.out / "baseline", a.out / key) for key in ("pgo", "thinlto")}
+                    if not all(item["observed_equivalence"] for item in summary["combined_controls"].values()):
+                        raise ValueError("VU1 single-variable control equivalence failed")
+                mode = {"pgo": "use", "thinlto": "thinlto", "candidate": "use-thinlto"}[name]
+                runner = vu1.build(mode, profile)
+                if sha(runner) == sha(matched):
+                    raise ValueError("VU1 candidate identical to control")
+            elif vu1 is not None and name == "candidate":
                 summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
                 if not summary["training_baseline"]["observed_equivalence"]:
                     raise ValueError("VU1 instrumentation changed observed execution")
@@ -305,8 +332,14 @@ def main():
             guest.verify()
             summary["guest_pgo"] = guest.receipt
         if vu1 is not None:
-            summary["observed_equivalence"] &= all(summary[key]["observed_equivalence"]
-                                                   for key in ("original_baseline", "training_baseline"))
+            summary["observed_equivalence"] &= summary["original_baseline"]["observed_equivalence"]
+            if a.vu1_thinlto_prior:
+                summary["combined_comparisons"] = {
+                    key: compare(a.out / key, a.out / "candidate") for key in ("pgo", "thinlto")}
+                summary["observed_equivalence"] &= all(
+                    item["observed_equivalence"] for item in summary["combined_comparisons"].values())
+            else:
+                summary["observed_equivalence"] &= summary["training_baseline"]["observed_equivalence"]
             vu1.verify()
             summary["vu1_pgo"] = vu1.result
         if hashes != {key: sha(path) for key, path in inputs.items()}:

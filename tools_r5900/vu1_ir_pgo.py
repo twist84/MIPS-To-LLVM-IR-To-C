@@ -1,6 +1,8 @@
 """P25: guest-only IR instrumentation of the authenticated P6 static VU1 inventory."""
 import concurrent.futures
 import json
+import hashlib
+import zipfile
 from pathlib import Path
 import re
 import shutil
@@ -67,6 +69,18 @@ def symbol_evidence(required, original, defined, all_symbols, mode):
             "profile_symbols": sorted(profile_symbols),
             "accepted": (required <= defined and not unexpected_guest and
                          (mode == "generate" or not profile_symbols))}
+
+
+def bitcode_object(path):
+    with path.open("rb") as stream:
+        return stream.read(4) in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b")
+
+
+def vu1_build_plan(mode, name, exercised):
+    """Return the cold reuse source, or None for a fresh compilation."""
+    if mode in ("use", "use-thinlto") and name not in exercised:
+        return "control" if mode == "use" else "thinlto"
+    return None
 
 
 class Vu1Pgo:
@@ -173,29 +187,82 @@ class Vu1Pgo:
                                       env=self.env, stderr=subprocess.STDOUT)
         return {line.split()[-1].decode("ascii") for line in raw.splitlines() if line.strip()}
 
+    def adopt_profile(self, prior_archive, input_hashes, prior_archive_hash):
+        """Authenticate P25 archived training; no need to keep its object directory."""
+        with zipfile.ZipFile(prior_archive) as archive:
+            prior = json.loads(archive.read("host-pgo-audit.json"))
+            old = prior["vu1_pgo"]
+            if (prior["schema"] != "ps2-vu1-ir-pgo-audit-v1" or prior["error"] is not None or
+                    prior["observed_equivalence"] is not True or len(prior["runs"]) != 5 or
+                    prior["input_sha256"] != input_hashes or
+                    prior["prior_archive_sha256"] != prior_archive_hash or
+                    json.loads(archive.read("vu1-ir-pgo/receipt.json")) != old):
+                raise ValueError("successful matching P25 audit required")
+            for key in ("p6_input_sha256", "original_static_receipt_sha256", "programs",
+                        "staged_ir_sha256", "compiler_flags", "tool_versions", "source_abi",
+                        "original_native_symbols", "table_sha256"):
+                if old[key] != self.result[key]:
+                    raise ValueError("P25 compilation identity differs: " + key)
+            for row in prior["runs"]:
+                if (row["returncode"] != 4 or row["image_sha256"] != hashlib.sha256(
+                        archive.read(row["folder"] + "/gs-webgpu.ppm")).hexdigest()):
+                    raise ValueError("P25 archived replay evidence differs")
+            if len({row["image_sha256"] for row in prior["runs"]}) != 1:
+                raise ValueError("P25 archived framebuffers differ")
+            for filename, key in (("gameplay.profraw", "raw_sha256"),
+                                  ("gameplay.profdata", "merged_sha256")):
+                data = archive.read("vu1-ir-pgo/" + filename)
+                if hashlib.sha256(data).hexdigest() != old["profile"][key]:
+                    raise ValueError("P25 archived profile differs: " + filename)
+                (self.root / filename).write_bytes(data)
+        merged = self.root / "gameplay.profdata"
+        counts = subprocess.check_output([str(self.profdata), "show", "--all-functions", "--counts",
+                                          str(merged)], env=self.env, stderr=subprocess.STDOUT)
+        (self.root / "counts.log").write_bytes(counts)
+        if not re.search(rb"Instrumentation level: IR\b", counts):
+            raise ValueError("P25 profile is not IR instrumentation")
+        self.exercised = exercised_guest_modules(counts, self.symbols)
+        if (not self.exercised or self.exercised != old["profile"]["exercised"] or
+                old["profile"]["inventory_count"] != len(self.rows)):
+            raise ValueError("P25 profile coverage differs")
+        self.result["profile"] = old["profile"]
+        self.result["profile_source_archive_sha256"] = sha(prior_archive)
+        self.save()
+        return merged
+
+    def host_objects(self):
+        return {path.relative_to(self.host_build).as_posix(): sha(path)
+                for path in self.host_build.rglob("*.obj") if path.is_file()}
+
     def build(self, mode, profile=None):
         dest = self.root / mode
         dest.mkdir()
         flags = list(self.flags)
         if mode == "generate":
             flags += ["-fprofile-generate", "-fprofile-update=atomic"]
-        elif mode == "use":
+        elif mode in ("use", "use-thinlto"):
             flags += ["-fprofile-use=" + str(profile), "-Werror=profile-instr-out-of-date",
                       "-Werror=profile-instr-unprofiled"]
-        elif mode != "control":
+        elif mode not in ("control", "thinlto"):
             raise ValueError("unknown VU1 PGO mode")
+        thin = mode in ("thinlto", "use-thinlto")
+        if thin:
+            flags += ["-flto=thin"]
         def compile_one(item):
             i, row = item
             name = f"program_{i}.ll"
             obj = dest / row["object"]
-            reused = mode == "use" and name not in self.exercised
+            reuse_source = vu1_build_plan(mode, name, getattr(self, "exercised", ()))
+            reused = reuse_source is not None
             if reused:
-                shutil.copy2(self.root / "control" / row["object"], obj)
-                if sha(obj) != self.result["builds"]["control"]["objects"][name]["sha256"]:
+                shutil.copy2(self.root / reuse_source / row["object"], obj)
+                if sha(obj) != self.result["builds"][reuse_source]["objects"][name]["sha256"]:
                     raise ValueError("cold VU1 object differs: " + name)
             else:
                 run_logged([self.clang, *flags, "-c", self.source / name, "-o", obj],
                            dest / (name + ".log"), self.env)
+            if bitcode_object(obj) != thin:
+                raise ValueError("VU1 native/bitcode object format differs: " + name)
             defined = self.symbols_of(obj)
             evidence = symbol_evidence(self.public[name], self.native_symbols[name], defined,
                                        self.symbols_of(obj, external_only=False), mode)
@@ -206,7 +273,8 @@ class Vu1Pgo:
                                  str(evidence))
             return name, {"sha256": sha(obj), "bytes": obj.stat().st_size,
                           "object": obj.name, "reused_control": reused,
-                          "symbol_evidence": evidence}
+                          "symbol_evidence": evidence, "bitcode": thin,
+                          "reuse_source": reuse_source}
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.jobs) as pool:
             objects = dict(pool.map(compile_one, enumerate(self.rows)))
         for name in (self.table, "vu1-objects.cmake"):
@@ -231,6 +299,16 @@ class Vu1Pgo:
                 (mode == "generate" and b"-fprofile-generate" not in log) or
                 (mode != "generate" and b"-fprofile-generate" in log)):
             raise ValueError("host/guest profiling link isolation failed")
+        if b"-flto=thin" not in log or b"-fuse-ld=lld" not in log:
+            raise ValueError("missing host ThinLTO/LLD evidence")
+        host_objects = self.host_objects()
+        if not host_objects:
+            raise ValueError("missing compiled host objects")
+        if "profile_source_archive_sha256" in self.result:
+            baseline = self.result.get("host_object_sha256")
+            if baseline is not None and baseline != host_objects:
+                raise ValueError("host object inventory changed across P26 arms")
+            self.result["host_object_sha256"] = host_objects
         runner = save_runner(self.host_build, self.root / ("runner-" + mode))
         if {p.name: sha(p) for p in runner.parent.glob("*.dll")} != self.reference_dependencies:
             raise ValueError("VU1 PGO shared dependencies differ from P19")
@@ -269,6 +347,9 @@ class Vu1Pgo:
                     sha(self.root / ("runner-" + mode) / "ee_game_runner.exe") != build["runner_sha256"] or
                     sha(dest / self.table) != self.result["table_sha256"]):
                 raise ValueError("VU1 PGO output changed: " + mode)
+        if ("host_object_sha256" in self.result and
+                self.host_objects() != self.result["host_object_sha256"]):
+            raise ValueError("P26 host objects changed")
         for name in ("raw", "merged"):
             path = self.root / ("gameplay.profraw" if name == "raw" else "gameplay.profdata")
             if sha(path) != self.result["profile"][name + "_sha256"]:
