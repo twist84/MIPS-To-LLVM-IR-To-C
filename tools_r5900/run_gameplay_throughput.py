@@ -146,7 +146,7 @@ def gameplay_window(raw, first, last):
             "dispatches_per_second": (b[0] - a[0]) / seconds}
 
 
-def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack, reuse_code, suffix_profile, batch_vu1, batch_probe, batch_limit):
+def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, prepare_unpack, reuse_code, suffix_profile, batch_vu1, batch_probe, batch_limit, *, deterministic_join=0, observation_join=0):
     if run["returncode"] != 4 or not terminal_budget(folder, limit):
         raise ValueError("runner failed or did not reach requested dispatch budget")
     report = read_json(folder / "report.json")
@@ -170,8 +170,9 @@ def validate_gameplay(folder, run, limit, first, last, field_join, poll_stride, 
         raise ValueError("requested VIF1 code reuse policy not selected")
     if f"VIF1 prepare narrow UNPACK: {prepare_unpack}".encode() not in stdout:
         raise ValueError("requested VIF1 preparation policy not selected")
-    if b"VU1 deterministic first-service join: 0" not in stdout or b"VU1 deterministic observation join: 0" not in stdout:
-        raise ValueError("deterministic diagnostic policy unexpectedly selected")
+    if (f"VU1 deterministic first-service join: {deterministic_join}".encode() not in stdout or
+            f"VU1 deterministic observation join: {observation_join}".encode() not in stdout):
+        raise ValueError("requested deterministic diagnostic policy differs")
     raw = (folder / "stderr.log").read_bytes()
     if b"GS async worker failed" in raw:
         raise ValueError("GS worker failure")

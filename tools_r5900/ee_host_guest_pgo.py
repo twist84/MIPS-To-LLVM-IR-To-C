@@ -190,3 +190,52 @@ def async_group_result(controls, candidate):
         result["comparisons"][name] = {"aa_percent": abs(x - y) / mean * 100,
                                          "gain_percent": gain / mean * 100}
     return result
+
+
+def scheduling_policies():
+    """One-factor changes from P28 plus the exact P27 scheduling anchor."""
+    base = {"PS2_GS_ASYNC": "1", "PS2_VU1_JOIN_AT_FIELD": "0",
+            "PS2_VU1_DETERMINISTIC_JOIN": "0", "PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN": "0",
+            "PS2_VIF1_BATCH_VU1_LAUNCHES": "1"}
+    return {
+        "async": base,
+        "gs-sync": dict(base, PS2_GS_ASYNC="0"),
+        "batch-off": dict(base, PS2_VIF1_BATCH_VU1_LAUNCHES="0"),
+        "field-join": dict(base, PS2_VU1_JOIN_AT_FIELD="1"),
+        "observation-join": dict(base, PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN="1"),
+        "first-service-join": dict(base, PS2_VU1_DETERMINISTIC_JOIN="1"),
+        "deterministic": dict(base, PS2_GS_ASYNC="0", PS2_VU1_JOIN_AT_FIELD="1",
+                              PS2_VU1_DETERMINISTIC_JOIN="1", PS2_VIF1_BATCH_VU1_LAUNCHES="0"),
+    }
+
+
+def scheduling_order():
+    return [(policy, variant, policy + "-" + variant)
+            for index, policy in enumerate(scheduling_policies())
+            for variant in (("baseline", "candidate") if index % 2 == 0
+                            else ("candidate", "baseline"))]
+
+
+def authenticate_p28(archive_path, hashes, prior_archive_hash, evidence, reference):
+    """Authenticate completed but rejected async evidence, not its timings as a gate."""
+    with zipfile.ZipFile(archive_path) as archive:
+        audit = json.loads(archive.read("host-pgo-audit.json"))
+        if (audit["schema"] != "ps2-host-ee-pgo-async-v1" or audit["error"] is not None or
+                audit["input_sha256"] != hashes or audit["prior_archive_sha256"] != prior_archive_hash or
+                audit["combined_pgo"] != evidence or audit["asynchronous_reference"] != reference or
+                audit["async_comparable"] != {"host_pgo": False, "ee_pgo": False, "candidate": False}):
+            raise ValueError("matching completed rejected P28 audit required")
+        expected = [(0, "original", "original"), *combined_order()]
+        if [(row["group"], row["variant"], row["folder"]) for row in audit["runs"]] != expected:
+            raise ValueError("P28 run inventory differs")
+        for row in audit["runs"]:
+            variant = row["variant"]
+            runner = ("candidate_runner_sha256" if variant in ("host_pgo", "candidate")
+                      else "control_runner_sha256")
+            dll = ("p22_pgo_library" if variant in ("ee_pgo", "candidate") else
+                   "ee_library" if variant == "original" else "p22_control_library")
+            digest = hashlib.sha256(archive.read(row["folder"] + "/gs-webgpu.ppm")).hexdigest()
+            if (row["returncode"] != 4 or row["runner_sha256"] != hashes[runner] or
+                    row["ee_library_sha256"] != hashes[dll] or row["image_sha256"] != digest):
+                raise ValueError("P28 replay identity differs: " + row["folder"])
+    return sha(archive_path)

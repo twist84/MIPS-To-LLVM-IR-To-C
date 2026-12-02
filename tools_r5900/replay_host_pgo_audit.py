@@ -60,6 +60,8 @@ def main():
                         help="successful P27 archive; replay combined matrix asynchronously")
     parser.add_argument("--async-reference", type=Path,
                         help="original P10 capture archive for asynchronous image/work admission")
+    parser.add_argument("--scheduling-prior", type=Path,
+                        help="completed rejected P28 archive; isolate publication and batching policies")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
     if a.guest_pgo_all and not a.guest_pgo_capture:
@@ -78,6 +80,8 @@ def main():
         parser.error("asynchronous P27 and P10 reference archives must be supplied together")
     if a.host_ee_pgo_async_prior and not a.host_ee_pgo_prior:
         parser.error("asynchronous combined audit requires --host-ee-pgo-prior")
+    if a.scheduling_prior and not a.host_ee_pgo_async_prior:
+        parser.error("scheduling isolation requires P27 and P10 inputs")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -101,6 +105,8 @@ def main():
         input_paths.extend((a.host_ee_pgo_prior, a.host_ee_pgo_prior.with_suffix("")))
     if a.host_ee_pgo_async_prior:
         input_paths.extend((a.host_ee_pgo_async_prior, a.async_reference))
+    if a.scheduling_prior:
+        input_paths.append(a.scheduling_prior)
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
            for path in input_paths):
         parser.error("output overlaps input")
@@ -213,6 +219,21 @@ def main():
                            PS2_VIF1_BATCH_VU1_LAUNCHES="1", PS2_VIF1_BATCH_VU1_LIMIT="8",
                            PS2_VIF1_BATCH_VU1_PROBE="0", PS2_VIF1_LAUNCH_SUFFIX_PROFILE="0",
                            PS2_VIF1_PREPARE_NARROW_UNPACK="0", PS2_VIF1_REUSE_STAGED_CODE="0")
+                if a.scheduling_prior:
+                    from ee_host_guest_pgo import authenticate_p28, scheduling_policies, scheduling_order
+                    p28_hash = authenticate_p28(a.scheduling_prior, hashes,
+                                                summary["prior_archive_sha256"], evidence, async_reference)
+                    inputs["p28_archive"] = a.scheduling_prior
+                    hashes["p28_archive"] = p28_hash
+                    policies = scheduling_policies()
+                    policy_order = scheduling_order()
+                    policy_labels = {folder: (policy, variant) for policy, variant, folder in policy_order}
+                    arms = [(folder, *variants[variant]) for policy, variant, folder in policy_order]
+                    summary.update(schema="ps2-host-ee-pgo-scheduling-v1", attribution_only=True,
+                                   scheduling_policies=policies,
+                                   scheduling_order=[{"policy": policy, "variant": variant, "folder": folder}
+                                                     for policy, variant, folder in policy_order])
+                    summary.pop("combined_order")
         elif a.vu1_pgo_build:
             from vu1_ir_pgo import Vu1Pgo
             summary["schema"] = "ps2-vu1-ir-pgo-audit-v1"
@@ -265,6 +286,9 @@ def main():
         for name, runner, arm_library in arms:
             folder = a.out / name
             arm_env = dict(env)
+            if a.scheduling_prior:
+                policy, variant = policy_labels[name]
+                arm_env.update(policies[policy])
             if vu1 is not None and name == "training":
                 summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
                 summary["aa"] = compare(a.out / "baseline", a.out / "control")
@@ -328,7 +352,7 @@ def main():
                 arm_library = guest.build("use", merged)
                 if sha(arm_library) == sha(control_library):
                     raise ValueError("profile-use library identical to matched control")
-            print("Deterministic audit:", name, flush=True)
+            print("Replay audit:", name, flush=True)
             row = run_one(a, arm_library, folder, arm_env)
             row["ee_library_sha256"] = sha(arm_library)
             row.update(arm=name, folder=name, runner_sha256=sha(runner))
@@ -339,13 +363,21 @@ def main():
                 from run_gameplay_throughput import validate_gameplay, packed_target_work
                 from packed_profile_compare import P6_TARGETS
                 from ee_host_guest_pgo import async_reference_evidence
+                join = int(arm_env["PS2_VU1_JOIN_AT_FIELD"])
+                batch = int(arm_env["PS2_VIF1_BATCH_VU1_LAUNCHES"])
+                first_service = int(arm_env["PS2_VU1_DETERMINISTIC_JOIN"])
+                observation = int(arm_env["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"])
                 row.update(validate_gameplay(folder, row, a.max_dispatches,
-                                             *prior["requested_fields"], 0, 1, 0, 0, False, 1, 0, 8))
+                                             *prior["requested_fields"], join, 1, 0, 0, False, batch, 0, 8,
+                                             deterministic_join=first_service, observation_join=observation))
                 stdout = (folder / "stdout.log").read_bytes()
-                if not any(line.startswith(b"GS async: enabled") for line in stdout.splitlines()):
-                    raise ValueError(name + ": GS asynchronous worker not enabled")
-                if row["worker"]["controller_wait_calls"]:
+                gs_async = any(line.startswith(b"GS async: enabled") for line in stdout.splitlines())
+                if gs_async != (arm_env["PS2_GS_ASYNC"] == "1"):
+                    raise ValueError(name + ": GS worker policy differs")
+                if not a.scheduling_prior and row["worker"]["controller_wait_calls"]:
                     raise ValueError(name + ": unexpected deterministic controller wait")
+                if a.scheduling_prior and first_service and not row["worker"]["controller_wait_calls"]:
+                    raise ValueError(name + ": first-service join not exercised")
                 row["iop_service"] = iop_service_evidence(stdout, a.max_dispatches, False, False)
                 if row["iop_service"]["debt"] or row["script_steps"] != async_reference["script_steps"]:
                     raise ValueError(name + ": IOP debt or incomplete controller script")
@@ -355,8 +387,11 @@ def main():
                 row["guest_instruction_attempts"] = report["guest_instruction_attempts"]
                 row["fastmem"] = fastmem_evidence(stdout, "baseline")
                 row["host_core"] = host_core_evidence(stdout, "unrestricted")
-                group, variant = combined_labels[name]
-                row.update(group=group, variant=variant)
+                if a.scheduling_prior:
+                    row.update(policy=policy, variant=variant, scheduling=policies[policy])
+                else:
+                    group, variant = combined_labels[name]
+                    row.update(group=group, variant=variant)
                 row.update(async_reference_evidence(row, async_reference))
                 # Divergence is recorded, not used to suppress other measurements.
                 summary["reference_comparisons"][name] = compare(reference, folder)
@@ -403,7 +438,32 @@ def main():
                 if not check["observed_equivalence"]:
                     summary["observed_equivalence"] = False
                     raise ValueError(name + ": saved P22 reference equivalence failed")
-        if a.host_ee_pgo_async_prior:
+        if a.scheduling_prior:
+            summary["policy_pairs"] = {}
+            for policy in policies:
+                rows = {row["variant"]: row for row in summary["runs"] if row["policy"] == policy}
+                left, right = rows["baseline"], rows["candidate"]
+                pair = compare(a.out / left["folder"], a.out / right["folder"])
+                summary["policy_pairs"][policy] = {
+                    "pair_equivalence": pair,
+                    "exact_deterministic_reference": all(
+                        summary["reference_comparisons"][row["folder"]]["observed_equivalence"]
+                        for row in (left, right)),
+                    "async_reference_images_match": all(row["reference_image_match"] for row in (left, right)),
+                    "async_reference_work_matches": all(row["reference_work_match"] for row in (left, right)),
+                    "vif_starts_match": left["vif1_starts"] == right["vif1_starts"],
+                    "controller_wait_calls": {row["variant"]: row["worker"]["controller_wait_calls"]
+                                              for row in (left, right)}}
+            summary["observed_equivalence"] = all(
+                result["exact_deterministic_reference"] for result in summary["policy_pairs"].values())
+            if not summary["policy_pairs"]["deterministic"]["exact_deterministic_reference"]:
+                raise ValueError("P27 deterministic scheduling anchor failed")
+            if evidence["reference_sha256"] != {name: sha(reference / name)
+                                                 for name in evidence["reference_sha256"]}:
+                raise ValueError("P22 replay reference changed")
+            if hashes != {key: sha(path) for key, path in inputs.items()}:
+                raise ValueError("audit inputs changed")
+        elif a.host_ee_pgo_async_prior:
             from ee_host_guest_pgo import async_group_result
             summary["combined_groups"] = []
             for group in (1, 2, 3):

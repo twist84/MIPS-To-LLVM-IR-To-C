@@ -10,10 +10,28 @@ from ee_ir_pgo import exercised_guest_modules, profile_use_entries, validate_thi
 from vu1_ir_pgo import profile_program_symbols, training_link_config, symbol_evidence, vu1_build_plan
 
 
-from ee_host_guest_pgo import combined_order, require_full_pgo_inventory, async_reference_evidence, async_group_result
+from ee_host_guest_pgo import combined_order, require_full_pgo_inventory, async_reference_evidence, async_group_result, scheduling_policies, scheduling_order
 
 
 class FullGuestPgoTest(unittest.TestCase):
+    def test_scheduling_isolation(self):
+        policies = scheduling_policies()
+        base = policies["async"]
+        self.assertEqual(len(policies), 7)
+        for name in ("gs-sync", "batch-off", "field-join", "observation-join", "first-service-join"):
+            self.assertEqual(set(policies[name]), set(base))
+            self.assertEqual(sum(value != base[key] for key, value in policies[name].items()), 1)
+        self.assertEqual(policies["deterministic"]["PS2_GS_ASYNC"], "0")
+        self.assertEqual(policies["deterministic"]["PS2_VU1_DETERMINISTIC_JOIN"], "1")
+        self.assertEqual(policies["deterministic"]["PS2_VU1_JOIN_AT_FIELD"], "1")
+        self.assertEqual(policies["deterministic"]["PS2_VIF1_BATCH_VU1_LAUNCHES"], "0")
+        order = scheduling_order()
+        self.assertEqual(len(order), 14)
+        self.assertEqual(len({folder for _, _, folder in order}), 14)
+        for policy in policies:
+            self.assertEqual({variant for name, variant, _ in order if name == policy},
+                             {"baseline", "candidate"})
+
     def test_async_reference_gates(self):
         reference = {"image_sha256": "same", "final_fields": 2509, "pad_polls": 2446,
                      "scripted_polls": 582, "script_steps": 43, "vif1_starts": 382637,
