@@ -3,11 +3,32 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from audit_ee_jump_tables import (instruction_owner_metrics, target_ownership_metrics, match,
+from audit_ee_jump_tables import (instruction_owner_metrics, match, match_store_delay_slot, target_ownership_metrics,
                                    match_indexed_offset, post_delay_indexed_offset)
 
 
 class JumpTableTests(unittest.TestCase):
+    def test_store_delay_slot_absolute_table_candidate(self):
+        pc = 0x1000
+        store = (43 << 26) | (16 << 21) | (8 << 16) | 4
+        words = [0x2c410003, 0x10200020, store, 0x3c030000,
+                 0x00021080, 0x24632000, 0x00621021,
+                 0x8c420000, 0x00400008, 0]
+        memory = {0x2000: 0x1100, 0x2004: 0x1120, 0x2008: 0x1140}
+        executable = lambda addr: 0x1000 <= addr < 0x2000 and addr % 4 == 0
+        self.assertIsNone(match(words, pc, memory.get, executable))
+        site = match_store_delay_slot(words, pc, memory.get, executable)
+        self.assertEqual(site['fallthrough'], pc + 12)
+        self.assertEqual(site['dispatch'], pc + 32)
+        self.assertEqual(site['delay_slot_store'], store)
+        self.assertEqual(site['targets'], list(memory.values()))
+        invalid = words.copy()
+        invalid[2] = 0x24420001
+        self.assertIsNone(
+            match_store_delay_slot(invalid, pc, memory.get, executable))
+
+
+
     def test_target_ownership_distinguishes_blocks_and_instructions(self):
         baseline_blocks = {0x1000: {0x1000}}
         production_blocks = {
