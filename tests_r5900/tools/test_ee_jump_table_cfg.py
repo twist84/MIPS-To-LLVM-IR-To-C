@@ -1,0 +1,66 @@
+"""End-to-end bounded JR discovery pilot, using only a synthetic ELF."""
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def fixture(table_target=0x10a0, bad_slot=False):
+    data = bytearray(0x304)
+    data[:7] = b'\x7fELF\x01\x01\x01'
+    struct.pack_into('<HHIIIIIHHHHHH', data, 16, 2, 8, 1, 0x1000, 52, 0, 0,
+                     52, 32, 2, 0, 0, 0)
+    struct.pack_into('<8I', data, 52, 1, 0x100, 0x1000, 0x1000, 0x100, 0x100, 5, 4)
+    struct.pack_into('<8I', data, 84, 1, 0x300, 0x2000, 0x2000, 4, 4, 6, 4)
+    words = [0x2c410001, 0x1020000e, 0x24420001 if bad_slot else 0,
+             0x3c030000, 0x00021080, 0x24632000, 0x00621021,
+             0x8c420000, 0x00400008, 0]
+    struct.pack_into('<10I', data, 0x100, *words)
+    struct.pack_into('<2I', data, 0x140, 0x03e00008, 0)
+    struct.pack_into('<3I', data, 0x1a0, 0x24020001, 0x03e00008, 0)
+    struct.pack_into('<I', data, 0x300, table_target)
+    return data
+
+
+def run(recomp, elf, out, pilot=False):
+    args = [str(recomp), str(elf), str(out)]
+    if pilot:
+        args.append('--jump-table-pilot')
+    subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    meta = json.loads((out / 'ee_functions.json').read_bytes())
+    return {int(f['vaddr'], 0): {int(pc, 0) for pc in f['block_pcs']}
+            for f in meta['functions']}
+
+
+def main():
+    recomp = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        elf = root / 'switch.elf'
+        elf.write_bytes(fixture())
+        baseline = run(recomp, elf, root / 'baseline')
+        candidate = run(recomp, elf, root / 'candidate', True)
+        assert 0x10a0 not in baseline[0x1000]
+        assert 0x10a0 in candidate[0x1000]
+        assert baseline.keys() == candidate.keys()
+        assert baseline[0x1000] <= candidate[0x1000]
+        assert not (root / 'candidate' / 'ee_discovery_cache.bin').exists()
+        ir = (root / 'candidate' / 'sub_0x1000_0x1000.ll').read_text()
+        assert 'ret i32 3' in ir  # JR must still exit through host dispatch.
+        for i, data in enumerate((fixture(0x10a1), fixture(bad_slot=True))):
+            elf.write_bytes(data)
+            b = run(recomp, elf, root / f'bad-base-{i}')
+            c = run(recomp, elf, root / f'bad-pilot-{i}', True)
+            assert b == c
+        args = [str(recomp), str(elf), str(root / 'candidate'), '--jump-table-pilot']
+        assert subprocess.run(args, capture_output=True).returncode != 0
+        args[2] = str(root / 'cached-pilot')
+        args.append('--discovery-cache=' + str(root / 'baseline' / 'ee_discovery_cache.bin'))
+        assert subprocess.run(args, capture_output=True).returncode != 0
+    print('bounded jump-table CFG: passed')
+
+
+if __name__ == '__main__':
+    main()
