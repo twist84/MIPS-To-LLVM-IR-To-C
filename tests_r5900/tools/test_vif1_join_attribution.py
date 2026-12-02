@@ -349,6 +349,21 @@ entry:
                     self.assertEqual(carry, pos if negative else 0)
                     self.assertEqual((base * digit - carry) & mask, original)
 
+    def test_helper_benchmark_receipts(self):
+        from replay_vu1_helper_benchmark import parse_benchmark, narrow_vectors
+        self.assertEqual(narrow_vectors("add <4 x i32> %a, <i32 1, i32 1, i32 1, i32 1>"),
+                         "add <4 x i16> %a, <i16 1, i16 1, i16 1, i16 1>")
+        lines = ["mode,block,variant,calls,seconds,checksum"]
+        for mode in range(3):
+            for block in range(4):
+                for variant in range(4):
+                    lines.append(f"{mode},{block},{variant},2097152,0.1,{mode}")
+        self.assertEqual(len(parse_benchmark("\n".join(lines))), 48)
+        for bad in (lines[:-1], lines + [lines[-1]], lines[:-1] + ["2,3,3,2097152,nan,2"],
+                    lines[:-1] + ["2,3,3,2097152,0.1,9"]):
+            with self.assertRaises(ValueError):
+                parse_benchmark("\n".join(bad))
+
 
 if __name__ == "__main__":
     unittest.main()
