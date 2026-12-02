@@ -525,6 +525,11 @@ def test_guest_rpc_snapshots_in_cached_probe():
 
 def test_replay_provenance():
     env = {"PS2_IOP_FAST_QUIET_TURNS": "1", "PS2_EE_OPT": "5",
+           "PS2_PROFILE_EE_PHASES": "1", "PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP": "0",
+           "PS2_PROFILE_IOP_SERVICE": "1", "PS2_PROFILE_IOP_KERNEL": "0",
+           "PS2_TRACE_STRIDE_MASK": "1", "PS2_REPORT_CLOCK_STRIDE": "256",
+           "PS2_SKIP_DISABLED_PROFILE_SCOPES": "1",
+           "PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT": "1",
            "UNRELATED_SECRET": "must-not-be-captured"}
     with patch.object(SESSION.subprocess, "run", side_effect=[
         SimpleNamespace(returncode=0, stdout="a" * 40 + "\n"),
@@ -537,6 +542,14 @@ def test_replay_provenance():
     assert record["max_expansion_dispatches"] == 10
     assert record["environment"]["PS2_IOP_FAST_QUIET_TURNS"] == "1"
     assert record["environment"]["PS2_IOP_COALESCE_IDLE_TURNS"] is None
+    assert record["environment"]["PS2_PROFILE_EE_PHASES"] == "1"
+    assert record["environment"]["PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP"] == "0"
+    assert record["environment"]["PS2_PROFILE_IOP_SERVICE"] == "1"
+    assert record["environment"]["PS2_PROFILE_IOP_KERNEL"] == "0"
+    assert record["environment"]["PS2_TRACE_STRIDE_MASK"] == "1"
+    assert record["environment"]["PS2_REPORT_CLOCK_STRIDE"] == "256"
+    assert record["environment"]["PS2_SKIP_DISABLED_PROFILE_SCOPES"] == "1"
+    assert record["environment"]["PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT"] == "1"
     assert "UNRELATED_SECRET" not in record["environment"]
     assert run.call_args_list[1].args[0][-1] == "--untracked-files=no"
     with patch.object(SESSION.subprocess, "run", side_effect=OSError("no git")):
@@ -547,6 +560,14 @@ def test_replay_provenance():
                       SimpleNamespace(returncode=0, stdout="")):
         clean = SESSION.capture_replay_provenance(ROOT, {}, None, None)
     assert clean["tracked_tree_dirty"] is False
+    assert clean["environment"]["PS2_PROFILE_EE_PHASES"] is None
+    assert clean["environment"]["PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP"] is None
+    assert clean["environment"]["PS2_PROFILE_IOP_SERVICE"] is None
+    assert clean["environment"]["PS2_PROFILE_IOP_KERNEL"] is None
+    assert clean["environment"]["PS2_TRACE_STRIDE_MASK"] is None
+    assert clean["environment"]["PS2_REPORT_CLOCK_STRIDE"] is None
+    assert clean["environment"]["PS2_SKIP_DISABLED_PROFILE_SCOPES"] is None
+    assert clean["environment"]["PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT"] is None
     assert not clean["pad0_replay_configured"]
     assert clean["pad0_replay_source_sha256"] is None
     assert clean["vu1_aot_inventory"] is None
@@ -568,6 +589,35 @@ def test_replay_provenance():
             ROOT, str(directory))["inventory_sha256"]
         library.unlink()
         assert SESSION.fingerprint_vu1_inventory(ROOT, str(directory))["inventory_sha256"] is None
+    with tempfile.TemporaryDirectory(prefix="vu1-static-provenance-") as folder:
+        directory = Path(folder)
+        suffix = ".obj" if os.name == "nt" else ".o"
+        manifest = directory / "vu1-objects.cmake"
+        table = directory / ("table" + suffix)
+        program = directory / ("program_0" + suffix)
+        manifest.write_text(
+            'set(EE_VU1_AOT_OBJECTS\n'
+            '    "${CMAKE_CURRENT_LIST_DIR}/' + table.name + '"\n'
+            '    "${CMAKE_CURRENT_LIST_DIR}/' + program.name + '"\n)\n',
+            encoding="utf-8")
+        table.write_bytes(b"table")
+        program.write_bytes(b"native")
+        first = SESSION.fingerprint_vu1_inventory(ROOT, "static", manifest)
+        assert first["programs"] == 1 and first["inventory_sha256"]
+        assert str(directory) not in json.dumps(first)
+        program.write_bytes(b"changed")
+        assert SESSION.fingerprint_vu1_inventory(
+            ROOT, "static", manifest)["inventory_sha256"] != first["inventory_sha256"]
+        program.unlink()
+        assert SESSION.fingerprint_vu1_inventory(
+            ROOT, "static", manifest)["inventory_sha256"] is None
+    required = {"PS2_VU1_REQUIRE_NATIVE": "1"}
+    for report in ({}, {"vu1_aot": None}, {"vu1_aot": {"programs": 0}},
+                   {"vu1_aot": {"programs": True}}):
+        assert SESSION.required_vu1_registration_error(required, report)
+        assert SESSION.required_vu1_registration_error({}, report) is None
+    assert SESSION.required_vu1_registration_error(
+        required, {"vu1_aot": {"programs": 1}}) is None
     with tempfile.TemporaryDirectory(prefix="pad-replay-provenance-") as folder:
         source = Path(folder) / "recorded.log"
         source.write_bytes(b"abc")
@@ -938,6 +988,9 @@ def main():
               if line.strip().lower().startswith("shift")]
     assert shifts and all(line == "shift /1" for line in shifts)
     assert 'call "%~f0" %*\nexit /b %ERRORLEVEL%' in launcher_text
+    assert 'if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="off" set "VU1_STATIC_MANIFEST="' in launcher_text
+    assert 'if defined P40_PRESET if /I "%PS2_VU1_AOT%"=="off" set "PS2_VU1_AOT="' in launcher_text
+    assert 'if defined P40_PRESET if defined PS2_VU1_AOT set "PS2_VU1_REQUIRE_NATIVE=1"' in launcher_text
     assert "--replay-provenance ^" in launcher_text
     assert "'first-boot.json','replay-provenance.json'" in launcher_text
 
@@ -968,6 +1021,7 @@ def main():
                 preset_env.pop("PS2_HOST_AUDIO", None)
                 preset_env.pop("PS2_P40_MAX_DISPATCHES", None)
                 preset_env.pop("PS2_P40_VU1_AOT", None)
+                preset_env.pop("PS2_P40_VU1_STATIC_MANIFEST", None)
                 for flag in diagnostic_flags:
                     preset_env.pop(flag, None)
                 result = subprocess.run(
@@ -1004,6 +1058,25 @@ def main():
             assert short.returncode == 0, short.stdout + short.stderr
             assert "opt=5 dispatches=7505000" in short.stdout, short.stdout
             assert 'P40 VU1 AOT: "build\\vu1-test-inventory"' in short.stdout, short.stdout
+            alternate = disc / "alternate static" / "vu1-objects.cmake"
+            alternate.parent.mkdir()
+            alternate.write_text("set(EE_VU1_AOT_OBJECTS)\n", encoding="utf-8")
+            alternate_env = dict(preset_env, PS2_P40_VU1_AOT="static",
+                                 PS2_P40_VU1_STATIC_MANIFEST=str(alternate))
+            selected = subprocess.run(
+                ["cmd.exe", "/d", "/c", r"call scripts_r5900\run_ps2_game.bat --p40"],
+                cwd=ROOT, env=alternate_env, capture_output=True, text=True, timeout=30,
+            )
+            assert selected.returncode == 0, selected.stdout + selected.stderr
+            assert f'P40 VU1 static manifest: "{alternate}"' in selected.stdout
+            alternate_env["PS2_P40_VU1_AOT"] = "off"
+            disabled = subprocess.run(
+                ["cmd.exe", "/d", "/c", r"call scripts_r5900\run_ps2_game.bat --p40"],
+                cwd=ROOT, env=alternate_env, capture_output=True, text=True, timeout=30,
+            )
+            assert disabled.returncode == 0, disabled.stdout + disabled.stderr
+            assert 'P40 VU1 AOT: "off"' in disabled.stdout
+            assert "P40 VU1 static manifest:" not in disabled.stdout
             help_result = subprocess.run(
                 ["cmd.exe", "/d", "/c", r"call scripts_r5900\build.bat --help"],
                 cwd=ROOT, capture_output=True, text=True, timeout=30,

@@ -25,3 +25,31 @@ foreach(cpu IN ITEMS R5900 R3000A)
         add_subdirectory("${project_dir}")
     endif()
 endforeach()
+
+# Parent-only gameplay diagnostic accounting regression.
+if(MIPS_BUILD_R5900)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME gameplay_profile_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_packed_profile_compare.py")
+        add_test(NAME ee_hot_layout_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_hot_layout.py")
+        add_test(NAME ee_boundary_attribution_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_boundary_attribution.py")
+        add_test(NAME ee_host_core_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_host_core_evidence.py")
+        add_test(NAME ee_fastmem_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_fastmem_evidence.py")
+        add_test(NAME ee_full_guest_pgo_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_full_guest_pgo.py")
+        add_test(NAME vif1_join_attribution_accounting
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_vif1_join_attribution.py")
+    endif()
+endif()

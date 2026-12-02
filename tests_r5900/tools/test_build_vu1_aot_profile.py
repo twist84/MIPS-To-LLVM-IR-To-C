@@ -43,6 +43,47 @@ normalize:
         pass
     else:
         raise SystemExit("profile instrumentation accepted IR without vu_mul4")
+    import json
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        capture = root / "0620-test.bin"
+        capture.write_bytes(bytes(16384))
+        receipt = root / "receipt.json"
+        receipt.write_text(json.dumps({"programs": [{
+            "capture": capture.name, "capture_sha256": MODULE.digest(capture),
+            "entry_pc": 0x620}]}))
+        assert MODULE.matching_static_captures(root, receipt) == [capture]
+        capture.write_bytes(b"changed")
+        try:
+            MODULE.matching_static_captures(root, receipt)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("changed static capture accepted")
+    import struct
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        first, second = root / "a.obj", root / "b.obj"
+        # Standard x64 COFF header and one section header.
+        header = struct.pack("<HHIIIHH", 0x8664, 1, 123, 0, 0, 0, 0)
+        first.write_bytes(header + bytes(40) + b"payload")
+        second.write_bytes(header[:4] + struct.pack("<I", 456) + header[8:] +
+                           bytes(40) + b"payload")
+        assert MODULE.digest(first) != MODULE.digest(second)
+        assert MODULE.table_object_identity(first) == MODULE.table_object_identity(second)
+        second.write_bytes(second.read_bytes()[:-1] + b"X")
+        assert MODULE.table_object_identity(first) != MODULE.table_object_identity(second)
+        second.write_bytes(b"invalid")
+        try:
+            MODULE.table_object_identity(second)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid COFF table accepted")
+        elf = root / "table.o"
+        elf.write_bytes(b"ELF fixture")
+        assert MODULE.table_object_identity(elf) == MODULE.digest(elf)
     print("VU1 multiply correction profile instrumentation: PASS")
 
 

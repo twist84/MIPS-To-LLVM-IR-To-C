@@ -36,6 +36,102 @@ def validate_raster_library(profile, elf):
     return library, library, {"baseline": digest, "dedup": digest}
 
 
+def validate_cadence_outputs(directory, marker, baseline_value, candidate_value, asynchronous=False):
+    """A host-only cadence change must retain the full terminal report and image."""
+    reports, images = {}, {}
+    pattern = rb"(?m)^" + re.escape(marker) + rb"([0-9]+)\r?$"
+    for arm in ("baseline", "control", "dedup"):
+        folder = directory / arm
+        expected = candidate_value if arm == "dedup" else baseline_value
+        markers = re.findall(pattern, (folder / "stdout.log").read_bytes())
+        if markers != [expected]:
+            raise ValueError("missing or incorrect cadence marker: " + arm)
+        report = read_json(folder / "report.json")
+        if asynchronous:
+            from replay_ee_graphics_profile import normalize
+            if report["vu1_worker"]["enabled"] is not True or not report["vu1_worker"]["collected_jobs"]:
+                raise ValueError("asynchronous VU1 worker not exercised: " + arm)
+            reports[arm] = normalize(report)
+        else:
+            reports[arm] = report
+        images[arm] = sha(folder / "gs-webgpu.ppm")
+    if any(report != reports["baseline"] for report in reports.values()):
+        raise ValueError("cadence changed terminal report")
+    if len(set(images.values())) != 1:
+        raise ValueError("cadence changed terminal image")
+    return {"terminal_reports_match": True, "host_timing_normalized": asynchronous,
+            "image_sha256": images["baseline"]}
+
+
+def late_execution_window(stderr, limit, begin=27500000, require_presents=False):
+    """Measure guest fields, dispatch throughput and actual successful presents separately."""
+    pattern = re.compile(
+        rb"(?m)^EE progress: dispatched=(\d+) pc=0x[0-9a-fA-F]+ "
+        rb"elapsed_ms=([0-9.]+) [^\r\n]* fields=(\d+)\r?$")
+    raw = stderr.read_bytes()
+    rows = [(int(d), float(ms), int(f)) for d, ms, f in pattern.findall(raw)]
+    if not 0 < begin < limit:
+        raise ValueError("invalid late execution window")
+    if any(b[0] <= a[0] or b[1] < a[1] or b[2] < a[2]
+           for a, b in zip(rows, rows[1:])):
+        raise ValueError("non-monotonic progress samples")
+    inside = [row for row in rows if begin <= row[0] <= limit]
+    if (len(inside) < 2 or inside[0][0] - begin > 16384 or
+            limit - inside[-1][0] > 16384):
+        raise ValueError("late execution progress does not cover requested window")
+    a, b = inside[0], inside[-1]
+    seconds = (b[1] - a[1]) / 1000
+    if seconds <= 0 or b[2] <= a[2]:
+        raise ValueError("late execution window has no elapsed time or guest fields")
+    result = {"start_dispatch": a[0], "end_dispatch": b[0], "seconds": seconds,
+              "guest_fields": b[2] - a[2], "guest_fields_per_second": (b[2] - a[2]) / seconds,
+              "dispatches_per_second": (b[0] - a[0]) / seconds}
+    if require_presents:
+        presents = [(int(d), int(n)) for d, n in re.findall(
+            rb"(?m)^EE progress presents: dispatched=(\d+) presents=(\d+)\r?$", raw)]
+        if ([d for d, _ in presents] != [d for d, _, _ in rows] or
+                any(b[1] < a[1] for a, b in zip(presents, presents[1:]))):
+            raise ValueError("missing or non-monotonic presentation progress")
+        counts = dict(presents)
+        count = counts[b[0]] - counts[a[0]]
+        result.update(presents=count, presents_per_second=count / seconds)
+    return result
+
+
+def execution_report_digest(report, asynchronous):
+    if asynchronous:
+        from replay_ee_graphics_profile import normalize
+        report = normalize(report)
+    return hashlib.sha256(json.dumps(
+        report, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def validate_trace_stride_outputs(directory):
+    return validate_cadence_outputs(directory, b"EE dispatch trace stride mask: ", b"0", b"1")
+
+
+def validate_vif1_code_commit_outputs(directory):
+    return validate_cadence_outputs(directory, b"VIF1 skip unchanged code commit: ", b"0", b"1")
+
+
+def validate_disabled_scope_outputs(directory):
+    return validate_cadence_outputs(directory, b"EE skip disabled profile scopes: ", b"0", b"1")
+
+
+def validate_report_clock_outputs(directory, asynchronous=False):
+    return validate_cadence_outputs(directory, b"EE report clock stride: ", b"1", b"256",
+                                    asynchronous=asynchronous)
+
+
+def validate_combined_host_outputs(directory):
+    clock = validate_report_clock_outputs(directory)
+    scope = validate_disabled_scope_outputs(directory)
+    for marker in (b"EE dispatch trace stride mask: ",
+                   b"VIF1 skip unchanged code commit: "):
+        validate_cadence_outputs(directory, marker, b"0", b"0")
+    return {"clock": clock, "scopes": scope, "other_pilots_disabled": True}
+
+
 def validate_raster_outputs(directory, tile8=False, async_raster=False, lean=False, early_depth=False, bilinear_coords=False, plot_address_cache=False, gpu_regular_timestamps_off=False, raster_dense_workgroup=False, gs_packed_direct=False):
     """Require actual pipeline selection and identical terminal outputs."""
     arms = ("baseline", "control", "dedup")
@@ -244,7 +340,7 @@ def validate_libraries(profile, experiment, elf):
         raise ValueError("boot ELF differs from baseline translation provenance")
     if inputs.get("native_alu_certificate_mode") != hashlib.sha256(b"0").hexdigest():
         raise ValueError("baseline must have native ALU certificates disabled")
-    if (plan.get("mode") not in ("experimental_owner_coalescing", "experimental_selective_native_size", "experimental_shared_observation", "experimental_shared_counter", "experimental_shared_quadword", "experimental_shared_cop1_mul", "experimental_shared_cop1_add", "experimental_selective_scalar_memory", "experimental_expanded_scalar_memory", "experimental_shared_scalar_memory", "experimental_residual_shared_scalar", "experimental_selective_alignment_merge", "experimental_expanded_alignment_merge", "experimental_selective_entry_rotation", "experimental_expanded_entry_rotation", "experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3") or
+    if (plan.get("mode") not in ("experimental_owner_coalescing", "experimental_selective_native_size", "experimental_shared_observation", "experimental_shared_counter", "experimental_shared_quadword", "experimental_shared_cop1_mul", "experimental_shared_cop1_add", "experimental_selective_scalar_memory", "experimental_expanded_scalar_memory", "experimental_shared_scalar_memory", "experimental_residual_shared_scalar", "experimental_selective_alignment_merge", "experimental_expanded_alignment_merge", "experimental_selective_entry_rotation", "experimental_expanded_entry_rotation", "experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail", "experimental_execution_residency", "experimental_execution_state_memory", "experimental_execution_block_chain", "experimental_execution_execution_combined", "experimental_execution_source_cop1", "experimental_execution_source_vu0", "experimental_execution_source_accounting", "experimental_execution_source_combined") or
             not plan.get("runtime_validation_required") or
             plan.get("metadata_sha256") != translation.get("metadata_sha256")):
         raise ValueError("experiment and normal translation metadata do not match")
@@ -253,7 +349,7 @@ def validate_libraries(profile, experiment, elf):
             hashes["dedup"] != plan.get("linked_library_sha256") or
             candidate.stat().st_size != plan.get("linked_library_bytes")):
         raise ValueError("library identity differs from recorded manifest")
-    if (plan.get("mode") in ("experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3") and
+    if (plan.get("mode") in ("experimental_single_use_fmac_inline", "experimental_vector_discard", "experimental_hot_o3", "experimental_counter_tail", "experimental_execution_residency", "experimental_execution_state_memory", "experimental_execution_block_chain", "experimental_execution_execution_combined", "experimental_execution_source_cop1", "experimental_execution_source_vu0", "experimental_execution_source_accounting", "experimental_execution_source_combined") and
             plan.get("baseline_library_sha256") != hashes["baseline"]):
         raise ValueError("EE optimization pilot baseline library differs")
     if baseline.resolve() == candidate.resolve() or hashes["baseline"] == hashes["dedup"]:
@@ -433,6 +529,14 @@ def replay_environment(root):
         "PS2_REPORT_PROGRESS_EVERY": "8192", "PS2_DISPATCH_TRACE_EVERY": "1024",
         "PS2_WINDOW_PUMP_STRIDE": "64", "PS2_EE_DIRECT_DISPATCH": "1",
         "PS2_VU1_ASYNC": "1", "PS2_GS_ASYNC": "1", "PS2_GS_GPU_VRAM": "1",
+        "PS2_VU1_JOIN_AT_FIELD": "1",
+        "PS2_VU1_BACKGROUND_POLL_STRIDE": "1",
+        "PS2_VIF1_PREPARE_NARROW_UNPACK": "0",
+        "PS2_VIF1_REUSE_STAGED_CODE": "0",
+        "PS2_VIF1_BATCH_VU1_LAUNCHES": "0",
+        "PS2_VIF1_BATCH_VU1_LIMIT": "8",
+        "PS2_VIF1_BATCH_VU1_PROBE": "0",
+        "PS2_VIF1_LAUNCH_SUFFIX_PROFILE": "0",
         "PS2_GIF_IMAGE_DIGEST": "0", "PS2_NATIVE_ALU_CERTIFICATES": "0",
         "PS2_SCALE": "1",
     })
@@ -448,17 +552,19 @@ def replay_environment(root):
     return env
 
 
-def run_one(args, library, directory, env):
+def run_one(args, library, directory, env, *, trace=True):
     directory.mkdir()
     command = [str(args.runner), str(args.elf), str(library),
                "--disc-folder=" + str(args.disc),
                "--hle-startup", "--kseg-ram", "--memcard-discard-writes",
                "--ee-clock=reference-compat", "--loop-budget=1000000",
                "--loop-yield-resumes=16", "--sif-poll-limit=2048",
-               f"--max-dispatches={args.max_dispatches}", "--trace",
+               f"--max-dispatches={args.max_dispatches}",
                "--report=" + str(directory / "report.json"),
                "--gs-webgpu-snapshot=" + str(directory / "gs-webgpu.ppm"),
                "--gs-webgpu-window", "--speed-percent=0"]
+    if trace:
+        command.insert(command.index(f"--max-dispatches={args.max_dispatches}") + 1, "--trace")
     start = time.monotonic()
     with (directory / "stdout.log").open("wb") as out, (directory / "stderr.log").open("wb") as err:
         try:
@@ -479,6 +585,35 @@ def main():
     parser.add_argument("--profile", type=Path, required=True)
     variant = parser.add_mutually_exclusive_group(required=True)
     variant.add_argument("--experiment", type=Path)
+    variant.add_argument("--successor-links-only", action="store_true",
+                         help="compare native successor links with identical scheduler boundaries")
+    variant.add_argument("--vu1-runner-only", action="store_true",
+                         help="compare matched static VU1 inventories with the same EE DLL")
+    parser.add_argument("--source-execution-check", action="store_true")
+    parser.add_argument("--async-source-execution", action="store_true",
+                        help="strict asynchronous source replay with matched PAD and traces")
+    parser.add_argument("--with-successor-links", action="store_true")
+    parser.add_argument("--candidate-runner", type=Path)
+    parser.add_argument("--vu1-control-receipt", type=Path)
+    parser.add_argument("--vu1-candidate-receipt", type=Path)
+    variant.add_argument("--event-budget-only", action="store_true",
+                         help="compare the same production DLL with exact clock-offset reuse")
+    parser.add_argument("--execution-check", action="store_true",
+                        help="require exact P5n terminal reports, image and native execution")
+    parser.add_argument("--with-event-budget-reuse", action="store_true",
+                        help="enable clock-offset reuse only in an execution-check candidate")
+    variant.add_argument("--trace-stride-mask", action="store_true",
+                         help="compare exact modulo/mask cadence on the same O5 DLL")
+    variant.add_argument("--vif1-code-commit", action="store_true",
+                         help="compare full VIF1 publication against unchanged code-bank copy elision")
+    variant.add_argument("--skip-disabled-profile-scopes", action="store_true",
+                         help="compare construction vs bypass of inactive runner scopes")
+    variant.add_argument("--iop-ready-cache-reuse", action="store_true",
+                         help="compare ready-cache reuse across non-mutating IOP syscalls")
+    variant.add_argument("--combined-host", action="store_true",
+                         help="compare report clock stride 256 and disabled scope bypass together")
+    variant.add_argument("--report-clock-stride", action="store_true",
+                         help="compare report deadline polling every 1 vs 256 boundary visits")
     variant.add_argument("--raster-lazy-setup", action="store_true",
                          help="compare 0/1 on the same verified O5 DLL and runner")
     variant.add_argument("--raster-tile8", action="store_true",
@@ -501,6 +636,8 @@ def main():
                          help="strict matched validation of EE report diagnostics off")
     parser.add_argument("--recording", type=Path,
                         help="replay an existing complete PAD0 record for every arm")
+    parser.add_argument("--async-report-clock", action="store_true",
+                        help="strict asynchronous report-clock replay; record baseline if no recording supplied")
     parser.add_argument("--async-raster", action="store_true",
                         help="diagnostic tile8 comparison using asynchronous GS and VU1")
     parser.add_argument("--lean-component", choices=("all", "hotspots", "boundary", "overlap"),
@@ -521,12 +658,45 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=40000000)
     parser.add_argument("--timeout-seconds", type=int, default=600)
     args = parser.parse_args()
-    for key in ("runner", "elf", "disc", "profile", "experiment", "output", "recording"):
+    for key in ("runner", "elf", "disc", "profile", "experiment", "output", "recording",
+                "candidate_runner", "vu1_control_receipt", "vu1_candidate_receipt"):
         value = getattr(args, key)
         if value is not None:
             setattr(args, key, value.resolve())
     try:
         prior_dir = args.prior_experiment.resolve() if args.prior_experiment else None
+        cadence_mode = (args.trace_stride_mask or args.report_clock_stride or
+                        args.skip_disabled_profile_scopes or args.vif1_code_commit or
+                        args.combined_host or args.iop_ready_cache_reuse)
+        if (args.source_execution_check or args.successor_links_only or args.with_successor_links or
+                args.vu1_runner_only or args.candidate_runner):
+            args.source_execution_check = True
+        if args.event_budget_only or args.with_event_budget_reuse or args.source_execution_check:
+            args.execution_check = True
+        if args.vu1_runner_only and not args.candidate_runner:
+            raise ValueError("VU1-only arm requires a distinct candidate runner")
+        if bool(args.candidate_runner) != bool(args.vu1_control_receipt and args.vu1_candidate_receipt):
+            raise ValueError("candidate runner requires both matched static receipts")
+        if not args.candidate_runner and (args.vu1_control_receipt or args.vu1_candidate_receipt):
+            raise ValueError("static receipt options require a candidate runner")
+        if args.async_source_execution and (args.sync or not args.source_execution_check or
+                not args.control or not args.recording or args.max_dispatches <= 27500000 or
+                not (args.vu1_runner_only or args.experiment)):
+            raise ValueError("async source replay requires a source candidate, external recording and late window")
+        if args.execution_check and (not args.control or not (args.sync or args.async_source_execution) or
+                not args.recording or (args.experiment is None and not (args.event_budget_only or
+                    args.successor_links_only or args.vu1_runner_only)) or
+                prior_dir is not None or args.source_comparison is not None or
+                args.prior_source_comparison is not None or args.reference_sha256):
+            raise ValueError("execution check requires --control, --sync or --async-source-execution, --recording and one candidate")
+        if args.async_report_clock and (not args.report_clock_stride or args.sync):
+            raise ValueError("--async-report-clock requires --report-clock-stride without --sync")
+        if cadence_mode and (not args.control or
+                (not args.async_report_clock and (not args.sync or not args.recording)) or
+                args.async_raster or prior_dir is not None or
+                args.source_comparison is not None or
+                args.prior_source_comparison is not None or args.reference_sha256):
+            raise ValueError("cadence comparison requires --control and --sync --recording or --async-report-clock")
         lean_mode = args.async_lean or args.sync_lean
         strict_raster = (args.raster_early_depth or args.raster_bilinear_coords or
                          args.raster_plot_address_cache or args.gpu_regular_timestamps_off or
@@ -562,7 +732,7 @@ def main():
             raise ValueError("runner, ELF or disc path missing")
         if not 1 <= args.max_dispatches <= 0xffffffff or args.timeout_seconds < 1:
             raise ValueError("invalid dispatch or timeout budget")
-        if raster_mode:
+        if raster_mode or cadence_mode or args.event_budget_only or args.successor_links_only or args.vu1_runner_only:
             baseline, candidate, hashes = validate_raster_library(args.profile, args.elf)
             prior_library = None
         elif args.source_comparison is not None:
@@ -593,8 +763,12 @@ def main():
         env = replay_environment(Path(__file__).resolve().parents[1])
         if args.sync:
             env.update(PS2_VU1_ASYNC="0", PS2_GS_ASYNC="0")
-        elif async_mode:
+        elif async_mode or args.async_report_clock or args.async_source_execution:
             env.update(PS2_VU1_ASYNC="1", PS2_GS_ASYNC="1")
+        if (args.async_report_clock or args.combined_host) and env["PS2_VU1_AOT"] != "static":
+            raise ValueError("this comparison requires PS2_VU1_AOT=static (inventory embedded in runner)")
+        if args.combined_host:
+            env["PS2_VU1_REQUIRE_NATIVE"] = "1"
         if raster_mode:
             env.update(PS2_RASTER_LAZY_SETUP="0", PS2_RASTER_EARLY_DEPTH="0",
                        PS2_RASTER_BILINEAR_COORDS="0", PS2_RASTER_PLOT_ADDRESS_CACHE="0",
@@ -614,7 +788,42 @@ def main():
         if lean_mode:
             env.update(PS2_REPORT_HOTSPOTS="1", PS2_REPORT_BOUNDARY_TIMING="1",
                        PS2_VU1_NATIVE_OVERLAP_PROFILE="1")
+        if cadence_mode:
+            env.update(PS2_TRACE_STRIDE_MASK="0", PS2_REPORT_CLOCK_STRIDE="1",
+                       PS2_SKIP_DISABLED_PROFILE_SCOPES="0", PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0",
+                       PS2_RUNTIME_PROFILE="0",
+                       PS2_PROFILE_EE_PHASES="0", PS2_PROFILE_PCS="0",
+                       PS2_PROFILE_HORIZON="0", PS2_REPORT_HOTSPOTS="0",
+                       PS2_REPORT_BOUNDARY_TIMING="0", PS2_VU1_WORKER_PROFILE="0",
+                       PS2_VU1_NATIVE_OVERLAP_PROFILE="0",
+                       PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0")
+        if args.iop_ready_cache_reuse:
+            env.update(PS2_IOP_REUSE_READY_CACHE="0", PS2_IOP_FAST_QUIET_TURNS="0",
+                       PS2_IOP_COALESCE_IDLE_TURNS="0", PS2_REPORT_CLOCK_STRIDE="256",
+                       PS2_SKIP_DISABLED_PROFILE_SCOPES="1")
+        if args.execution_check:
+            if env["PS2_VU1_AOT"] != "static":
+                raise ValueError("execution check requires static VU1 AOT")
+            env.update(PS2_EE_REUSE_EVENT_BUDGET="0", PS2_VU1_REQUIRE_NATIVE="1")
+        if args.source_execution_check:
+            env["PS2_EE_SUCCESSOR_LINKS"] = "0"
+        if args.async_source_execution:
+            env["PS2_P5Q_PRESENT_PROGRESS"] = "1"
         candidate_env = dict(env)
+        if args.successor_links_only or args.with_successor_links:
+            candidate_env["PS2_EE_SUCCESSOR_LINKS"] = "1"
+        if args.event_budget_only or args.with_event_budget_reuse:
+            candidate_env["PS2_EE_REUSE_EVENT_BUDGET"] = "1"
+        if args.iop_ready_cache_reuse:
+            candidate_env["PS2_IOP_REUSE_READY_CACHE"] = "1"
+        if args.trace_stride_mask:
+            candidate_env["PS2_TRACE_STRIDE_MASK"] = "1"
+        if args.report_clock_stride or args.combined_host:
+            candidate_env["PS2_REPORT_CLOCK_STRIDE"] = "256"
+        if args.skip_disabled_profile_scopes or args.combined_host:
+            candidate_env["PS2_SKIP_DISABLED_PROFILE_SCOPES"] = "1"
+        if args.vif1_code_commit:
+            candidate_env["PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT"] = "1"
         if args.raster_lazy_setup:
             candidate_env["PS2_RASTER_LAZY_SETUP"] = "1"
         elif args.raster_tile8:
@@ -640,6 +849,12 @@ def main():
             candidate_env.update(lean_overrides("boundary"))
         inputs = {"runner_sha256": sha(args.runner), "elf_sha256": sha(args.elf),
                   "library_sha256": hashes}
+        if args.candidate_runner:
+            from vu1_register_pilot import validate_pair
+            if args.runner.resolve() == args.candidate_runner.resolve() or sha(args.candidate_runner) == inputs["runner_sha256"]:
+                raise ValueError("VU1 runner identity must differ")
+            inputs["candidate_runner_sha256"] = sha(args.candidate_runner)
+            inputs["vu1_static"] = validate_pair(args.vu1_control_receipt, args.vu1_candidate_receipt)
         if args.source_comparison is not None:
             inputs["source_comparison_sha256"] = sha(args.source_comparison)
         if args.prior_source_comparison is not None:
@@ -672,6 +887,39 @@ def main():
             receipt["async_raster"] = args.async_raster
             if lean_mode:
                 receipt["lean_component"] = "ee-report" if args.sync_lean else lean_component
+            receipt["candidate_environment_overrides"] = {
+                key: value for key, value in candidate_env.items() if env.get(key) != value}
+        if cadence_mode:
+            receipt["experiment_mode"] = ("iop_ready_cache_reuse" if args.iop_ready_cache_reuse
+                                          else "combined_host" if args.combined_host
+                                          else "report_clock_stride" if args.report_clock_stride
+                                          else "vif1_code_commit" if args.vif1_code_commit
+                                          else "skip_disabled_profile_scopes" if args.skip_disabled_profile_scopes
+                                          else "trace_stride_mask")
+            receipt["asynchronous"] = args.async_report_clock
+            receipt["environment"].update({
+                key: env[key] for key in ("PS2_VU1_AOT", "PS2_VU1_ASYNC", "PS2_GS_ASYNC",
+                                         "PS2_REPORT_CLOCK_STRIDE", "PS2_REPORT_SNAPSHOT_MS",
+                                         "PS2_SKIP_DISABLED_PROFILE_SCOPES", "PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT",
+                                         "PS2_TRACE_STRIDE_MASK", "PS2_DISPATCH_TRACE_EVERY",
+                                         "PS2_RUNTIME_PROFILE", "PS2_PROFILE_EE_PHASES",
+                                         "PS2_REPORT_HOTSPOTS", "PS2_REPORT_BOUNDARY_TIMING",
+                                         "PS2_PROFILE_PCS", "PS2_PROFILE_HORIZON",
+                                         "PS2_VU1_WORKER_PROFILE", "PS2_VU1_NATIVE_OVERLAP_PROFILE",
+                                         "PS2_PROFILE_IOP_SERVICE", "PS2_PROFILE_IOP_KERNEL")})
+            receipt["candidate_environment_overrides"] = {
+                key: value for key, value in candidate_env.items() if env.get(key) != value}
+            if args.combined_host:
+                receipt["environment"]["PS2_VU1_REQUIRE_NATIVE"] = env["PS2_VU1_REQUIRE_NATIVE"]
+            if args.iop_ready_cache_reuse:
+                receipt["environment"].update({key: env[key] for key in (
+                    "PS2_IOP_REUSE_READY_CACHE", "PS2_IOP_FAST_QUIET_TURNS",
+                    "PS2_IOP_COALESCE_IDLE_TURNS")})
+        if args.execution_check:
+            receipt["execution_check"] = True
+            receipt["asynchronous_source_execution"] = args.async_source_execution
+            receipt["environment"].update({key: value for key, value in sorted(env.items())
+                                           if key.startswith("PS2_")})
             receipt["candidate_environment_overrides"] = {
                 key: value for key, value in candidate_env.items() if env.get(key) != value}
         if args.recording:
@@ -720,7 +968,10 @@ def main():
                 receipt["prior"]["terminal_budget_reached"] = terminal_budget(
                     args.output / "prior", args.max_dispatches)
             print("Candidate: replaying the recorded PAD0 polls.", flush=True)
-            receipt["dedup"] = run_one(args, candidate, args.output / "dedup",
+            candidate_args = argparse.Namespace(**vars(args))
+            if args.candidate_runner:
+                candidate_args.runner = args.candidate_runner
+            receipt["dedup"] = run_one(candidate_args, candidate, args.output / "dedup",
                                        dict(candidate_env, PS2_PAD0_REPLAY=str(recording)))
             receipt["pad_replay"] = replay_summary(args.output / "dedup" / "stderr.log")
             receipt["dedup_trace"] = trace_comparison(
@@ -748,6 +999,14 @@ def main():
                         info["diagnostic_options"] = observed
                         if observed != expected or info["hotspots_enabled"] is not expected["hotspots"]:
                             raise ValueError("host diagnostic settings not confirmed: " + arm)
+            if (args.async_report_clock or args.async_source_execution) and all(
+                    terminal_budget(args.output / arm, args.max_dispatches)
+                    for arm in ("baseline", "control", "dedup")):
+                receipt["async_workload"] = async_workload_evidence(args.output)
+            if args.async_source_execution:
+                receipt["late_execution"] = {arm: late_execution_window(
+                    args.output / arm / "stderr.log", args.max_dispatches, require_presents=True)
+                    for arm in ("baseline", "control", "dedup")}
             if args.control:
                 control = receipt["control_pad_replay"]
                 if (not control or not control["valid"] or
@@ -780,6 +1039,72 @@ def main():
                     receipt["dedup_trace"]["different_common_samples"] or
                     receipt["dedup_trace"]["unpaired_samples"]):
                 raise ValueError("sampled dispatch transitions differ; not a matched comparison")
+            if args.execution_check:
+                expected = b"1" if args.event_budget_only or args.with_event_budget_reuse else b"0"
+                receipt["execution_outputs"] = validate_cadence_outputs(
+                    args.output, b"EE event budget offset reuse: ", b"0", expected,
+                    asynchronous=args.async_source_execution)
+                report_hashes = set()
+                for arm in ("baseline", "control", "dedup"):
+                    folder = args.output / arm
+                    report = read_json(folder / "report.json")
+                    report_hashes.add(execution_report_digest(report, True) if args.async_source_execution
+                                      else sha(folder / "report.json"))
+                    aot = report["vu1_aot"]
+                    if (not aot["programs"] or not aot["native_pairs"] or
+                            aot["interpreter_fallbacks"] or
+                            report["vu1_worker"]["enabled"] is not args.async_source_execution or
+                            report["timing_observer_failed"] or report["m2_iop_guest_fault"]):
+                        raise ValueError("execution native/timing gate failed: " + arm)
+                if len(report_hashes) != 1:
+                    raise ValueError("execution terminal reports differ after permitted host timing normalization" if
+                                     args.async_source_execution else "execution terminal reports are not byte-identical")
+                receipt["execution_outputs"]["report_sha256"] = report_hashes.pop()
+                if args.source_execution_check:
+                    linked = args.successor_links_only or args.with_successor_links
+                    receipt["successor_outputs"] = validate_cadence_outputs(
+                        args.output, b"EE successor links: ", b"0", b"1" if linked else b"0",
+                        asynchronous=args.async_source_execution)
+                    if linked:
+                        from vu1_register_pilot import successor_link_hits
+                        receipt["successor_link_hits"] = successor_link_hits(
+                            (args.output / "dedup" / "stdout.log").read_bytes())
+            if args.combined_host:
+                receipt["combined_host_outputs"] = validate_combined_host_outputs(args.output)
+                for arm in ("baseline", "control", "dedup"):
+                    report = read_json(args.output / arm / "report.json")
+                    aot = report["vu1_aot"]
+                    if (not aot["programs"] or not aot["native_pairs"] or
+                            aot["interpreter_fallbacks"] or report["vu1_worker"]["enabled"] or
+                            report["timing_observer_failed"] or report["m2_iop_guest_fault"]):
+                        raise ValueError("combined host native execution or timing gate failed: " + arm)
+            if args.iop_ready_cache_reuse:
+                receipt["iop_ready_cache_outputs"] = validate_cadence_outputs(
+                    args.output, b"IOP reuse ready cache: ", b"0", b"1")
+                cache_counts = {}
+                for arm in ("baseline", "control", "dedup"):
+                    matches = re.findall(
+                        rb"(?m)^IOP ready cache totals: rebuilds=(\d+) syscall_reuses=(\d+)\r?$",
+                        (args.output / arm / "stdout.log").read_bytes())
+                    if len(matches) != 1:
+                        raise ValueError("missing IOP ready-cache totals: " + arm)
+                    rebuilds, reuses = map(int, matches[0])
+                    cache_counts[arm] = {"rebuilds": rebuilds, "syscall_reuses": reuses}
+                receipt["iop_ready_cache_counts"] = cache_counts
+                if (cache_counts["baseline"] != cache_counts["control"] or
+                        cache_counts["baseline"]["syscall_reuses"] != 0 or
+                        cache_counts["dedup"]["syscall_reuses"] == 0 or
+                        cache_counts["dedup"]["rebuilds"] >= cache_counts["baseline"]["rebuilds"]):
+                    raise ValueError("IOP ready-cache reuse was not exercised or did not reduce rebuilds")
+            if args.trace_stride_mask:
+                receipt["trace_stride_outputs"] = validate_trace_stride_outputs(args.output)
+            if args.skip_disabled_profile_scopes:
+                receipt["disabled_scope_outputs"] = validate_disabled_scope_outputs(args.output)
+            if args.vif1_code_commit:
+                receipt["vif1_code_commit_outputs"] = validate_vif1_code_commit_outputs(args.output)
+            if args.report_clock_stride:
+                receipt["report_clock_outputs"] = validate_report_clock_outputs(
+                    args.output, asynchronous=args.async_report_clock)
             if raster_mode:
                 receipt["raster_outputs"] = validate_raster_outputs(
                     args.output, tile8=args.raster_tile8, async_raster=async_mode,
@@ -789,10 +1114,16 @@ def main():
                     gpu_regular_timestamps_off=args.gpu_regular_timestamps_off,
                     raster_dense_workgroup=args.raster_dense_workgroup,
                     gs_packed_direct=args.gs_packed_direct)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, KeyError) as error:
             receipt["error"] = str(error)
         finally:
             receipt["runner_unchanged"] = sha(args.runner) == inputs["runner_sha256"]
+            if args.candidate_runner:
+                try:
+                    receipt["candidate_runner_unchanged"] = (sha(args.candidate_runner) == inputs["candidate_runner_sha256"] and
+                        validate_pair(args.vu1_control_receipt, args.vu1_candidate_receipt) == inputs["vu1_static"])
+                except (OSError, ValueError, KeyError):
+                    receipt["candidate_runner_unchanged"] = False
             if verify_inventory:
                 try:
                     receipt["vu1_inventory_unchanged"] = (
@@ -817,6 +1148,7 @@ def main():
             archive = shutil.make_archive(str(args.output), "zip", args.output)
             print("Comparison archive:", archive, flush=True)
         if (receipt["error"] or not receipt["libraries_unchanged"] or not receipt["runner_unchanged"] or
+                not receipt.get("candidate_runner_unchanged", True) or
                 not receipt.get("memcard_unchanged", True) or
                 not receipt.get("recording_unchanged", True) or
                 not receipt.get("vu1_inventory_unchanged", True) or

@@ -245,6 +245,14 @@ int main(int argc, char** argv)
             append((1u << 25u) | (15u << 21u) | (24u << 11u) |
                 (0x140u + j), k_upper);
         }
+        // VF0.xyz is +0; preserve signed zero for special and normal
+        // operands, and preserve inactive lanes.
+        for (uint32_t j = 0u; j < 3u; ++j)
+        {
+            append(k_nop, upper(0x18u + j, 24u, 21u, 0u, j == 1u ? 5u : 15u));
+            append((1u << 25u) | (15u << 21u) | (24u << 11u) |
+                (0x180u + j), k_upper);
+        }
         append(k_nop, upper(0x29u, 22u, 21u, 22u, 10u));
         append(k_nop, upper(0x2du, 0u, 21u, 22u, 15u));
         append(k_nop, accumulator(0x2eu, 21u, 22u, 1u));
@@ -287,6 +295,13 @@ int main(int argc, char** argv)
         append(lower_flag(0x15u, 0u, 0u, 0xac0u),
             upper(0x2au, 24u, 21u, 22u, 15u));
         append(lower_flag(0x16u, 7u, 0u, 0xfffu)); save(7u);
+        // A run of more than eight full MAC publications permits dead
+        // packing without changing the delayed ring or STATUS sticky bits.
+        for (uint32_t j = 0u; j < 12u; ++j)
+        {
+            append(k_nop, upper(j & 1u ? 0x2au : 0x2cu, 24u, 21u, 22u,
+                j & 1u ? 15u : 10u));
+        }
         append(lower_flag(0x18u, 7u, 2u, 0u)); save(7u);
         append(lower_flag(0x1au, 7u, 2u, 0u)); save(7u);
         append(lower_flag(0x1bu, 7u, 2u, 0u)); save(7u);
@@ -466,7 +481,16 @@ int main(int argc, char** argv)
         append(k_nop, k_end);
         append(integer(0x30u, 12u, 10u, 11u)); // E delay slot
     }
-    const auto program = ee::vu1_lift_program_ir(code, start);
+    const char* pilot = std::getenv("PS2_TEST_VU1_REGISTER_PILOTS");
+    const uint32_t register_pilots = pilot == nullptr ? 0u :
+        static_cast<uint32_t>(std::strtoul(pilot, nullptr, 10));
+    ee::s_ee_vu1_cfg_admission admission{};
+    const auto program = ee::vu1_lift_program_ir(code, start, false, register_pilots, &admission);
+    if ((direct_branches && admission.m_indirect.any()) ||
+        (branches && !direct_branches && admission.m_indirect.none()))
+    {
+        return 1;
+    }
     if (program.m_ir.empty() || (program.m_steps == 0u) != (branches || flag_case || q_case) ||
         program.m_writes_data != (conversion_case || acc_case || flag_case || q_case ||
             std::strcmp(argv[2], "stores") == 0))

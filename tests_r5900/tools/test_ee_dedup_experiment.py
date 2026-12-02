@@ -440,7 +440,211 @@ def async_workload_validation():
         assert not async_workload_evidence(root)["graphics_workload_and_final_image_match"]
 
 
+def trace_stride_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_trace_stride_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"EE dispatch trace stride mask: {int(arm == 'dedup')}\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_trace_stride_outputs(root)["terminal_reports_match"]
+        for name, changed in (("stdout.log", b"EE dispatch trace stride mask: 0\n"),
+                              ("report.json", b'{"dispatches": 41}'),
+                              ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / name
+            original = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_trace_stride_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect trace stride evidence accepted: " + name)
+            path.write_bytes(original)
+
+
+def report_clock_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_report_clock_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"EE report clock stride: {256 if arm == 'dedup' else 1}\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_report_clock_outputs(root)["terminal_reports_match"]
+        for name, changed in (("stdout.log", b"EE report clock stride: 1\n"),
+                              ("stdout.log", b"EE report clock stride: 256\nEE report clock stride: 256\n"),
+                              ("report.json", b'{"dispatches": 41}'),
+                              ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / name
+            original = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_report_clock_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect report clock evidence accepted: " + name)
+            path.write_bytes(original)
+
+
+def async_report_clock_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_report_clock_outputs
+    from replay_ee_graphics_profile import WORKER_TIMING_FIELDS, PROGRAM_PROFILE_FIELDS
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for index, arm in enumerate(("baseline", "control", "dedup")):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"EE report clock stride: {256 if arm == 'dedup' else 1}\n")
+            report = {"dispatches": 40,
+                      "runtime_profile": {"schema": "ee-runtime-profile-v1", "enabled": False},
+                      "vu1_aot": {"program_profiles": [
+                          dict.fromkeys(PROGRAM_PROFILE_FIELDS, 0)]},
+                      "vu1_worker": dict(dict.fromkeys(WORKER_TIMING_FIELDS, index),
+                                         enabled=True, collected_jobs=10)}
+            (folder / "report.json").write_text(json.dumps(report))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_report_clock_outputs(root, asynchronous=True)["host_timing_normalized"]
+        path = root / "dedup" / "report.json"
+        original = json.loads(path.read_text())
+        for key, value in (("collected_jobs", 11), ("enabled", False)):
+            changed = json.loads(json.dumps(original))
+            changed["vu1_worker"][key] = value
+            path.write_text(json.dumps(changed))
+            try:
+                validate_report_clock_outputs(root, asynchronous=True)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect async worker evidence accepted: " + key)
+
+
+def disabled_scope_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_disabled_scope_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"EE skip disabled profile scopes: {int(arm == 'dedup')}\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_disabled_scope_outputs(root)["terminal_reports_match"]
+        for name, changed in (("stdout.log", b"EE skip disabled profile scopes: 0\n"),
+                              ("report.json", b'{"dispatches": 41}'),
+                              ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / name
+            original = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_disabled_scope_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect disabled scope evidence accepted: " + name)
+            path.write_bytes(original)
+
+
+def vif1_code_commit_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_vif1_code_commit_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            (folder / "stdout.log").write_text(
+                f"VIF1 skip unchanged code commit: {int(arm == 'dedup')}\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_vif1_code_commit_outputs(root)["terminal_reports_match"]
+        for name, changed in (("stdout.log", b"VIF1 skip unchanged code commit: 0\n"),
+                              ("report.json", b'{"dispatches": 41}'),
+                              ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / name
+            original = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_vif1_code_commit_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect VIF1 commit evidence accepted: " + name)
+            path.write_bytes(original)
+
+
+def combined_host_validation():
+    import json
+    from tempfile import TemporaryDirectory
+    from replay_ee_dedup_experiment import validate_combined_host_outputs
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for arm in ("baseline", "control", "dedup"):
+            folder = root / arm
+            folder.mkdir()
+            candidate = arm == "dedup"
+            (folder / "stdout.log").write_text(
+                f"EE report clock stride: {256 if candidate else 1}\n"
+                f"EE skip disabled profile scopes: {int(candidate)}\n"
+                "EE dispatch trace stride mask: 0\n"
+                "VIF1 skip unchanged code commit: 0\n")
+            (folder / "report.json").write_text(json.dumps({"dispatches": 40}))
+            (folder / "gs-webgpu.ppm").write_bytes(b"same")
+        assert validate_combined_host_outputs(root)["other_pilots_disabled"]
+        path = root / "dedup" / "stdout.log"
+        original = path.read_text()
+        for before, after in (("stride: 256", "stride: 1"),
+                              ("profile scopes: 1", "profile scopes: 0"),
+                              ("stride mask: 0", "stride mask: 1"),
+                              ("code commit: 0", "code commit: 1")):
+            path.write_text(original.replace(before, after))
+            try:
+                validate_combined_host_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect combined host marker accepted: " + before)
+        path.write_text(original)
+        for filename, changed in (("report.json", b'{"dispatches": 41}'),
+                                  ("gs-webgpu.ppm", b"different")):
+            path = root / "dedup" / filename
+            old_bytes = path.read_bytes()
+            path.write_bytes(changed)
+            try:
+                validate_combined_host_outputs(root)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect combined host output accepted: " + filename)
+            path.write_bytes(old_bytes)
+
+
 if __name__ == "__main__":
+    combined_host_validation()
+    vif1_code_commit_validation()
+    disabled_scope_validation()
+    async_report_clock_validation()
+    report_clock_validation()
+    trace_stride_validation()
     run()
     staging()
     raster_validation()

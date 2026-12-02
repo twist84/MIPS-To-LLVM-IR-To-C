@@ -70,6 +70,8 @@ jobs:
             sudo apt-get install -y -qq --reinstall mesa-vulkan-drivers libvulkan1
           fi
           has_vulkan || { echo 'Lavapipe or Vulkan loader still missing' >&2; exit 1; }
+      - name: Validate GS replay comparison reports
+        run: python3 tests_r5900/tools/test_compare_gs_replay.py
       - name: Compile native WebGPU renderer and smoke test
         run: cmake --build build --target ee_game_runner ee_webgpu_native_smoke --parallel 2
       - name: Run real native WebGPU compute readback
@@ -84,6 +86,54 @@ jobs:
           export VK_ICD_FILENAMES="$icd"
           export EE_WEBGPU_REQUIRE_ADAPTER=1
           ctest --test-dir build -R ee_webgpu_native_smoke --output-on-failure
+          # Repeat the previously intermittent early-depth case; any failure is fatal.
+          ctest --test-dir build -R '^ee_webgpu_native_smoke_early_depth$' --repeat until-fail:5 --output-on-failure
+          PS2_SCALE=2 PS2_GS_TEST_SCALED_RESOLVE=1 PS2_GS_RESOLVE_REUSE=0 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_SCALE=2 PS2_GS_TEST_SCALED_RESOLVE=1 PS2_GS_RESOLVE_REUSE=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_SCALE=2 PS2_GS_TEST_UNIFORM_COPY=1 PS2_GS_UNIFORM_COPY=0 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_SCALE=2 PS2_GS_TEST_UNIFORM_COPY=1 PS2_GS_UNIFORM_COPY=1 PS2_GS_RESOLVE_REUSE=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_SCALE=2 PS2_GS_TEST_UNIFORM_SNAPSHOT=1 PS2_GS_UNIFORM_SNAPSHOT=0 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_SCALE=2 PS2_GS_TEST_UNIFORM_SNAPSHOT=1 PS2_GS_UNIFORM_SNAPSHOT=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_SCALE=2 PS2_GS_TEST_UNIFORM_SNAPSHOT=1 PS2_GS_UNIFORM_SNAPSHOT=1 PS2_GS_UNIFORM_COPY=1 PS2_GS_RESOLVE_REUSE=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_BLOCK_UPLOAD_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_BLOCK_BATCH_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_BINNING=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_BINNING=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_TRIANGLE_SETUP=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_RASTER_RESIDENT=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_RASTER_RESIDENT=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_PERSISTENT_DECODE=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_PERSISTENT_DECODE=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_CLUT_LOAD_REUSE=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_CLUT_LOAD_REUSE=1 PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_STATE_WRITE_REUSE=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_STATE_WRITE_REUSE=1 PS2_GS_PACKED_DIRECT=1 PS2_GS_CLUT_LOAD_REUSE=1 PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_VERTEX_PAIRS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_VERTEX_PAIRS=1 PS2_GS_STATE_WRITE_REUSE=1 PS2_GS_PACKED_DIRECT=1 PS2_GS_CLUT_LOAD_REUSE=1 PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_VERTEX_TRIPLETS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_VERTEX_TRIPLETS=1 PS2_GS_VERTEX_PAIRS=1 PS2_GS_STATE_WRITE_REUSE=1 PS2_GS_PACKED_DIRECT=1 PS2_GS_CLUT_LOAD_REUSE=1 PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_BULK_POSITIONS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_BULK_POSITIONS=1 PS2_GS_VERTEX_TRIPLETS=1 PS2_GS_VERTEX_PAIRS=1 PS2_GS_STATE_WRITE_REUSE=1 PS2_GS_PACKED_DIRECT=1 PS2_GS_CLUT_LOAD_REUSE=1 PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_SUBGROUP_COMPACT=1 PS2_GS_REQUIRE_SUBGROUP_COMPACT=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_SUBGROUP_COMPACT=1 PS2_GS_REQUIRE_SUBGROUP_COMPACT=1 PS2_GS_BULK_POSITIONS=1 PS2_GS_VERTEX_TRIPLETS=1 PS2_GS_VERTEX_PAIRS=1 PS2_GS_STATE_WRITE_REUSE=1 PS2_GS_PACKED_DIRECT=1 PS2_GS_CLUT_LOAD_REUSE=1 PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_SUBGROUP_COARSE=1 PS2_GS_REQUIRE_SUBGROUP_COARSE=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_SUBGROUP_COARSE=1 PS2_GS_REQUIRE_SUBGROUP_COARSE=1 PS2_GS_SUBGROUP_COMPACT=1 PS2_GS_REQUIRE_SUBGROUP_COMPACT=1 PS2_GS_BULK_POSITIONS=1 PS2_GS_VERTEX_TRIPLETS=1 PS2_GS_VERTEX_PAIRS=1 PS2_GS_STATE_WRITE_REUSE=1 PS2_GS_PACKED_DIRECT=1 PS2_GS_CLUT_LOAD_REUSE=1 PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_SUBGROUP_FINE=1 PS2_GS_REQUIRE_SUBGROUP_FINE=1 PS2_GS_GPU_BINNING=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
+          PS2_GS_SUBGROUP_FINE=1 PS2_GS_REQUIRE_SUBGROUP_FINE=1 PS2_GS_SUBGROUP_COARSE=1 PS2_GS_REQUIRE_SUBGROUP_COARSE=1 PS2_GS_SUBGROUP_COMPACT=1 PS2_GS_REQUIRE_SUBGROUP_COMPACT=1 PS2_GS_BULK_POSITIONS=1 PS2_GS_VERTEX_TRIPLETS=1 PS2_GS_VERTEX_PAIRS=1 PS2_GS_STATE_WRITE_REUSE=1 PS2_GS_PACKED_DIRECT=1 PS2_GS_CLUT_LOAD_REUSE=1 PS2_GS_PERSISTENT_DECODE=1 PS2_GS_PERSISTENT_CLUT=1 PS2_GS_RASTER_RESIDENT=1 PS2_GS_RASTER_RESIDENT_TEXTURED=1 PS2_GS_GPU_TRIANGLE_SETUP=1 PS2_GS_GPU_TRIANGLE_CULL=1 PS2_GS_GPU_BINNING=1 PS2_GS_GPU_INDIRECT=1 PS2_GS_GPU_HIERARCHICAL=1 PS2_GS_BLOCK_UPLOAD_HAZARDS=1 PS2_GS_BLOCK_BATCH_HAZARDS=1 PS2_GS_BLOCK_FEEDBACK_HAZARDS=1 ctest --test-dir build -R '^ee_webgpu_native_smoke$' --output-on-failure
 
   native-webgpu-windows-msvc:
     runs-on: windows-latest

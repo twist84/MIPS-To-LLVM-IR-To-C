@@ -12,6 +12,8 @@ import llvmlite.binding as llvm
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools_r5900"))
 from ee_vector_discard import SHAPE, helper, vector_discard
+from vu1_packed_correction import packed_correction
+from build_ee_fmac_inline_experiment import packed_vu0
 
 
 def template(path):
@@ -176,5 +178,72 @@ def run():
     print(f"Exact vector discard: {count} lane tuples matched")
 
 
+def run_packed_correction():
+    raw = arithmetic()
+    candidate, detail = packed_correction(raw)
+    assert detail["cache"] is False
+    # Exercise the EE adapter on the same arithmetic plus a specialized
+    # guest FMAC call. The complete multiply differential runs below.
+    suffix = """
+declare i32 @ee_vu0_ir_fmac_s2_1_0_15_true(ptr, ptr, i32, i32, i32, i32)
+define i32 @guest_fmac(ptr %cpu, ptr %rt) {
+  %r = call i32 @ee_vu0_ir_fmac_s2_1_0_15_true(ptr %cpu, ptr %rt, i32 0, i32 4, i32 5, i32 6)
+  ret i32 %r
+}
+"""
+    try:
+        packed_vu0(raw.encode("utf-8"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("EE adapter admitted an unrelated module")
+    ee_candidate, helpers = packed_vu0((raw + suffix).encode("utf-8"))
+    assert ee_candidate.decode("utf-8") == candidate + suffix
+    assert helpers == ["vu_mul4", "vu_mul_correction_delta4"]
+    llvm.parse_assembly(ee_candidate.decode("utf-8")).verify()
+    try:
+        packed_correction(candidate)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("reapplying packed correction should be refused")
+    # Exhaust every low-23-bit remainder with representative high bits.
+    # The correction is permitted only below 2**15.
+    for upper in (1 << 23, (1 << 24) - 1, 1 << 24, (1 << 25) - 1):
+        for rem in range(1 << 15):
+            full = (upper << 23) | rem
+            assert (full - (1 << 15)) >> 23 == upper - 1
+    lanes = ctypes.c_uint32 * 4
+    results = ctypes.c_uint32 * 12
+    x, y, a, b = lanes(), lanes(), results(), results()
+    rng = random.Random(0x730)
+    count = 0
+    for opt in (0, 3):
+        base_engine, base, _, _ = compile_probe(raw, opt)
+        trial_engine, trial, _, _ = compile_probe(candidate, opt)
+        for i in range(16000):
+            for lane in range(4):
+                if i < 12000:
+                    # Odd significand is invertible mod 2**23. Construct
+                    # products around both sides of the correction boundary.
+                    ma = rng.randrange(1, 1 << 23, 2)
+                    rem = (0, 1, 32767, 32768, 32769, 0x7fffff)[(i + lane) % 6]
+                    mb = (pow(ma, -1, 1 << 23) * rem) & 0x7fffff
+                    ea = (1, 127, 254, 255, 0)[(i + lane) % 5]
+                    eb = (127, 1, 255, 254, 0)[(i // 5 + lane) % 5]
+                    x[lane] = (rng.getrandbits(1) << 31) | (ea << 23) | ma
+                    y[lane] = (rng.getrandbits(1) << 31) | (eb << 23) | mb
+                else:
+                    x[lane], y[lane] = rng.getrandbits(32), rng.getrandbits(32)
+            base(x, y, a, 0)
+            trial(x, y, b, 0)
+            assert list(a) == list(b), (opt, i, list(x), list(y), list(a), list(b))
+            count += 4
+        base_engine.close()
+        trial_engine.close()
+    print(f"Packed Booth correction: {count} exact vector multiply lane tuples matched")
+
+
 if __name__ == "__main__":
     run()
+    run_packed_correction()

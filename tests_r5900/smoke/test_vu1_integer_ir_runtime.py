@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify and execute the initial VU1 integer IR against the real interpreter."""
 import ctypes
+import os
 import pathlib
 import random
 import subprocess
@@ -232,6 +233,28 @@ def main():
             expected = list(map(int, subprocess.check_output(
                 [sys.argv[1], str(path), case], text=True).split()))
             ir = path.read_text(encoding="utf-8")
+            mask = int(os.environ.get("PS2_TEST_VU1_REGISTER_PILOTS", "0"))
+            if mask & 16 and case == "acc-branches":
+                assert "%mac_lanes = alloca" in ir and "ptr %mac_pending" in ir
+            if mask & 16 and case == "flags":
+                assert "%mac_lanes = alloca" not in ir, "delayed MAC reader must retain eager publication"
+            if mask & 256 and case == "flags":
+                assert "; p5q dead MAC packing" in ir
+            if mask & 256 and case in ("branches", "branch-wrap", "acc-branches"):
+                assert "; p5q dead MAC packing" not in ir
+            if ((mask & 140 and case == "direct-branches") or
+                    (mask & 64 and case == "acc")):
+                control_path = pathlib.Path(directory) / "control.ll"
+                env = dict(os.environ, PS2_TEST_VU1_REGISTER_PILOTS="0")
+                control_expected = subprocess.check_output(
+                    [sys.argv[1], str(control_path), case], text=True, env=env)
+                assert list(map(int, control_expected.split())) == expected
+                control = control_path.read_text(encoding="utf-8").split("define dso_local i32 @ee_vu1_program(", 1)[1]
+                candidate = ir.split("define dso_local i32 @ee_vu1_program(", 1)[1]
+                if case == "direct-branches":
+                    assert candidate.count("ptr %ready") < control.count("ptr %ready")
+                else:
+                    assert candidate.count("@vu_fmac4(i32 2,") == control.count("@vu_fmac4(i32 2,") - 3
             if case in ("branches", "direct-branches", "branch-wrap"):
                 import re
                 guest = ir.split("define dso_local i32 @ee_vu1_program(", 1)[1]

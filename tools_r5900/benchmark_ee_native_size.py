@@ -99,7 +99,7 @@ def verify_size_attributes(module, count, attributes):
     module.verify()
 
 
-def emit_native(raw, triple, symbol, mode, *, object_output=None):
+def emit_native(raw, triple, symbol, mode, *, object_output=None, extra_pipeline=None):
     started = time.monotonic()
     machine = get_target_machine(5, triple)
     if mode not in MODES:
@@ -135,6 +135,10 @@ def emit_native(raw, triple, symbol, mode, *, object_output=None):
                     with builder.getModulePassManager() as passes:
                         passes.run(module, builder)
             module.verify()
+        optimized_ir_sha256 = None
+        if extra_pipeline is not None:
+            from ee_execution_pilot import run_pipeline
+            optimized_ir_sha256 = run_pipeline(module, machine, extra_pipeline)
         if public_definitions() != public:
             raise ValueError("experimental pipeline changed external function inventory")
         data = machine.emit_object(module)
@@ -145,6 +149,8 @@ def emit_native(raw, triple, symbol, mode, *, object_output=None):
     return {"object_bytes": len(data), "executable_bytes": executable,
             "sha256": sha(data), "seconds": time.monotonic() - started,
             "middle_end_size_level": size_level,
+            **({"extra_pipeline": extra_pipeline, "optimized_ir_sha256": optimized_ir_sha256}
+               if extra_pipeline is not None else {}),
             "size_optimization_method": ("function_attributes" if size_attributes is not None else
                                          "pipeline_level" if size_level in (1, 2) else None)}
 

@@ -52,16 +52,24 @@ def read_report(path):
 # Never dump the process environment, credentials, or local file paths.
 PROVENANCE_ENV = (
     "PS2_EE_OPT", "PS2_SPEED_PERCENT", "PS2_DIAGNOSTIC_PROFILE", "PS2_RUNTIME_PROFILE",
-    "PS2_PROFILE_HORIZON", "PS2_PROFILE_PCS",
+    "PS2_PROFILE_HORIZON", "PS2_PROFILE_PCS", "PS2_PROFILE_EE_PHASES",
+    "PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP", "PS2_PROFILE_IOP_SERVICE", "PS2_PROFILE_IOP_KERNEL",
     "PS2_PROFILE_PCS_FIRST", "PS2_PROFILE_PCS_LAST", "PS2_NATIVE_ALU_CERTIFICATES",
     "PS2_IOP_COALESCE_IDLE_TURNS", "PS2_IOP_FAST_QUIET_TURNS",
     "PS2_IOP_CHECKPOINT_TRACE", "PS2_IDLE_SKIP", "PS2_IDLE_SKIP_FORWARD_BRANCHES",
     "PS2_VU1_NATIVE_OVERLAP_PROFILE", "PS2_VU1_WORKER_PROFILE",
     "PS2_VU1_WORKER_PROFILE_WINDOW", "PS2_VU1_ASYNC", "PS2_GS_ASYNC",
+    "PS2_VU1_JOIN_AT_FIELD", "PS2_VU1_BACKGROUND_POLL_STRIDE",
+    "PS2_VIF1_PREPARE_NARROW_UNPACK", "PS2_VIF1_REUSE_STAGED_CODE",
+    "PS2_VIF1_LAUNCH_SUFFIX_PROFILE", "PS2_VIF1_BATCH_VU1_LAUNCHES",
+    "PS2_VIF1_BATCH_VU1_PROBE", "PS2_VIF1_BATCH_VU1_LIMIT",
+    "PS2_VU1_DETERMINISTIC_JOIN", "PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN",
     "PS2_EE_DIRECT_DISPATCH", "PS2_GS_GPU_VRAM", "PS2_GIF_IMAGE_DIGEST",
     "PS2_EE_FASTMEM_WORD", "PS2_EE_FASTMEM_SCALAR", "PS2_EE_FASTMEM_QUAD", "PS2_SCALE", "PS2_RASTER_WORKGROUP", "PS2_RASTER_TILE", "PS2_RASTER_LAZY_SETUP", "PS2_RASTER_EARLY_DEPTH", "PS2_RASTER_BILINEAR_COORDS", "PS2_RASTER_PLOT_ADDRESS_CACHE", "PS2_GPU_REGULAR_TIMESTAMPS", "PS2_RASTER_DENSE_WORKGROUP", "PS2_GS_PACKED_DIRECT",
     "PS2_HOST_AUDIO", "PS2_PAD0_CROSS_FIRST_POLL", "PS2_PAD0_CROSS_POLL_COUNT",
     "PS2_PAD0_SCRIPT", "PS2_PAD0_RECORD", "PS2_TRACE_BUFFERED", "PS2_DISPATCH_TRACE_EVERY",
+    "PS2_TRACE_STRIDE_MASK", "PS2_REPORT_CLOCK_STRIDE", "PS2_SKIP_DISABLED_PROFILE_SCOPES",
+    "PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT",
     "PS2_REPORT_PROGRESS_EVERY", "PS2_REPORT_SNAPSHOT_MS",
     "PS2_STATE_TRACE_FIRST", "PS2_STATE_TRACE_LAST",
     "PS2_STATE_TRACE_EVERY",
@@ -72,10 +80,42 @@ PROVENANCE_ENV = (
 )
 
 
-def fingerprint_vu1_inventory(repo, value):
+def fingerprint_vu1_inventory(repo, value, static_manifest=None):
     """Hash the selected native inventory, without exposing its absolute path."""
     if not value:
         return None
+    if value == "static":
+        result = {"directory": "static", "target": None, "libraries": 0,
+                  "programs": 0, "inventory_sha256": None}
+        if not static_manifest:
+            return result
+        manifest = Path(static_manifest)
+        if not manifest.is_absolute():
+            manifest = repo / manifest
+        try:
+            source = manifest.read_text(encoding="utf-8")
+            names = re.findall(r'"\$\{CMAKE_CURRENT_LIST_DIR\}/([^"/\\]+)"', source)
+            suffix = ".obj" if os.name == "nt" else ".o"
+            if (len(names) < 2 or len(set(names)) != len(names) or
+                    names[0] != "table" + suffix or
+                    any(not name.endswith(suffix) for name in names)):
+                return result
+            inventory = hashlib.sha256()
+            for path in [manifest, *(manifest.parent / name for name in names)]:
+                digest = hashlib.sha256()
+                with path.open("rb") as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(block)
+                inventory.update(path.name.encode("utf-8") + b"\0" + digest.digest())
+            receipt = read_report(manifest.parent / "vu1-static-receipt.json")
+            flags = receipt.get("compiler_flags", [])
+            result.update(programs=len(names) - 1,
+                          target=("native" if "-march=native" in flags else "generic")
+                          if flags else None,
+                          inventory_sha256=inventory.hexdigest())
+        except (OSError, UnicodeError):
+            pass
+        return result
     directory = Path(value)
     if not directory.is_absolute():
         directory = repo / directory
@@ -100,6 +140,16 @@ def fingerprint_vu1_inventory(repo, value):
     except (OSError, UnicodeError):
         pass
     return result
+
+
+def required_vu1_registration_error(env, state):
+    if env.get("PS2_VU1_REQUIRE_NATIVE") != "1":
+        return None
+    aot = state.get("vu1_aot")
+    programs = aot.get("programs") if isinstance(aot, dict) else None
+    if type(programs) is not int or programs <= 0:
+        return "Requested VU1 AOT inventory registered no native programs (or report missing)"
+    return None
 
 
 def capture_replay_provenance(repo, env, expansion_limit, replay_limit):
@@ -130,7 +180,8 @@ def capture_replay_provenance(repo, env, expansion_limit, replay_limit):
         "schema": "ee-retail-replay-provenance-v1",
         "pad0_replay_configured": bool(replay_input),
         "pad0_replay_source_sha256": replay_sha256,
-        "vu1_aot_inventory": fingerprint_vu1_inventory(repo, env.get("PS2_VU1_AOT")),
+        "vu1_aot_inventory": fingerprint_vu1_inventory(
+            repo, env.get("PS2_VU1_AOT"), env.get("VU1_STATIC_MANIFEST")),
         "git_head": head,
         "tracked_tree_dirty": None if dirty is None else bool(dirty),
         "max_expansion_dispatches": expansion_limit,
@@ -678,6 +729,13 @@ def main(argv=None):
             print(f"IOP committed LOADFILE evidence unavailable: {exc}",
                   file=sys.stderr, flush=True)
     state = read_report(report)
+    if code in (0, 3, 4):
+        registration_error = required_vu1_registration_error(os.environ, state)
+        if registration_error:
+            print("ERROR: " + registration_error, file=sys.stderr, flush=True)
+            with boot_log.open("a", encoding="utf-8") as log:
+                log.write("\n# ERROR: " + registration_error + "\n")
+            code = 2
     final_pc = state.get("final_pc")
     pc_text = f"0x{final_pc:08x}" if isinstance(final_pc, int) else "unknown"
     print(

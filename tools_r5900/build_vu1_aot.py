@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -143,6 +144,23 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def table_object_identity(path):
+    """Compare code/relocations/symbols, ignoring only standard COFF TimeDateStamp."""
+    data = path.read_bytes()
+    if path.suffix.lower() == ".obj":
+        if len(data) < 20:
+            raise ValueError("truncated COFF table object")
+        machine, sections, _, symbols_at, symbols, optional, _ = struct.unpack_from(
+            "<HHIIIHH", data)
+        if (machine not in (0x14c, 0x8664, 0xaa64) or not sections or optional or
+                20 + 40 * sections > len(data) or
+                (symbols and (symbols_at < 20 + 40 * sections or
+                              symbols_at + 18 * symbols > len(data)))):
+            raise ValueError("unsupported COFF table object header")
+        data = data[:4] + bytes(4) + data[8:]
+    return hashlib.sha256(data).hexdigest()
+
+
 def build_package_set(args, clang, recomp, captures, out, suffix):
     started = time.perf_counter()
     legacy = out / "individual"
@@ -259,7 +277,10 @@ def build_static(args, clang, recomp, captures, out):
             start = int(capture.stem.split("-", 1)[0], 16)
             ir = ir_dir / f"program_{index}.ll"
             result = subprocess.run(
-                [str(recomp.resolve()), str(capture.resolve()), hex(start), str(ir)],
+                [str(recomp.resolve()), str(capture.resolve()), hex(start), str(ir)] +
+                (["--scalar-readiness"] if args.scalar_readiness else []) +
+                ([f"--register-pilots={args.register_pilots}"] if args.register_pilots else []) +
+                (["--cfg-admission"] if args.cfg_admission else []),
                 capture_output=True, text=True)
             if result.returncode == 3:
                 ir.unlink(missing_ok=True)
@@ -270,7 +291,17 @@ def build_static(args, clang, recomp, captures, out):
             source = ir.read_text(encoding="utf-8")
             if args.profile_mul_corrections:
                 source = instrument_mul_corrections(source)
-            return (index, capture.name, capture_hash, start, source)
+            admission = None
+            if args.cfg_admission:
+                prefix = "VU1 CFG admission: "
+                lines = [line[len(prefix):] for line in result.stderr.splitlines()
+                         if line.startswith(prefix)]
+                if len(lines) != 1:
+                    raise ValueError("missing VU1 CFG admission: " + capture.name)
+                admission = json.loads(lines[0])
+                if admission.get("supported") is not True:
+                    raise ValueError("invalid VU1 CFG admission: " + capture.name)
+            return (index, capture.name, capture_hash, start, source, admission)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             lifted = list(pool.map(build_one, enumerate(captures)))
         # Reindex supported captures densely so the static table has no holes.
@@ -279,15 +310,20 @@ def build_static(args, clang, recomp, captures, out):
         supported = [row for row in lifted if row is not None]
         if not supported:
             raise ValueError("no supported VU1 captures")
+        if args.match_static_receipt is not None and len(supported) != len(captures):
+            raise ValueError("matched static inventory lost a supported program")
         def emit_one(item):
-            index, (_, capture, capture_hash, start, source) = item
+            index, (_, capture, capture_hash, start, source, admission) = item
             ir = ir_dir / f"program_{index}.ll"
             ir.write_text(package_program(source, index, args.profile_mul_corrections),
                           encoding="utf-8")
             obj = stage / f"program_{index}{ext}"
             subprocess.run([clang, *flags, "-c", str(ir), "-o", str(obj)], check=True)
             return {"capture": capture, "capture_sha256": capture_hash, "entry_pc": start,
-                    "ir_sha256": digest(ir), "object": obj.name, "object_sha256": digest(obj)}
+                    "ir_sha256": digest(ir), "object": obj.name, "object_sha256": digest(obj),
+                    "q_sync_sites": source.count("call void @vu_q_sync("),
+                    "p_sync_sites": source.count("call void @vu_scalar_sync("),
+                    **({"cfg_admission": admission} if admission is not None else {})}
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             inventory = list(pool.map(emit_one, enumerate(supported)))
         table = ir_dir / "table.ll"
@@ -301,6 +337,10 @@ def build_static(args, clang, recomp, captures, out):
         (stage / receipt_name).write_text(json.dumps({
             "compiler": subprocess.check_output([clang, "--version"], text=True),
             "compiler_flags": flags, "recompiler_sha256": digest(recomp),
+            "scalar_readiness": args.scalar_readiness,
+            "register_pilots": args.register_pilots,
+            "profile_mul_corrections": args.profile_mul_corrections,
+            "matched_static_receipt_sha256": digest(args.match_static_receipt) if args.match_static_receipt else None,
             "programs": inventory, "table_sha256": digest(stage / ("table" + ext)),
             "interpreter_only": [capture.name for capture, row in zip(captures, lifted) if row is None],
         }, indent=2) + "\n", encoding="utf-8")
@@ -315,6 +355,25 @@ def build_static(args, clang, recomp, captures, out):
             raise
     print(f"VU1 static AOT: {len(inventory)}/{len(captures)} captures compiled in {out}")
     return 0
+
+
+def matching_static_captures(capture_dir, receipt_path):
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    rows = receipt["programs"]
+    names = [row["capture"] for row in rows]
+    if not names or names != sorted(set(names)):
+        raise ValueError("static receipt must contain unique sorted captures")
+    captures = []
+    for row in rows:
+        name = row["capture"]
+        if Path(name).name != name or not name.endswith(".bin"):
+            raise ValueError("invalid static capture name")
+        path = capture_dir / name
+        if (not path.is_file() or digest(path) != row["capture_sha256"] or
+                int(path.stem.split("-", 1)[0], 16) != row["entry_pc"]):
+            raise ValueError("static receipt capture differs: " + name)
+        captures.append(path)
+    return captures
 
 
 def matching_captures(capture_dir, baseline, suffix, march):
@@ -339,6 +398,13 @@ def main():
     parser.add_argument("--capture", type=Path)
     parser.add_argument("--out", type=Path, help="Explicit output for experimental packaging")
     parser.add_argument("--static-only", action="store_true", help="Build only the static inventory")
+    parser.add_argument("--scalar-readiness", action="store_true",
+                        help="experimental Q/P readiness IR analysis; requires matched static inventory")
+    parser.add_argument("--register-pilots", type=int, choices=range(512), default=0,
+                        help="matched static IR mask: VF/ACC=1, VI=2, readiness=4, fixed stall=8, MAC=16, STATUS=32, zero MUL=64, state-set=128, MAC liveness=256")
+    parser.add_argument("--cfg-admission", action="store_true", help="archive generator CFG admission diagnostics")
+    parser.add_argument("--match-static-receipt", type=Path,
+                        help="build exactly the supported captures authenticated by a static receipt")
     parser.add_argument("--opt", choices=("0", "1", "2", "3"), default="3")
     parser.add_argument("--march", choices=("generic", "native"), default="generic",
                         help="native tunes for this host only; use a separate output directory")
@@ -350,6 +416,16 @@ def main():
     parser.add_argument("--package-set", action="store_true",
                         help="build matched individual, static and combined configurations")
     args = parser.parse_args()
+    if args.cfg_admission and args.match_static_receipt is None:
+        parser.error("--cfg-admission requires --match-static-receipt")
+    if args.register_pilots and args.match_static_receipt is None:
+        parser.error("--register-pilots requires --match-static-receipt")
+    if args.scalar_readiness and args.match_static_receipt is None:
+        parser.error("--scalar-readiness requires --match-static-receipt")
+    if args.match_static_receipt is not None and (
+            not args.static_only or args.out is None or args.match_inventory is not None or
+            args.package_set or args.profile_mul_corrections):
+        parser.error("--match-static-receipt requires --static-only and fresh explicit --out")
     suffix = ".dll" if os.name == "nt" else ".so"
     executable = "vu1_recomp.exe" if os.name == "nt" else "vu1_recomp"
     recomp = args.build_dir / executable
@@ -376,7 +452,15 @@ def main():
     if args.static_only and args.package_set:
         parser.error("--static-only and --package-set are mutually exclusive")
     out = args.out.resolve()
-    if args.match_inventory is not None:
+    if args.match_static_receipt is not None:
+        if out.exists() or args.match_static_receipt.resolve().is_relative_to(out):
+            parser.error("--match-static-receipt requires a fresh output directory")
+        try:
+            captures = matching_static_captures(args.capture, args.match_static_receipt)
+        except (KeyError, OSError, ValueError) as error:
+            parser.error(str(error))
+        print(f"Matched static VU1 inventory: {len(captures)} captures", flush=True)
+    elif args.match_inventory is not None:
         baseline = args.match_inventory.resolve()
         if out == baseline or (out.exists() and any(out.iterdir())):
             parser.error("--match-inventory requires a fresh output directory")
@@ -393,6 +477,19 @@ def main():
         parser.error("--jobs must be positive")
     if args.static_only:
         try:
+            if args.register_pilots:
+                from vu1_register_pilot import receipt
+                control = receipt(args.match_static_receipt)
+                flags = [f"-O{args.opt}", "-Wno-override-module"]
+                if args.march == "native":
+                    flags.append("-march=native")
+                if os.name != "nt":
+                    flags.append("-fPIC")
+                if (control.get("register_pilots", 0) or control.get("profile_mul_corrections") or
+                        control["compiler_flags"] != flags or
+                        control["compiler"] != subprocess.check_output([clang, "--version"], text=True) or
+                        control["scalar_readiness"] != args.scalar_readiness):
+                    raise ValueError("VU1 register pilot compiler or control flags differ")
             return build_static(args, clang, recomp, captures, out)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             parser.error(str(error))

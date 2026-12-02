@@ -57,6 +57,30 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install llvmlite
 
+      - name: Validate isolated EE counter tail experiment
+        run: .venv/bin/python tests_r5900/tools/test_ee_counter_tail.py
+
+      - name: Validate independent EE execution pipelines
+        run: .venv/bin/python tests_r5900/tools/test_ee_execution_pilot.py
+
+      - name: Validate EE event-budget clock-offset reuse
+        run: |
+          c++ -std=c++17 -O2 -I r5900/src/tools tests_r5900/tools/ee_event_budget_offset_cache_test.cpp -o /tmp/ee-event-budget-test
+          /tmp/ee-event-budget-test
+
+      - name: Validate P5o static inventory and source admission
+        run: .venv/bin/python tests_r5900/tools/test_ee_source_execution_pilot.py
+
+      - name: Validate native successor links
+        run: |
+          c++ -std=c++23 -O2 -I r5900/include -I r5900/include/ee -I r5900/src/runtime tests_r5900/smoke/ee_native_successor_links_test.cpp -o /tmp/ee-successor-links-test
+          /tmp/ee-successor-links-test
+
+      - name: Validate VU1 bounded readiness against concrete schedules
+        run: |
+          c++ -std=c++23 -O2 -Wall -Wextra -Werror -I r5900/src/runtime tests_r5900/tools/ee_vu1_ready_plan_test.cpp -o /tmp/ee-vu1-ready-plan-test
+          /tmp/ee-vu1-ready-plan-test
+
       - name: Configure
         run: |
           cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release \

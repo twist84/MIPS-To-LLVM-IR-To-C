@@ -76,6 +76,16 @@ def select_native_link_compiler(requested=None, platform=None, environment=None)
     )
 
 
+def windows_pdb_link_flags(pdb_path):
+    # Clang's GNU-style driver invokes lld-link for MSVC-target COFF.
+    # Keep each argument separate, including paths with spaces or commas.
+    return ["-g", "-gcodeview", "-fuse-ld=lld",
+            "-Xlinker", "/DEBUG:FULL",
+            "-Xlinker", "/OPT:REF",
+            "-Xlinker", "/OPT:ICF",
+            "-Xlinker", "/PDB:" + str(pdb_path).replace("\\", "/")]
+
+
 def link_toolchain_identity(cxx=None, *, pdb=False, data_dispatch=False, dispatcher_opt=0):
     """Identity for an optional no-link reuse, not a guest object cache key.
 
@@ -800,6 +810,14 @@ def main():
     )
     parser.add_argument("--record-link-identity", action="store_true",
                         help="record driver/linker identity for future unchanged-cache reuse")
+    parser.add_argument("--guest-link-order", type=Path,
+                        help="experimental JSON list of guest IR basenames to link first")
+    parser.add_argument("--guest-link-map", action="store_true",
+                        help="emit a Windows linker map for actual guest entry placement")
+    parser.add_argument("--guest-ir-pgo-training", action="store_true",
+                        help="link Clang IR instrumentation runtime for isolated guest training objects")
+    parser.add_argument("--guest-thinlto-jobs", type=int,
+                        help="link isolated guest LLVM ThinLTO objects with bounded LLD jobs")
     args = parser.parse_args()
 
     source_root = args.source_root.resolve()
@@ -808,7 +826,7 @@ def main():
         # LLVM clang++ rather than using CMake's potentially MSVC cl.exe.
         args.cxx = select_native_link_compiler(args.cxx)
         if args.pdb and sys.platform != "win32":
-            raise ValueError("--pdb requires a Windows host and a Clang/LLD MinGW toolchain")
+            raise ValueError("--pdb requires a Windows host and a Clang/LLD MSVC-compatible toolchain")
         pdb_path = args.output.with_suffix(".pdb") if args.pdb else None
         if args.pdb:
             # GNU/binutils and GCC cannot emit a matching CodeView/PDB pair.
@@ -822,6 +840,28 @@ def main():
         metadata, object_manifest, functions, objects = load_inputs(
             args.functions_json.resolve(), args.object_dir.resolve()
         )
+
+        if args.guest_ir_pgo_training and (sys.platform != "win32" or
+                object_manifest.get("experimental_mixed_pipeline") != "clang-ir-pgo-generate" or
+                object_manifest.get("production_cache_compatible") is not False):
+            raise ValueError("guest IR PGO training requires isolated Windows instrumentation objects")
+        if args.guest_thinlto_jobs is not None:
+            if (sys.platform != "win32" or not 1 <= args.guest_thinlto_jobs <= 16 or
+                    args.guest_ir_pgo_training or
+                    object_manifest.get("experimental_mixed_pipeline") not in (
+                        "clang-ir-pgo-thinlto", "clang-ir-pgo-use-thinlto") or
+                    object_manifest.get("production_cache_compatible") is not False):
+                raise ValueError("ThinLTO requires isolated Windows bitcode inventory")
+            for path in objects:
+                with path.open("rb") as stream:
+                    if stream.read(4) not in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b"):
+                        raise ValueError("non-bitcode guest object: " + str(path))
+        if args.guest_link_map and sys.platform != "win32":
+            raise ValueError("guest link map requires Windows COFF")
+        if args.guest_link_order:
+            from ee_hot_layout import prioritize_guest_objects
+            requested = json.loads(args.guest_link_order.read_text(encoding="utf-8"))
+            objects = prioritize_guest_objects(functions, objects, requested)
 
         required_sources = [
             source_root / "src/runtime/ee_memory.cpp",
@@ -932,13 +972,19 @@ def main():
         elif sys.platform == "win32":
             command += ["-shared"]
             if args.pdb:
-                command += [
-                    "-g", "-gcodeview", "-fuse-ld=lld",
-                    "-Wl,--pdb=" + str(pdb_path).replace("\\", "/"),
-                ]
+                command += windows_pdb_link_flags(pdb_path)
         else:
             raise ValueError(f"unsupported host platform for shared-library linking: {sys.platform}")
 
+        map_path = None
+        if args.guest_link_map:
+            map_path = args.output.with_suffix(".map")
+            command += ["-Xlinker", "/MAP:" + str(map_path.resolve())]
+        if args.guest_ir_pgo_training:
+            command.append("-fprofile-generate")
+        if args.guest_thinlto_jobs is not None:
+            command += ["-fuse-ld=lld", "-flto=thin", "-Xlinker",
+                        "/opt:lldltojobs=" + str(args.guest_thinlto_jobs)]
         command += include_args
         command.append("@" + str(response_path))
         command += [str(path) for path in runtime_objects]
@@ -972,6 +1018,8 @@ def main():
                 f"link completed without producing the requested PDB: {pdb_path}"
             )
 
+        if map_path is not None and (not map_path.is_file() or not map_path.stat().st_size):
+            raise ValueError("requested guest link map missing")
         linked_data = args.output.read_bytes()
         link_manifest = {
             "complete": True,
@@ -993,6 +1041,15 @@ def main():
             "pdb_sha256": hashlib.sha256(pdb_path.read_bytes()).hexdigest()
                           if pdb_path is not None else None,
         }
+        if args.guest_ir_pgo_training:
+            link_manifest["experimental_guest_ir_pgo_training"] = True
+        if args.guest_thinlto_jobs is not None:
+            link_manifest["experimental_guest_thinlto"] = True
+            link_manifest["guest_thinlto_jobs"] = args.guest_thinlto_jobs
+        if args.guest_link_order:
+            link_manifest["experimental_guest_link_order"] = requested
+        if map_path is not None:
+            link_manifest["guest_link_map_sha256"] = hashlib.sha256(map_path.read_bytes()).hexdigest()
         if args.record_link_identity:
             try:
                 link_manifest["toolchain_identity"] = link_toolchain_identity(

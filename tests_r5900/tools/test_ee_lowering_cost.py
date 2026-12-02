@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from audit_ee_lowering_cost import scan_guest, band
+from build_ee_fmac_inline_experiment import inline_single_use, select_inline_modules
 
 IR = b"""define internal void @ee_guard_guest_store_trace(ptr %rt) {
 entry:
@@ -73,6 +74,24 @@ class TestLoweringCost(unittest.TestCase):
     def test_refuses_unknown_instruction(self):
         with self.assertRaises(ValueError):
             scan_guest(IR.replace(b"%q = add", b"%q = not_an_opcode"), "ee_fn_1000")
+
+    def test_profile_selected_fmac_inline(self):
+        symbol = b"ee_vu0_ir_fmac_s2_1_0_15_true"
+        definition = b"define internal i32 @" + symbol + b"(ptr %cpu) {\n  ret i32 0\n}\n"
+        call = b"  %r = call i32 @" + symbol + b"(ptr %cpu)\n"
+        single = definition + call
+        multiple = definition + call + call
+        escaped = single + b"@saved = global ptr @" + symbol + b"\n"
+        candidate, names = inline_single_use(single)
+        self.assertEqual(names, [symbol.decode("ascii")])
+        self.assertEqual(candidate, single.replace(b"(ptr %cpu) {",
+                                                   b"(ptr %cpu) alwaysinline {", 1))
+        for rejected in (multiple, escaped, definition, IR):
+            self.assertEqual(inline_single_use(rejected), (rejected, []))
+        self.assertEqual(select_inline_modules({
+            "z.ll": single, "b.ll": multiple, "a.ll": single,
+            "c.ll": escaped, "d.ll": IR}), ["a.ll", "z.ll"])
+        self.assertEqual(select_inline_modules({"none.ll": multiple}), [])
 
     def test_bands(self):
         self.assertEqual([band(n) for n in (0, 4, 5, 32, 128, 512, 513)],
