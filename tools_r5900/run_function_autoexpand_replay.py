@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Watch the P5e PAD replay while measuring EE auto-expansion discoveries."""
+"""Watch a full boot-session replay while measuring EE auto-expansion discoveries."""
 
 import argparse
 import json
@@ -73,11 +73,11 @@ def main(argv=None):
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK_DIR)
     parser.add_argument("--memcard", type=Path, default=DEFAULT_MEMCARD)
-    parser.add_argument("--max-dispatches", type=int, default=40_000_000)
+    parser.add_argument("--max-dispatches", type=int, default=None)
     parser.add_argument("--emit-opt", type=int, choices=range(6), default=5)
     parser.add_argument("--emit-jobs", type=int, choices=range(1, 33), default=8)
     parser.add_argument("--speed-percent", type=int, choices=range(1001), default=0)
-    parser.add_argument("--timeout-seconds", type=int, default=600)
+    parser.add_argument("--timeout-seconds", type=int, default=None)
     parser.add_argument("--auto-expand", type=int, default=128)
     parser.add_argument("--auto-expand-table", type=int, default=24)
     parser.add_argument(
@@ -104,8 +104,11 @@ def main(argv=None):
     work_dir = rooted(args.work_dir).resolve()
     disc_dir = ROOT / "PS2_GAME"
     run_game = ROOT / "tools_r5900" / "run_game.py"
+    run_boot_session = ROOT / "tools_r5900" / "run_boot_session.py"
     if not run_game.is_file():
         raise ValueError(f"run_game.py not found: {run_game}")
+    if not run_boot_session.is_file():
+        raise ValueError(f"run_boot_session.py not found: {run_boot_session}")
     if not disc_dir.is_dir():
         raise ValueError(f"disc folder not found: {disc_dir}")
     if args.expected_baseline_functions <= 0:
@@ -137,6 +140,22 @@ def main(argv=None):
         "PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP": "0",
     })
     env["PS2_PAD0_REPLAY"] = str(recording)
+    rom0 = env.get("PS2_IOP_ROM0")
+    if rom0:
+        rom0_path = Path(rom0).expanduser().resolve()
+        if not rom0_path.is_file():
+            raise ValueError(f"PS2_IOP_ROM0 does not exist: {rom0_path}")
+        env["PS2_IOP_ROM0"] = str(rom0_path)
+    else:
+        cached_rom0 = ROOT / "build" / "openps2bios" / "rom0.bin"
+        if cached_rom0.is_file():
+            env["PS2_IOP_ROM0"] = str(cached_rom0.resolve())
+        else:
+            raise ValueError(
+                "A full recorded gameplay replay requires a local IOP ROM0. "
+                "Set PS2_IOP_ROM0 or place the verified image at "
+                f"{cached_rom0}; the ELF-only HLE run does not start IOP modules."
+            )
     for name in (
         "PS2_PAD0_SCRIPT", "PS2_PAD0_RECORD",
         "PS2_PAD0_CROSS_FIRST_POLL", "PS2_PAD0_CROSS_POLL_COUNT",
@@ -197,26 +216,34 @@ def main(argv=None):
     log_path = work_dir / "autoexpand-replay.log"
     report_path = work_dir / "autoexpand-report.json"
     command = [
-        sys.executable, str(run_game), str(elf),
+        sys.executable, str(run_boot_session), str(elf),
         "--build-dir", str(build_dir),
+        "--config", "Release",
         "--work-dir", str(work_dir),
+        "--session-dir", str(work_dir / "session"),
         "--no-recompile",
+        "--replay-provenance",
+        "--expansion-passes=8",
+        f"--expansion-per-pass={args.auto_expand}",
+        "--hle-startup",
+        "--kseg-ram",
+        "--gs-webgpu-window",
+        "--disc-root", str(disc_dir),
         f"--emit-opt={args.emit_opt}",
         f"--emit-jobs={args.emit_jobs}",
-        "--hle-startup",
-        "--gs-webgpu-window",
         f"--speed-percent={args.speed_percent}",
-        "--disc-folder", str(disc_dir),
-        f"--auto-expand={args.auto_expand}",
         f"--auto-expand-table={args.auto_expand_table}",
-        f"--max-dispatches={args.max_dispatches}",
-        f"--timeout-seconds={args.timeout_seconds}",
         "--report", str(report_path),
     ]
+    if args.max_dispatches is not None:
+        command.append(f"--max-dispatches={args.max_dispatches}")
+    if args.timeout_seconds is not None:
+        command.append(f"--timeout-seconds={args.timeout_seconds}")
     print(
         f"Opening the WebGPU window and replaying {sample_count} recorded PAD0 "
         f"samples with P40 settings (O{args.emit_opt}, "
-        f"{args.max_dispatches} dispatches, speed target {args.speed_percent}%).",
+        f"dispatch cap {args.max_dispatches} (None means unlimited), "
+        f"speed target {args.speed_percent}%).",
         flush=True,
     )
     print(f"Combined runner output: {log_path}", flush=True)
