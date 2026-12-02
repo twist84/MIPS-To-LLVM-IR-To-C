@@ -6,8 +6,10 @@ on:
     paths:
       - 'common/**'
       - 'tools_r5900/inspect_ps2_patches.py'
+      - 'tools_r5900/project_ps2_patches.py'
       - 'tools_r5900/r5900_layout.py'
       - 'tests_r5900/tools/test_ps2_patches.py'
+      - 'tests_r5900/tools/test_elf_patch_projection.py'
       - 'tests_r5900/fixtures/patches/**'
       - '.github/workflows/ps2-patches.yml'
   push:
@@ -15,8 +17,10 @@ on:
     paths:
       - 'common/**'
       - 'tools_r5900/inspect_ps2_patches.py'
+      - 'tools_r5900/project_ps2_patches.py'
       - 'tools_r5900/r5900_layout.py'
       - 'tests_r5900/tools/test_ps2_patches.py'
+      - 'tests_r5900/tools/test_elf_patch_projection.py'
       - 'tests_r5900/fixtures/patches/**'
       - '.github/workflows/ps2-patches.yml'
   workflow_dispatch:
@@ -37,3 +41,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -W error tests_r5900/tools/test_ps2_patches.py
+      - run: python -W error tests_r5900/tools/test_elf_patch_projection.py
