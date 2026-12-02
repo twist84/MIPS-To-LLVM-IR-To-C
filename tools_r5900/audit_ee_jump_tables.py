@@ -216,6 +216,52 @@ def instruction_owner_metrics(metadata):
     }
 
 
+def pc_owner_map(metadata, field):
+    """Map a block or instruction PC to its exact function-entry owners."""
+    owners = {}
+    for function in metadata.get('functions', []):
+        values = function.get(field, [])
+        if not isinstance(values, list):
+            continue
+        entry = int(function['vaddr'], 0)
+        for value in values:
+            try:
+                pc = int(value, 0) if isinstance(value, str) else int(value)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= pc <= 0xffffffff and not pc & 3:
+                owners.setdefault(pc, set()).add(entry)
+    return owners
+
+
+def target_ownership_metrics(targets, baseline_blocks, production_blocks,
+                             baseline_instructions, production_instructions):
+    """Classify candidate targets by exact block and instruction ownership."""
+    targets = set(targets)
+    baseline_block_targets = targets & baseline_blocks.keys()
+    production_block_targets = targets & production_blocks.keys()
+    baseline_instruction_targets = targets & baseline_instructions.keys()
+    production_instruction_targets = targets & production_instructions.keys()
+    interior_instruction_targets = (
+        production_instruction_targets - production_block_targets)
+    unowned_instruction_targets = targets - production_instruction_targets
+    return {
+        'unique_target_count': len(targets),
+        'baseline_block_target_count': len(baseline_block_targets),
+        'production_block_target_count': len(production_block_targets),
+        'baseline_instruction_target_count': len(baseline_instruction_targets),
+        'production_instruction_target_count': len(production_instruction_targets),
+        'production_instruction_targets_without_block_start': len(
+            interior_instruction_targets),
+        'production_targets_without_instruction_owner': len(
+            unowned_instruction_targets),
+        'production_targets_without_instruction_owner_sample': [
+            hex(pc) for pc in sorted(unowned_instruction_targets)[:25]],
+        'production_instruction_targets_without_block_start_sample': [
+            hex(pc) for pc in sorted(interior_instruction_targets)[:25]],
+    }
+
+
 def audit(data, cold, production):
     if data[:7] != b'\x7fELF\x01\x01\x01' or len(data) < 52:
         raise ValueError('expected ELF32 little-endian')
@@ -252,6 +298,11 @@ def audit(data, cold, production):
 
     ce, cb = inventory(cold)
     pe, pb = inventory(production)
+    cold_block_owners = pc_owner_map(cold, 'block_pcs')
+    production_block_owners = pc_owner_map(production, 'block_pcs')
+    cold_instruction_owners = pc_owner_map(cold, 'owned_instruction_pcs')
+    production_instruction_owners = pc_owner_map(
+        production, 'owned_instruction_pcs')
     cold_instruction_ownership = instruction_owner_metrics(cold)
     production_instruction_ownership = instruction_owner_metrics(production)
     sites = []
@@ -305,6 +356,17 @@ def audit(data, cold, production):
     indexed_anchored = {
         t for s in indexed_offset_sites if s['dispatch_block_known'] for t in s['targets']}
     combined_anchored = anchored | indexed_anchored
+    target_ownership = {
+        'absolute': target_ownership_metrics(
+            candidates, cold_block_owners, production_block_owners,
+            cold_instruction_owners, production_instruction_owners),
+        'indexed_offset': target_ownership_metrics(
+            indexed_candidates, cold_block_owners, production_block_owners,
+            cold_instruction_owners, production_instruction_owners),
+        'post_delay_indexed_offset': target_ownership_metrics(
+            post_delay_candidates, cold_block_owners, production_block_owners,
+            cold_instruction_owners, production_instruction_owners),
+    }
     return {'schema': 'ee-bounded-jump-table-audit-v2', 'sites': sites,
             'indexed_offset_sites': indexed_offset_sites,
             'post_delay_indexed_offset_sites': post_delay_sites,
@@ -340,6 +402,7 @@ def audit(data, cold, production):
             'instruction_ownership': {
                 'cold': cold_instruction_ownership,
                 'production': production_instruction_ownership},
+            'target_ownership': target_ownership,
             'runtime_executed': False}
 
 
