@@ -1,0 +1,54 @@
+"""Read-only patch catalogue tests; no GUI or game assets required."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from test_elf_patch_projection import fixture
+from ps2_patch_catalogue import inspect_catalogue, preview_selection, sanitize_selections
+from r5900_layout import game_identity
+
+
+class CatalogueTests(unittest.TestCase):
+    def test_catalogue_and_preview(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            elf = root / "game.elf"
+            original = fixture()
+            elf.write_bytes(original)
+            _, identity = game_identity(elf)
+            self.assertIsNone(inspect_catalogue(elf, root))
+            path = root / (identity["crc"] + ".pnach")
+            raw = (b"[code]\nauthor=Author\ndescription=Description\ngsaspectratio=16:9\n"
+                   b"patch=1,EE,00100004,word,00000000\n"
+                   b"[data]\npatch=1,EE,00100021,byte,000000AA\n"
+                   b"[mixed]\npatch=1,EE,00100008,word,00000000\n"
+                   b"patch=1,EE,00100024,word,00000000\n"
+                   b"[empty]\n//patch=1,EE,00100008,word,00000000\n"
+                   b"[timing]\npatch=0,EE,00100028,word,00000000\n"
+                   b"[overlap]\npatch=1,EE,00100021,byte,000000BB\n")
+            path.write_bytes(raw)
+            catalogue = inspect_catalogue(elf, root)
+            self.assertEqual([row["kind"] for row in catalogue.groups],
+                             ["executable", "ram", "mixed", "empty", "review", "ram"])
+            self.assertEqual(catalogue.groups[0]["metadata"]["author"], "Author")
+            self.assertEqual(preview_selection(catalogue, ["data", "code"]),
+                             {"groups": ["code", "data"], "aspect": "16:9",
+                              "runtime_launch_allowed": False})
+            self.assertEqual(preview_selection(catalogue, [])["groups"], [])
+            for names in (["empty"], ["timing"], ["missing"], ["data", "overlap"], ["code", "code"]):
+                with self.subTest(names=names), self.assertRaises(ValueError):
+                    preview_selection(catalogue, names)
+            self.assertEqual(elf.read_bytes(), original)
+            self.assertEqual(path.read_bytes(), raw)
+            key = catalogue.key
+            self.assertEqual(sanitize_selections({key: ["code"], "invalid": ["data"]}), {key: ["code"]})
+            self.assertEqual(sanitize_selections({key: ["code", "code"]}), {})
+            path.write_bytes(raw + b"// changed\n")
+            self.assertNotEqual(inspect_catalogue(elf, root).key, key)
+            path.write_bytes(raw + b"patch=1,IOP,00100000,word,00000000\n")
+            with self.assertRaises(ValueError):
+                inspect_catalogue(elf, root)
+
+
+if __name__ == "__main__":
+    unittest.main()

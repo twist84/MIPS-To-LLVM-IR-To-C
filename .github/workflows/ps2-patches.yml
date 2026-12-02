@@ -13,6 +13,8 @@ on:
       - 'tools_r5900/prepare_ps2_patch_runtime.py'
       - 'tools_r5900/audit_ps2_patch_spans.py'
       - 'tools_r5900/launch_ps2_data_patch.py'
+      - 'tools_r5900/ps2_patch_catalogue.py'
+      - 'tests_r5900/tools/test_ps2_patch_catalogue.py'
       - 'tools_r5900/link_native_objects.py'
       - 'tools_r5900/verify_ir.py'
       - 'tools_r5900/run_game.py'
@@ -47,6 +49,8 @@ on:
       - 'tools_r5900/prepare_ps2_patch_runtime.py'
       - 'tools_r5900/audit_ps2_patch_spans.py'
       - 'tools_r5900/launch_ps2_data_patch.py'
+      - 'tools_r5900/ps2_patch_catalogue.py'
+      - 'tests_r5900/tools/test_ps2_patch_catalogue.py'
       - 'tools_r5900/link_native_objects.py'
       - 'tools_r5900/verify_ir.py'
       - 'tools_r5900/run_game.py'
@@ -91,6 +95,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -W error tests_r5900/tools/test_ps2_patches.py
+      - run: python -W error tests_r5900/tools/test_ps2_patch_catalogue.py
       - run: python -W error tests_r5900/tools/test_elf_patch_projection.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_ir.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_ir_audit.py
