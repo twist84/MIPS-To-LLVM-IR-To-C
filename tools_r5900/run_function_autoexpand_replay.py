@@ -225,10 +225,28 @@ def main(argv=None):
     final_metadata, final_addresses = read_functions(metadata_path)
     added = sorted(final_addresses - baseline_addresses)
     removed = sorted(baseline_addresses - final_addresses)
+    log_text = log_path.read_text(encoding="utf-8", errors="replace")
+    pad_replays = [
+        {
+            "consumed": int(consumed),
+            "total": int(total),
+            "valid": valid == "1",
+        }
+        for consumed, total, valid in re.findall(
+            r"(?m)^PAD0 input summary: replay consumed=(\\d+) total=(\\d+) valid=([01])\\s*$",
+            log_text,
+        )
+    ]
     summary = {
         "elf": str(elf),
         "recording": str(recording),
         "recorded_pad_samples": sample_count,
+        "pad_replay_summaries": pad_replays,
+        "pad_replay_consumed_any": any(row["consumed"] > 0 for row in pad_replays),
+        "emit_opt": args.emit_opt,
+        "emit_jobs": args.emit_jobs,
+        "max_dispatches": args.max_dispatches,
+        "speed_percent_target": args.speed_percent,
         "baseline_function_count": len(baseline_addresses),
         "final_function_count": len(final_addresses),
         "new_function_count": len(added),
