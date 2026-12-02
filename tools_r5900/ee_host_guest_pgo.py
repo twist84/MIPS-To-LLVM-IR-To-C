@@ -105,3 +105,88 @@ def adopt_ee_pgo(archive_path, profile, original_library, hashes, prior_archive_
                 "production_manifest_sha256": sha(manifest_path),
                 "saved_binaries_only": True, "training_performed": False}
     return libraries["control"], libraries["use"], reference, evidence
+
+
+def authenticate_p27(archive_path, hashes, prior_archive_hash, evidence):
+    """Require the completed deterministic matrix on exactly these saved binaries."""
+    with zipfile.ZipFile(archive_path) as archive:
+        audit = json.loads(archive.read("host-pgo-audit.json"))
+        if (audit["schema"] != "ps2-host-ee-pgo-combined-audit-v1" or
+                audit["error"] is not None or audit["observed_equivalence"] is not True or
+                audit["input_sha256"] != hashes or
+                audit["prior_archive_sha256"] != prior_archive_hash or
+                audit["combined_pgo"] != evidence):
+            raise ValueError("matching successful P27 deterministic audit required")
+        expected = [(0, "original", "original"), *combined_order()]
+        if [(row["group"], row["variant"], row["folder"]) for row in audit["runs"]] != expected:
+            raise ValueError("P27 run inventory differs")
+        for row in audit["runs"]:
+            variant = row["variant"]
+            runner = ("candidate_runner_sha256" if variant in ("host_pgo", "candidate")
+                      else "control_runner_sha256")
+            dll = ("p22_pgo_library" if variant in ("ee_pgo", "candidate") else
+                   "ee_library" if variant == "original" else "p22_control_library")
+            image = hashlib.sha256(archive.read(row["folder"] + "/gs-webgpu.ppm")).hexdigest()
+            if (row["returncode"] != 4 or row["runner_sha256"] != hashes[runner] or
+                    row["ee_library_sha256"] != hashes[dll] or
+                    row["image_sha256"] != image or image != evidence["reference_image_sha256"] or
+                    not audit["reference_comparisons"][row["folder"]]["observed_equivalence"]):
+                raise ValueError("P27 deterministic replay differs: " + row["folder"])
+    return sha(archive_path)
+
+
+def authenticate_async_reference(archive_path, prior, expected_hash):
+    if sha(archive_path) != expected_hash:
+        raise ValueError("P10 archive identity differs from P22")
+    with zipfile.ZipFile(archive_path) as archive:
+        capture = json.loads(archive.read("gameplay-throughput.json"))
+        if (capture["schema"] != "ps2-gameplay-throughput-v1" or capture["error"] is not None or
+                not capture["attribution_only"] or len(capture["runs"]) != 1 or
+                any(capture["inputs"].get(key) != prior["inputs"].get(key) for key in
+                    ("elf", "ee_library", "static_receipt", "static_manifest", "memcard",
+                     "translation_cache", "ee_metadata", "recording")) or
+                capture["pad_script"] != prior["pad_script"] or
+                capture["reference_rtc"] != prior["reference_rtc"] or
+                capture["requested_fields"] != prior["requested_fields"]):
+            raise ValueError("P10 asynchronous workload differs")
+        row = capture["runs"][0]
+        image = hashlib.sha256(archive.read(row["folder"] + "/gs-webgpu.ppm")).hexdigest()
+        if (row["arm"] != "ee-pc-profile" or row["returncode"] != 4 or row.get("error") or
+                row["image_sha256"] != image or image != prior["p10_reference_image_sha256"]):
+            raise ValueError("P10 asynchronous reference image differs")
+    return {key: row[key] for key in ("image_sha256", "final_fields", "pad_polls", "scripted_polls",
+                                       "script_steps", "vif1_starts", "native_pairs")}
+
+
+def async_reference_evidence(row, reference):
+    return {"reference_image_match": row["image_sha256"] == reference["image_sha256"],
+            "reference_work_match": all(row[key] == reference[key] for key in
+                                        ("final_fields", "pad_polls", "scripted_polls", "script_steps")),
+            "reference_native_pair_delta_percent": (row["native_pairs"] / reference["native_pairs"] - 1) * 100,
+            "reference_vif_start_delta_percent": (row["vif1_starts"] / reference["vif1_starts"] - 1) * 100}
+
+
+def async_group_result(controls, candidate):
+    """Keep measurements distinct from the original exact image/work admission gate."""
+    from ee_fastmem_evidence import fastmem_comparability
+    rows = [dict(row, arm=name) for row, name in zip(controls, ("baseline", "control"))]
+    result = fastmem_comparability(rows, candidate)
+    all_rows = [*rows, candidate]
+    result["comparisons"] = {}
+    metrics = {
+        "wall_seconds": ([row["wall_seconds"] for row in all_rows], False),
+        **{key: ([row["host_core"][key] for row in all_rows], False)
+           for key in ("ee_cpu_100ns", "vu1_cpu_100ns", "process_cpu_100ns")},
+        **{prefix + key: ([row[window][key] for row in all_rows], True)
+           for prefix, window in (("late_", "window"), ("final_", "final_dispatch_window"))
+           for key in ("guest_fields_per_second", "presents_per_second")},
+    }
+    for name, (values, higher_is_better) in metrics.items():
+        x, y, z = values
+        mean = (x + y) / 2
+        if mean <= 0:
+            raise ValueError("missing async performance measurement: " + name)
+        gain = (z - mean) if higher_is_better else (mean - z)
+        result["comparisons"][name] = {"aa_percent": abs(x - y) / mean * 100,
+                                         "gain_percent": gain / mean * 100}
+    return result

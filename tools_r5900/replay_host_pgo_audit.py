@@ -56,6 +56,10 @@ def main():
                         help="P25 archive; compare VU1 ThinLTO and combined profile-use bitcode")
     parser.add_argument("--host-ee-pgo-prior", type=Path,
                         help="P22 archive and saved DLLs; repeated combined host/EE PGO diagnostic")
+    parser.add_argument("--host-ee-pgo-async-prior", type=Path,
+                        help="successful P27 archive; replay combined matrix asynchronously")
+    parser.add_argument("--async-reference", type=Path,
+                        help="original P10 capture archive for asynchronous image/work admission")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
     if a.guest_pgo_all and not a.guest_pgo_capture:
@@ -70,6 +74,10 @@ def main():
         parser.error("--vu1-thinlto-prior requires --vu1-pgo-build")
     if a.host_ee_pgo_prior and (a.vu1_pgo_build or a.guest_pgo_capture):
         parser.error("combined saved-binary audit must be isolated")
+    if bool(a.host_ee_pgo_async_prior) != bool(a.async_reference):
+        parser.error("asynchronous P27 and P10 reference archives must be supplied together")
+    if a.host_ee_pgo_async_prior and not a.host_ee_pgo_prior:
+        parser.error("asynchronous combined audit requires --host-ee-pgo-prior")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -91,6 +99,8 @@ def main():
         input_paths.append(a.vu1_thinlto_prior)
     if a.host_ee_pgo_prior:
         input_paths.extend((a.host_ee_pgo_prior, a.host_ee_pgo_prior.with_suffix("")))
+    if a.host_ee_pgo_async_prior:
+        input_paths.extend((a.host_ee_pgo_async_prior, a.async_reference))
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
            for path in input_paths):
         parser.error("output overlaps input")
@@ -184,6 +194,25 @@ def main():
             summary["combined_order"] = [{"group": group, "variant": variant, "folder": folder}
                                          for group, variant, folder in order]
             summary["reference_comparisons"] = {}
+            if a.host_ee_pgo_async_prior:
+                from ee_host_guest_pgo import authenticate_p27, authenticate_async_reference
+                p27_hash = authenticate_p27(a.host_ee_pgo_async_prior, hashes,
+                                            summary["prior_archive_sha256"], evidence)
+                with zipfile.ZipFile(a.host_ee_pgo_prior) as archive:
+                    p22 = json.loads(archive.read("host-pgo-audit.json"))
+                async_reference = authenticate_async_reference(
+                    a.async_reference, prior, p22["input_sha256"]["p10_capture"])
+                inputs.update(p27_archive=a.host_ee_pgo_async_prior, p10_reference=a.async_reference)
+                hashes.update(p27_archive=p27_hash, p10_reference=sha(a.async_reference))
+                summary.update(schema="ps2-host-ee-pgo-async-v1", attribution_only=False,
+                               asynchronous_reference=async_reference,
+                               requested_fields=prior["requested_fields"],
+                               visual_review_required=True, cycle_equivalence_required=False)
+                env.update(PS2_GS_ASYNC="1", PS2_VU1_DETERMINISTIC_JOIN="0",
+                           PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN="0", PS2_VU1_JOIN_AT_FIELD="0",
+                           PS2_VIF1_BATCH_VU1_LAUNCHES="1", PS2_VIF1_BATCH_VU1_LIMIT="8",
+                           PS2_VIF1_BATCH_VU1_PROBE="0", PS2_VIF1_LAUNCH_SUFFIX_PROFILE="0",
+                           PS2_VIF1_PREPARE_NARROW_UNPACK="0", PS2_VIF1_REUSE_STAGED_CODE="0")
         elif a.vu1_pgo_build:
             from vu1_ir_pgo import Vu1Pgo
             summary["schema"] = "ps2-vu1-ir-pgo-audit-v1"
@@ -306,6 +335,32 @@ def main():
             summary["runs"].append(row)
             if row["returncode"] != 4 or not terminal_budget(folder, a.max_dispatches):
                 raise ValueError(name + ": incomplete replay")
+            if a.host_ee_pgo_async_prior:
+                from run_gameplay_throughput import validate_gameplay, packed_target_work
+                from packed_profile_compare import P6_TARGETS
+                from ee_host_guest_pgo import async_reference_evidence
+                row.update(validate_gameplay(folder, row, a.max_dispatches,
+                                             *prior["requested_fields"], 0, 1, 0, 0, False, 1, 0, 8))
+                stdout = (folder / "stdout.log").read_bytes()
+                if not any(line.startswith(b"GS async: enabled") for line in stdout.splitlines()):
+                    raise ValueError(name + ": GS asynchronous worker not enabled")
+                if row["worker"]["controller_wait_calls"]:
+                    raise ValueError(name + ": unexpected deterministic controller wait")
+                row["iop_service"] = iop_service_evidence(stdout, a.max_dispatches, False, False)
+                if row["iop_service"]["debt"] or row["script_steps"] != async_reference["script_steps"]:
+                    raise ValueError(name + ": IOP debt or incomplete controller script")
+                report = read_json(folder / "report.json")
+                row["packed_target_work"] = packed_target_work(report, P6_TARGETS)
+                row["ee_cycles"] = report["ee_cycles"]
+                row["guest_instruction_attempts"] = report["guest_instruction_attempts"]
+                row["fastmem"] = fastmem_evidence(stdout, "baseline")
+                row["host_core"] = host_core_evidence(stdout, "unrestricted")
+                group, variant = combined_labels[name]
+                row.update(group=group, variant=variant)
+                row.update(async_reference_evidence(row, async_reference))
+                # Divergence is recorded, not used to suppress other measurements.
+                summary["reference_comparisons"][name] = compare(reference, folder)
+                continue
             report = read_json(folder / "report.json")
             worker, aot, vif = report["vu1_worker"], report["vu1_aot"], report["m2_vif1_producer"]
             if (not worker["enabled"] or not worker["collected_jobs"] or
@@ -348,60 +403,90 @@ def main():
                 if not check["observed_equivalence"]:
                     summary["observed_equivalence"] = False
                     raise ValueError(name + ": saved P22 reference equivalence failed")
-        summary["aa"] = compare(a.out / "baseline", a.out / "control")
-        summary["ab"] = compare(a.out / "baseline", a.out / "candidate")
-        summary["control_candidate"] = compare(a.out / "control", a.out / "candidate")
-        summary["observed_equivalence"] = all(summary[key]["observed_equivalence"]
-                                               for key in ("aa", "ab", "control_candidate"))
-        if guest is not None:
-            summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
-            summary["observed_equivalence"] &= summary["original_baseline"]["observed_equivalence"]
-            if not a.guest_thinlto_prior:
-                summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
-                summary["observed_equivalence"] &= summary["training_baseline"]["observed_equivalence"]
-            if a.guest_combined_prior:
-                summary["combined_comparisons"] = {
-                    key: compare(a.out / key, a.out / "candidate")
-                    for key in ("pgo", "thinlto")}
-                summary["observed_equivalence"] &= all(
-                    item["observed_equivalence"] for item in summary["combined_comparisons"].values())
-            guest.verify()
-            summary["guest_pgo"] = guest.receipt
-        if vu1 is not None:
-            summary["observed_equivalence"] &= summary["original_baseline"]["observed_equivalence"]
-            if a.vu1_thinlto_prior:
-                summary["combined_comparisons"] = {
-                    key: compare(a.out / key, a.out / "candidate") for key in ("pgo", "thinlto")}
-                summary["observed_equivalence"] &= all(
-                    item["observed_equivalence"] for item in summary["combined_comparisons"].values())
-            else:
-                summary["observed_equivalence"] &= summary["training_baseline"]["observed_equivalence"]
-            vu1.verify()
-            summary["vu1_pgo"] = vu1.result
-        if a.host_ee_pgo_prior:
-            summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
+        if a.host_ee_pgo_async_prior:
+            from ee_host_guest_pgo import async_group_result
             summary["combined_groups"] = []
             for group in (1, 2, 3):
-                suffix = "" if group == 1 else f"-{group}"
-                baseline = a.out / ("baseline" + suffix)
-                comparisons = {variant: compare(baseline, a.out / (variant + suffix))
-                               for variant in ("control", "host_pgo", "ee_pgo", "candidate")}
+                rows = {row["variant"]: row for row in summary["runs"] if row["group"] == group}
+                controls = [rows["baseline"], rows["control"]]
+                comparisons = {variant: async_group_result(controls, rows[variant])
+                               for variant in ("host_pgo", "ee_pgo", "candidate")}
                 summary["combined_groups"].append({"group": group, "comparisons": comparisons})
-            summary["observed_equivalence"] &= (
-                summary["original_baseline"]["observed_equivalence"] and
-                len(summary["reference_comparisons"]) == 16 and
-                all(item["observed_equivalence"] for item in summary["reference_comparisons"].values()) and
-                all(item["observed_equivalence"] for group in summary["combined_groups"]
-                    for item in group["comparisons"].values()))
-            if not summary["observed_equivalence"]:
-                raise ValueError("combined host/EE PGO equivalence failed")
+            summary["async_comparable"] = {variant: all(
+                group["comparisons"][variant]["performance_comparable"]
+                for group in summary["combined_groups"])
+                for variant in ("host_pgo", "ee_pgo", "candidate")}
+            summary["observed_equivalence"] = all(item["observed_equivalence"]
+                                                  for item in summary["reference_comparisons"].values())
             if evidence["reference_sha256"] != {name: sha(reference / name)
                                                  for name in evidence["reference_sha256"]}:
                 raise ValueError("P22 replay reference changed")
-        if hashes != {key: sha(path) for key, path in inputs.items()}:
-            raise ValueError("audit inputs changed")
+            if hashes != {key: sha(path) for key, path in inputs.items()}:
+                raise ValueError("audit inputs changed")
+        else:
+            finish_deterministic(a, summary, guest, vu1, evidence if a.host_ee_pgo_prior else None,
+                                 reference if a.host_ee_pgo_prior else None, hashes, inputs)
     except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
         summary["error"] = str(error)
+    return write_archive(a, summary)
+
+
+def finish_deterministic(a, summary, guest, vu1, evidence, reference, hashes, inputs):
+    summary["aa"] = compare(a.out / "baseline", a.out / "control")
+    summary["ab"] = compare(a.out / "baseline", a.out / "candidate")
+    summary["control_candidate"] = compare(a.out / "control", a.out / "candidate")
+    summary["observed_equivalence"] = all(summary[key]["observed_equivalence"]
+                                           for key in ("aa", "ab", "control_candidate"))
+    if guest is not None:
+        summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
+        summary["observed_equivalence"] &= summary["original_baseline"]["observed_equivalence"]
+        if not a.guest_thinlto_prior:
+            summary["training_baseline"] = compare(a.out / "baseline", a.out / "training")
+            summary["observed_equivalence"] &= summary["training_baseline"]["observed_equivalence"]
+        if a.guest_combined_prior:
+            summary["combined_comparisons"] = {
+                key: compare(a.out / key, a.out / "candidate")
+                for key in ("pgo", "thinlto")}
+            summary["observed_equivalence"] &= all(
+                item["observed_equivalence"] for item in summary["combined_comparisons"].values())
+        guest.verify()
+        summary["guest_pgo"] = guest.receipt
+    if vu1 is not None:
+        summary["observed_equivalence"] &= summary["original_baseline"]["observed_equivalence"]
+        if a.vu1_thinlto_prior:
+            summary["combined_comparisons"] = {
+                key: compare(a.out / key, a.out / "candidate") for key in ("pgo", "thinlto")}
+            summary["observed_equivalence"] &= all(
+                item["observed_equivalence"] for item in summary["combined_comparisons"].values())
+        else:
+            summary["observed_equivalence"] &= summary["training_baseline"]["observed_equivalence"]
+        vu1.verify()
+        summary["vu1_pgo"] = vu1.result
+    if a.host_ee_pgo_prior:
+        summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
+        summary["combined_groups"] = []
+        for group in (1, 2, 3):
+            suffix = "" if group == 1 else f"-{group}"
+            baseline = a.out / ("baseline" + suffix)
+            comparisons = {variant: compare(baseline, a.out / (variant + suffix))
+                           for variant in ("control", "host_pgo", "ee_pgo", "candidate")}
+            summary["combined_groups"].append({"group": group, "comparisons": comparisons})
+        summary["observed_equivalence"] &= (
+            summary["original_baseline"]["observed_equivalence"] and
+            len(summary["reference_comparisons"]) == 16 and
+            all(item["observed_equivalence"] for item in summary["reference_comparisons"].values()) and
+            all(item["observed_equivalence"] for group in summary["combined_groups"]
+                for item in group["comparisons"].values()))
+        if not summary["observed_equivalence"]:
+            raise ValueError("combined host/EE PGO equivalence failed")
+        if evidence["reference_sha256"] != {name: sha(reference / name)
+                                             for name in evidence["reference_sha256"]}:
+            raise ValueError("P22 replay reference changed")
+    if hashes != {key: sha(path) for key, path in inputs.items()}:
+        raise ValueError("audit inputs changed")
+
+
+def write_archive(a, summary):
     result = a.out / "host-pgo-audit.json"
     result.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     with zipfile.ZipFile(a.out.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as archive:
@@ -411,7 +496,7 @@ def main():
                     path.suffix in (".log", ".json", ".profraw", ".profdata") or
                     path.name in ("probe.ll", "probe-use.ll", "targets.c")):
                 archive.write(path, path.relative_to(a.out).as_posix())
-    print("P20 archive:", a.out.with_suffix(".zip"), flush=True)
+    print("Replay audit archive:", a.out.with_suffix(".zip"), flush=True)
     return int(summary["error"] is not None)
 
 

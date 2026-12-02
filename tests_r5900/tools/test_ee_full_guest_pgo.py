@@ -10,10 +10,29 @@ from ee_ir_pgo import exercised_guest_modules, profile_use_entries, validate_thi
 from vu1_ir_pgo import profile_program_symbols, training_link_config, symbol_evidence, vu1_build_plan
 
 
-from ee_host_guest_pgo import combined_order, require_full_pgo_inventory
+from ee_host_guest_pgo import combined_order, require_full_pgo_inventory, async_reference_evidence, async_group_result
 
 
 class FullGuestPgoTest(unittest.TestCase):
+    def test_async_reference_gates(self):
+        reference = {"image_sha256": "same", "final_fields": 2509, "pad_polls": 2446,
+                     "scripted_polls": 582, "script_steps": 43, "vif1_starts": 382637,
+                     "native_pairs": 446587399}
+        self.assertTrue(async_reference_evidence(reference, reference)["reference_work_match"])
+        changed = dict(reference, final_fields=2510, image_sha256="other")
+        self.assertFalse(async_reference_evidence(changed, reference)["reference_image_match"])
+        self.assertFalse(async_reference_evidence(changed, reference)["reference_work_match"])
+        window = {"guest_fields_per_second": 40, "presents_per_second": 40}
+        row = dict(reference, **async_reference_evidence(reference, reference),
+                   wall_seconds=40, host_core={"ee_cpu_100ns": 20, "vu1_cpu_100ns": 10,
+                                               "process_cpu_100ns": 30},
+                   window=window, final_dispatch_window=window)
+        self.assertTrue(async_group_result([row, row], row)["performance_comparable"])
+        self.assertFalse(async_group_result([row, row], dict(row, reference_image_match=False))[
+                         "performance_comparable"])
+        self.assertFalse(async_group_result([row, row], dict(row, vif1_starts=382638))[
+                         "performance_comparable"])
+
     def test_combined_host_ee_schedule(self):
         order = combined_order()
         self.assertEqual(len(order), 15)
