@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from audit_ee_jump_tables import (instruction_owner_metrics, match, match_store_delay_slot, target_ownership_metrics,
+from audit_ee_jump_tables import (instruction_owner_metrics, baseline_anchor_known, match, match_store_delay_slot, target_ownership_metrics,
                                    match_indexed_offset, post_delay_indexed_offset)
 
 
@@ -28,6 +28,16 @@ class JumpTableTests(unittest.TestCase):
             match_store_delay_slot(invalid, pc, memory.get, executable))
 
 
+
+    def test_baseline_anchor_requires_fallthrough_block_and_owned_jr(self):
+        blocks = {0x100c: {0x1000}}
+        instructions = {0x1020: {0x1000}}
+        self.assertTrue(baseline_anchor_known(
+            0x100c, 0x1020, blocks, instructions))
+        self.assertFalse(baseline_anchor_known(
+            0x100c, 0x1024, blocks, instructions))
+        self.assertFalse(baseline_anchor_known(
+            0x1010, 0x1020, blocks, instructions))
 
     def test_target_ownership_distinguishes_blocks_and_instructions(self):
         baseline_blocks = {0x1000: {0x1000}}
