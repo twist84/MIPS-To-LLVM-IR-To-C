@@ -121,6 +121,22 @@ def main():
         assert 'EE event budget offset reuse: 1' in restarted.stdout
         assert 'EE patch VSync summary: active=1 fields=2 words=1' in restarted.stdout
         assert 'EE data patch VSync summary: fields=2 writes=3' in restarted.stdout
+        # Compare each independent opt-in with the same combined patched
+        # workload. This fixture has a loop-carried counter (not eligible
+        # for idle skipping); a positive polling-loop workload is separate.
+        for idle, horizon in (('1', '0'), ('0', '1'), ('1', '1')):
+            optimized, observed = replay(
+                f'combined-optimized-{idle}-{horizon}', original, 3, 2,
+                patch + data_option,
+                settings=dict(restart_settings, PS2_IDLE_SKIP=idle, PS2_PROFILE_HORIZON=horizon))
+            assert observed['gpr_lo'] == state['gpr_lo'], observed
+            assert observed['final_pc'] == state['final_pc'], observed
+            assert observed['gs_fields_started'] == state['gs_fields_started'], observed
+            assert f'EE patch VSync optimization policy: idle_skip={idle} horizon={horizon}' in optimized.stdout
+            assert optimized.stdout.count('EE patch VSync: activated') == 1
+            assert optimized.stdout.count('EE data patch VSync: activated') == 1
+            assert 'EE patch VSync summary: active=1 fields=2 words=1' in optimized.stdout
+            assert 'EE data patch VSync summary: fields=2 writes=3' in optimized.stdout
         before, state = replay('restart-before-field', original, 1, 0, patch + data_option,
                                budget=128, settings=restart_settings)
         assert state['gpr_lo'][3] == 0, state

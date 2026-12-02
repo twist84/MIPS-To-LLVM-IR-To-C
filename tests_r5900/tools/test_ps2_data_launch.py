@@ -130,6 +130,18 @@ class DataLaunchTests(unittest.TestCase):
                 run.assert_called_once()
                 self.assertFalse(Path(run.call_args.args[0][3].split('=', 1)[1]).exists())
                 run.reset_mock()
+
+                def optimized(command, **kwargs):
+                    self.assertEqual(kwargs['env']['PS2_IDLE_SKIP'], '1')
+                    self.assertEqual(kwargs['env']['PS2_PROFILE_HORIZON'], '1')
+                    self.assertEqual(Path(command[3].split('=', 1)[1]).read_bytes(), plan)
+                    return launch.subprocess.CompletedProcess(command, 0)
+
+                run.side_effect = optimized
+                self.assertEqual(launch.pilot(*args, execute=True, experimental_idle_skip=True,
+                                              experimental_horizon=True), 0)
+                run.assert_called_once()
+                run.reset_mock()
                 with patch.object(launch, 'authenticate', side_effect=[(plan, receipt), (b'changed', receipt)]):
                     with self.assertRaises(ValueError):
                         launch.pilot(*args, execute=True)

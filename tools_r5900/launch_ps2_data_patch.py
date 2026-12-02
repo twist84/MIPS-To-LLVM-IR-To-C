@@ -91,10 +91,13 @@ def command_for(runner, pair, plan, disc, window, max_dispatches, combined=False
 
 
 def pilot(elf, pair, pair_patches, generation, data_patches, groups, runner,
-          disc, window, max_dispatches, execute=False, combined=False):
+          disc, window, max_dispatches, execute=False, combined=False,
+          experimental_idle_skip=False, experimental_horizon=False):
     args = (elf, pair, pair_patches, generation, data_patches, groups, runner, combined)
     plan, receipt = authenticate(*args)
-    print(json.dumps(dict(receipt, explicit_pilot=execute, runtime_launch_allowed=False), indent=2), flush=True)
+    optimization = {'idle_skip': bool(experimental_idle_skip), 'horizon': bool(experimental_horizon)}
+    print(json.dumps(dict(receipt, explicit_pilot=execute, runtime_launch_allowed=False,
+                          experimental_optimization=optimization), indent=2), flush=True)
     if not execute:
         return 0
     # Re-derive the plan rather than trusting a loose file provided by the caller.
@@ -104,7 +107,8 @@ def pilot(elf, pair, pair_patches, generation, data_patches, groups, runner,
         plan_path.write_bytes(plan)
         if authenticate(*args) != (plan, receipt) or plan_path.read_bytes() != plan:
             raise ValueError('runtime launch inputs changed')
-        env = dict(os.environ, PS2_IDLE_SKIP='0', PS2_PROFILE_HORIZON='0')
+        env = dict(os.environ, PS2_IDLE_SKIP=str(int(experimental_idle_skip)),
+                   PS2_PROFILE_HORIZON=str(int(experimental_horizon)))
         command = command_for(runner, pair, plan_path, disc, window, max_dispatches, combined)
         return subprocess.run(command, env=env, check=False).returncode
 
@@ -117,6 +121,10 @@ def main():
     parser.add_argument('--group', action='append', required=True)
     parser.add_argument('--window', action='store_true')
     parser.add_argument('--combined', action='store_true', help='Also activate the authenticated executable pair at VBlank')
+    parser.add_argument('--experimental-idle-skip', action='store_true',
+                        help='Opt in to patch-aware unchanged-loop skipping for validation')
+    parser.add_argument('--experimental-horizon', action='store_true',
+                        help='Opt in to patch-aware ALU horizon diagnostics for validation')
     parser.add_argument('--max-dispatches', type=int, default=4294967295)
     parser.add_argument('--run', action='store_true', help='Explicitly execute the authenticated pilot')
     args = parser.parse_args()
@@ -129,7 +137,8 @@ def main():
         if not 1 <= args.max_dispatches <= 4294967295:
             raise ValueError('invalid dispatch limit')
         return pilot(elf, pair, pair_patches, generation, data_patches, args.group,
-                     runner, disc, args.window, args.max_dispatches, args.run, args.combined)
+                     runner, disc, args.window, args.max_dispatches, args.run, args.combined,
+                     args.experimental_idle_skip, args.experimental_horizon)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f'Data VSync pilot refused: {error}\n')
 

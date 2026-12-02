@@ -38,6 +38,17 @@ int main()
     {
         return fail("valid masked plan refused");
     }
+    uint32_t identity = 0x12345678u;
+    if (!patch.touches_word(4u) || patch.touches_word(12u) ||
+        !patch.project_instruction(4u, identity) || identity != 0x12345678u)
+    {
+        return fail("original instruction identity incorrect");
+    }
+    identity = 0u;
+    if (patch.project_instruction(4u, identity) || identity != 0u)
+    {
+        return fail("wrong original instruction identity accepted");
+    }
     ee::ee_memory memory(0x100u);
     memory.write32(4u, 0x12345678u);
     memory.write32(8u, 0xaabbcc00u);
@@ -51,6 +62,12 @@ int main()
         memory.read32(8u) != 0xaabbcc01u)
     {
         return fail("first masked application failed");
+    }
+    identity = 0x12345678u;
+    if (!patch.project_instruction(4u, identity) || identity != 0x00005678u ||
+        !patch.project_instruction(12u, identity) || identity != 0x00005678u)
+    {
+        return fail("projected or unaffected instruction identity incorrect");
     }
     memory.write8(6u, 0x12u);
     memory.write8(9u, 0x99u);
