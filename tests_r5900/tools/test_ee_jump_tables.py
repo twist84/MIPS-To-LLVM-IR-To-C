@@ -3,7 +3,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from audit_ee_jump_tables import instruction_owner_metrics, match, match_indexed_offset
+from audit_ee_jump_tables import (instruction_owner_metrics, match,
+                                   match_indexed_offset, post_delay_indexed_offset)
 
 
 class JumpTableTests(unittest.TestCase):
@@ -30,6 +31,32 @@ class JumpTableTests(unittest.TestCase):
         self.assertFalse(metrics['available'])
         self.assertEqual(metrics['functions_missing_instruction_pcs'], 1)
         self.assertEqual(metrics['unique_instruction_pcs'], 0)
+
+    def test_bounded_post_delay_indexed_offset(self):
+        pc = 0x1000
+        shift = (3 << 16) | (5 << 11) | (2 << 6)
+        add = (4 << 21) | (5 << 16) | (4 << 11) | 0x21
+        load = (35 << 26) | (4 << 21) | (6 << 16) | 0x2000
+        words = [0x2c620003, 0x10400020, 0x8fbf0000, shift,
+                 0x3c040000, add, load, (6 << 21) | 8, 0]
+        memory = {0x2000: 0x1100, 0x2004: 0x1120, 0x2008: 0x1140}
+        executable = lambda addr: 0x1000 <= addr < 0x2000 and addr % 4 == 0
+        site = post_delay_indexed_offset(words, pc, memory.get, executable)
+        self.assertEqual(site, {'guard': pc, 'fallthrough': pc + 12,
+                                'dispatch': pc + 28, 'default': 0x1088,
+                                'table': 0x2000, 'targets': list(memory.values())})
+        bad_slot = words.copy()
+        bad_slot[2] = 0x24030001  # Clobbers the bounded index before dispatch.
+        self.assertIsNone(post_delay_indexed_offset(
+            bad_slot, pc, memory.get, executable))
+        bad_targets = dict(memory)
+        bad_targets[0x2004] = 0x1121
+        self.assertIsNone(post_delay_indexed_offset(
+            words, pc, bad_targets.get, executable))
+        bad = words.copy()
+        bad[1] = 0x14400020
+        self.assertIsNone(post_delay_indexed_offset(
+            bad, pc, memory.get, executable))
 
     def test_guard_and_dependencies(self):
         # Synthetic switch, no retail addresses or instructions copied.

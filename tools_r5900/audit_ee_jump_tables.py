@@ -83,6 +83,77 @@ def match_indexed_offset(words, pc, read_word, executable):
             "table": table, "targets": targets}
 
 
+def post_delay_indexed_offset(words, pc, read_word, executable):
+    # sltiu; beq/beql predicate,zero,default; delay slot; sll; lui;
+    # addu; lw target,offset(base); jr; nop. The bound is explicit.
+    guard, branch, slot, shift, hi, add, load, jump, delay = words
+    index = (guard >> 21) & 31
+    predicate = (guard >> 16) & 31
+    count = guard & 0xffff
+    scaled = (shift >> 11) & 31
+    base = (hi >> 16) & 31
+    target = (load >> 16) & 31
+    opcode = branch >> 26
+    if (guard >> 26 != 11 or not 1 <= count <= 256 or
+            not index or not predicate or index == predicate or
+            opcode not in (4, 20) or
+            (branch >> 21) & 31 != predicate or
+            (branch >> 16) & 31 != 0 or
+            _delay_slot_control(slot) or
+            _writes_gpr(slot) in (-1, index) or
+            shift != (index << 16 | scaled << 11 | 2 << 6) or
+            not scaled or not base or base in (index, predicate, scaled) or
+            hi >> 26 != 15 or (hi >> 21) & 31 or
+            add >> 26 or add & 0x7c0 or add & 63 != 0x21 or
+            (add >> 11) & 31 != base or
+            ((add >> 21) & 31, (add >> 16) & 31) not in
+                ((base, scaled), (scaled, base)) or
+            load >> 26 != 35 or (load >> 21) & 31 != base or
+            not target or
+            jump != (target << 21 | 8) or delay != 0):
+        return None
+    default = pc + 8 + 4 * sign16(branch)
+    table = ((hi & 0xffff) << 16) + sign16(load)
+    if (table < 0 or table + 4 * count > 2**32 or table & 3 or
+            not executable(default)):
+        return None
+    targets = [read_word(table + 4 * i) for i in range(count)]
+    if any(t is None or t & 3 or not executable(t) for t in targets):
+        return None
+    return {'guard': pc, 'fallthrough': pc + 12, 'dispatch': pc + 28,
+            'default': default, 'table': table, 'targets': targets}
+
+
+def _delay_slot_control(word):
+    opcode = word >> 26
+    if opcode in (1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23):
+        return True
+    if opcode in (16, 17, 18) and ((word >> 21) & 31) == 8:
+        return True
+    return opcode == 0 and (word & 63) in (8, 9)
+
+
+def _writes_gpr(word):
+    opcode = word >> 26
+    if opcode == 0:
+        return (word >> 11) & 31
+    if opcode == 3:
+        return 31
+    if opcode in (4, 5, 6, 7, 20, 21, 22, 23):
+        return None
+    if opcode == 1:
+        return 31 if ((word >> 16) & 31) in (16, 17, 18, 19) else None
+    if opcode in (8, 9, 10, 11, 12, 13, 14, 15,
+                  32, 33, 34, 35, 36, 37, 38,
+                  48, 49, 50, 51, 52, 53, 54, 55):
+        return (word >> 16) & 31
+    if opcode in (16, 17, 18):
+        return (word >> 16) & 31 if ((word >> 21) & 31) in (0, 2) else None
+    if word == 0:
+        return 0
+    return -1
+
+
 def instruction_owner_metrics(metadata):
     """Summarize exact per-function instruction-PC ownership when emitted."""
     functions = metadata.get('functions', [])
@@ -185,6 +256,7 @@ def audit(data, cold, production):
     production_instruction_ownership = instruction_owner_metrics(production)
     sites = []
     indexed_offset_sites = []
+    post_delay_sites = []
     for start, end, off, flags in segments:
         if not flags & 1 or start & 3:
             continue
@@ -206,14 +278,45 @@ def audit(data, cold, production):
                     mapping(indexed_site['table'] + 4*j)[3] & 2
                     for j in range(len(indexed_site['targets'])))
                 indexed_offset_sites.append(indexed_site)
+    for start, end, off, flags in segments:
+        if not flags & 1 or start & 3:
+            continue
+        raw = tuple(w[0] for w in struct.iter_unpack(
+            '<I', data[off:off + ((end-start)//4)*4]))
+        for i in range(len(raw) - 8):
+            if raw[i] >> 26 != 11:
+                continue
+            site = post_delay_indexed_offset(
+                raw[i:i+9], start + 4*i, read_word, executable)
+            if site:
+                site['dispatch_block_known'] = (
+                    site['fallthrough'] in cb and site['dispatch'] in cb)
+                site['table_writable'] = any(
+                    mapping(site['table'] + 4*j)[3] & 2
+                    for j in range(len(site['targets'])))
+                post_delay_sites.append(site)
+
     candidates = {t for s in sites for t in s['targets']}
     anchored = {t for s in sites if s['dispatch_block_known'] for t in s['targets']}
     indexed_candidates = {t for s in indexed_offset_sites for t in s['targets']}
+    post_delay_candidates = {t for s in post_delay_sites for t in s['targets']}
+    post_delay_anchored = {
+        t for s in post_delay_sites if s['dispatch_block_known'] for t in s['targets']}
     indexed_anchored = {
         t for s in indexed_offset_sites if s['dispatch_block_known'] for t in s['targets']}
     combined_anchored = anchored | indexed_anchored
     return {'schema': 'ee-bounded-jump-table-audit-v2', 'sites': sites,
             'indexed_offset_sites': indexed_offset_sites,
+            'post_delay_indexed_offset_sites': post_delay_sites,
+            'post_delay_indexed_offset_site_count': len(post_delay_sites),
+            'post_delay_indexed_offset_anchored_site_count': sum(
+                s['dispatch_block_known'] for s in post_delay_sites),
+            'post_delay_indexed_offset_unique_targets': len(post_delay_candidates),
+            'post_delay_indexed_offset_anchored_targets': len(post_delay_anchored),
+            'post_delay_indexed_offset_missing_gameplay_entries': sorted(
+                post_delay_candidates & (pe-ce)),
+            'post_delay_indexed_offset_missing_gameplay_blocks': sorted(
+                post_delay_candidates & (pb-cb)),
             'indexed_offset_site_count': len(indexed_offset_sites),
             'indexed_offset_anchored_site_count': sum(
                 s['dispatch_block_known'] for s in indexed_offset_sites),
