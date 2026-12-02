@@ -22,6 +22,7 @@ DEFAULT_RECORDINGS = (
 DEFAULT_WORK_DIR = (
     Path("runtime") / DEFAULT_GAME / "experiments" / "autoexpand-check"
 )
+DEFAULT_MEMCARD = Path("runtime") / "memcards" / "slot1.ps2"
 EXPECTED_BASELINE_FUNCTIONS = 15601
 
 
@@ -71,6 +72,7 @@ def main(argv=None):
     parser.add_argument("--recording", type=Path, default=None)
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK_DIR)
+    parser.add_argument("--memcard", type=Path, default=DEFAULT_MEMCARD)
     parser.add_argument("--max-dispatches", type=int, default=8_000_000)
     parser.add_argument("--timeout-seconds", type=int, default=600)
     parser.add_argument("--auto-expand", type=int, default=128)
@@ -95,6 +97,7 @@ def main(argv=None):
             raise ValueError(f"P5e PAD recording not found; checked: {checked}")
         recording = recording.resolve(strict=True)
     build_dir = rooted(args.build_dir).resolve(strict=True)
+    memcard = rooted(args.memcard).resolve(strict=True)
     work_dir = rooted(args.work_dir).resolve()
     disc_dir = ROOT / "PS2_GAME"
     run_game = ROOT / "tools_r5900" / "run_game.py"
@@ -112,6 +115,9 @@ def main(argv=None):
     work_dir.mkdir(parents=True, exist_ok=True)
     metadata_path = shared_ee_ir.ir_directory(work_dir) / "ee_functions.json"
     env = os.environ.copy()
+    env["PS2_MEMCARD"] = str(memcard)
+    env["PS2_RTC_FIXED_UTC"] = "1795671645"
+    env.setdefault("PS2_IDLE_SKIP", "1")
     env["PS2_PAD0_REPLAY"] = str(recording)
     for name in (
         "PS2_PAD0_SCRIPT", "PS2_PAD0_RECORD",
