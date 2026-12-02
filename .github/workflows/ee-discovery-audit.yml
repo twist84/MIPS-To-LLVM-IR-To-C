@@ -5,6 +5,10 @@ on:
       - 'tools_r5900/audit_ee_jump_tables.py'
       - 'tests_r5900/tools/test_ee_jump_tables.py'
       - '.github/workflows/ee-discovery-audit.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   audit:
     strategy:
