@@ -1,0 +1,202 @@
+"""P39: exact leading-zero lowering experiment on the hottest retained VU1 IR."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import zipfile
+
+from replay_ee_dedup_experiment import sha
+from vu1_register_pilot import host_configuration, receipt, save_runner
+
+P38_SHA = "229c284275d4ac4d806b1b7f315cd8ccea41b361aa361afd06e80a0160e6cf6e"
+HELPER_SHA = "a2de47e73cb11de5c23b3906f8fc47d9f26de41cb4381bcfb8b8791d97035054"
+CALLER_SHA = "da2a8314eb09eeab5e739bcde201d3a05b29692f04051005c77000d392989d1b"
+PROGRAM_SHA = "49654ad6834c305852b84fc6e20344bbaca30800534f0e56cbb077e54d62657d"
+DECL = "declare <4 x i32> @llvm.ctlz.v4i32(<4 x i32>, i1 immarg)"
+CANDIDATE = """define internal <4 x i32> @vu_clz26_4(<4 x i32> %magnitude) alwaysinline {
+entry:
+  %leading = call <4 x i32> @llvm.ctlz.v4i32(<4 x i32> %magnitude, i1 false)
+  ret <4 x i32> %leading
+}"""
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def function(ir, name):
+    matches = re.findall(r"(?ms)^define [^\n]*@" + re.escape(name) + r"\([^\n]*\n.*?^}", ir)
+    require(len(matches) == 1, "unexpected helper definition: " + name)
+    return matches[0]
+
+
+def transform(raw):
+    require(hashlib.sha256(raw).hexdigest() == PROGRAM_SHA, "P38 program52 identity differs")
+    ir = raw.decode("utf-8").replace("\r\n", "\n")
+    old = function(ir, "vu_clz26_4")
+    caller = function(ir, "vu_add4")
+    require(hashlib.sha256(old.encode()).hexdigest() == HELPER_SHA and
+            hashlib.sha256(caller.encode()).hexdigest() == CALLER_SHA,
+            "leading-zero helper or bounded caller differs")
+    require(ir.count("@vu_clz26_4(") == 2 and ir.count("@llvm.ctlz.v4i32") == 0,
+            "unexpected helper call sites or existing intrinsic")
+    require("%leading = call <4 x i32> @vu_clz26_4(<4 x i32> %magnitude)" in caller,
+            "bounded caller missing")
+    changed = ir.replace(old, CANDIDATE, 1) + "\n" + DECL + "\n"
+    require(function(changed, "vu_add4") == caller, "caller modified")
+    if b"\r\n" in raw:
+        changed = changed.replace("\n", "\r\n")
+    return changed.encode(), old
+
+
+def inventory_hashes(directory):
+    return {x.relative_to(directory).as_posix(): sha(x)
+            for x in directory.rglob("*") if x.is_file()}
+
+
+def logged(command, path, env, archived):
+    archived.append(path)
+    with path.open("wb") as output:
+        subprocess.run(list(map(str, command)), env=env, stdout=output,
+                       stderr=subprocess.STDOUT, check=True)
+
+
+def exhaustive_probe(clang, flags, old, directory, env, archived):
+    directory.mkdir()
+    ir = directory / "compare.ll"
+    driver = directory / "driver.c"
+    candidate = CANDIDATE.replace("@vu_clz26_4(", "@vu_clz26_4_candidate(", 1)
+    ir.write_text(old + "\n" + candidate + """
+define i32 @compare_clz(ptr %input) {
+  %v = load <4 x i32>, ptr %input, align 4
+  %a = call <4 x i32> @vu_clz26_4(<4 x i32> %v)
+  %b = call <4 x i32> @vu_clz26_4_candidate(<4 x i32> %v)
+  %eq = icmp eq <4 x i32> %a, %b
+  %mask = bitcast <4 x i1> %eq to i4
+  %ok = icmp eq i4 %mask, -1
+  %ret = zext i1 %ok to i32
+  ret i32 %ret
+}
+declare <4 x i32> @llvm.umax.v4i32(<4 x i32>, <4 x i32>)
+declare <4 x i32> @llvm.umin.v4i32(<4 x i32>, <4 x i32>)
+""" + DECL + "\n", encoding="utf-8")
+    driver.write_text("""#include <stdint.h>
+#include <stdio.h>
+extern int compare_clz(const uint32_t* input);
+int main(void)
+{
+    for (uint32_t i = 0; i < (1u << 26); i += 4u)
+    {
+        uint32_t input[4] = {i, i + 1u, i + 2u, i + 3u};
+        if (!compare_clz(input))
+        {
+            printf("mismatch at %u\\n", (unsigned)i);
+            return 1;
+        }
+    }
+    puts("67108864 magnitudes exact");
+    return 0;
+}
+""", encoding="utf-8")
+    archived.extend((ir, driver))
+    common = [flag for flag in flags if not re.fullmatch(r"-O(?:[0-3szg]|fast)", flag)]
+    for opt in (0, 3):
+        obj = directory / f"compare-O{opt}.obj"
+        exe = directory / f"compare-O{opt}.exe"
+        logged([clang, *common, f"-O{opt}", "-c", ir, "-o", obj],
+               directory / f"compile-O{opt}.log", env, archived)
+        logged([clang, "-O2", driver, obj, "-o", exe],
+               directory / f"link-O{opt}.log", env, archived)
+        log = directory / f"run-O{opt}.log"
+        logged([exe], log, env, archived)
+        require(b"67108864 magnitudes exact" in log.read_bytes(), "exhaustive CLZ probe did not finish")
+    asm = directory / "compare-O3.s"
+    logged([clang, *common, "-O3", "-S", ir, "-o", asm],
+           directory / "assembly.log", env, archived)
+    archived.append(asm)
+    return {"magnitudes_per_opt": 1 << 26, "optimization_levels": [0, 3],
+            "packed_lzcnt_in_probe": "vplzcntd" in asm.read_text(encoding="utf-8").lower()}
+
+
+def prepare(a, root, env, inventory, frozen, p36, dependencies, archived, summary):
+    """Change one guest object, relink identical host PGO objects in isolation."""
+    source = root / "r5900"
+    pin = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+    require(pin == "ec08080e13040aad5a8efc68024237551449e44c", "P39 R5900 pin differs")
+    subprocess.run(["git", "-C", str(source), "diff", "--quiet", "HEAD", "--"], check=True)
+    isolated = a.out / "host-clz-build"
+    config, original_receipt = host_configuration(root, a.build_dir, isolated)
+    original = receipt(original_receipt)
+    packed = json.loads((inventory / "p5t-inventory.json").read_bytes())
+    require(sha(original_receipt) == packed["control_receipt_sha256"] and
+            original["table_sha256"] == packed["table_sha256"] == frozen["table.obj"],
+            "original compiler/registration receipt differs")
+    compilers = [arg.split("=", 1)[1] for arg in config if arg.startswith("-DCMAKE_CXX_COMPILER=")]
+    require(len(compilers) == 1, "explicit Clang compiler required")
+    cxx = Path(compilers[0]).resolve()
+    clang = cxx.with_name("clang.exe")
+    require(subprocess.check_output([str(clang), "--version"], text=True) == original["compiler"],
+            "guest compiler differs from retained inventory")
+    require(subprocess.check_output([str(cxx), "--version"], env=env, stderr=subprocess.STDOUT)
+            .decode("utf-8", errors="replace") == p36["matched_host_pgo"]["tool_versions"]["clang"],
+            "host compiler differs from P36")
+    flags = list(original["compiler_flags"])
+    require(not any("profile" in flag or "lto" in flag for flag in flags), "unexpected guest build flags")
+    ir_name, object_name = "ir/program_52.ll", "program_52.obj"
+    raw = (inventory / ir_name).read_bytes()
+    candidate, old = transform(raw)
+    summary["clz_probe"] = exhaustive_probe(clang, flags, old, a.out / "clz-probe", env, archived)
+    candidate_dir = a.out / "clz-candidate-inventory"
+    shutil.copytree(inventory, candidate_dir)
+    (candidate_dir / ir_name).write_bytes(candidate)
+    logged([clang, *flags, "-c", candidate_dir / ir_name, "-o", candidate_dir / object_name],
+           a.out / "clz-object-build.log", env, archived)
+    actual = inventory_hashes(candidate_dir)
+    require(set(actual) == set(frozen) and
+            {k for k in frozen if frozen[k] != actual[k]} == {ir_name, object_name},
+            "candidate did not change exactly one IR/object pair")
+    archived.append(candidate_dir / ir_name)
+    summary["clz_inventory"] = {"changed": {k: {"before": frozen[k], "after": actual[k]}
+                                           for k in (ir_name, object_name)},
+                                "unchanged_files": len(frozen) - 2, "compiler_flags": flags}
+    profile = a.out / "p36-training.profdata"
+    with zipfile.ZipFile(a.repeat_combined_pgo_prior) as archive:
+        profile.write_bytes(archive.read("host-pgo-profile/training.profdata"))
+    require(sha(profile) == p36["matched_host_pgo"]["profile_sha256"]["merged"], "P36 profile differs")
+    archived.append(profile)
+    config += ["-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
+               "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF",
+               "-DEE_HOST_RUNTIME_IPO=ON", "-DEE_HOST_RUNTIME_PGO=USE",
+               "-DEE_HOST_RUNTIME_PGO_DATA=" + str(profile)]
+
+    def build(label, directory):
+        logged([*config, "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(directory / "vu1-objects.cmake")],
+               a.out / (label + "-configure.log"), env, archived)
+        logged(["cmake", "--build", isolated, "--config", "Release", "--target", "ee_game_runner",
+                "--parallel", a.jobs, "--verbose"], a.out / (label + "-build.log"), env, archived)
+        runner = save_runner(isolated, a.out / ("runner-" + label))
+        require({x.name: sha(x) for x in runner.parent.glob("*.dll")} == dependencies,
+                "CLZ runner dependencies differ")
+        return runner
+
+    control = build("clz-control", inventory)
+    log = (a.out / "clz-control-build.log").read_bytes()
+    require(b"-fprofile-instr-use=" in log and b"-flto=thin" in log and
+            b"-fprofile-instr-generate" not in log, "P39 host PGO flags differ")
+    host_before = {x.relative_to(isolated).as_posix(): sha(x)
+                   for x in isolated.rglob("*.obj") if x.is_file()}
+    require(bool(host_before), "missing host object identity evidence")
+    changed = build("clz-candidate", candidate_dir)
+    host_after = {x.relative_to(isolated).as_posix(): sha(x)
+                  for x in isolated.rglob("*.obj") if x.is_file()}
+    require(host_before == host_after, "candidate relink changed host objects")
+    require(sha(control) != sha(changed), "candidate runner unchanged")
+    require(inventory_hashes(candidate_dir) == actual and inventory_hashes(inventory) == frozen,
+            "guest inventory changed during isolated build")
+    summary["clz_build"] = {"control_sha256": sha(control), "candidate_sha256": sha(changed),
+                            "host_objects_unchanged": len(host_before), "profile_sha256": sha(profile),
+                            "candidate_inventory_sha256": actual, "r5900_sha": pin}
+    return control, changed, candidate_dir, profile

@@ -213,6 +213,41 @@ class JoinProfileTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 capture_ranked_ir(root, hashes, ranking, root / "bad.zip")
 
+    def test_clz_transform_guard_and_single_helper(self):
+        import hashlib
+        from unittest.mock import patch
+        import vu1_clz_experiment as clz
+        old = """define internal <4 x i32> @vu_clz26_4(<4 x i32> %magnitude) alwaysinline {
+entry:
+  ret <4 x i32> %magnitude
+}"""
+        caller = """define internal <4 x i32> @vu_add4(<4 x i32> %magnitude) alwaysinline {
+entry:
+  %leading = call <4 x i32> @vu_clz26_4(<4 x i32> %magnitude)
+  ret <4 x i32> %leading
+}"""
+        raw = (old + "\n" + caller + "\n").replace("\n", "\r\n").encode()
+        digest = lambda data: hashlib.sha256(data).hexdigest()
+        with self.assertRaises(ValueError):
+            clz.transform(raw)
+        with patch.object(clz, "PROGRAM_SHA", digest(raw)), \
+                patch.object(clz, "HELPER_SHA", digest(old.encode())), \
+                patch.object(clz, "CALLER_SHA", digest(caller.encode())):
+            result, original = clz.transform(raw)
+            self.assertEqual(original, old)
+            ir = result.decode().replace("\r\n", "\n")
+            self.assertEqual(clz.function(ir, "vu_add4"), caller)
+            self.assertEqual(clz.function(ir, "vu_clz26_4"), clz.CANDIDATE)
+            self.assertEqual(ir.count(clz.DECL), 1)
+            self.assertIn("i1 false", ir)
+            with self.assertRaises(ValueError):
+                clz.transform(result)
+            with patch.object(clz, "CALLER_SHA", "0" * 64):
+                with self.assertRaises(ValueError):
+                    clz.transform(raw)
+        with self.assertRaises(ValueError):
+            clz.function(old + "\n" + old, "vu_clz26_4")
+
 
 if __name__ == "__main__":
     unittest.main()
