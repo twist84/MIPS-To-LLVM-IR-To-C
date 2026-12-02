@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 from ee_ir_pgo import exercised_guest_modules, profile_use_entries, validate_thinlto_records
 
 
-from vu1_ir_pgo import profile_program_symbols, training_link_config
+from vu1_ir_pgo import profile_program_symbols, training_link_config, symbol_evidence
 
 
 class FullGuestPgoTest(unittest.TestCase):
@@ -21,6 +21,22 @@ class FullGuestPgoTest(unittest.TestCase):
             "cmake", "-DEE_HOST_RUNTIME_PGO=OFF", "-DCMAKE_EXE_LINKER_FLAGS=-foo -fprofile-generate"])
         with self.assertRaises(ValueError):
             training_link_config(["-DCMAKE_CXX_FLAGS=-fprofile-generate"])
+
+    def test_vu1_source_abi_vs_native_symbols(self):
+        abi = {"ee_vu1_program_14", "ee_vu1_aot_info_14", "ee_vu1_aot_code_14"}
+        original = abi | {"__real@3f800000", "__xmm@0000000000000000"}
+        defined = abi | {"__real@40000000"}
+        result = symbol_evidence(abi, original, defined, defined | {"__profc_guest"}, "generate")
+        self.assertTrue(result["accepted"])
+        self.assertEqual(result["removed_native_symbols"], sorted(original - abi))
+        self.assertEqual(result["added_native_symbols"], ["__real@40000000"])
+        self.assertTrue(symbol_evidence(abi, original, defined, defined, "use")["accepted"])
+        self.assertFalse(symbol_evidence(abi, original, defined - {"ee_vu1_program_14"},
+                                         defined, "generate")["accepted"])
+        self.assertFalse(symbol_evidence(abi, original, defined | {"ee_vu1_program_15"},
+                                         defined, "generate")["accepted"])
+        self.assertFalse(symbol_evidence(abi, original, defined,
+                                         defined | {"__profc_guest"}, "use")["accepted"])
 
     def test_counts(self):
         raw = (b"Counters:\r\n  guest_a:\r\n    Hash: 0x1\r\n"

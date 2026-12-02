@@ -33,6 +33,42 @@ def training_link_config(config):
         key + ((previous[0] + " ") if previous else "") + "-fprofile-generate"]
 
 
+def source_abi(path):
+    """Use IR definitions, not compiler-emitted COFF constant-pool symbols."""
+    import llvmlite.binding as llvm
+    with llvm.create_context() as context, llvm.parse_assembly(
+            path.read_text(encoding="utf-8"), context=context) as module:
+        module.verify()
+        # Generated VU1 programs have no externally visible aliases or ifuncs.
+        # Reject such input rather than silently omit it from the ABI.
+        if re.search(r"(?m)^@[^\n]*=\s*[^\n]*\b(?:alias|ifunc)\b", str(module)):
+            raise ValueError("unsupported VU1 alias or ifunc")
+        external = {llvm.Linkage.external, llvm.Linkage.weak_any, llvm.Linkage.weak_odr,
+                    llvm.Linkage.linkonce_any, llvm.Linkage.linkonce_odr, llvm.Linkage.common,
+                    llvm.Linkage.dllexport}
+        return {value.name for value in [*module.functions, *module.global_variables]
+                if not value.is_declaration and value.linkage in external
+                and not value.name.startswith("llvm.")}
+
+
+def symbol_evidence(required, original, defined, all_symbols, mode):
+    """Require source ABI; expose changes to backend-generated object symbols."""
+    unexpected_guest = {symbol for symbol in defined - required
+                        if symbol.startswith("ee_vu1_")}
+    profile_symbols = {symbol for symbol in all_symbols
+                       if symbol.startswith(("__profc_", "__profd_", "__profn_",
+                                             "__llvm_prf", "__llvm_profile", "__llvm_cov",
+                                             ".lprf", ".lprfd", ".lprfc", ".lprfn"))}
+    return {"source_abi": sorted(required), "defined": sorted(defined),
+            "missing_abi": sorted(required - defined),
+            "unexpected_guest_symbols": sorted(unexpected_guest),
+            "removed_native_symbols": sorted(original - defined),
+            "added_native_symbols": sorted(defined - original),
+            "profile_symbols": sorted(profile_symbols),
+            "accepted": (required <= defined and not unexpected_guest and
+                         (mode == "generate" or not profile_symbols))}
+
+
 class Vu1Pgo:
     def __init__(self, a, env, prior, saved, reference_runner):
         self.root = a.out / "vu1-ir-pgo"
@@ -87,6 +123,7 @@ class Vu1Pgo:
         self.source.mkdir()
         self.staged = {}
         self.public = {}
+        self.native_symbols = {}
         for i, row in enumerate(self.rows):
             name = f"program_{i}.ll"
             source = self.p6 / "ir" / name
@@ -106,9 +143,13 @@ class Vu1Pgo:
             dest = self.source / name
             dest.write_bytes(stage_identity(source.read_bytes(), name))
             self.staged[name] = sha(dest)
-            self.public[name] = self.symbols_of(self.p6 / row["object"])
-            if not {f"ee_vu1_{kind}_{i}" for kind in ("aot_info", "aot_code", "program")} <= self.public[name]:
-                raise ValueError("VU1 external ABI differs: " + name)
+            self.native_symbols[name] = self.symbols_of(self.p6 / row["object"])
+            self.public[name] = source_abi(dest)
+            indexed = {f"ee_vu1_{kind}_{i}" for kind in ("aot_info", "aot_code", "program")}
+            evidence = symbol_evidence(self.public[name], self.native_symbols[name],
+                                       self.native_symbols[name], self.native_symbols[name], "control")
+            if not indexed <= self.public[name] or not evidence["accepted"]:
+                raise ValueError("VU1 external ABI differs: " + name + ": " + str(evidence))
         self.table = "table" + Path(self.rows[0]["object"]).suffix
         if sha(self.p6 / self.table) != original["table_sha256"]:
             raise ValueError("P6 registration table differs")
@@ -116,6 +157,9 @@ class Vu1Pgo:
                        "original_static_receipt_sha256": self.original_receipt_hash,
                        "programs": self.rows, "staged_ir_sha256": self.staged,
                        "compiler_flags": self.flags, "tool_versions": versions,
+                       "source_abi": {name: sorted(symbols) for name, symbols in self.public.items()},
+                       "original_native_symbols": {name: sorted(symbols)
+                                                   for name, symbols in self.native_symbols.items()},
                        "table_sha256": original["table_sha256"], "builds": {}}
         self.save()
 
@@ -123,9 +167,10 @@ class Vu1Pgo:
         (self.root / "receipt.json").write_text(json.dumps(self.result, indent=2) + "\n",
                                                 encoding="utf-8")
 
-    def symbols_of(self, obj):
-        raw = subprocess.check_output([str(self.nm), "--defined-only", "--extern-only",
-                                       str(obj)], env=self.env, stderr=subprocess.STDOUT)
+    def symbols_of(self, obj, external_only=True):
+        flags = ["--defined-only", "--extern-only"] if external_only else []
+        raw = subprocess.check_output([str(self.nm), *flags, str(obj)],
+                                      env=self.env, stderr=subprocess.STDOUT)
         return {line.split()[-1].decode("ascii") for line in raw.splitlines() if line.strip()}
 
     def build(self, mode, profile=None):
@@ -152,13 +197,16 @@ class Vu1Pgo:
                 run_logged([self.clang, *flags, "-c", self.source / name, "-o", obj],
                            dest / (name + ".log"), self.env)
             defined = self.symbols_of(obj)
-            if not self.public[name] <= defined:
-                raise ValueError("VU1 public symbol lost: " + name)
-            if mode != "generate" and (defined != self.public[name] or
-                    any("llvm_prf" in symbol or "llvm_profile" in symbol for symbol in defined)):
-                raise ValueError("measured VU1 object ABI or instrumentation differs: " + name)
+            evidence = symbol_evidence(self.public[name], self.native_symbols[name], defined,
+                                       self.symbols_of(obj, external_only=False), mode)
+            (dest / (name + ".symbols.json")).write_text(
+                json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+            if not evidence["accepted"]:
+                raise ValueError("VU1 source ABI or instrumentation differs: " + name + ": " +
+                                 str(evidence))
             return name, {"sha256": sha(obj), "bytes": obj.stat().st_size,
-                          "object": obj.name, "reused_control": reused}
+                          "object": obj.name, "reused_control": reused,
+                          "symbol_evidence": evidence}
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.jobs) as pool:
             objects = dict(pool.map(compile_one, enumerate(self.rows)))
         for name in (self.table, "vu1-objects.cmake"):
