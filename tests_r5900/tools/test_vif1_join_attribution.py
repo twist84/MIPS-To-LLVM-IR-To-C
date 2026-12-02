@@ -379,6 +379,28 @@ entry:
             with self.assertRaises(ValueError):
                 rank_pc_csv(raw)
 
+    def test_runner_only_profile_mode(self):
+        from replay_ee_graphics_profile import validate_vu1_profile_mode
+        program = {"profiled_attempts": 0, "profiled_pairs": 0, "compiled_exclusive_ns": 0}
+        worker = {"compiled_attempted_pairs": 0, "compiled_exclusive_ns": 0,
+                  "xgkick_exclusive_ns": 0}
+        report = {"vu1_aot": {"program_profiles": [program]}, "vu1_worker": worker}
+        self.assertEqual(validate_vu1_profile_mode(report, False), [program])
+        with self.assertRaisesRegex(ValueError, "no profiled VU1"):
+            validate_vu1_profile_mode(report, True)
+        for key in program:
+            program[key] = 1
+            with self.assertRaisesRegex(ValueError, "unexpected VU1 program"):
+                validate_vu1_profile_mode(report, False)
+            program[key] = 0
+        for key in worker:
+            worker[key] = 1
+            with self.assertRaisesRegex(ValueError, "unexpected VU1 worker"):
+                validate_vu1_profile_mode(report, False)
+            worker[key] = 0
+        program["profiled_attempts"] = 1
+        self.assertEqual(validate_vu1_profile_mode(report, True), [program])
+
 
 if __name__ == "__main__":
     unittest.main()
