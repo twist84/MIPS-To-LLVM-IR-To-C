@@ -3,10 +3,34 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from audit_ee_jump_tables import match, match_indexed_offset
+from audit_ee_jump_tables import instruction_owner_metrics, match, match_indexed_offset
 
 
 class JumpTableTests(unittest.TestCase):
+    def test_instruction_owner_metrics(self):
+        metadata = {'functions': [
+            {'vaddr': '0x1000', 'insn_count': 2,
+             'owned_instruction_pcs': ['0x1000', '0x1004']},
+            {'vaddr': '0x2000', 'insn_count': 2,
+             'owned_instruction_pcs': ['0x1004', '0x2000']},
+        ]}
+        metrics = instruction_owner_metrics(metadata)
+        self.assertTrue(metrics['available'])
+        self.assertEqual(metrics['unique_instruction_pcs'], 3)
+        self.assertEqual(metrics['instruction_owner_assignments'], 4)
+        self.assertEqual(metrics['instruction_pcs_with_multiple_function_owners'], 1)
+        self.assertEqual(metrics['duplicate_instruction_owner_assignments'], 1)
+        self.assertEqual(metrics['maximum_functions_per_instruction_pc'], 2)
+        self.assertEqual(metrics['owner_count_histogram'], {'1': 2, '2': 1})
+
+    def test_missing_instruction_owner_data_is_explicit(self):
+        metrics = instruction_owner_metrics({'functions': [
+            {'vaddr': '0x1000', 'insn_count': 1, 'block_pcs': ['0x1000']},
+        ]})
+        self.assertFalse(metrics['available'])
+        self.assertEqual(metrics['functions_missing_instruction_pcs'], 1)
+        self.assertEqual(metrics['unique_instruction_pcs'], 0)
+
     def test_guard_and_dependencies(self):
         # Synthetic switch, no retail addresses or instructions copied.
         pc = 0x1000

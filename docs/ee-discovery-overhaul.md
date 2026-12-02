@@ -33,3 +33,10 @@ D4 adds a separately counted recognizer for this exact R5900 sequence: `sltiu` b
 The USA retail audit matched three sites in this family; two had a baseline CFG anchor. Those two sites contained 29 unique targets and directly recovered 26 of the remaining gameplay entry PCs and 27 of the remaining production block PCs. Full D3 versus D4 generation recovered 81/473 gameplay entries and 375/1,513 production block PCs, with no cold baseline blocks lost. Function modules remained 15,601; unique dispatch block PCs rose from 159,766 to 159,923; reported instruction PCs rose from 776,064 to 776,498. Duplicate block ownership remained 829. Two IR modules changed; both passed LLVM 19 parse and verification. IR grew by 294,669 bytes to 918,121,925 bytes.
 
 The audit and C++ synthetic regressions passed locally, and the full synthetic native recompiler regression passed. Full retail gameplay and ps2autotests validation remain outstanding. Exact per-instruction ownership is not available in the current inventory; the overlap count is therefore not claimed here. No retail ELF, metadata, or generated IR is committed.
+
+
+## D5 — exact instruction ownership evidence
+
+The next audit stage adds `owned_instruction_pcs` to each emitted function record. The recompiler derives this set from the decoded instruction map while walking the actual emitted CFG blocks, so the audit can report unique instruction PCs, per-PC function owner multiplicity, duplicate ownership assignments, and per-function count consistency without inferring block lengths from machine words.
+
+The previous retail production inventory is not suitable for an exact ownership baseline: its `block_count` total (173,333) differs from the 160,161 PCs listed in `block_pcs`, across 390 function records. The new audit reports missing ownership evidence explicitly. A fresh retail inventory must be generated with this change before publishing D5 ownership totals or selecting a residual target family.

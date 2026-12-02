@@ -83,6 +83,68 @@ def match_indexed_offset(words, pc, read_word, executable):
             "table": table, "targets": targets}
 
 
+def instruction_owner_metrics(metadata):
+    """Summarize exact per-function instruction-PC ownership when emitted."""
+    functions = metadata.get('functions', [])
+    owners = {}
+    missing = 0
+    invalid = 0
+    duplicate_entries = 0
+    count_mismatches = 0
+    owner_samples = []
+
+    for function in functions:
+        raw_pcs = function.get('owned_instruction_pcs')
+        if not isinstance(raw_pcs, list):
+            missing += 1
+            continue
+        entry = int(function['vaddr'], 0)
+        pcs = set()
+        for value in raw_pcs:
+            try:
+                pc = int(value, 0) if isinstance(value, str) else int(value)
+            except (TypeError, ValueError):
+                invalid += 1
+                continue
+            if pc < 0 or pc > 0xffffffff or pc & 3:
+                invalid += 1
+                continue
+            if pc in pcs:
+                duplicate_entries += 1
+            pcs.add(pc)
+            owners.setdefault(pc, set()).add(entry)
+        reported = function.get('insn_count')
+        if reported is not None and len(pcs) != reported:
+            count_mismatches += 1
+
+    overlaps = [(pc, sorted(entries)) for pc, entries in owners.items()
+                if len(entries) > 1]
+    for pc, entries in sorted(overlaps)[:25]:
+        owner_samples.append({'pc': hex(pc), 'functions': [hex(entry) for entry in entries]})
+    histogram = {}
+    for entries in owners.values():
+        count = len(entries)
+        histogram[count] = histogram.get(count, 0) + 1
+
+    return {
+        'available': missing == 0 and invalid == 0,
+        'function_count': len(functions),
+        'functions_with_instruction_pcs': len(functions) - missing,
+        'functions_missing_instruction_pcs': missing,
+        'invalid_instruction_pc_entries': invalid,
+        'duplicate_entries_within_function': duplicate_entries,
+        'functions_with_insn_count_mismatch': count_mismatches,
+        'unique_instruction_pcs': len(owners),
+        'instruction_owner_assignments': sum(len(entries) for entries in owners.values()),
+        'instruction_pcs_with_multiple_function_owners': len(overlaps),
+        'duplicate_instruction_owner_assignments': sum(
+            len(entries) - 1 for _, entries in overlaps),
+        'maximum_functions_per_instruction_pc': max(histogram, default=0),
+        'owner_count_histogram': {str(k): v for k, v in sorted(histogram.items())},
+        'multiple_owner_sample': owner_samples,
+    }
+
+
 def audit(data, cold, production):
     if data[:7] != b'\x7fELF\x01\x01\x01' or len(data) < 52:
         raise ValueError('expected ELF32 little-endian')
@@ -119,6 +181,8 @@ def audit(data, cold, production):
 
     ce, cb = inventory(cold)
     pe, pb = inventory(production)
+    cold_instruction_ownership = instruction_owner_metrics(cold)
+    production_instruction_ownership = instruction_owner_metrics(production)
     sites = []
     indexed_offset_sites = []
     for start, end, off, flags in segments:
@@ -170,6 +234,9 @@ def audit(data, cold, production):
             'anchored_missing_gameplay_entries': sorted(anchored & (pe-ce)),
             'anchored_missing_gameplay_blocks': sorted(anchored & (pb-cb)),
             'anchored_new_blocks': sorted(anchored-cb),
+            'instruction_ownership': {
+                'cold': cold_instruction_ownership,
+                'production': production_instruction_ownership},
             'runtime_executed': False}
 
 

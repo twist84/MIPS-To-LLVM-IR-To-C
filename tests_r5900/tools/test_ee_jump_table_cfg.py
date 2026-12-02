@@ -50,8 +50,8 @@ def run(recomp, elf, out, pilot=False):
         args.append('--jump-table-pilot')
     subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     meta = json.loads((out / 'ee_functions.json').read_bytes())
-    return {int(f['vaddr'], 0): {int(pc, 0) for pc in f['block_pcs']}
-            for f in meta['functions']}
+    return meta, {int(f['vaddr'], 0): {int(pc, 0) for pc in f['block_pcs']}
+                  for f in meta['functions']}
 
 
 def main():
@@ -60,12 +60,24 @@ def main():
         root = Path(temp)
         elf = root / 'switch.elf'
         elf.write_bytes(fixture())
-        baseline = run(recomp, elf, root / 'baseline')
-        candidate = run(recomp, elf, root / 'candidate', True)
+        baseline_meta, baseline = run(recomp, elf, root / 'baseline')
+        candidate_meta, candidate = run(recomp, elf, root / 'candidate', True)
         assert 0x10a0 not in baseline[0x1000]
         assert 0x10a0 in candidate[0x1000]
         assert baseline.keys() == candidate.keys()
         assert baseline[0x1000] <= candidate[0x1000]
+        for metadata in (baseline_meta, candidate_meta):
+            for function in metadata['functions']:
+                owned = function['owned_instruction_pcs']
+                owned_set = {int(pc, 0) for pc in owned}
+                assert len(owned) == len(owned_set)
+                assert {int(pc, 0) for pc in function['block_pcs']} <= owned_set
+        owners = {}
+        for function in candidate_meta['functions']:
+            entry = int(function['vaddr'], 0)
+            for pc in function['owned_instruction_pcs']:
+                owners.setdefault(int(pc, 0), set()).add(entry)
+        assert owners
         assert not (root / 'candidate' / 'ee_discovery_cache.bin').exists()
         ir = (root / 'candidate' / 'sub_0x1000_0x1000.ll').read_text()
         assert 'ret i32 3' in ir  # JR must still exit through host dispatch.
