@@ -233,7 +233,7 @@ def main(argv=None):
             "valid": valid == "1",
         }
         for consumed, total, valid in re.findall(
-            r"(?m)^PAD0 input summary: replay consumed=(\\d+) total=(\\d+) valid=([01])\\s*$",
+            r"(?m)^PAD0 input summary: replay consumed=(\d+) total=(\d+) valid=([01])\s*$",
             log_text,
         )
     ]
