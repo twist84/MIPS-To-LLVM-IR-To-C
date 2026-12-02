@@ -21,6 +21,7 @@ from vu1_register_pilot import host_configuration, save_runner
 P31_SHA = "32c08061dab20dbaaf83e1472bfe8c2bf0e936e451f65298857e1bf12a4e5a21"
 P32_SHA = "941da805bdd97cf14745039821eafd2c664e57bc5a59cc953baf1b4b254d8dc9"
 P33_SHA = "c570df219c8b5dd94c07378d5aa2d8168ea37c8b5c180cd3bb39d261d46d8bbf"
+P34_SHA = "03388628a5d510c9e64843341b5a217aaf93ac3f03a7aa6d261c8e31f9807f5f"
 SOURCES = ("direct", "background", "field", "status_read", "ordered_read",
            "ordered_write", "crt", "dma_write", "path3_launch", "vu0_sync", "cmsar1")
 REASONS = ("requested", "dmac17", "dmac18", "intc0", "intc5", "path3_active")
@@ -223,6 +224,93 @@ def reconcile_batched_worker(actual, expected, row, limit):
             "saved_handoffs": starts - submitted, "guest_launches": starts}
 
 
+def authenticate_p34(path, reference, frozen, inventory):
+    require(sha(path) == P34_SHA, "P34 archive identity mismatch")
+    with zipfile.ZipFile(path) as archive:
+        require(archive.testzip() is None, "P34 CRC failure")
+        audit = json.loads(archive.read("join-attribution.json"))
+        require(audit["schema"] == "ps2-vif1-deterministic-batch-v1" and
+                audit["error"] is None and audit["observed_equivalence"] is True and
+                audit["inputs"] == frozen and audit["inventory_sha256"] == inventory and
+                audit["p31_sha256"] == P31_SHA and
+                audit["p32_revalidation"] == {"archive_sha256": P32_SHA, "revalidated_runs": 3} and
+                audit["p33_revalidation"] == {"archive_sha256": P33_SHA, "revalidated_runs": 3},
+                "P34 receipts differ")
+        for name in ("report.json", "stdout.log", "gs-webgpu.ppm"):
+            require(archive.read("p22-reference/" + name) == (reference / name).read_bytes(),
+                    "P34 archived reference differs: " + name)
+        expected = normalize(json.loads((reference / "report.json").read_bytes()))
+        trace = raw_trace(reference / "stdout.log")
+        image = sha(reference / "gs-webgpu.ppm")
+        require([r["name"] for r in audit["runs"]] ==
+                ["control-observation", "batch-limit8", "batch-limit32"], "P34 run inventory differs")
+        for row, jobs, limit in zip(audit["runs"], (382637, 83075, 55730), (0, 8, 32)):
+            prefix = row["name"] + "/"
+            raw = archive.read(prefix + "report.json")
+            report = json.loads(raw)
+            require(hashlib.sha256(raw).hexdigest() == row["report_sha256"] and
+                    hashlib.sha256(archive.read(prefix + "gs-webgpu.ppm")).hexdigest() ==
+                    row["image_sha256"] == image, "P34 actual report/image differs")
+            require([line for line in archive.read(prefix + "stdout.log").splitlines()
+                     if line.startswith(b"dispatch=")] == trace, "P34 raw trace differs")
+            require(report["vu1_worker"] == row["worker"] and
+                    report["vu1_worker"]["submitted_jobs"] == jobs, "P34 worker receipt differs")
+            if limit:
+                join = report.pop("vif1_join_profile")
+                dep = report.pop("vif1_dependency_profile")
+                require(join == row["join_profile"] and dep == row["dependency_profile"],
+                        "P34 diagnostic receipt differs")
+                verify_profile(join, report["vu1_worker"])
+                verify_dependency(dep, join, report["vu1_worker"])
+                require(join["completed"] == join["pending_calls"] == 811 and
+                        len(dep["buckets"]) == 1 and dep["buckets"][0]["mask"] == 57,
+                        "P34 dependency evidence differs")
+            actual = normalize(report)
+            if limit:
+                require(reconcile_batched_worker(actual, expected, row, limit) == row["batch_transport"],
+                        "P34 batch transport receipt differs")
+            require(actual == expected and row["returncode"] == 4 and row["observed_equivalence"],
+                    "P34 architectural gate failed")
+    return audit
+
+
+def batch_comparison_order():
+    # Counterbalance candidate order and distribute the duplicate controls.
+    orders = (("a", "b8", "a2", "b32"),
+              ("b32", "a2", "b8", "a"),
+              ("a2", "b32", "a", "b8"))
+    return [(group, arm, 8 if arm == "b8" else 32 if arm == "b32" else 0)
+            for group, order in enumerate(orders, 1) for arm in order]
+
+
+def summarize_batch_comparison(rows):
+    from statistics import mean
+    groups = []
+    for group in (1, 2, 3):
+        arms = {r["comparison_arm"]: r for r in rows if r["comparison_group"] == group}
+        require(set(arms) == {"a", "a2", "b8", "b32"}, "incomplete comparison block")
+        metrics = {}
+        for key, getter, lower in (
+                ("wall_seconds", lambda r: r["wall_seconds"], True),
+                ("late_fields_per_second", lambda r: r["window"]["guest_fields_per_second"], False),
+                ("final_fields_per_second", lambda r: r["final_dispatch_window"]["guest_fields_per_second"], False)):
+            values = {arm: getter(row) for arm, row in arms.items()}
+            require(all(v > 0 for v in values.values()), "nonpositive timing")
+            baseline = mean([values["a"], values["a2"]])
+            variation = abs(values["a"] - values["a2"]) / baseline
+            gains = {arm: (baseline / values[arm] - 1 if lower else values[arm] / baseline - 1)
+                     for arm in ("b8", "b32")}
+            metrics[key] = {"values": values, "baseline": baseline, "aa_variation": variation,
+                            "gains": gains, "above_noise": {arm: gain > variation for arm, gain in gains.items()}}
+        groups.append({"group": group, "metrics": metrics})
+    return {"groups": groups, "all_groups_above_noise": {
+        arm: all(g["metrics"][key]["above_noise"][arm] for g in groups
+                 for key in ("wall_seconds", "late_fields_per_second", "final_fields_per_second"))
+        for arm in ("b8", "b32")},
+        "mean_gains": {arm: {key: mean(g["metrics"][key]["gains"][arm] for g in groups)
+                             for key in groups[0]["metrics"]} for arm in ("b8", "b32")}}
+
+
 def inventory_hashes(directory):
     return {path.relative_to(directory).as_posix(): sha(path)
             for path in sorted(directory.rglob("*")) if path.is_file()}
@@ -237,7 +325,9 @@ def main():
     parser.add_argument("--inventory", type=Path, help="optional relocated P19 packed-correction directory")
     parser.add_argument("--dependency-shadow-prior", type=Path, help="P32 archive; run deterministic dependency/batch shadow")
     parser.add_argument("--deterministic-batch-prior", type=Path, help="P33 archive; test actual deterministic batching")
+    parser.add_argument("--batch-comparison-prior", type=Path, help="P34 archive; reuse its retained runner for repeated A/A/B8/B32")
     a = parser.parse_args()
+    require(not a.batch_comparison_prior or a.deterministic_batch_prior, "P35 requires P33 and P32 archives")
     require(not a.deterministic_batch_prior or a.dependency_shadow_prior, "P34 also requires the P32 archive")
     for name in ("p31", "p19", "elf", "disc", "recording", "ee_library", "out", "build_dir"):
         setattr(a, name, getattr(a, name).resolve())
@@ -248,11 +338,14 @@ def main():
     a.out.mkdir(parents=True)
     summary = {"schema": "ps2-vif1-join-attribution-v1", "diagnostic_only": True, "runs": [], "error": None}
     archived = []
-    stage = "P34" if a.deterministic_batch_prior else "P33" if a.dependency_shadow_prior else "P32"
+    stage = "P35" if a.batch_comparison_prior else "P34" if a.deterministic_batch_prior else "P33" if a.dependency_shadow_prior else "P32"
     if a.dependency_shadow_prior:
         summary["schema"] = "ps2-vif1-dependency-shadow-v1"
     if a.deterministic_batch_prior:
         summary["schema"] = "ps2-vif1-deterministic-batch-v1"
+    if a.batch_comparison_prior:
+        summary["schema"] = "ps2-vif1-batch-comparison-v1"
+        summary["diagnostic_only"] = False
     try:
         require(sha(a.p31) == P31_SHA, "P31 archive identity mismatch")
         with zipfile.ZipFile(a.p31) as archive:
@@ -314,20 +407,29 @@ def main():
         env.update(fastmem_environment("baseline"))
         for key in ("LLVM_PROFILE_FILE", "PS2_VU1_WORKER_PROFILE_WINDOW"):
             env.pop(key, None)
-        isolated = a.out / "host-build"
-        config, _ = host_configuration(root, a.build_dir, isolated)
-        config += ["-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
-                   "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF",
-                   "-DEE_HOST_RUNTIME_IPO=ON", "-DEE_HOST_RUNTIME_PGO=OFF",
-                   "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(manifest)]
-        for name, command in (("configure", config),
-                              ("build", ["cmake", "--build", str(isolated), "--config", "Release",
-                                         "--target", "ee_game_runner", "--parallel", str(a.jobs)])):
-            log = a.out / (name + ".log")
-            archived.append(log)
-            with log.open("wb") as output:
-                subprocess.run(command, env=env, stdout=output, stderr=subprocess.STDOUT, check=True)
-        a.runner = save_runner(isolated, a.out / "runner")
+        if a.batch_comparison_prior:
+            p34 = authenticate_p34(a.batch_comparison_prior, reference, frozen, frozen_inventory)
+            summary["p34_revalidation"] = {"archive_sha256": P34_SHA, "revalidated_runs": 3}
+            a.runner = a.batch_comparison_prior.resolve().with_suffix("") / "runner" / "ee_game_runner.exe"
+            require(sha(a.runner) == p34["runner_sha256"], "retained P34 runner identity mismatch")
+            require({x.name: sha(x) for x in a.runner.parent.glob("*.dll")} ==
+                    p34["runner_dependency_sha256"], "retained P34 dependencies differ")
+            summary["saved_runner_only"] = True
+        else:
+            isolated = a.out / "host-build"
+            config, _ = host_configuration(root, a.build_dir, isolated)
+            config += ["-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
+                       "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF",
+                       "-DEE_HOST_RUNTIME_IPO=ON", "-DEE_HOST_RUNTIME_PGO=OFF",
+                       "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(manifest)]
+            for name, command in (("configure", config),
+                                  ("build", ["cmake", "--build", str(isolated), "--config", "Release",
+                                             "--target", "ee_game_runner", "--parallel", str(a.jobs)])):
+                log = a.out / (name + ".log")
+                archived.append(log)
+                with log.open("wb") as output:
+                    subprocess.run(command, env=env, stdout=output, stderr=subprocess.STDOUT, check=True)
+            a.runner = save_runner(isolated, a.out / "runner")
         summary["runner_sha256"] = sha(a.runner)
         summary["runner_dependency_sha256"] = {x.name: sha(x) for x in a.runner.parent.glob("*.dll")}
         require(summary["runner_dependency_sha256"] == build["shared_dependency_sha256"],
@@ -350,8 +452,14 @@ def main():
             arms = (("control-observation", 1, 0, 0, 8),
                     ("batch-limit8", 1, 1, 0, 8),
                     ("batch-limit32", 1, 1, 0, 32))
+        comparison = {}
+        if a.batch_comparison_prior:
+            for group, arm, limit in batch_comparison_order():
+                comparison[f"g{group}-{arm}"] = (group, arm, limit)
+            arms = tuple((name, 1, 0, 0, limit or 8) for name, (_, _, limit) in comparison.items())
         for name, observation, enabled, probe, limit in arms:
-            batch = int(bool(a.deterministic_batch_prior) and name.startswith("batch-"))
+            batch = int(bool(comparison[name][2]) if comparison else
+                        bool(a.deterministic_batch_prior) and name.startswith("batch-"))
             folder = a.out / name
             arm_env = dict(env, PS2_VU1_DETERMINISTIC_JOIN=str(1 - observation),
                            PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN=str(observation),
@@ -363,6 +471,8 @@ def main():
             archived.extend(path for path in folder.iterdir() if path.is_file())
             summary["runs"].append(dict(row, name=name, observation=observation, profile_enabled=bool(enabled)))
             row = summary["runs"][-1]
+            if comparison:
+                row["comparison_group"], row["comparison_arm"], _ = comparison[name]
             require(row["returncode"] == 4 and terminal_budget(folder, a.max_dispatches),
                     name + ": incomplete execution")
             row.update(validate_gameplay(folder, row, a.max_dispatches, *prior["requested_fields"],
@@ -392,9 +502,13 @@ def main():
                         "profiling leaked into disabled control")
             actual = normalize(report)
             if batch:
-                require(len(dependency["buckets"]) == 1 and dependency["buckets"][0]["mask"] == 57,
-                        "batch changed the entry IRQ dependency histogram")
+                if enabled:
+                    require(len(dependency["buckets"]) == 1 and dependency["buckets"][0]["mask"] == 57,
+                            "batch changed the entry IRQ dependency histogram")
                 row["batch_transport"] = reconcile_batched_worker(actual, expected_report, row, limit)
+                if comparison:
+                    require(row["batch_transport"] == p34["runs"][1 if limit == 8 else 2]["batch_transport"],
+                            "P35 transport differs from P34")
             differences = sorted(k for k in actual.keys() | expected_report.keys()
                                  if k not in actual or k not in expected_report or actual[k] != expected_report[k])
             row["normalized_report_different_keys"] = differences
@@ -404,6 +518,11 @@ def main():
             require(row["observed_equivalence"], name + ": architectural equivalence failed")
         require(frozen == {k: sha(v) for k, v in inputs.items()} and
                 frozen_inventory == inventory_hashes(inventory), "input changed during experiment")
+        if comparison:
+            require(sha(a.runner) == p34["runner_sha256"] and
+                    {x.name: sha(x) for x in a.runner.parent.glob("*.dll")} == p34["runner_dependency_sha256"],
+                    "retained P34 runner changed during comparison")
+            summary["comparison"] = summarize_batch_comparison(summary["runs"])
         summary["observed_equivalence"] = True
     except Exception as exc:
         summary["error"] = str(exc)

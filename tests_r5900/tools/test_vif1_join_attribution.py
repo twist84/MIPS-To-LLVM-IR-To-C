@@ -75,6 +75,24 @@ class JoinProfileTest(unittest.TestCase):
         reconcile_batched_worker(changed_pairs, expected, row, 8)
         self.assertNotEqual(changed_pairs, expected)
 
+    def test_batch_comparison_order_and_noise_gate(self):
+        from replay_vif1_join_attribution import batch_comparison_order, summarize_batch_comparison
+        order = batch_comparison_order()
+        self.assertEqual(len(order), 12)
+        rows = []
+        for group, arm, limit in order:
+            self.assertEqual(limit, {"a": 0, "a2": 0, "b8": 8, "b32": 32}[arm])
+            hz = {"a": 20, "a2": 20.2, "b8": 20.21, "b32": 22}[arm]
+            rows.append({"comparison_group": group, "comparison_arm": arm,
+                         "wall_seconds": 1000 / hz,
+                         "window": {"guest_fields_per_second": hz},
+                         "final_dispatch_window": {"guest_fields_per_second": hz}})
+        result = summarize_batch_comparison(rows)
+        self.assertFalse(result["all_groups_above_noise"]["b8"])
+        self.assertTrue(result["all_groups_above_noise"]["b32"])
+        with self.assertRaises(ValueError):
+            summarize_batch_comparison(rows[:-1])
+
 
 if __name__ == "__main__":
     unittest.main()
