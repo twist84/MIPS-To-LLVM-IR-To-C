@@ -98,10 +98,22 @@ def main():
         assert state['gpr_lo'][3] == 0x12345678, state
         assert result.stdout.count('EE data patch VSync: activated') == 1, result.stdout
         assert 'EE data patch VSync summary: fields=2 writes=3' in result.stdout
-        run(original + options + patch + data_option, 2)
+        before, state = replay('combined-before-field', original, 1, 0, patch + data_option, budget=128)
+        assert 'EE patch VSync summary: active=0 fields=0 words=1' in before.stdout
+        assert 'EE data patch VSync summary: fields=0 writes=3' in before.stdout
+        for direct, links in (('0', '0'), ('1', '0'), ('1', '1')):
+            result, state = replay(f'combined-{direct}-{links}', original, 3, 2, patch + data_option,
+                                   settings=dict(env, PS2_EE_DIRECT_DISPATCH=direct, PS2_EE_SUCCESSOR_LINKS=links))
+            assert state['gpr_lo'][3] == 0x12345678, state
+            assert result.stdout.count('EE patch VSync: activated') == 1, result.stdout
+            assert result.stdout.count('EE data patch VSync: activated') == 1, result.stdout
+            assert 'EE patch VSync summary: active=1 fields=2 words=1' in result.stdout
+            assert 'EE data patch VSync summary: fields=2 writes=3' in result.stdout
         run(original + options + data_option + [f'--hot-expand-dir={root}'], 2)
         data.write_bytes(b'ps2-data-vsync-v1\n1\n00100040 4 00000000\n')
         result = run(original + options + data_option, 2)
+        assert 'EE data patch VSync plan rejected' in result.stderr
+        result = run(original + options + patch + data_option, 2)
         assert 'EE data patch VSync plan rejected' in result.stderr
     print('EE executable VSync native transition passed')
 

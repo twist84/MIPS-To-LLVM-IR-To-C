@@ -2,6 +2,8 @@
 from copy import deepcopy
 import contextlib
 import io
+import hashlib
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -48,6 +50,59 @@ class DataLaunchTests(unittest.TestCase):
                     wrong['inputs'][field] = 'wrong'
                     with patch.object(launch.runtime, 'validate_pair', return_value=wrong), self.assertRaises(ValueError):
                         launch.authenticate(*args)
+
+    def test_combined_binding(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            elf = root / 'game.elf'
+            elf.write_bytes(fixture())
+            _, identity = launch.game_identity(elf)
+            pair = root / 'pair'
+            (pair / 'projected').mkdir(parents=True)
+            (pair / 'runtime-pair.json').write_bytes(b'receipt')
+            (pair / 'patched.elf').write_bytes(fixture())
+            metadata = pair / 'projected' / 'ee_functions.json'
+            metadata.write_text(json.dumps({'functions': []}), encoding='utf-8')
+            projected_hash = launch.runtime.pub.digest(pair, 'projected/ee_functions.json')
+            runner = root / 'runner'
+            runner.write_bytes(b'runner')
+            (root / (identity['crc'] + '.pnach')).write_text(
+                '[data]\npatch=1,EE,00100021,byte,000000AA\n', encoding='utf-8')
+            reference = {'generation': 'generation', 'comparison_sha256': 'comparison',
+                         'metadata_sha256': 'metadata'}
+            record = {'key': 'pair', 'inputs': {
+                'projection': {'original_elf': identity, 'groups': ['code'],
+                               'writes': [{'address': '0x00100004'}]},
+                'generation': 'generation', 'comparison_sha256': 'comparison',
+                'arms': {'original': {'metadata_sha256': 'metadata'},
+                         'projected': {'metadata_sha256': projected_hash}}},
+                'files': {'original/' + launch.runtime.pub.LIB: 'library',
+                          'projected/' + launch.runtime.pub.LIB: 'candidate',
+                          'projected/ee_functions.json': projected_hash,
+                          'patched.elf': hashlib.sha256(fixture()).hexdigest(),
+                          launch.runtime.PLAN: 'code-plan'}}
+            args = (elf, pair, root, root, root, ['data'], runner, True)
+            with patch.object(launch.runtime, 'validate_pair', return_value=record), \
+                    patch.object(launch.audit, 'original_inventory', return_value=({'functions': []}, reference)):
+                plan, receipt = launch.authenticate(*args)
+                self.assertEqual(receipt['schema'], 'ps2-combined-vsync-launch-v1')
+                self.assertEqual(receipt['executable_groups'], ['code'])
+                self.assertEqual(receipt['executable_words'], 1)
+                self.assertEqual(receipt['projected_library_sha256'], 'candidate')
+                command = launch.command_for(runner, pair, root / 'plan', root, False, 42, True)
+                self.assertIn(f'--patch-vsync-plan={pair / launch.runtime.PLAN}', command)
+                self.assertIn(f'--patch-vsync-library={pair / "projected" / launch.runtime.pub.LIB}', command)
+                rows = launch.audit.classify(fixture(), launch.select_groups(
+                    launch.parse_pnach((root / (identity['crc'] + '.pnach')).read_bytes()), ['data']),
+                    {'functions': []})
+                owned = deepcopy(rows)
+                owned[0]['instruction_owners']['0x00100020'] = ['candidate']
+                with patch.object(launch.audit, 'classify', side_effect=[rows, owned]):
+                    with self.assertRaises(ValueError):
+                        launch.authenticate(*args)
+                metadata.write_bytes(b'tampered')
+                with self.assertRaises(ValueError):
+                    launch.authenticate(*args)
 
     def test_explicit_pilot(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -115,6 +115,34 @@ int main()
     {
         return fail("data repeat did not preserve guest neighbor bytes");
     }
+    ee::c_ee_patch_vsync mixed_code;
+    ee::c_ee_data_patch_vsync mixed_data;
+    if (!mixed_code.parse("ps2-executable-vsync-v1\n1\n00000004 12345678 00005678\n") ||
+        !mixed_data.parse("ps2-data-vsync-v1\n1\n000000fc 4 87654321\n"))
+    {
+        return fail("mixed plans refused");
+    }
+    small.write32(4u, 0x12345678u);
+    if (ee::apply_patch_vsync_field(mixed_code, mixed_data, small) ||
+        mixed_code.active() || small.read32(4u) != 0x12345678u)
+    {
+        return fail("mixed data failure changed executable RAM");
+    }
+    memory.write32(4u, 0u);
+    memory.write32(0xfcu, 0u);
+    if (ee::apply_patch_vsync_field(mixed_code, mixed_data, memory) ||
+        mixed_data.fields_applied() != 0u || memory.read32(0xfcu) != 0u)
+    {
+        return fail("mixed executable failure changed data RAM");
+    }
+    memory.write32(4u, 0x12345678u);
+    if (!ee::apply_patch_vsync_field(mixed_code, mixed_data, memory) ||
+        !mixed_code.active() || mixed_code.fields_applied() != 1u ||
+        mixed_data.fields_applied() != 1u || memory.read32(4u) != 0x00005678u ||
+        memory.read32(0xfcu) != 0x87654321u)
+    {
+        return fail("mixed field application failed");
+    }
     std::puts("EE VSync patch transaction passed");
     return 0;
 }
