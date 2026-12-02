@@ -44,6 +44,28 @@ def indexed_offset_fixture(targets=(0x10a0, 0x10b0, 0x10c0), bad_bound=False):
     return data
 
 
+
+
+def post_delay_fixture(targets=(0x10a0, 0x10b0, 0x10c0), bad_slot=False):
+    data = bytearray(0x30c)
+    data[:7] = b'\\x7fELF\\x01\\x01\\x01'
+    struct.pack_into('<HHIIIIIHHHHHH', data, 16, 2, 8, 1, 0x1000, 52, 0, 0,
+                     52, 32, 2, 0, 0, 0)
+    struct.pack_into('<8I', data, 52, 1, 0x100, 0x1000, 0x1000, 0x200, 0x200, 5, 4)
+    struct.pack_into('<8I', data, 84, 1, 0x300, 0x2000, 0x2000, 12, 12, 6, 4)
+    slot = 0x24030001 if bad_slot else 0
+    scaled_index = (3 << 16) | (5 << 11) | (2 << 6)
+    words = [0x2c620003, 0x10400020, slot, scaled_index,
+             0x3c040000, 0x00852021, 0x8c862000,
+             0x00c00008, 0]
+    struct.pack_into('<9I', data, 0x100, *words)
+    struct.pack_into('<2I', data, 0x188, 0x03e00008, 0)
+    for target in targets:
+        struct.pack_into('<3I', data, 0x100 + target - 0x1000,
+                         0x24020001, 0x03e00008, 0)
+    struct.pack_into('<3I', data, 0x300, *targets)
+    return data
+
 def run(recomp, elf, out, pilot=False):
     args = [str(recomp), str(elf), str(out)]
     if pilot:
@@ -79,6 +101,38 @@ def main():
                 owners.setdefault(int(pc, 0), set()).add(entry)
         assert owners
         assert not (root / 'candidate' / 'ee_discovery_cache.bin').exists()
+
+        elf.write_bytes(post_delay_fixture())
+        post_base_meta, post_base = run(recomp, elf, root / 'post-delay-base')
+        post_pilot_meta, post_pilot = run(
+            recomp, elf, root / 'post-delay-pilot', True)
+        for target in (0x10a0, 0x10b0, 0x10c0):
+            assert target not in post_base[0x1000]
+            assert target in post_pilot[0x1000]
+        assert post_base.keys() == post_pilot.keys()
+        assert post_base[0x1000] <= post_pilot[0x1000]
+        for metadata in (post_base_meta, post_pilot_meta):
+            for function in metadata['functions']:
+                owned = function['owned_instruction_pcs']
+                owned_set = {int(pc, 0) for pc in owned}
+                assert len(owned) == len(owned_set)
+                assert {int(pc, 0) for pc in function['block_pcs']} <= owned_set
+
+        elf.write_bytes(post_delay_fixture(bad_slot=True))
+        bad_post_base_meta, bad_post_base = run(
+            recomp, elf, root / 'bad-post-base')
+        bad_post_pilot_meta, bad_post_pilot = run(
+            recomp, elf, root / 'bad-post-pilot', True)
+        assert bad_post_base == bad_post_pilot
+        assert [
+            (int(function['vaddr'], 0),
+             tuple(int(pc, 0) for pc in function['owned_instruction_pcs']))
+            for function in bad_post_base_meta['functions']
+        ] == [
+            (int(function['vaddr'], 0),
+             tuple(int(pc, 0) for pc in function['owned_instruction_pcs']))
+            for function in bad_post_pilot_meta['functions']
+        ]
         ir = (root / 'candidate' / 'sub_0x1000_0x1000.ll').read_text()
         assert 'ret i32 3' in ir  # JR must still exit through host dispatch.
         for i, data in enumerate((fixture(0x10a1), fixture(bad_slot=True))):
