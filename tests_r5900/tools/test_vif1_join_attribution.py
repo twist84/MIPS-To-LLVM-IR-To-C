@@ -248,6 +248,18 @@ entry:
         with self.assertRaises(ValueError):
             clz.function(old + "\n" + old, "vu_clz26_4")
 
+    def test_zen2_target_detection(self):
+        from vu1_clz_experiment import zen2_target_evidence
+        log = '"-target-cpu" "znver2" "-target-feature" "+avx2" "-target-feature" "-avx512f"'
+        self.assertEqual(zen2_target_evidence(log)["cpu"], "znver2")
+        for invalid in (log.replace("znver2", "znver4"),
+                        log.replace("+avx2", "-avx2"),
+                        log.replace("-avx512f", "+avx512f"),
+                        log.replace("-avx512f", "+avx512cd"),
+                        log + ' "-target-cpu" "znver2"'):
+            with self.assertRaises(ValueError):
+                zen2_target_evidence(invalid)
+
 
 if __name__ == "__main__":
     unittest.main()
