@@ -147,7 +147,7 @@ def main():
             recomp, elf, root / 'bad-post-base')
         bad_post_pilot_meta, bad_post_pilot = run(
             recomp, elf, root / 'bad-post-pilot', True)
-        assert bad_post_base[1] == bad_post_pilot[1]
+        assert bad_post_base[0x1000] == bad_post_pilot[0x1000]
         assert [
             (int(function['vaddr'], 0),
              tuple(int(pc, 0) for pc in function['owned_instruction_pcs']))
