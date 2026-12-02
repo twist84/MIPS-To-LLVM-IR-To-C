@@ -248,6 +248,12 @@ def pc_owner_map(metadata, field):
     return owners
 
 
+def baseline_anchor_known(fallthrough, dispatch, block_owners,
+                         instruction_owners):
+    """Match the pilot contract: fallthrough block plus owned JR instruction."""
+    return (fallthrough in block_owners and dispatch in instruction_owners)
+
+
 def target_ownership_metrics(targets, baseline_blocks, production_blocks,
                              baseline_instructions, production_instructions):
     """Classify candidate targets by exact block and instruction ownership."""
@@ -332,14 +338,18 @@ def audit(data, cold, production):
                 continue
             site = match(raw[i:i+10], start + 4*i, read_word, executable)
             if site:
-                site['dispatch_block_known'] = site['guard'] + 12 in cb
+                site['baseline_anchor_known'] = baseline_anchor_known(
+                    site['guard'] + 12, site['dispatch'], cold_block_owners,
+                    cold_instruction_owners)
                 site['table_writable'] = any(mapping(site['table'] + 4*j)[3] & 2
                                              for j in range(len(site['targets'])))
                 sites.append(site)
             indexed_site = match_indexed_offset(
                 raw[i:i+8], start + 4*i, read_word, executable)
             if indexed_site:
-                indexed_site['dispatch_block_known'] = indexed_site['guard'] + 12 in cb
+                indexed_site['baseline_anchor_known'] = baseline_anchor_known(
+                    indexed_site['guard'] + 12, indexed_site['dispatch'],
+                    cold_block_owners, cold_instruction_owners)
                 indexed_site['table_writable'] = any(
                     mapping(indexed_site['table'] + 4*j)[3] & 2
                     for j in range(len(indexed_site['targets'])))
@@ -355,9 +365,9 @@ def audit(data, cold, production):
             store_site = match_store_delay_slot(
                 raw[i:i+10], start + 4*i, read_word, executable)
             if store_site:
-                store_site['dispatch_block_known'] = (
-                    store_site['fallthrough'] in cb and
-                    store_site['dispatch'] in cb)
+                store_site['baseline_anchor_known'] = baseline_anchor_known(
+                    store_site['fallthrough'], store_site['dispatch'],
+                    cold_block_owners, cold_instruction_owners)
                 store_site['table_writable'] = any(
                     mapping(store_site['table'] + 4*j)[3] & 2
                     for j in range(len(store_site['targets'])))
@@ -373,25 +383,26 @@ def audit(data, cold, production):
             site = post_delay_indexed_offset(
                 raw[i:i+9], start + 4*i, read_word, executable)
             if site:
-                site['dispatch_block_known'] = (
-                    site['fallthrough'] in cb and site['dispatch'] in cb)
+                site['baseline_anchor_known'] = baseline_anchor_known(
+                    site['fallthrough'], site['dispatch'], cold_block_owners,
+                    cold_instruction_owners)
                 site['table_writable'] = any(
                     mapping(site['table'] + 4*j)[3] & 2
                     for j in range(len(site['targets'])))
                 post_delay_sites.append(site)
 
     candidates = {t for s in sites for t in s['targets']}
-    anchored = {t for s in sites if s['dispatch_block_known'] for t in s['targets']}
+    anchored = {t for s in sites if s['baseline_anchor_known'] for t in s['targets']}
     indexed_candidates = {t for s in indexed_offset_sites for t in s['targets']}
     post_delay_candidates = {t for s in post_delay_sites for t in s['targets']}
     store_delay_candidates = {
         t for s in store_delay_sites for t in s['targets']}
     post_delay_anchored = {
-        t for s in post_delay_sites if s['dispatch_block_known'] for t in s['targets']}
+        t for s in post_delay_sites if s['baseline_anchor_known'] for t in s['targets']}
     store_delay_anchored = {
-        t for s in store_delay_sites if s['dispatch_block_known'] for t in s['targets']}
+        t for s in store_delay_sites if s['baseline_anchor_known'] for t in s['targets']}
     indexed_anchored = {
-        t for s in indexed_offset_sites if s['dispatch_block_known'] for t in s['targets']}
+        t for s in indexed_offset_sites if s['baseline_anchor_known'] for t in s['targets']}
     combined_anchored = anchored | indexed_anchored
     target_ownership = {
         'absolute': target_ownership_metrics(
@@ -413,7 +424,7 @@ def audit(data, cold, production):
             'store_delay_slot_sites': store_delay_sites,
             'store_delay_slot_site_count': len(store_delay_sites),
             'store_delay_slot_anchored_site_count': sum(
-                site['dispatch_block_known'] for site in store_delay_sites),
+                site['baseline_anchor_known'] for site in store_delay_sites),
             'store_delay_slot_unique_targets': len(store_delay_candidates),
             'store_delay_slot_anchored_targets': len(store_delay_anchored),
             'store_delay_slot_missing_baseline_entries': sorted(
@@ -422,7 +433,7 @@ def audit(data, cold, production):
                 store_delay_candidates & (pb-cb)),
             'post_delay_indexed_offset_site_count': len(post_delay_sites),
             'post_delay_indexed_offset_anchored_site_count': sum(
-                s['dispatch_block_known'] for s in post_delay_sites),
+                s['baseline_anchor_known'] for s in post_delay_sites),
             'post_delay_indexed_offset_unique_targets': len(post_delay_candidates),
             'post_delay_indexed_offset_anchored_targets': len(post_delay_anchored),
             'post_delay_indexed_offset_missing_gameplay_entries': sorted(
@@ -431,7 +442,7 @@ def audit(data, cold, production):
                 post_delay_candidates & (pb-cb)),
             'indexed_offset_site_count': len(indexed_offset_sites),
             'indexed_offset_anchored_site_count': sum(
-                s['dispatch_block_known'] for s in indexed_offset_sites),
+                s['baseline_anchor_known'] for s in indexed_offset_sites),
             'indexed_offset_unique_targets': len(indexed_candidates),
             'indexed_offset_anchored_targets': len(indexed_anchored),
             'indexed_offset_anchored_missing_gameplay_entries': sorted(
@@ -443,7 +454,7 @@ def audit(data, cold, production):
             'combined_anchored_missing_gameplay_blocks': sorted(
                 combined_anchored & (pb-cb)),
             'combined_anchored_new_blocks': sorted(combined_anchored-cb),
-            'site_count': len(sites), 'anchored_sites': sum(s['dispatch_block_known'] for s in sites),
+            'site_count': len(sites), 'anchored_sites': sum(s['baseline_anchor_known'] for s in sites),
             'unique_targets': len(candidates), 'anchored_targets': len(anchored),
             'missing_gameplay_entries': len(pe-ce), 'missing_gameplay_blocks': len(pb-cb),
             'anchored_missing_gameplay_entries': sorted(anchored & (pe-ce)),
