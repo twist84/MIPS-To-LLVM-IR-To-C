@@ -3,11 +3,45 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from audit_ee_jump_tables import (instruction_owner_metrics, match,
+from audit_ee_jump_tables import (instruction_owner_metrics, target_ownership_metrics, match,
                                    match_indexed_offset, post_delay_indexed_offset)
 
 
 class JumpTableTests(unittest.TestCase):
+    def test_target_ownership_distinguishes_blocks_and_instructions(self):
+        baseline_blocks = {0x1000: {0x1000}}
+        production_blocks = {
+            0x1000: {0x1000},
+            0x2000: {0x1000},
+        }
+        baseline_instructions = {
+            0x1000: {0x1000},
+            0x1004: {0x1000},
+        }
+        production_instructions = {
+            0x1000: {0x1000},
+            0x1004: {0x1000},
+            0x2000: {0x1000},
+        }
+        metrics = target_ownership_metrics(
+            [0x1000, 0x1004, 0x2000, 0x3000],
+            baseline_blocks, production_blocks,
+            baseline_instructions, production_instructions)
+        self.assertEqual(metrics['unique_target_count'], 4)
+        self.assertEqual(metrics['baseline_block_target_count'], 1)
+        self.assertEqual(metrics['production_block_target_count'], 2)
+        self.assertEqual(metrics['baseline_instruction_target_count'], 2)
+        self.assertEqual(metrics['production_instruction_target_count'], 3)
+        self.assertEqual(
+            metrics['production_instruction_targets_without_block_start'], 1)
+        self.assertEqual(
+            metrics['production_targets_without_instruction_owner'], 1)
+        self.assertEqual(
+            metrics['production_targets_without_instruction_owner_sample'],
+            ['0x3000'])
+
+
+
     def test_instruction_owner_metrics(self):
         metadata = {'functions': [
             {'vaddr': '0x1000', 'insn_count': 2,
