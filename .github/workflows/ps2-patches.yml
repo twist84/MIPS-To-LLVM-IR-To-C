@@ -11,6 +11,7 @@ on:
       - 'tools_r5900/refresh_ps2_patch_ir.py'
       - 'tools_r5900/publish_ps2_patch_cache.py'
       - 'tools_r5900/prepare_ps2_patch_runtime.py'
+      - 'tools_r5900/audit_ps2_patch_spans.py'
       - 'tools_r5900/link_native_objects.py'
       - 'tools_r5900/verify_ir.py'
       - 'tools_r5900/run_game.py'
@@ -25,6 +26,7 @@ on:
       - 'tests_r5900/tools/test_ps2_patch_matched.py'
       - 'tests_r5900/tools/test_ps2_patch_publication.py'
       - 'tests_r5900/tools/test_ps2_patch_runtime_pair.py'
+      - 'tests_r5900/tools/test_ps2_patch_spans.py'
       - 'tests_r5900/tools/test_ps2_patch_ir_audit.py'
       - 'tests_r5900/tools/test_ps2_patch_objects.py'
       - 'tests_r5900/tools/test_ps2_patch_gameplay.py'
@@ -41,6 +43,7 @@ on:
       - 'tools_r5900/refresh_ps2_patch_ir.py'
       - 'tools_r5900/publish_ps2_patch_cache.py'
       - 'tools_r5900/prepare_ps2_patch_runtime.py'
+      - 'tools_r5900/audit_ps2_patch_spans.py'
       - 'tools_r5900/link_native_objects.py'
       - 'tools_r5900/verify_ir.py'
       - 'tools_r5900/run_game.py'
@@ -55,6 +58,7 @@ on:
       - 'tests_r5900/tools/test_ps2_patch_matched.py'
       - 'tests_r5900/tools/test_ps2_patch_publication.py'
       - 'tests_r5900/tools/test_ps2_patch_runtime_pair.py'
+      - 'tests_r5900/tools/test_ps2_patch_spans.py'
       - 'tests_r5900/tools/test_ps2_patch_ir_audit.py'
       - 'tests_r5900/tools/test_ps2_patch_objects.py'
       - 'tests_r5900/tools/test_ps2_patch_gameplay.py'
@@ -93,3 +97,4 @@ jobs:
       - run: python -W error tests_r5900/tools/test_ps2_patch_matched.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_publication.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_runtime_pair.py
+      - run: python -W error tests_r5900/tools/test_ps2_patch_spans.py

@@ -10,6 +10,7 @@ import time
 
 import audit_ps2_patch_gameplay
 import build_ps2_patch_objects
+import project_ps2_patches
 import compare_ps2_patch_ir
 import seed_ps2_patch_gameplay
 from audit_ps2_patch_gameplay import coverage_delta
@@ -147,12 +148,16 @@ def native_identity(opt):
 
 def tooling_identity(native):
     modules = [sys.modules[__name__], run_game, shared_ir, audit_ps2_patch_gameplay,
-               build_ps2_patch_objects, compare_ps2_patch_ir, seed_ps2_patch_gameplay]
+               build_ps2_patch_objects, compare_ps2_patch_ir, seed_ps2_patch_gameplay,
+               project_ps2_patches]
     if native:
         import verify_ir
         modules.append(verify_ir)
-    return {Path(module.__file__).name: shared_ir.digest(Path(module.__file__))
-            for module in modules}
+    result = {Path(module.__file__).name: shared_ir.digest(Path(module.__file__))
+              for module in modules}
+    for name in ("elf_patch_projection.py", "ps2_patches.py"):
+        result[name] = shared_ir.digest(Path(__file__).resolve().parents[1] / "common" / name)
+    return result
 
 
 # Only this reviewed predecessor is compatible with the new control reuse path.
@@ -169,8 +174,14 @@ def control_receipt(source, inputs):
     saved, native = record["inputs"], record["native"]
     tooling = dict(saved["tooling"])
     if tooling.get("refresh_ps2_patch_ir.py") in (LEGACY_CONTROL_TOOL,
-                                                    "ea102bd96239b98b958738db18e79586e0aba419eb8a0477a1786bee0858b2e7"):
+                                                    "ea102bd96239b98b958738db18e79586e0aba419eb8a0477a1786bee0858b2e7",
+                                                    "0fd8084d8057feccd5c86f1ee58774d8f64e549d37d7d7172c65c789adb85d6b"):
         tooling["refresh_ps2_patch_ir.py"] = inputs["tooling"]["refresh_ps2_patch_ir.py"]
+        if tooling.get("compare_ps2_patch_ir.py") == "c0826fdc68835181e01f1d39a60752e0aa13249e81111fb45ec8fbe426203a62":
+            tooling["compare_ps2_patch_ir.py"] = inputs["tooling"]["compare_ps2_patch_ir.py"]
+            for name in ("project_ps2_patches.py", "elf_patch_projection.py", "ps2_patches.py"):
+                if name not in tooling:
+                    tooling[name] = inputs["tooling"][name]
     if (record["schema"] != "ps2-matched-patch-ir-v1" or record["complete"] is not True or
             record["runtime_executed"] is not False or record["key"] != digest_json(saved) or
             source.name != "matched-" + record["key"][:24] or

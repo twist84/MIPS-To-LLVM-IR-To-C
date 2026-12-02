@@ -12,9 +12,8 @@ import run_game
 import shared_ee_ir as shared_ir
 
 sys.path.insert(0, str(WORKSPACE_DIR))
-from common.elf_patch_projection import project_words
-from common.ps2_patches import discover_pnach, parse_pnach, select_groups
-from project_ps2_patches import identity
+from common.ps2_patches import discover_pnach, parse_pnach
+from project_ps2_patches import identity, projection_report
 
 
 def authenticate_projection(elf, patch_dir, projection):
@@ -30,12 +29,11 @@ def authenticate_projection(elf, patch_dir, projection):
     groups = receipt["groups"]
     if not isinstance(groups, list) or not all(isinstance(name, str) for name in groups):
         raise ValueError("invalid group selection")
-    projected, rows = project_words(source, select_groups(patch, groups))
-    expected = {"schema": "ps2-static-patch-projection-v1",
-                "original_elf": original, "patch_sha256": patch.sha256,
-                "groups": [g.name for g in patch.groups if g.name in groups],
-                "writes": rows, "projectable": True, "projected": True,
-                "runtime_timing_implemented": False, "projected_elf": identity(projected)}
+    schema = receipt["schema"]
+    if schema not in ("ps2-static-patch-projection-v1", "ps2-static-patch-projection-v2"):
+        raise ValueError("unsupported projection receipt schema")
+    expected, projected = projection_report(source, patch, groups,
+                                            normalize=schema.endswith("-v2"), project=True)
     if receipt != expected or (projection / "patched.elf").read_bytes() != projected:
         raise ValueError("projection receipt or projected bytes mismatch")
     return key, expected

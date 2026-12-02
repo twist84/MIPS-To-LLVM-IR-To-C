@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Audit or explicitly project selected PNACH words into a separate ELF."""
 import argparse
+from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ import sys
 from r5900_layout import GENERATED_DIR, RUNTIME_DIR, WORKSPACE_DIR, pcsx2_crc
 
 sys.path.insert(0, str(WORKSPACE_DIR))
-from common.elf_patch_projection import analyze_projection, project_words
+from common.elf_patch_projection import analyze_projection, project_words, normalize_executable_writes
 from common.ps2_patches import discover_pnach, parse_pnach, select_groups
 
 
@@ -19,12 +20,32 @@ def identity(data):
             "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
 
 
+def projection_report(data, patch, groups, *, normalize=False, project=False):
+    selected = select_groups(patch, groups)
+    writes, spans = normalize_executable_writes(data, selected) if normalize else (selected, [])
+    rows = analyze_projection(data, writes)
+    report = {"schema": "ps2-static-patch-projection-v2" if normalize else "ps2-static-patch-projection-v1",
+              "original_elf": identity(data), "patch_sha256": patch.sha256,
+              "groups": [g.name for g in patch.groups if g.name in groups],
+              "writes": rows, "projectable": all(r["status"] == "file_backed" for r in rows),
+              "projected": project, "runtime_timing_implemented": False}
+    if normalize:
+        report.update(source_writes=[asdict(write) for write in selected], executable_spans=spans)
+    projected = None
+    if project:
+        projected, _ = project_words(data, writes)
+        report["projected_elf"] = identity(projected)
+    return report, projected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
     parser.add_argument("--patch-dir", type=Path, default=RUNTIME_DIR / "patches")
     parser.add_argument("--group", action="append", required=True)
     parser.add_argument("--out", type=Path, help="Fresh directory for patched.elf and projection.json")
+    parser.add_argument("--normalize-executable", action="store_true",
+                        help="Explicitly normalize typed executable byte spans for offline compilation")
     parser.add_argument("--static-projection", action="store_true",
                         help="Explicitly acknowledge offline projection, not PNACH timing")
     args = parser.parse_args()
@@ -39,13 +60,8 @@ def main():
             raise ValueError("no CRC-matched PNACH")
         patch_data = path.read_bytes()
         patch = parse_pnach(patch_data)
-        writes = select_groups(patch, args.group)
-        rows = analyze_projection(data, writes)
-        report = {"schema": "ps2-static-patch-projection-v1",
-                  "original_elf": original, "patch_sha256": patch.sha256,
-                  "groups": [g.name for g in patch.groups if g.name in args.group],
-                  "writes": rows, "projectable": all(r["status"] == "file_backed" for r in rows),
-                  "projected": False, "runtime_timing_implemented": False}
+        report, projected = projection_report(data, patch, args.group,
+                                              normalize=args.normalize_executable, project=args.out is not None)
         if args.out is not None:
             out = args.out.resolve()
             if out.exists() or args.out.is_symlink():
@@ -53,10 +69,8 @@ def main():
             for root in (elf.parent, args.patch_dir.resolve(), GENERATED_DIR.resolve()):
                 if out == root or root in out.parents or out in root.parents:
                     raise ValueError("output overlaps source, patch directory or generated cache")
-            projected, _ = project_words(data, writes)
             if elf.read_bytes() != data or path.read_bytes() != patch_data:
                 raise ValueError("input changed during projection")
-            report.update(projected=True, projected_elf=identity(projected))
             out.mkdir(parents=True, exist_ok=False)
             try:
                 with (out / "patched.elf").open("xb") as stream:

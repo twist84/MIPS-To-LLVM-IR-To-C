@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from common.elf_patch_projection import analyze_projection, project_words
+from common.elf_patch_projection import analyze_projection, project_words, normalize_executable_writes
 from common.ps2_patches import PatchWrite
 sys.path.insert(0, str(ROOT / "tools_r5900"))
 from r5900_layout import pcsx2_crc
@@ -75,6 +75,57 @@ class ProjectionTests(unittest.TestCase):
                        [PatchWrite(1, 0x100004, 1, 1, 2)]):
             with self.assertRaises(ValueError):
                 project_words(fixture(), writes)
+
+    def test_normalized_instruction_spans(self):
+        original = fixture()
+        writes = [PatchWrite(1, 0x100006, 0xC4B4AC60, 4)]
+        normalized, masks = normalize_executable_writes(original, writes)
+        self.assertEqual([w.address for w in normalized], [0x100004, 0x100008])
+        self.assertEqual([w.value for w in normalized], [0xAC603F40, 0x0000C4B4])
+        self.assertEqual([row["byte_mask"] for row in masks], ["0xFFFF0000", "0x0000FFFF"])
+        projected, _ = project_words(original, normalized)
+        expected = bytearray(original)
+        expected[0x106:0x10a] = bytes.fromhex("60 ac b4 c4")
+        self.assertEqual(projected, bytes(expected))
+        normalized, masks = normalize_executable_writes(original, [
+            PatchWrite(1, 0x100004, 0x10, 5, 1), PatchWrite(1, 0x100005, 0x42, 7, 1)])
+        self.assertEqual(normalized[0].value, 0x3c034210)
+        self.assertEqual(masks[0]["source_lines"], [5, 7])
+        for invalid in ([], [PatchWrite(1, 0x10001f, 0, 1, 2)],
+                        [PatchWrite(1, 0x100004, 0, 1, 1)] * 2,
+                        [PatchWrite(1, 0x100004, 0, 1, 1), PatchWrite(0, 0x100005, 0, 2, 1)],
+                        [PatchWrite(1, 0x100004, 256, 1, 1)],
+                        [PatchWrite(1, 0x100020, 0, 1)]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                normalize_executable_writes(original, invalid)
+        nonexec = fixture([(1, 0x180, 0x200000, 0x200000, 16, 16, 6, 4)])
+        with self.assertRaises(ValueError):
+            normalize_executable_writes(nonexec, [PatchWrite(1, 0x200000, 0, 1)])
+
+    def test_normalized_receipt_authentication(self):
+        from compare_ps2_patch_ir import authenticate_projection
+        from project_ps2_patches import projection_report
+        from common.ps2_patches import parse_pnach
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            elf = root / "game.elf"
+            data = fixture()
+            elf.write_bytes(data)
+            patch_data = b"[unaligned]\npatch=1,EE,20100006,extended,C4B4AC60\n"
+            patches = root / "patches"
+            patches.mkdir()
+            (patches / f"{pcsx2_crc(data):08X}.pnach").write_bytes(patch_data)
+            out = root / "projection"
+            out.mkdir()
+            report, projected = projection_report(data, parse_pnach(patch_data), ["unaligned"], normalize=True, project=True)
+            (out / "patched.elf").write_bytes(projected)
+            marker = out / "projection.json"
+            marker.write_text(json.dumps(report), encoding="utf-8")
+            self.assertEqual(authenticate_projection(elf, patches, out)[1], report)
+            report["executable_spans"][0]["byte_mask"] = "0xFFFFFFFF"
+            marker.write_text(json.dumps(report), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                authenticate_projection(elf, patches, out)
 
     def test_cli(self):
         with tempfile.TemporaryDirectory() as temp:

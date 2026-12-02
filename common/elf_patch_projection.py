@@ -103,3 +103,45 @@ def project_words(data: bytes, writes: list[PatchWrite]) -> tuple[bytes, list[di
     for row, write in zip(rows, writes):
         struct.pack_into("<I", output, row["file_offset"], write.value)
     return bytes(output), rows
+
+
+def normalize_executable_writes(data: bytes, writes: list[PatchWrite]) -> tuple[list[PatchWrite], list[dict]]:
+    """Project typed executable bytes into aligned instruction words.
+
+    The returned masks describe the original PNACH byte spans, not permission
+    to replace adjacent bytes in live RAM. The legacy word path is unchanged.
+    """
+    if not writes:
+        raise ValueError("no selected writes")
+    words = {}
+    seen = set()
+    for write in writes:
+        if (write.width not in (1, 2, 4) or write.address < 0 or
+                write.address + write.width > EE_RAM_SIZE or
+                not 0 <= write.value < (1 << (8 * write.width)) or
+                write.timing not in (0, 1, 2)):
+            raise ValueError("invalid typed executable write")
+        for index, value in enumerate(write.value.to_bytes(write.width, 'little')):
+            address = write.address + index
+            if address in seen:
+                raise ValueError("overlapping executable patch bytes")
+            seen.add(address)
+            pc = address & ~3
+            if pc not in words:
+                row = analyze_projection(data, [PatchWrite(write.timing, pc, 0, write.line)])[0]
+                if row['status'] != 'file_backed' or not row.get('executable', False):
+                    raise ValueError(f"typed executable patch word 0x{pc:08X} is not file-backed executable memory")
+                old = int(row['old_word'], 16)
+                words[pc] = [old, 0, write.timing, write.line, set()]
+            word = words[pc]
+            if word[2] != write.timing:
+                raise ValueError("mixed patch timing within an executable word")
+            shift = (address - pc) * 8
+            mask = 0xff << shift
+            word[0] = (word[0] & ~mask) | (value << shift)
+            word[1] |= mask
+            word[4].add(write.line)
+    normalized = [PatchWrite(word[2], pc, word[0], word[3]) for pc, word in words.items()]
+    spans = [{"address": f"0x{pc:08X}", "byte_mask": f"0x{word[1]:08X}",
+              "source_lines": sorted(word[4])} for pc, word in words.items()]
+    return normalized, spans

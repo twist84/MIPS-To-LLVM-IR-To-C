@@ -25,6 +25,16 @@ class RuntimePairTests(unittest.TestCase):
                              ('new_word', '0x100000000')):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 runtime.plan_bytes({'writes': [dict(row, **{field: value})]})
+        typed = {'schema': 'ps2-static-patch-projection-v2',
+                 'writes': [dict(row, new_word='0x00005678')],
+                 'executable_spans': [{'address': row['address'], 'byte_mask': '0xffff0000'}]}
+        self.assertEqual(runtime.plan_bytes(typed),
+                         b'ps2-executable-vsync-v2\n1\n00100000 12345678 00005678 ffff0000\n')
+        for mask in ('0', '0xff000000', '0xfffe0000', '0x1ffff0000'):
+            with self.subTest(mask=mask), self.assertRaises(ValueError):
+                runtime.plan_bytes(dict(typed, executable_spans=[{'address': row['address'], 'byte_mask': mask}]))
+        with self.assertRaises(ValueError):
+            runtime.plan_bytes(dict(typed, executable_spans=[]))
         for writes in ([], [row, row]):
             with self.assertRaises(ValueError):
                 runtime.plan_bytes({'writes': writes})

@@ -25,19 +25,29 @@ FILES = ('original.elf', 'patched.elf', 'projection.json', PLAN,
 
 def plan_bytes(projection):
     """Only verified executable, file-backed, timing-1 word writes for now."""
+    typed = projection.get('schema') == 'ps2-static-patch-projection-v2'
     writes = projection['writes']
+    spans = projection['executable_spans'] if typed else []
+    if typed and (len(spans) != len(writes) or
+                  [span['address'] for span in spans] != [row['address'] for row in writes]):
+        raise ValueError('typed executable span mismatch')
     if not 0 < len(writes) <= 4096:
         raise ValueError('unsupported runtime patch count')
     rows, addresses = [], set()
-    for row in writes:
+    for index, row in enumerate(writes):
         addr, old, new = (int(row[key], 0) for key in ('address', 'old_word', 'new_word'))
         if (row['timing'] != 1 or row['executable'] is not True or row['status'] != 'file_backed' or
                 addr in addresses or not 0 <= addr <= 0x01fffffc or addr % 4 or
                 not 0 <= old <= 0xffffffff or not 0 <= new <= 0xffffffff):
             raise ValueError('runtime pilot requires unique executable timing-1 EE words')
         addresses.add(addr)
-        rows.append(f'{addr:08x} {old:08x} {new:08x}')
-    return ('ps2-executable-vsync-v1\n' + str(len(rows)) + '\n' + '\n'.join(rows) + '\n').encode('ascii')
+        mask = int(spans[index]['byte_mask'], 0) if typed else 0xffffffff
+        if (not 0 < mask <= 0xffffffff or (old ^ new) & ~mask or
+                any((mask >> shift) & 0xff not in (0, 0xff) for shift in range(0, 32, 8))):
+            raise ValueError('invalid executable byte mask')
+        rows.append(f'{addr:08x} {old:08x} {new:08x}' + (f' {mask:08x}' if typed else ''))
+    version = 'v2' if typed else 'v1'
+    return (f'ps2-executable-vsync-{version}\n' + str(len(rows)) + '\n' + '\n'.join(rows) + '\n').encode('ascii')
 
 
 def validate_link(directory, inputs, arm):
@@ -59,11 +69,14 @@ def validate_pair(pair, elf, patches):
     record = ir.read_json(pair / 'runtime-pair.json')
     inputs = record['inputs']
     game, projection = pub.authenticate_projection(elf, patches, pair)
+    preparers = {ir.digest(Path(__file__))}
+    if projection.get('schema') == 'ps2-static-patch-projection-v1':
+        preparers.add('102bc027d1066e57cc4f0bc6fb2903c66465483aa18d42a3cd18118e9fdef1a2')
     if (record['schema'] != SCHEMA or record['complete'] is not True or
             record['runtime_launch_allowed'] is not False or record['key'] != digest_json(inputs) or
             pair.name != 'runtime-pair-' + record['key'][:24] or inputs['game'] != game or
             inputs['projection'] != projection or inputs['target'] != pub.native_identity(inputs['opt']) or
-            inputs['link'] != pub.link_identity() or inputs['preparer'] != ir.digest(Path(__file__)) or
+            inputs['link'] != pub.link_identity() or inputs['preparer'] not in preparers or
             record['files'] != {name: pub.digest(pair, name) for name in FILES} or
             record['files']['original.elf'] != projection['original_elf']['sha256'] or
             record['files']['patched.elf'] != projection['projected_elf']['sha256'] or
