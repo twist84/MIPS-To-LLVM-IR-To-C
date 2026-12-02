@@ -13,9 +13,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GAME = "SLUS_214.42_DE2DF62D"
 DEFAULT_ELF = Path("PS2_GAME") / "SLUS_214.42"
-DEFAULT_RECORDING = (
+DEFAULT_RECORDINGS = (
+    Path("runtime") / DEFAULT_GAME / "experiments" /
+    "ee-fmac-inline-p5e-comparison" / "baseline" / "stderr.log",
     Path("runtime") / DEFAULT_GAME / "ee-fmac-inline-p5e-comparison" /
-    "baseline" / "stderr.log"
+    "baseline" / "stderr.log",
 )
 DEFAULT_WORK_DIR = (
     Path("runtime") / DEFAULT_GAME / "experiments" / "autoexpand-check"
@@ -66,7 +68,7 @@ def run_logged(command, *, cwd, env, log_path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--elf", type=Path, default=DEFAULT_ELF)
-    parser.add_argument("--recording", type=Path, default=DEFAULT_RECORDING)
+    parser.add_argument("--recording", type=Path, default=None)
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK_DIR)
     parser.add_argument("--max-dispatches", type=int, default=8_000_000)
@@ -80,7 +82,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     elf = rooted(args.elf).resolve(strict=True)
-    recording = rooted(args.recording).resolve(strict=True)
+    if args.recording is not None:
+        recording = rooted(args.recording).resolve(strict=True)
+    else:
+        recording = next(
+            (candidate for candidate in (ROOT / path for path in DEFAULT_RECORDINGS)
+             if candidate.is_file()),
+            None,
+        )
+        if recording is None:
+            checked = ", ".join(str(ROOT / path) for path in DEFAULT_RECORDINGS)
+            raise ValueError(f"P5e PAD recording not found; checked: {checked}")
+        recording = recording.resolve(strict=True)
     build_dir = rooted(args.build_dir).resolve(strict=True)
     work_dir = rooted(args.work_dir).resolve()
     disc_dir = ROOT / "PS2_GAME"
