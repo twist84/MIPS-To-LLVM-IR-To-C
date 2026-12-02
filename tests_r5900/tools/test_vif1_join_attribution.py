@@ -260,6 +260,20 @@ entry:
             with self.assertRaises(ValueError):
                 zen2_target_evidence(invalid)
 
+    def test_native_host_configuration_is_cxx_only(self):
+        from host_native_target import native_host_config
+        control = ["cmake", "-DCMAKE_C_FLAGS=-O2", "-DCMAKE_CXX_FLAGS=-g",
+                   "-DCMAKE_CXX_FLAGS_RELEASE=-O3", "-DEE_HOST_RUNTIME_PGO=USE"]
+        candidate = native_host_config(control)
+        self.assertEqual(set(candidate) - set(control), {"-DCMAKE_CXX_FLAGS=-g -march=native"})
+        self.assertEqual(set(control) - set(candidate), {"-DCMAKE_CXX_FLAGS=-g"})
+        self.assertEqual(native_host_config(["cmake"]), ["cmake", "-DCMAKE_CXX_FLAGS=-march=native"])
+        for extra in ("-DCMAKE_CXX_FLAGS_RELEASE=-O3 -march=znver2",
+                      "-DCMAKE_CXX_FLAGS=-mavx2", "-DCMAKE_CXX_FLAGS=/arch:AVX2",
+                      "-DCMAKE_CXX_FLAGS=-mtune=znver2"):
+            with self.assertRaises(ValueError):
+                native_host_config([*control, extra])
+
 
 if __name__ == "__main__":
     unittest.main()

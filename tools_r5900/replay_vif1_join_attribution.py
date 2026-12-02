@@ -29,6 +29,7 @@ P35_SHA = "89862109d95e1affc63b200c968b2be6633040cc086a3b682620393f7ab40da9"
 P36_SHA = "44b453f18baa5dbdfd14704afe145c8806fae3bacafda34521f98c39400923fd"
 P37_SHA = "74b22a39cac1d7460adc0e1cc980f10fa8af5da5e88da39499aff2089d9e680b"
 P39_SHA = "09b245976c504f8d1ae3f341d1634f6256ff07660565c7abced6a1d523950c8d"
+P40_SHA = "f5a21856bdb6074408730e2dacb1c68ddf20b310b20772ab3628f3043b3c3a22"
 SOURCES = ("direct", "background", "field", "status_read", "ordered_read",
            "ordered_write", "crt", "dma_write", "path3_launch", "vu0_sync", "cmsar1")
 REASONS = ("requested", "dmac17", "dmac18", "intc0", "intc5", "path3_active")
@@ -880,6 +881,74 @@ def authenticate_p39(path, reference, frozen, inventory, p34, p36):
     return {"archive_sha256": P39_SHA, "revalidated_runs": 9, "performance_accepted": False}
 
 
+def authenticate_p40(path, reference, frozen, inventory, p34, p36):
+    from vu1_clz_experiment import zen2_target_evidence
+    require(sha(path) == P40_SHA, "P40 archive identity mismatch")
+    with zipfile.ZipFile(path) as archive:
+        require(archive.testzip() is None, "P40 CRC failure")
+        audit = json.loads(archive.read("join-attribution.json"))
+        require(audit["schema"] == "ps2-vu1-native-target-v1" and
+                audit["error"] is None and audit["observed_equivalence"] is True and
+                audit["inputs"] == frozen and audit["inventory_sha256"] == inventory and
+                audit["runner_dependency_sha256"] == p36["runner_dependency_sha256"] and
+                audit["p39_revalidation"] == {"archive_sha256": P39_SHA, "revalidated_runs": 9,
+                                              "performance_accepted": False}, "P40 receipt differs")
+        detail = audit["native_target_inventory"]
+        build = audit["native_target_build"]
+        target = zen2_target_evidence(archive.read("native-target.log").decode("utf-8", errors="replace"))
+        require(detail["target_evidence"] == target and detail["compiled_objects"] == 55 and
+                detail["original_flags"] == ["-O3", "-Wno-override-module"] and
+                detail["native_flags"] == [*detail["original_flags"], "-march=native"],
+                "P40 native compiler evidence differs")
+        actual = build["candidate_inventory_sha256"]
+        objects = {f"program_{i}.obj" for i in range(55)}
+        require(set(actual) == set(inventory) and
+                {k for k in inventory if inventory[k] != actual[k]} == set(detail["changed_objects"]) == objects and
+                detail["unchanged_files"] == len(inventory) - len(objects) and
+                len(detail["programs"]) == 55 and
+                hashlib.sha256(archive.read("p36-training.profdata")).hexdigest() ==
+                build["profile_sha256"] == p36["matched_host_pgo"]["profile_sha256"]["merged"],
+                "P40 build receipt differs")
+        for i, row in enumerate(detail["programs"]):
+            require(row["object"] == f"program_{i}.obj" and row["ir"] == f"ir/program_{i}.ll" and
+                    set(row["guest_symbols"]) == {f"ee_vu1_{suffix}_{i}" for suffix in
+                                                  ("aot_info", "aot_code", "program")} and
+                    row["original_bytes"] > 0 and row["native_bytes"] > 0,
+                    "P40 guest object ABI receipt differs")
+        for name in ("report.json", "stdout.log", "gs-webgpu.ppm"):
+            require(archive.read("p22-reference/" + name) == (reference / name).read_bytes(),
+                    "P40 reference differs: " + name)
+        expected = normalize(json.loads((reference / "report.json").read_bytes()))
+        trace = raw_trace(reference / "stdout.log")
+        image = sha(reference / "gs-webgpu.ppm")
+        order = repeat_pgo_batch_order()
+        require(len(audit["runs"]) == len(order), "P40 run inventory differs")
+        for row, (group, arm, _) in zip(audit["runs"], order):
+            name = f"g{group}-{arm}"
+            require(row["name"] == name and row["comparison_group"] == group and
+                    row["comparison_arm"] == arm and not row["profile_enabled"] and
+                    row["returncode"] == 4 and row["observed_equivalence"] and
+                    row["runner_sha256"] == build["candidate_sha256" if arm == "b" else "control_sha256"],
+                    "P40 run receipt differs")
+            prefix = name + "/"
+            raw = archive.read(prefix + "report.json")
+            report = json.loads(raw)
+            require(hashlib.sha256(raw).hexdigest() == row["report_sha256"] and
+                    hashlib.sha256(archive.read(prefix + "gs-webgpu.ppm")).hexdigest() ==
+                    row["image_sha256"] == image and report["vu1_worker"] == row["worker"],
+                    "P40 report/image/worker receipt differs")
+            require([line for line in archive.read(prefix + "stdout.log").splitlines()
+                     if line.startswith(b"dispatch=")] == trace, "P40 raw trace differs")
+            normalized = normalize(report)
+            require(reconcile_batched_worker(normalized, expected, row, 32) ==
+                    row["batch_transport"] == p34["runs"][2]["batch_transport"] and normalized == expected,
+                    "P40 architectural gate failed")
+        comparison = summarize_repeat_pgo_batch(audit["runs"])
+        require(comparison == audit["comparison"] and comparison["all_groups_above_noise"],
+                "P40 performance receipt differs")
+    return audit
+
+
 def inventory_hashes(directory):
     return {path.relative_to(directory).as_posix(): sha(path)
             for path in sorted(directory.rglob("*")) if path.is_file()}
@@ -900,7 +969,9 @@ def main():
     parser.add_argument("--hot-vu1-prior", type=Path, help="P37 archive; capture combined-pipeline hot native VU1 IR")
     parser.add_argument("--clz-prior", type=Path, help="P38 archive; isolated exact vector leading-zero experiment")
     parser.add_argument("--native-target-prior", type=Path, help="P39 archive; compare native CPU targeting on unchanged VU1 IR")
+    parser.add_argument("--host-target-prior", type=Path, help="P40 archive; isolate native host C++ targeting on retained native VU1 objects")
     a = parser.parse_args()
+    require(not a.host_target_prior or a.native_target_prior, "P41 requires P39 and earlier archives")
     require(not a.native_target_prior or a.clz_prior, "P40 requires P38 and earlier archives")
     require(not a.clz_prior or a.hot_vu1_prior, "P39 requires P37 and earlier archives")
     require(not a.hot_vu1_prior or a.repeat_combined_pgo_prior, "P38 requires P36 and earlier archives")
@@ -917,7 +988,7 @@ def main():
     a.out.mkdir(parents=True)
     summary = {"schema": "ps2-vif1-join-attribution-v1", "diagnostic_only": True, "runs": [], "error": None}
     archived = []
-    stage = "P40" if a.native_target_prior else "P39" if a.clz_prior else "P38" if a.hot_vu1_prior else "P37" if a.repeat_combined_pgo_prior else "P36" if a.combined_batch_pgo_prior else "P35" if a.batch_comparison_prior else "P34" if a.deterministic_batch_prior else "P33" if a.dependency_shadow_prior else "P32"
+    stage = "P41" if a.host_target_prior else "P40" if a.native_target_prior else "P39" if a.clz_prior else "P38" if a.hot_vu1_prior else "P37" if a.repeat_combined_pgo_prior else "P36" if a.combined_batch_pgo_prior else "P35" if a.batch_comparison_prior else "P34" if a.deterministic_batch_prior else "P33" if a.dependency_shadow_prior else "P32"
     if a.dependency_shadow_prior:
         summary["schema"] = "ps2-vif1-dependency-shadow-v1"
     if a.deterministic_batch_prior:
@@ -935,6 +1006,8 @@ def main():
         summary.update(schema="ps2-vu1-clz-experiment-v1", diagnostic_only=False)
     if a.native_target_prior:
         summary.update(schema="ps2-vu1-native-target-v1", diagnostic_only=False)
+    if a.host_target_prior:
+        summary.update(schema="ps2-host-native-target-v1", diagnostic_only=False)
     try:
         require(sha(a.p31) == P31_SHA, "P31 archive identity mismatch")
         with zipfile.ZipFile(a.p31) as archive:
@@ -1025,9 +1098,18 @@ def main():
                         if a.native_target_prior:
                             summary["p39_revalidation"] = authenticate_p39(a.native_target_prior, reference,
                                 frozen, frozen_inventory, p34, p36)
-                        control, candidate, candidate_dir, profile = prepare(a, root, env, inventory,
-                            frozen_inventory, p36, build["shared_dependency_sha256"], archived, summary,
-                            native_target=bool(a.native_target_prior))
+                        if a.host_target_prior:
+                            from host_native_target import prepare_host_target
+                            p40 = authenticate_p40(a.host_target_prior, reference, frozen,
+                                                   frozen_inventory, p34, p36)
+                            summary["p40_revalidation"] = {"archive_sha256": P40_SHA,
+                                                           "revalidated_runs": 9, "performance_accepted": True}
+                            control, candidate, candidate_dir, profile = prepare_host_target(
+                                a, root, env, p40, p36, build["shared_dependency_sha256"], archived, summary)
+                        else:
+                            control, candidate, candidate_dir, profile = prepare(a, root, env, inventory,
+                                frozen_inventory, p36, build["shared_dependency_sha256"], archived, summary,
+                                native_target=bool(a.native_target_prior))
                         summary["saved_runner_only"] = False
                         a.runner = control
                 else:
@@ -1168,14 +1250,15 @@ def main():
         require(frozen == {k: sha(v) for k, v in inputs.items()} and
                 frozen_inventory == inventory_hashes(inventory), "input changed during experiment")
         if a.clz_prior:
-            experiment = summary["native_target_build" if a.native_target_prior else "clz_build"]
+            experiment = summary["host_target_build" if a.host_target_prior else
+                                 "native_target_build" if a.native_target_prior else "clz_build"]
             require(sha(control) == experiment["control_sha256"] and
                     sha(candidate) == experiment["candidate_sha256"] and
                     inventory_hashes(candidate_dir) == experiment["candidate_inventory_sha256"] and
                     sha(profile) == experiment["profile_sha256"], stage + " experiment inputs changed")
             for runner in (control, candidate):
                 require({x.name: sha(x) for x in runner.parent.glob("*.dll")} == build["shared_dependency_sha256"],
-                        "P39 runner dependencies changed")
+                        stage + " runner dependencies changed")
             summary["comparison"] = summarize_repeat_pgo_batch(summary["runs"])
         elif a.repeat_combined_pgo_prior:
             require(sha(a.runner) == p36["matched_host_pgo"]["runner_sha256"]["pgo"] and
