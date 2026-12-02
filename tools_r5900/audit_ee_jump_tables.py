@@ -48,6 +48,20 @@ def match(words, pc, read_word, executable):
             "table": table, "targets": targets}
 
 
+def match_store_delay_slot(words, pc, read_word, executable):
+    """Recognize the absolute-table shape when its branch slot is an SW."""
+    if len(words) != 10 or words[2] >> 26 != 43:
+        return None
+    normalized = list(words)
+    normalized[2] = 0
+    site = match(normalized, pc, read_word, executable)
+    if site is None:
+        return None
+    site['fallthrough'] = pc + 12
+    site['delay_slot_store'] = words[2]
+    return site
+
+
 def match_indexed_offset(words, pc, read_word, executable):
     # sltiu; beq; scaled-index delay slot; lui; addu; offset lw; jr; nop.
     guard, branch, slot, hi, add, load, jump, delay = words
@@ -307,6 +321,7 @@ def audit(data, cold, production):
     production_instruction_ownership = instruction_owner_metrics(production)
     sites = []
     indexed_offset_sites = []
+    store_delay_sites = []
     post_delay_sites = []
     for start, end, off, flags in segments:
         if not flags & 1 or start & 3:
@@ -334,6 +349,24 @@ def audit(data, cold, production):
             continue
         raw = tuple(w[0] for w in struct.iter_unpack(
             '<I', data[off:off + ((end-start)//4)*4]))
+        for i in range(len(raw) - 9):
+            if raw[i] >> 26 != 11:
+                continue
+            store_site = match_store_delay_slot(
+                raw[i:i+10], start + 4*i, read_word, executable)
+            if store_site:
+                store_site['dispatch_block_known'] = (
+                    store_site['fallthrough'] in cb and
+                    store_site['dispatch'] in cb)
+                store_site['table_writable'] = any(
+                    mapping(store_site['table'] + 4*j)[3] & 2
+                    for j in range(len(store_site['targets'])))
+                store_delay_sites.append(store_site)
+    for start, end, off, flags in segments:
+        if not flags & 1 or start & 3:
+            continue
+        raw = tuple(w[0] for w in struct.iter_unpack(
+            '<I', data[off:off + ((end-start)//4)*4]))
         for i in range(len(raw) - 8):
             if raw[i] >> 26 != 11:
                 continue
@@ -351,8 +384,12 @@ def audit(data, cold, production):
     anchored = {t for s in sites if s['dispatch_block_known'] for t in s['targets']}
     indexed_candidates = {t for s in indexed_offset_sites for t in s['targets']}
     post_delay_candidates = {t for s in post_delay_sites for t in s['targets']}
+    store_delay_candidates = {
+        t for s in store_delay_sites for t in s['targets']}
     post_delay_anchored = {
         t for s in post_delay_sites if s['dispatch_block_known'] for t in s['targets']}
+    store_delay_anchored = {
+        t for s in store_delay_sites if s['dispatch_block_known'] for t in s['targets']}
     indexed_anchored = {
         t for s in indexed_offset_sites if s['dispatch_block_known'] for t in s['targets']}
     combined_anchored = anchored | indexed_anchored
@@ -366,10 +403,23 @@ def audit(data, cold, production):
         'post_delay_indexed_offset': target_ownership_metrics(
             post_delay_candidates, cold_block_owners, production_block_owners,
             cold_instruction_owners, production_instruction_owners),
+        'store_delay_slot_absolute': target_ownership_metrics(
+            store_delay_candidates, cold_block_owners, production_block_owners,
+            cold_instruction_owners, production_instruction_owners),
     }
     return {'schema': 'ee-bounded-jump-table-audit-v2', 'sites': sites,
             'indexed_offset_sites': indexed_offset_sites,
             'post_delay_indexed_offset_sites': post_delay_sites,
+            'store_delay_slot_sites': store_delay_sites,
+            'store_delay_slot_site_count': len(store_delay_sites),
+            'store_delay_slot_anchored_site_count': sum(
+                site['dispatch_block_known'] for site in store_delay_sites),
+            'store_delay_slot_unique_targets': len(store_delay_candidates),
+            'store_delay_slot_anchored_targets': len(store_delay_anchored),
+            'store_delay_slot_missing_baseline_entries': sorted(
+                store_delay_candidates & (pe-ce)),
+            'store_delay_slot_missing_baseline_blocks': sorted(
+                store_delay_candidates & (pb-cb)),
             'post_delay_indexed_offset_site_count': len(post_delay_sites),
             'post_delay_indexed_offset_anchored_site_count': sum(
                 s['dispatch_block_known'] for s in post_delay_sites),
