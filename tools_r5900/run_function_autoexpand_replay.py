@@ -73,11 +73,11 @@ def main(argv=None):
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK_DIR)
     parser.add_argument("--memcard", type=Path, default=DEFAULT_MEMCARD)
-    parser.add_argument("--max-dispatches", type=int, default=None)
+    parser.add_argument("--max-dispatches", type=int, default=40_000_000)
     parser.add_argument("--emit-opt", type=int, choices=range(6), default=5)
     parser.add_argument("--emit-jobs", type=int, choices=range(1, 33), default=8)
     parser.add_argument("--speed-percent", type=int, choices=range(1001), default=0)
-    parser.add_argument("--timeout-seconds", type=int, default=None)
+    parser.add_argument("--timeout-seconds", type=int, default=600)
     parser.add_argument("--auto-expand", type=int, default=128)
     parser.add_argument("--auto-expand-table", type=int, default=24)
     parser.add_argument(
@@ -126,9 +126,17 @@ def main(argv=None):
         "PS2_RTC_FIXED_UTC": "1795671645",
         "PS2_IDLE_SKIP": "1",
         "PS2_GS_PACKED_DIRECT": "1",
-        "PS2_VU1_AOT": "static",
-        "PS2_VU1_REQUIRE_NATIVE": "1",
         "PS2_HOST_AUDIO": "0",
+        "PS2_EE_DIRECT_DISPATCH": "1",
+        "PS2_VU1_ASYNC": "1",
+        "PS2_GS_ASYNC": "1",
+        "PS2_GS_GPU_VRAM": "1",
+        "PS2_GIF_IMAGE_DIGEST": "0",
+        "PS2_TRACE_BUFFERED": "1",
+        "PS2_REPORT_SNAPSHOT_MS": "2000",
+        "PS2_REPORT_PROGRESS_EVERY": "8192",
+        "PS2_DISPATCH_TRACE_EVERY": "1024",
+        "PS2_WINDOW_PUMP_STRIDE": "64",
         "PS2_RUNTIME_PROFILE": "0",
         "PS2_REPORT_HOTSPOTS": "0",
         "PS2_REPORT_BOUNDARY_TIMING": "0",
@@ -140,22 +148,6 @@ def main(argv=None):
         "PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP": "0",
     })
     env["PS2_PAD0_REPLAY"] = str(recording)
-    rom0 = env.get("PS2_IOP_ROM0")
-    if rom0:
-        rom0_path = Path(rom0).expanduser().resolve()
-        if not rom0_path.is_file():
-            raise ValueError(f"PS2_IOP_ROM0 does not exist: {rom0_path}")
-        env["PS2_IOP_ROM0"] = str(rom0_path)
-    else:
-        cached_rom0 = ROOT / "build" / "openps2bios" / "rom0.bin"
-        if cached_rom0.is_file():
-            env["PS2_IOP_ROM0"] = str(cached_rom0.resolve())
-        else:
-            raise ValueError(
-                "A full recorded gameplay replay requires a local IOP ROM0. "
-                "Set PS2_IOP_ROM0 or place the verified image at "
-                f"{cached_rom0}; the ELF-only HLE run does not start IOP modules."
-            )
     for name in (
         "PS2_PAD0_SCRIPT", "PS2_PAD0_RECORD",
         "PS2_PAD0_CROSS_FIRST_POLL", "PS2_PAD0_CROSS_POLL_COUNT",
@@ -223,6 +215,7 @@ def main(argv=None):
         "--session-dir", str(work_dir / "session"),
         "--no-recompile",
         "--replay-provenance",
+        "--skip-headless-expansion",
         "--expansion-passes=8",
         f"--expansion-per-pass={args.auto_expand}",
         "--hle-startup",
