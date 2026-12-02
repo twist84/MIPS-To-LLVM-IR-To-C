@@ -53,6 +53,70 @@ def exact_owners(metadata, addresses):
     return {address: sorted(names) for address, names in owners.items()}
 
 
+def direct_target(pc, word, opcode):
+    return (((pc + 4) & 0xf0000000) | ((word & 0x03ffffff) << 2)
+            if word >> 26 == opcode else None)
+
+
+def tail_transfers(left, right, delta, writes, owners):
+    """Recognize only straight-line injected JAL wrappers ending in a J tail."""
+    if not delta["removed"] or not delta["added"]:
+        return []
+    old = {Path(fn["ir_path"]).name: fn for fn in left["functions"]}
+    new = {Path(fn["ir_path"]).name: fn for fn in right["functions"]}
+    rows = {int(row["address"], 0): row for row in writes if row["executable"]}
+    changed_pcs = {pc for pc, row in rows.items() if row["old_word"] != row["new_word"]}
+    def pcs(fn, key):
+        return {int(pc, 0) for pc in fn[key]}
+    transfers = []
+    for removed in delta["removed"]:
+        original = old[removed]
+        entry = int(original["vaddr"], 0)
+        original_pcs = pcs(original, "owned_instruction_pcs")
+        blocks = pcs(original, "block_pcs")
+        if entry not in blocks or not blocks <= original_pcs or original_pcs & changed_pcs:
+            continue
+        candidates = []
+        for added in delta["added"]:
+            wrapper = new[added]
+            start = int(wrapper["vaddr"], 0)
+            extra = pcs(wrapper, "owned_instruction_pcs") - original_pcs
+            if (not original_pcs <= pcs(wrapper, "owned_instruction_pcs") or
+                    pcs(wrapper, "block_pcs") != blocks | {start} or start in original_pcs or
+                    not extra or min(extra) != start or max(extra) - start > 256 or
+                    extra != set(range(start, max(extra) + 4, 4)) or not extra <= rows.keys()):
+                continue
+            tail = max(extra) - 4
+            if (tail < start or any(int(rows[pc]["old_word"], 0) != 0 for pc in extra) or
+                    direct_target(tail, int(rows[tail]["new_word"], 0), 2) != entry or
+                    int(rows[tail + 4]["new_word"], 0) != 0):
+                continue
+            # No control transfers or other unsupported instructions inside the wrapper prefix.
+            # Only non-trapping integer shifts, addu and addiu are accepted for now.
+            def straight(word):
+                if word >> 26 == 9:
+                    return (word >> 16) & 31 != 31
+                return (word >> 26 == 0 and (word & 63) in (0, 2, 3, 33) and
+                        (word >> 11) & 31 != 31)
+            if any(not straight(int(rows[pc]["new_word"], 0)) for pc in extra if pc < tail):
+                continue
+            redirects = []
+            for pc, row in rows.items():
+                if (direct_target(pc, int(row["old_word"], 0), 3) == entry and
+                        direct_target(pc, int(row["new_word"], 0), 3) == start and
+                        set(owners["original"].get(row["address"], [])) &
+                        set(owners["projected"].get(row["address"], []))):
+                    redirects.append(row["address"])
+            if redirects:
+                candidates.append({"removed": removed, "owner": added, "entry": f"0x{entry:08X}",
+                                   "wrapper": f"0x{start:08X}", "tail": f"0x{tail:08X}",
+                                   "redirects": sorted(redirects), "retained_instructions": len(original_pcs),
+                                   "retained_blocks": len(blocks)})
+        if len(candidates) == 1:
+            transfers.append(candidates[0])
+    return [row for row in transfers if sum(other["owner"] == row["owner"] for other in transfers) == 1]
+
+
 def check_delta(left, right, left_hashes, right_hashes, writes):
     delta = inventory_delta(left_hashes, right_hashes)
     addresses = [row["address"] for row in writes
@@ -61,7 +125,10 @@ def check_delta(left, right, left_hashes, right_hashes, writes):
               "projected": exact_owners(right, addresses)}
     affected = {name for arm in owners.values() for names in arm.values() for name in names}
     changed = set(delta["changed"] + delta["added"] + delta["removed"])
+    transfers = tail_transfers(left, right, delta, writes, owners)
+    affected.update(row["removed"] for row in transfers)
     return {"delta": delta, "owners": owners,
+            **({"tail_transfers": transfers} if transfers else {}),
             "uncovered": [pc for pc in addresses if not owners["projected"][pc]],
             "unchanged_affected": sorted(affected - changed),
             "unattributed_changes": sorted(changed - affected),
@@ -101,7 +168,8 @@ def control_receipt(source, inputs):
     record = shared_ir.read_json(marker)
     saved, native = record["inputs"], record["native"]
     tooling = dict(saved["tooling"])
-    if tooling.get("refresh_ps2_patch_ir.py") == LEGACY_CONTROL_TOOL:
+    if tooling.get("refresh_ps2_patch_ir.py") in (LEGACY_CONTROL_TOOL,
+                                                    "ea102bd96239b98b958738db18e79586e0aba419eb8a0477a1786bee0858b2e7"):
         tooling["refresh_ps2_patch_ir.py"] = inputs["tooling"]["refresh_ps2_patch_ir.py"]
     if (record["schema"] != "ps2-matched-patch-ir-v1" or record["complete"] is not True or
             record["runtime_executed"] is not False or record["key"] != digest_json(saved) or

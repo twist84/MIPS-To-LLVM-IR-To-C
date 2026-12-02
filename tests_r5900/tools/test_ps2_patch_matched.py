@@ -51,6 +51,48 @@ class MatchedPatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             exact_owners(meta, ["0x1004"])
 
+    def test_tail_jump_ownership_transfer(self):
+        from copy import deepcopy
+        def fn(name, entry, blocks, owned):
+            return {"ir_path": name, "vaddr": hex(entry), "block_pcs": list(map(hex, blocks)),
+                    "owned_instruction_pcs": list(map(hex, owned)), "insn_count": len(owned)}
+        def write(pc, old, new):
+            return {"address": hex(pc), "executable": True, "old_word": hex(old), "new_word": hex(new)}
+        caller = fn("caller.ll", 0x1000, [0x1000], [0x1000, 0x1004])
+        callee = fn("callee.ll", 0x2000, [0x2000, 0x2008], [0x2000, 0x2004, 0x2008, 0x200c])
+        wrapper = fn("wrapper.ll", 0x3000, [0x2000, 0x2008, 0x3000],
+                     [0x2000, 0x2004, 0x2008, 0x200c, 0x3000, 0x3004, 0x3008])
+        left = {"functions": [caller, callee]}
+        right = {"functions": [caller, wrapper]}
+        old, new = {"caller.ll": "a", "callee.ll": "b"}, {"caller.ll": "c", "wrapper.ll": "d"}
+        writes = [write(0x1000, 0x0c000800, 0x0c000c00), write(0x3000, 0, 0x24a50040),
+                  write(0x3004, 0, 0x08000800), write(0x3008, 0, 0)]
+        result = check_delta(left, right, old, new, writes)
+        self.assertEqual(result["unattributed_changes"], [])
+        self.assertEqual(result["tail_transfers"][0]["retained_instructions"], 4)
+        self.assertEqual(result["tail_transfers"][0]["retained_blocks"], 2)
+        for index, field, value in ((0, "old_word", "0x0c000801"),
+                                     (1, "new_word", "0x24bf0040"),  # writes RA
+                                     (1, "new_word", "0x10000001"),  # branch
+                                     (1, "old_word", "0x1"),
+                                     (2, "new_word", "0x0c000800"),  # JAL, not J
+                                     (2, "new_word", "0x08000801"),
+                                     (3, "new_word", "0x24a50040")):
+            with self.subTest(index=index, value=value):
+                bad = deepcopy(writes)
+                bad[index][field] = value
+                self.assertIn("callee.ll", check_delta(left, right, old, new, bad)["unattributed_changes"])
+        for field, value in (("owned_instruction_pcs", ["0x2000", "0x2008", "0x200c", "0x3000", "0x3004", "0x3008"]),
+                             ("block_pcs", ["0x2000", "0x3000"])):
+            with self.subTest(field=field):
+                bad = deepcopy(right)
+                bad["functions"][1][field] = value
+                if field == "owned_instruction_pcs":
+                    bad["functions"][1]["insn_count"] = len(value)
+                self.assertIn("callee.ll", check_delta(left, bad, old, new, writes)["unattributed_changes"])
+        self.assertNotIn("tail_transfers", check_delta(left, right, old, new,
+                         writes + [write(0x2004, 0, 1)]))
+
     def test_real_native_reuse(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
