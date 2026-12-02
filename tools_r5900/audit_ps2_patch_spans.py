@@ -6,6 +6,7 @@ This is read-only evidence, not authority to execute unowned guest RAM as data.
 import argparse
 from dataclasses import asdict
 import json
+import hashlib
 from pathlib import Path
 import sys
 
@@ -71,6 +72,25 @@ def classify(data, writes, metadata):
     return result
 
 
+def data_plan_bytes(rows):
+    """Only explicit timing-1 BSS/unmapped writes; all file-backed regions stay guarded."""
+    if not 0 < len(rows) <= 4096:
+        raise ValueError('invalid RAM-only patch count')
+    seen, lines = set(), []
+    for row in rows:
+        address, width, value = (row[key] for key in ('address', 'width', 'value'))
+        if (row['timing'] != 1 or row['classification'] not in ('bss_candidate', 'unmapped_ram_candidate') or
+                any(row['instruction_owners'].values()) or width not in (1, 2, 4) or
+                not 0 <= address <= EE_RAM_SIZE - width or not 0 <= value < 1 << (8 * width)):
+            raise ValueError(f'unsafe RAM-only patch at 0x{address:08X}')
+        span = set(range(address, address + width))
+        if seen & span:
+            raise ValueError('overlapping RAM-only patch')
+        seen.update(span)
+        lines.append(f'{address:08x} {width} {value:08x}')
+    return ('ps2-data-vsync-v1\n' + str(len(lines)) + '\n' + '\n'.join(lines) + '\n').encode('ascii')
+
+
 def original_inventory(generation, identity):
     marker = generation / 'matched-comparison.json'
     report = ir.read_json(marker)
@@ -97,6 +117,7 @@ def main():
     parser.add_argument('--patch-dir', type=Path, default=RUNTIME_DIR / 'patches')
     parser.add_argument('--generation', required=True, type=Path)
     parser.add_argument('--group', action='append', default=[])
+    parser.add_argument('--data-plan', type=Path, help='Write a fresh bounded RAM-only timing-1 pilot plan; requires explicit groups')
     args = parser.parse_args()
     try:
         elf = args.elf.resolve(strict=True)
@@ -107,6 +128,8 @@ def main():
             raise ValueError('no CRC-matched PNACH')
         raw = path.read_bytes()
         patch = parse_pnach(raw)
+        if args.data_plan is not None and not args.group:
+            raise ValueError('--data-plan requires explicit --group selection')
         groups = args.group or [group.name for group in patch.groups if group.writes]
         writes = select_groups(patch, groups)
         metadata, reference = original_inventory(args.generation.resolve(strict=True), identity)
@@ -116,9 +139,17 @@ def main():
             row['group'] = group_by_line[row['line']]
         if elf.read_bytes() != data or path.read_bytes() != raw or game_identity(elf)[1] != identity:
             raise ValueError('patch span inputs changed')
+        plan_info = {}
+        if args.data_plan is not None:
+            plan = data_plan_bytes(rows)
+            output = args.data_plan.absolute()
+            # Exclusive creation preserves all existing publications and inputs.
+            with output.open('xb') as stream:
+                stream.write(plan)
+            plan_info = {'data_plan': str(output), 'data_plan_sha256': hashlib.sha256(plan).hexdigest()}
         print(json.dumps({'schema': 'ps2-patch-span-audit-v1', 'original_elf': identity,
                           'patch_sha256': patch.sha256, 'ownership': reference, 'groups': groups,
-                          'writes': rows, 'runtime_launch_allowed': False}, indent=2))
+                          'writes': rows, **plan_info, 'runtime_launch_allowed': False}, indent=2))
         return 0
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         parser.exit(1, f'Patch span audit refused: {error}\n')

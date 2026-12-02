@@ -1,4 +1,5 @@
 #include "ee_patch_vsync.h"
+#include "ee_data_patch_vsync.h"
 
 #include <cstdio>
 
@@ -69,6 +70,50 @@ int main()
         !legacy.apply_field(memory) || memory.read32(4u) != 0u)
     {
         return fail("legacy full-word plan refused");
+    }
+    ee::c_ee_data_patch_vsync data_patch;
+    const char* invalid_data[] = {
+        "ps2-data-vsync-v1\n0\n",
+        "ps2-data-vsync-v1\n1\n01ffffff 2 00000001\n",
+        "ps2-data-vsync-v1\n1\n00000004 1 00000100\n",
+        "ps2-data-vsync-v1\n2\n00000004 4 00000000\n00000007 1 00000000\n",
+        "ps2-data-vsync-v1\n1\n00000004 3 00000000\n",
+        "ps2-data-vsync-v1\n1\n00000004 1 00000000\nextra\n",
+    };
+    for (const char* text : invalid_data)
+    {
+        if (data_patch.parse(text) || data_patch.enabled())
+        {
+            return fail("invalid data plan retained");
+        }
+    }
+    if (!data_patch.parse("ps2-data-vsync-v1\n3\n00000005 1 00000012\n"
+                          "00000009 2 00003456\n000000fc 4 12345678\n"))
+    {
+        return fail("valid data plan refused");
+    }
+    ee::ee_memory small(0x20u);
+    small.write32(4u, 0xaabbccddu);
+    if (data_patch.apply_field(small) || small.read32(4u) != 0xaabbccddu ||
+        data_patch.fields_applied() != 0u)
+    {
+        return fail("data application was not atomic");
+    }
+    memory.write32(4u, 0xaabbccddu);
+    memory.write32(8u, 0xaabbccddu);
+    if (!data_patch.apply_field(memory) || memory.read32(4u) != 0xaabb12ddu)
+    {
+        return fail("data byte application failed");
+    }
+    if (memory.read32(8u) != 0xaa3456ddu || memory.read32(0xfcu) != 0x12345678u)
+    {
+        return fail("data halfword/word incorrect");
+    }
+    memory.write32(4u, 0x11223344u);
+    if (!data_patch.apply_field(memory) || memory.read32(4u) != 0x11221244u ||
+        data_patch.fields_applied() != 2u)
+    {
+        return fail("data repeat did not preserve guest neighbor bytes");
     }
     std::puts("EE VSync patch transaction passed");
     return 0;

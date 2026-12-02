@@ -14,12 +14,12 @@ def make_elf(path, increment):
     image = bytearray(0x150)
     image[:7] = b'\x7fELF\x01\x01\x01'
     struct.pack_into('<HHIIIIIHHHHHH', image, 16, 2, 8, 1, 0x100008, 52, 0, 0, 52, 32, 1, 0, 0, 0)
-    struct.pack_into('<IIIIIIII', image, 52, 1, 0x100, 0x100000, 0x100000, 0x50, 0x50, 5, 16)
+    struct.pack_into('<IIIIIIII', image, 52, 1, 0x100, 0x100000, 0x100000, 0x50, 0x100, 5, 16)
     # Call once before the first field, then run a bounded long loop that
     # advances across two guest fields, and call the same native target again.
-    words = {8: 0x0c040010, 12: 0, 16: 0x3c080040, 20: 0,
+    words = {8: 0x0c040010, 12: 0, 16: 0x3c080040, 20: 0x3c090010,
              24: 0x2508ffff, 28: 0x1500fffe, 32: 0, 36: 0x0c040010, 40: 0,
-             44: 0x02001021, 48: 8, 52: 0, 64: 0x26100000 | increment, 68: 0x03e00008, 72: 0}
+             44: 0x02001021, 48: 8, 52: 0x8d230080, 64: 0x26100000 | increment, 68: 0x03e00008, 72: 0}
     for offset, word in words.items():
         struct.pack_into('<I', image, 0x100 + offset, word)
     path.write_bytes(image)
@@ -89,6 +89,20 @@ def main():
         run(original + options + [patch[0]], 2)
         run(original + options + [patch[0], f'--patch-vsync-library={libraries["original"]}'], 2)
         run(original + options + patch + [f'--hot-expand-dir={root}'], 2)
+        data = root / 'data-vsync.txt'
+        data.write_bytes(b'ps2-data-vsync-v1\n3\n00100080 1 00000078\n00100081 2 00003456\n00100083 1 00000012\n')
+        data_option = [f'--patch-data-vsync-plan={data}']
+        before, _ = replay('data-before-field', original, 1, 0, data_option, budget=128)
+        assert 'EE data patch VSync summary: fields=0 writes=3' in before.stdout
+        result, state = replay('data-vsync', original, 2, 2, data_option)
+        assert state['gpr_lo'][3] == 0x12345678, state
+        assert result.stdout.count('EE data patch VSync: activated') == 1, result.stdout
+        assert 'EE data patch VSync summary: fields=2 writes=3' in result.stdout
+        run(original + options + patch + data_option, 2)
+        run(original + options + data_option + [f'--hot-expand-dir={root}'], 2)
+        data.write_bytes(b'ps2-data-vsync-v1\n1\n00100040 4 00000000\n')
+        result = run(original + options + data_option, 2)
+        assert 'EE data patch VSync plan rejected' in result.stderr
     print('EE executable VSync native transition passed')
 
 

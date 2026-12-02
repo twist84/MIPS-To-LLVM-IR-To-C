@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools_r5900'))
-from audit_ps2_patch_spans import classify
+from audit_ps2_patch_spans import classify, data_plan_bytes
 from test_elf_patch_projection import fixture
 from common.ps2_patches import PatchWrite
 
@@ -29,6 +29,22 @@ class SpanTests(unittest.TestCase):
         self.assertEqual(classify(data, [writes[3]], {'functions': [
             {'ir_path': 'dynamic.ll', 'owned_instruction_pcs': ['0x300000'], 'insn_count': 1}]})[0]['classification'],
             'owned_outside_elf_review')
+
+    def test_data_plan(self):
+        data = fixture([])
+        metadata = {'functions': []}
+        writes = [PatchWrite(1, 0x100021, 0x12, 1, 1),
+                  PatchWrite(1, 0x300003, 0x3456, 2, 2),
+                  PatchWrite(1, 0x300008, 0x12345678, 3, 4)]
+        rows = classify(data, writes, metadata)
+        self.assertEqual(data_plan_bytes(rows),
+                         b'ps2-data-vsync-v1\n3\n00100021 1 00000012\n00300003 2 00003456\n00300008 4 12345678\n')
+        for invalid in ([], [rows[0], rows[0]], [dict(rows[0], timing=0)],
+                        [dict(rows[0], classification='nonexec_file_candidate')],
+                        [dict(rows[0], classification='unowned_executable_review')],
+                        [dict(rows[0], instruction_owners={'0x100020': ['code.ll']})]):
+            with self.assertRaises(ValueError):
+                data_plan_bytes(invalid)
 
     def test_protected_and_ambiguous(self):
         for data, address, expected in (
