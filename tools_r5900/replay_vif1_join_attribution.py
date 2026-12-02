@@ -8,6 +8,8 @@ must reproduce the exact normalized report, raw trace and framebuffer.
 import argparse
 import hashlib
 import json
+import os
+import re
 from pathlib import Path
 import subprocess
 import zipfile
@@ -22,6 +24,7 @@ P31_SHA = "32c08061dab20dbaaf83e1472bfe8c2bf0e936e451f65298857e1bf12a4e5a21"
 P32_SHA = "941da805bdd97cf14745039821eafd2c664e57bc5a59cc953baf1b4b254d8dc9"
 P33_SHA = "c570df219c8b5dd94c07378d5aa2d8168ea37c8b5c180cd3bb39d261d46d8bbf"
 P34_SHA = "03388628a5d510c9e64843341b5a217aaf93ac3f03a7aa6d261c8e31f9807f5f"
+P35_SHA = "89862109d95e1affc63b200c968b2be6633040cc086a3b682620393f7ab40da9"
 SOURCES = ("direct", "background", "field", "status_read", "ordered_read",
            "ordered_write", "crt", "dma_write", "path3_launch", "vu0_sync", "cmsar1")
 REASONS = ("requested", "dmac17", "dmac18", "intc0", "intc5", "path3_active")
@@ -311,6 +314,205 @@ def summarize_batch_comparison(rows):
                              for key in groups[0]["metrics"]} for arm in ("b8", "b32")}}
 
 
+def authenticate_p35(path, reference, frozen, inventory, p34):
+    require(sha(path) == P35_SHA, "P35 archive identity mismatch")
+    with zipfile.ZipFile(path) as archive:
+        require(archive.testzip() is None, "P35 CRC failure")
+        audit = json.loads(archive.read("join-attribution.json"))
+        require(audit["schema"] == "ps2-vif1-batch-comparison-v1" and
+                audit["error"] is None and audit["observed_equivalence"] is True and
+                audit["saved_runner_only"] is True and audit["inputs"] == frozen and
+                audit["inventory_sha256"] == inventory and
+                audit["runner_sha256"] == p34["runner_sha256"] and
+                audit["runner_dependency_sha256"] == p34["runner_dependency_sha256"] and
+                audit["p34_revalidation"] == {"archive_sha256": P34_SHA, "revalidated_runs": 3},
+                "P35 receipt differs")
+        for name in ("report.json", "stdout.log", "gs-webgpu.ppm"):
+            require(archive.read("p22-reference/" + name) == (reference / name).read_bytes(),
+                    "P35 reference differs: " + name)
+        expected = normalize(json.loads((reference / "report.json").read_bytes()))
+        trace = raw_trace(reference / "stdout.log")
+        image = sha(reference / "gs-webgpu.ppm")
+        order = batch_comparison_order()
+        require(len(audit["runs"]) == len(order), "P35 run inventory differs")
+        for row, (group, arm, limit) in zip(audit["runs"], order):
+            name = f"g{group}-{arm}"
+            require(row["name"] == name and row["comparison_group"] == group and
+                    row["comparison_arm"] == arm and not row["profile_enabled"] and
+                    row["returncode"] == 4 and row["observed_equivalence"], "P35 run receipt differs")
+            prefix = name + "/"
+            raw = archive.read(prefix + "report.json")
+            report = json.loads(raw)
+            require(hashlib.sha256(raw).hexdigest() == row["report_sha256"] and
+                    hashlib.sha256(archive.read(prefix + "gs-webgpu.ppm")).hexdigest() ==
+                    row["image_sha256"] == image and report["vu1_worker"] == row["worker"],
+                    "P35 report/image/worker receipt differs")
+            require([line for line in archive.read(prefix + "stdout.log").splitlines()
+                     if line.startswith(b"dispatch=")] == trace, "P35 raw trace differs")
+            actual = normalize(report)
+            if limit:
+                require(reconcile_batched_worker(actual, expected, row, limit) ==
+                        row["batch_transport"] == p34["runs"][1 if limit == 8 else 2]["batch_transport"],
+                        "P35 transport differs")
+            require(actual == expected, "P35 architectural gate failed")
+        comparison = summarize_batch_comparison(audit["runs"])
+        require(comparison == audit["comparison"] and comparison["all_groups_above_noise"]["b32"],
+                "P35 performance gate failed")
+    return {"archive_sha256": P35_SHA, "revalidated_runs": 12}
+
+
+def pgo_comparison_order():
+    # A/A2: matched ThinLTO batch32. C/C2: PGO unbatched. B: PGO batch32.
+    orders = (("a", "c", "b", "a2", "c2"),
+              ("c2", "a2", "b", "c", "a"),
+              ("b", "a", "c2", "a2", "c"))
+    return [(group, arm, 32 if arm in ("a", "a2", "b") else 0)
+            for group, order in enumerate(orders, 1) for arm in order]
+
+
+def summarize_pgo_comparison(rows):
+    from statistics import mean
+    require(len(rows) == 15, "incomplete P36 comparison")
+    groups = []
+    for group in (1, 2, 3):
+        block = [r for r in rows if r["comparison_group"] == group]
+        arms = {r["comparison_arm"]: r for r in block}
+        require(len(block) == 5 and set(arms) == {"a", "a2", "c", "c2", "b"},
+                "incomplete or duplicate P36 comparison block")
+        metrics = {}
+        for key, getter, lower in (
+                ("wall_seconds", lambda r: r["wall_seconds"], True),
+                ("late_fields_per_second", lambda r: r["window"]["guest_fields_per_second"], False),
+                ("final_fields_per_second", lambda r: r["final_dispatch_window"]["guest_fields_per_second"], False)):
+            values = {arm: getter(row) for arm, row in arms.items()}
+            require(all(v > 0 for v in values.values()), "nonpositive timing")
+            evidence = {}
+            for label, pair in (("host_pgo", ("a", "a2")), ("batch32", ("c", "c2"))):
+                baseline = mean(values[x] for x in pair)
+                variation = abs(values[pair[0]] - values[pair[1]]) / baseline
+                gain = baseline / values["b"] - 1 if lower else values["b"] / baseline - 1
+                evidence[label] = {"baseline": baseline, "aa_variation": variation,
+                                   "gain": gain, "above_noise": gain > variation}
+            metrics[key] = {"values": values, **evidence}
+        groups.append({"group": group, "metrics": metrics})
+    return {"groups": groups, "all_groups_above_noise": {
+        label: all(g["metrics"][key][label]["above_noise"] for g in groups for key in g["metrics"])
+        for label in ("host_pgo", "batch32")},
+        "mean_gains": {label: {key: mean(g["metrics"][key][label]["gain"] for g in groups)
+                              for key in groups[0]["metrics"]} for label in ("host_pgo", "batch32")}}
+
+
+def build_matched_pgo(a, root, env, manifest, expected_dependencies, archived,
+                      reference, prior, p34, summary):
+    source = root / "r5900"
+    pin = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"],
+                                  text=True).strip()
+    require(pin == "ec08080e13040aad5a8efc68024237551449e44c",
+            "P36 requires the validated P34 R5900 pin")
+    subprocess.run(["git", "-C", str(source), "diff", "--quiet", "HEAD", "--"], check=True)
+    summary["r5900_source_sha"] = pin
+    isolated = a.out / "host-build"
+    config, _ = host_configuration(root, a.build_dir, isolated)
+    config += ["-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
+               "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF",
+               "-DEE_HOST_RUNTIME_IPO=ON", "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(manifest)]
+    compilers = [arg.split("=", 1)[1] for arg in config if arg.startswith("-DCMAKE_CXX_COMPILER=")]
+    require(len(compilers) == 1, "host PGO requires explicit Clang compiler")
+    compiler = Path(compilers[0]).resolve()
+    profdata = compiler.with_name("llvm-profdata.exe" if os.name == "nt" else "llvm-profdata")
+    versions = {name: subprocess.check_output([str(tool), "--version"], env=env,
+                stderr=subprocess.STDOUT).decode("utf-8", errors="replace")
+                for name, tool in (("clang", compiler), ("llvm-profdata", profdata))}
+    numbers = [re.search(r"(?i)\bversion\s+(\d+\.\d+\.\d+)", value) for value in versions.values()]
+    require(all(numbers) and numbers[0][1] == numbers[1][1], "Clang/profile tool versions differ")
+
+    def build(mode, profile=None):
+        args = [*config, "-DEE_HOST_RUNTIME_PGO=" + mode]
+        if profile is not None:
+            args.append("-DEE_HOST_RUNTIME_PGO_DATA=" + str(profile))
+        for name, command in (("configure", args),
+                              ("build", ["cmake", "--build", str(isolated), "--config", "Release",
+                                         "--target", "ee_game_runner", "--parallel", str(a.jobs), "--verbose"])):
+            log = a.out / ("host-pgo-" + mode.lower() + "-" + name + ".log")
+            archived.append(log)
+            with log.open("wb") as output:
+                subprocess.run(command, env=env, stdout=output, stderr=subprocess.STDOUT, check=True)
+        log = (a.out / ("host-pgo-" + mode.lower() + "-build.log")).read_bytes()
+        require(b"-flto=thin" in log, "missing host ThinLTO evidence")
+        if mode != "OFF":
+            marker = ("Host runtime PGO: " + mode + " (Release)").encode()
+            flag = b"-fprofile-instr-generate" if mode == "GENERATE" else b"-fprofile-instr-use="
+            require(marker in (a.out / ("host-pgo-" + mode.lower() + "-configure.log")).read_bytes()
+                    and flag in log, "missing host PGO build evidence")
+        if mode != "GENERATE":
+            require(b"-fprofile-instr-generate" not in log, "instrumentation leaked into measured runner")
+        if mode != "USE":
+            require(b"-fprofile-instr-use=" not in log, "unexpected PGO use in control/training build")
+        runner = save_runner(isolated, a.out / ("runner-pgo-" + mode.lower()))
+        require({x.name: sha(x) for x in runner.parent.glob("*.dll")} == expected_dependencies,
+                "host PGO changed shared dependencies")
+        return runner
+
+    thin = build("OFF")
+    generated = build("GENERATE")
+    profile_dir = a.out / "host-pgo-profile"
+    profile_dir.mkdir()
+    raw = profile_dir / "training.profraw"
+    merged = profile_dir / "training.profdata"
+    training_env = dict(env, LLVM_PROFILE_FILE=str(raw), PS2_VU1_DETERMINISTIC_JOIN="0",
+                        PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN="1",
+                        PS2_VIF1_JOIN_PROFILE="0", PS2_VIF1_DETERMINISTIC_BATCH="1",
+                        PS2_VIF1_BATCH_VU1_LAUNCHES="1", PS2_VIF1_BATCH_VU1_LIMIT="32",
+                        PS2_VIF1_BATCH_VU1_PROBE="0")
+    a.runner = generated
+    folder = a.out / "host-pgo-training"
+    print("P36: deterministic batch32 host PGO training (not measured)", flush=True)
+    row = run_one(a, a.ee_library, folder, training_env)
+    archived.extend(path for path in folder.iterdir() if path.is_file())
+    summary["training"] = row
+    require(row["returncode"] == 4 and terminal_budget(folder, a.max_dispatches), "training incomplete")
+    row.update(validate_gameplay(folder, row, a.max_dispatches, *prior["requested_fields"],
+                                 1, 1, 0, 0, False, 1, 0, 32,
+                                 deterministic_join=0, observation_join=1))
+    stdout = (folder / "stdout.log").read_bytes().splitlines()
+    require(b"VIF1 deterministic batch: 1" in stdout and
+            any(line.startswith(b"GS async: enabled") for line in stdout), "training policy differs")
+    actual = normalize(json.loads((folder / "report.json").read_bytes()))
+    expected = normalize(json.loads((reference / "report.json").read_bytes()))
+    row["batch_transport"] = reconcile_batched_worker(actual, expected, row, 32)
+    require(row["batch_transport"] == p34["runs"][2]["batch_transport"] and actual == expected and
+            raw_trace(folder / "stdout.log") == raw_trace(reference / "stdout.log") and
+            sha(folder / "gs-webgpu.ppm") == sha(reference / "gs-webgpu.ppm"),
+            "instrumented training failed exact architectural gate")
+    row["observed_equivalence"] = True
+    require(raw.is_file() and raw.stat().st_size > 0, "host training profile missing")
+    archived.append(raw)
+    merge_log = a.out / "host-pgo-merge.log"
+    archived.append(merge_log)
+    with merge_log.open("wb") as log:
+        subprocess.run([str(profdata), "merge", "-o", str(merged), str(raw)], env=env,
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
+    archived.append(merged)
+    counts = subprocess.check_output([str(profdata), "show", "--counts", str(merged)],
+                                     env=env, stderr=subprocess.STDOUT)
+    counts_log = a.out / "host-pgo-profile-counts.log"
+    counts_log.write_bytes(counts)
+    archived.append(counts_log)
+    for pattern in (rb"Total functions:\s*([0-9]+)", rb"Maximum function count:\s*([0-9]+)"):
+        match = re.search(pattern, counts)
+        require(match is not None and int(match[1]) > 0, "host PGO profile has no counts")
+    profile_hashes = {"raw": sha(raw), "merged": sha(merged)}
+    trained = build("USE", merged)
+    hashes = {label: sha(runner) for label, runner in
+              (("thinlto", thin), ("generate", generated), ("pgo", trained))}
+    require(len(set(hashes.values())) == 3, "host PGO binaries must differ")
+    require(profile_hashes == {"raw": sha(raw), "merged": sha(merged)}, "host profile changed")
+    summary["matched_host_pgo"] = {"runner_sha256": hashes, "profile_sha256": profile_hashes,
+                                    "tool_versions": versions, "training_excluded": True,
+                                    "training_policy": "deterministic-observation-batch32"}
+    return thin, trained
+
+
 def inventory_hashes(directory):
     return {path.relative_to(directory).as_posix(): sha(path)
             for path in sorted(directory.rglob("*")) if path.is_file()}
@@ -326,7 +528,9 @@ def main():
     parser.add_argument("--dependency-shadow-prior", type=Path, help="P32 archive; run deterministic dependency/batch shadow")
     parser.add_argument("--deterministic-batch-prior", type=Path, help="P33 archive; test actual deterministic batching")
     parser.add_argument("--batch-comparison-prior", type=Path, help="P34 archive; reuse its retained runner for repeated A/A/B8/B32")
+    parser.add_argument("--combined-batch-pgo-prior", type=Path, help="P35 archive; matched new host ThinLTO/PGO builds with deterministic batch32")
     a = parser.parse_args()
+    require(not a.combined_batch_pgo_prior or a.batch_comparison_prior, "P36 requires P34, P33 and P32 archives")
     require(not a.batch_comparison_prior or a.deterministic_batch_prior, "P35 requires P33 and P32 archives")
     require(not a.deterministic_batch_prior or a.dependency_shadow_prior, "P34 also requires the P32 archive")
     for name in ("p31", "p19", "elf", "disc", "recording", "ee_library", "out", "build_dir"):
@@ -338,7 +542,7 @@ def main():
     a.out.mkdir(parents=True)
     summary = {"schema": "ps2-vif1-join-attribution-v1", "diagnostic_only": True, "runs": [], "error": None}
     archived = []
-    stage = "P35" if a.batch_comparison_prior else "P34" if a.deterministic_batch_prior else "P33" if a.dependency_shadow_prior else "P32"
+    stage = "P36" if a.combined_batch_pgo_prior else "P35" if a.batch_comparison_prior else "P34" if a.deterministic_batch_prior else "P33" if a.dependency_shadow_prior else "P32"
     if a.dependency_shadow_prior:
         summary["schema"] = "ps2-vif1-dependency-shadow-v1"
     if a.deterministic_batch_prior:
@@ -346,6 +550,8 @@ def main():
     if a.batch_comparison_prior:
         summary["schema"] = "ps2-vif1-batch-comparison-v1"
         summary["diagnostic_only"] = False
+    if a.combined_batch_pgo_prior:
+        summary["schema"] = "ps2-vif1-combined-batch-pgo-v1"
     try:
         require(sha(a.p31) == P31_SHA, "P31 archive identity mismatch")
         with zipfile.ZipFile(a.p31) as archive:
@@ -407,14 +613,24 @@ def main():
         env.update(fastmem_environment("baseline"))
         for key in ("LLVM_PROFILE_FILE", "PS2_VU1_WORKER_PROFILE_WINDOW"):
             env.pop(key, None)
+        a.max_dispatches = 40000000
+        a.timeout_seconds = 600
         if a.batch_comparison_prior:
             p34 = authenticate_p34(a.batch_comparison_prior, reference, frozen, frozen_inventory)
             summary["p34_revalidation"] = {"archive_sha256": P34_SHA, "revalidated_runs": 3}
-            a.runner = a.batch_comparison_prior.resolve().with_suffix("") / "runner" / "ee_game_runner.exe"
-            require(sha(a.runner) == p34["runner_sha256"], "retained P34 runner identity mismatch")
-            require({x.name: sha(x) for x in a.runner.parent.glob("*.dll")} ==
-                    p34["runner_dependency_sha256"], "retained P34 dependencies differ")
-            summary["saved_runner_only"] = True
+            if a.combined_batch_pgo_prior:
+                summary["p35_revalidation"] = authenticate_p35(
+                    a.combined_batch_pgo_prior, reference, frozen, frozen_inventory, p34)
+                thin, trained = build_matched_pgo(a, root, env, manifest,
+                    build["shared_dependency_sha256"], archived, reference, prior, p34, summary)
+                summary.update(host_pgo_retrained=True, host_pgo_used=True, saved_runner_only=False)
+                a.runner = thin
+            else:
+                a.runner = a.batch_comparison_prior.resolve().with_suffix("") / "runner" / "ee_game_runner.exe"
+                require(sha(a.runner) == p34["runner_sha256"], "retained P34 runner identity mismatch")
+                require({x.name: sha(x) for x in a.runner.parent.glob("*.dll")} ==
+                        p34["runner_dependency_sha256"], "retained P34 dependencies differ")
+                summary["saved_runner_only"] = True
         else:
             isolated = a.out / "host-build"
             config, _ = host_configuration(root, a.build_dir, isolated)
@@ -454,7 +670,8 @@ def main():
                     ("batch-limit32", 1, 1, 0, 32))
         comparison = {}
         if a.batch_comparison_prior:
-            for group, arm, limit in batch_comparison_order():
+            order = pgo_comparison_order() if a.combined_batch_pgo_prior else batch_comparison_order()
+            for group, arm, limit in order:
                 comparison[f"g{group}-{arm}"] = (group, arm, limit)
             arms = tuple((name, 1, 0, 0, limit or 8) for name, (_, _, limit) in comparison.items())
         for name, observation, enabled, probe, limit in arms:
@@ -466,6 +683,8 @@ def main():
                            PS2_VIF1_JOIN_PROFILE=str(enabled),
                            PS2_VIF1_DETERMINISTIC_BATCH=str(batch), PS2_VIF1_BATCH_VU1_LAUNCHES=str(batch),
                            PS2_VIF1_BATCH_VU1_PROBE=str(probe), PS2_VIF1_BATCH_VU1_LIMIT=str(limit))
+            if a.combined_batch_pgo_prior:
+                a.runner = thin if comparison[name][1] in ("a", "a2") else trained
             print(stage + ":", name, flush=True)
             row = run_one(a, a.ee_library, folder, arm_env)
             archived.extend(path for path in folder.iterdir() if path.is_file())
@@ -473,6 +692,8 @@ def main():
             row = summary["runs"][-1]
             if comparison:
                 row["comparison_group"], row["comparison_arm"], _ = comparison[name]
+            if a.combined_batch_pgo_prior:
+                row["runner_sha256"] = sha(a.runner)
             require(row["returncode"] == 4 and terminal_budget(folder, a.max_dispatches),
                     name + ": incomplete execution")
             row.update(validate_gameplay(folder, row, a.max_dispatches, *prior["requested_fields"],
@@ -508,7 +729,7 @@ def main():
                 row["batch_transport"] = reconcile_batched_worker(actual, expected_report, row, limit)
                 if comparison:
                     require(row["batch_transport"] == p34["runs"][1 if limit == 8 else 2]["batch_transport"],
-                            "P35 transport differs from P34")
+                            stage + " transport differs from P34")
             differences = sorted(k for k in actual.keys() | expected_report.keys()
                                  if k not in actual or k not in expected_report or actual[k] != expected_report[k])
             row["normalized_report_different_keys"] = differences
@@ -518,7 +739,16 @@ def main():
             require(row["observed_equivalence"], name + ": architectural equivalence failed")
         require(frozen == {k: sha(v) for k, v in inputs.items()} and
                 frozen_inventory == inventory_hashes(inventory), "input changed during experiment")
-        if comparison:
+        if a.combined_batch_pgo_prior:
+            for label, runner in (("thinlto", thin), ("pgo", trained)):
+                require(sha(runner) == summary["matched_host_pgo"]["runner_sha256"][label] and
+                        {x.name: sha(x) for x in runner.parent.glob("*.dll")} == build["shared_dependency_sha256"],
+                        "P36 measured runner changed")
+            require(summary["matched_host_pgo"]["profile_sha256"] == {
+                    "raw": sha(a.out / "host-pgo-profile" / "training.profraw"),
+                    "merged": sha(a.out / "host-pgo-profile" / "training.profdata")}, "P36 profile changed")
+            summary["comparison"] = summarize_pgo_comparison(summary["runs"])
+        elif comparison:
             require(sha(a.runner) == p34["runner_sha256"] and
                     {x.name: sha(x) for x in a.runner.parent.glob("*.dll")} == p34["runner_dependency_sha256"],
                     "retained P34 runner changed during comparison")
