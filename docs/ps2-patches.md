@@ -46,3 +46,9 @@ py -3.12 tools_r5900\compare_ps2_patch_ir.py PS2_GAME\SLUS_214.42 --projection r
 ```
 
 The tool reconstructs the entire projected image from the original ELF and current CRC-matched PNACH, verifies the receipt and every output byte, and uses the same existing ee_recomp binary for full discovery in both arms. It creates a fresh directory under generated/patches/<original-game-key>/<24-hex-key>, keyed by full projection provenance, recompiler SHA-256 and lowering source fingerprints. No production cache or prior generation is reused or overwritten. Existing output is refused. The comparison report distinguishes unchanged, changed, added and removed IR modules, and reports block-PC ownership and uncovered patch writes. Raw IR differences alone are not proof of semantic differences. Discovery is not complete dynamic reachability, and no native object emission or execution is performed. Return comparison.json and, if discovery fails, the corresponding discovery.log only; do not upload retail ELF or generated IR.
+
+### P3a instruction evidence
+
+The recompiler's block_pcs inventory contains block entry addresses only. It must not be interpreted as complete instruction coverage. audit_ps2_patch_ir.py scans the retained IR for the emitter's instruction comments, recomputes the inventory delta, verifies metadata hashes and projection provenance, and writes a separate instruction-audit.json. Positive comment matches identify modules containing the instruction; missing comments do not prove missing code (control-flow lowering can omit them). The original comparison receipt is preserved. No rediscovery or native emission is needed for this audit.
+
+P3b must validate native object manifests against exact source IR, compiler and target identity before reuse; the initial comparison's equality counts alone are not sufficient.
