@@ -364,6 +364,21 @@ entry:
             with self.assertRaises(ValueError):
                 parse_benchmark("\n".join(bad))
 
+    def test_native_ee_pc_ranking(self):
+        from replay_native_ee_attribution import rank_pc_csv
+        header = b"pc,calls,dispatches,instructions,idle_charged,native_boundary_ns,nested_ns\n"
+        first = b"0x1000,2,2,20,0,100,90\n"
+        second = b"0x2000,1,1,10,0,60,0\n"
+        rank = rank_pc_csv(header + first + second)
+        self.assertEqual(rank["total_exclusive_ns"], 70)
+        self.assertEqual(rank["top_by_exclusive"][0]["pc"], 0x2000)
+        self.assertEqual(rank["top_by_calls"][0]["pc"], 0x1000)
+        for raw in (header, header + first + first,
+                    header + b"0x1000,2,2,20,0,100,101\n",
+                    header + b"0x1000,2,2,20,21,100,0\n"):
+            with self.assertRaises(ValueError):
+                rank_pc_csv(raw)
+
 
 if __name__ == "__main__":
     unittest.main()
