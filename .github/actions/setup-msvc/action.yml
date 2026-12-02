@@ -1,0 +1,8 @@
+name: Activate x64 MSVC developer environment
+description: Locate Visual Studio with vswhere and export the native x64 compiler environment.
+runs:
+  using: composite
+  steps:
+    - name: Activate installed Visual Studio x64 tools
+      shell: cmd
+      run: python "${{ github.action_path }}\setup.py"

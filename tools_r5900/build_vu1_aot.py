@@ -260,6 +260,11 @@ def build_static(args, clang, recomp, captures, out):
     if out.exists() and (out.is_symlink() or
                          (any(out.iterdir()) and not (out / receipt_name).is_file())):
         raise ValueError("refusing to replace a directory not owned by the static VU1 builder")
+    converter = getattr(args, "llvm_to_c", None)
+    if out.exists() and (out / receipt_name).is_file():
+        old = json.loads((out / receipt_name).read_text(encoding="utf-8"))
+        if old.get("backend", "llvm") != ("c23" if converter else "llvm"):
+            raise ValueError("VU1 static backend changed; use a separate output directory")
     ext = ".obj" if os.name == "nt" else ".o"
     flags = [f"-O{args.opt}", "-Wno-override-module"]
     if args.march == "native":
@@ -271,6 +276,9 @@ def build_static(args, clang, recomp, captures, out):
         stage.mkdir()
         ir_dir = stage / "ir"
         ir_dir.mkdir()
+        c_dir = stage / "c"
+        if converter:
+            c_dir.mkdir()
         def build_one(item):
             index, capture = item
             capture_hash = digest(capture)
@@ -318,12 +326,22 @@ def build_static(args, clang, recomp, captures, out):
             ir.write_text(package_program(source, index, args.profile_mul_corrections),
                           encoding="utf-8")
             obj = stage / f"program_{index}{ext}"
-            subprocess.run([clang, *flags, "-c", str(ir), "-o", str(obj)], check=True)
+            compile_source = ir
+            compile_flags = flags
+            row = {}
+            if converter:
+                compile_source = c_dir / f"program_{index}.c"
+                subprocess.run([str(converter), str(ir), str(compile_source)], check=True)
+                compile_flags = [*flags, "-std=c23"]
+                if os.name == "nt":
+                    compile_flags += ["-fms-runtime-lib=dll"]
+                row["c_sha256"] = digest(compile_source)
+            subprocess.run([clang, *compile_flags, "-c", str(compile_source), "-o", str(obj)], check=True)
             return {"capture": capture, "capture_sha256": capture_hash, "entry_pc": start,
                     "ir_sha256": digest(ir), "object": obj.name, "object_sha256": digest(obj),
                     "q_sync_sites": source.count("call void @vu_q_sync("),
                     "p_sync_sites": source.count("call void @vu_scalar_sync("),
-                    **({"cfg_admission": admission} if admission is not None else {})}
+                    **({"cfg_admission": admission} if admission is not None else {}), **row}
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             inventory = list(pool.map(emit_one, enumerate(supported)))
         table = ir_dir / "table.ll"
@@ -341,10 +359,18 @@ def build_static(args, clang, recomp, captures, out):
             "register_pilots": args.register_pilots,
             "profile_mul_corrections": args.profile_mul_corrections,
             "matched_static_receipt_sha256": digest(args.match_static_receipt) if args.match_static_receipt else None,
+            "backend": "c23" if converter else "llvm",
+            "converter_sha256": digest(converter) if converter else None,
+            "program_compiler_flags": ([*flags, "-std=c23",
+                                       *(["-fms-runtime-lib=dll"] if os.name == "nt" else [])]
+                                       if converter else flags),
+            "table_backend": "llvm",
             "programs": inventory, "table_sha256": digest(stage / ("table" + ext)),
             "interpreter_only": [capture.name for capture, row in zip(captures, lifted) if row is None],
         }, indent=2) + "\n", encoding="utf-8")
         previous = Path(temp) / "previous"
+        if converter and (out.exists() or out.is_symlink()):
+            raise ValueError("C23 static destination appeared during build")
         if out.exists():
             out.rename(previous)
         try:
@@ -405,6 +431,9 @@ def main():
     parser.add_argument("--cfg-admission", action="store_true", help="archive generator CFG admission diagnostics")
     parser.add_argument("--match-static-receipt", type=Path,
                         help="build exactly the supported captures authenticated by a static receipt")
+    parser.add_argument("--llvm-to-c", type=Path,
+                        help="Opt-in C23 static program objects; requires explicit fresh --out")
+    parser.add_argument("--clang", help="Explicit Clang executable")
     parser.add_argument("--opt", choices=("0", "1", "2", "3"), default="3")
     parser.add_argument("--march", choices=("generic", "native"), default="generic",
                         help="native tunes for this host only; use a separate output directory")
@@ -431,13 +460,29 @@ def main():
     recomp = args.build_dir / executable
     if not recomp.is_file():
         recomp = args.build_dir / "Release" / executable
-    clang = shutil.which("clang")
-    if clang is None and os.name == "nt":
+    clang = shutil.which(args.clang or "clang")
+    if clang is None and os.name == "nt" and not args.clang:
         candidate = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM/bin/clang.exe"
         if candidate.is_file():
             clang = str(candidate)
     if clang is None or not recomp.is_file():
         parser.error("clang and the built vu1_recomp executable are required")
+    if args.llvm_to_c is not None:
+        args.llvm_to_c = args.llvm_to_c.resolve()
+        if not args.llvm_to_c.is_file():
+            parser.error("--llvm-to-c executable does not exist")
+        if not args.static_only or args.out is None or args.capture is None:
+            parser.error("--llvm-to-c requires --static-only, explicit --capture and fresh --out")
+        if args.package_set or args.match_inventory or args.profile_mul_corrections:
+            parser.error("--llvm-to-c does not support comparison or profiling modes yet")
+        # A fresh isolated output prevents stale objects or accidentally
+        # replacing captures, source trees or the default native inventory.
+        output = args.out.resolve()
+        capture = args.capture.resolve()
+        if args.out.is_symlink() or output.exists():
+            parser.error("--llvm-to-c requires a fresh output directory")
+        if output == capture or capture in output.parents or output in capture.parents:
+            parser.error("--llvm-to-c output must be separate from capture directory")
     if args.capture is None or args.out is None:
         try:
             vu1 = default_game_directory(args.elf, claim=True) / "vu1"

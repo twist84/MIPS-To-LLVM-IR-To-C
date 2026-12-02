@@ -29,7 +29,7 @@ import time
 _tools_path = str(Path(__file__).resolve().parent)
 if _tools_path not in sys.path:
     sys.path.insert(0, _tools_path)
-from r5900_layout import SOURCE_DIR, tools_dir, canonical_ee, is_default_ee, game_runtime_dir, history_dir
+from r5900_layout import SOURCE_DIR, tools_dir, canonical_ee, is_default_ee, game_runtime_dir, history_dir, resolve_host_path
 import shared_ee_ir as shared_ir
 import recovery_metrics as metrics
 
@@ -140,7 +140,7 @@ def hash_ir_modules(ir_dir, functions, *, require_owned_directory=False):
     """
     if not isinstance(functions, list) or not functions:
         raise ValueError("cached translation has no functions")
-    ir_dir = Path(ir_dir).resolve(strict=True)
+    ir_dir = resolve_host_path(ir_dir, strict=True)
     with os.scandir(ir_dir) as scan:
         entries = {entry.name: entry for entry in scan
                    if entry.name.endswith(".ll")}
@@ -156,11 +156,11 @@ def hash_ir_modules(ir_dir, functions, *, require_owned_directory=False):
             # ordinary files. Resolve any reparse point conservatively.
             if os.name == "nt" and (
                     entry.stat(follow_symlinks=False).st_file_attributes & 0x400):
-                module = module.resolve(strict=True)
+                module = resolve_host_path(module, strict=True)
             else:
                 module = ir_dir / entry.name
         else:
-            module = shared_ir.module_path(str(module), ir_dir).resolve(strict=True)
+            module = resolve_host_path(shared_ir.module_path(str(module), ir_dir), strict=True)
         if require_owned_directory and (
                 module.parent != ir_dir or module.suffix != ".ll"):
             raise ValueError("function references an unexpected IR path")
@@ -246,7 +246,7 @@ def verify_recovered_append(recomp, elf, work, metadata_path, suffix):
     owned = covered_pcs({"functions": metadata["functions"][:count]})
     expected_addresses = []
     expected_symbols = set()
-    destination_dir = metadata_path.parent.resolve()
+    destination_dir = resolve_host_path(metadata_path.parent)
     for function in suffix:
         address = int(function["vaddr"], 0)
         if (address == 0 or address & 3 or address in owned or
@@ -933,8 +933,10 @@ def parse_trace_v0(value):
 
 
 def run(command, capture=False, timeout_seconds=None):
-    print("+ " + subprocess.list2cmdline([str(item) for item in command]), flush=True)
-    argv = [str(item) for item in command]
+    # Native file APIs may reject extended Win32 prefixes with mixed separators.
+    argv = [str(resolve_host_path(item)) if isinstance(item, Path) and os.name == "nt"
+            and item.is_absolute() else str(item) for item in command]
+    print("+ " + subprocess.list2cmdline(argv), flush=True)
     kind = Path(argv[0]).stem
     if kind.startswith("python") and len(argv) > 1:
         kind = Path(argv[1]).stem
@@ -1063,6 +1065,17 @@ def native_executable(build_dir, name, config="Release"):
             "--target ee_recomp ee_game_runner"
         )
     return executable
+
+
+def c23_link_compiler(clang):
+    """Choose the matching Clang C++ driver for C23 runtime linking."""
+    if sys.platform != "win32":
+        return "c++"
+    compiler = Path(shutil.which(str(clang)) or clang).resolve(strict=True)
+    linker = compiler.with_name("clang++.exe")
+    if not linker.is_file():
+        raise ValueError(f"matching Windows Clang C++ driver not found: {linker}")
+    return str(linker)
 
 
 @metrics.measure("python_coverage")
@@ -1495,6 +1508,36 @@ def run_hot_expand(command, directory, timeout_seconds, compile_missing):
                                        captured, "")
 
 
+def prepare_c23_source(elf, work, recomp, entry, functions, ir_sources):
+    """Publish one cold shared IR inventory without emitting native objects."""
+    directory = work / "ir"
+    if directory.exists() or directory.is_symlink():
+        raise ValueError("existing unauthenticated EE IR; recover it explicitly")
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".ee-c23-ir-", dir=work) as temporary:
+        stage = Path(temporary)
+        command = [recomp, elf, stage]
+        if functions == "entry":
+            command.append(f"--function=0x{entry:08x}")
+        elif functions != "all":
+            command.append(f"--max-functions={functions}")
+        run(command)
+        metadata = stage / "ee_functions.json"
+        shared_ir.normalize_metadata(metadata, elf)
+        meta = shared_ir.read_json(metadata)
+        if entry not in covered_pcs(meta):
+            raise ValueError("C23 cold IR does not cover the requested entry")
+        hashes = hash_ir_modules(stage, meta["functions"], require_owned_directory=True)
+        if ir_generation_inputs(elf, SOURCE_DIR) != ir_sources:
+            raise ValueError("IR lowering inputs changed during cold discovery")
+        # Stage and destination have the same parent, so relative ELF
+        # references and module basenames remain valid after publication.
+        shared_ir.publish(metadata, ir_sources, hashes)
+        if directory.exists() or directory.is_symlink():
+            raise ValueError("EE IR destination appeared during cold discovery")
+        stage.rename(directory)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
@@ -1529,6 +1572,11 @@ def main(argv=None):
     parser.add_argument("--emit-opt", type=int, choices=range(6), default=0,
                         metavar="{0,1,2,3,4,5}",
                         help="LLVM backend O0..O3; 4=O2 IR + O2 backend; 5=host-native O2 backend + selective VU0 FMAC O2 IR")
+    parser.add_argument("--llvm-to-c", type=Path,
+                        help="opt in to the C23 EE backend using this converter")
+    parser.add_argument("--clang", help="explicit C23 compiler executable")
+    parser.add_argument("--c23-aot-bundle", type=Path,
+                        help="verified C23 IOP libraries and statically linked VU1 runner")
     parser.add_argument("--emit-jobs", type=int, default=2,
                         help="parallel LLVM object-emission processes (default: 2)")
     parser.add_argument("--max-dispatches", type=int, default=10000)
@@ -1618,6 +1666,15 @@ def main(argv=None):
                         help="Stop after generating/linking the native DLL (and PDB if requested)")
     args = parser.parse_args(argv)
 
+    if args.llvm_to_c is not None:
+        if (sys.platform not in ("linux", "win32") or not args.clang or args.emit_opt > 3 or
+                args.pdb or args.extra_functions or args.replay_after_expand):
+            parser.error("C23 EE runner requires Linux or Windows x64, --clang, O0..O3 and "
+                         "no replay expansion, extra functions or PDB")
+    elif args.clang is not None or args.c23_aot_bundle is not None:
+        parser.error("--clang and --c23-aot-bundle require --llvm-to-c")
+    if args.c23_aot_bundle is not None and (args.gs_webgpu_window or args.gs_webgpu_snapshot):
+        parser.error("C23 AOT bundle runner is headless without WebGPU")
     if not 1 <= args.emit_jobs <= 32:
         parser.error("--emit-jobs must be between 1 and 32")
     if args.max_dispatches <= 0 or args.max_dispatches > 0xFFFFFFFF:
@@ -1677,6 +1734,7 @@ def main(argv=None):
     if args.link_only and args.auto_expand:
         parser.error("--link-only cannot be combined with --auto-expand")
     lock = None
+    saved_aot_env = {}
     try:
         functions = args.functions
         if functions not in ("entry", "all") and (
@@ -1688,8 +1746,8 @@ def main(argv=None):
             parse_address(item.strip())
             for item in args.extra_functions.split(",") if item.strip()
         ]
-        elf = args.elf.resolve(strict=True)
-        build = args.build_dir.resolve()
+        elf = resolve_host_path(args.elf, strict=True)
+        build = resolve_host_path(args.build_dir)
         work = canonical_ee(elf, args.work_dir)
         acquired_lock = shared_ir.ir_lock(work)
         acquired_lock.__enter__()
@@ -1701,7 +1759,17 @@ def main(argv=None):
             parser.error("--stack must fit uint32")
 
         source_root = SOURCE_DIR
-        runner = native_executable(build, "ee_game_runner", args.config)
+        if args.c23_aot_bundle is not None:
+            from prepare_c23_aot import verify_bundle
+            runner, iop_modules = verify_bundle(
+                args.c23_aot_bundle, elf, args.llvm_to_c, args.clang,
+                native_executable(build, "ee_recomp", args.config))
+            for key, value in (("PS2_IOP_AOT", str(iop_modules)), ("PS2_VU1_AOT", "static")):
+                saved_aot_env[key] = os.environ.get(key)
+                os.environ[key] = value
+            print(f"run_game: C23 IOP/VU1 bundle={args.c23_aot_bundle}", flush=True)
+        else:
+            runner = native_executable(build, "ee_game_runner", args.config)
         metadata_path = shared_ir.ir_directory(work) / "ee_functions.json"
         object_dir = work / "objects"
         library_name = "game-translated.dll" if os.name == "nt" else (
@@ -1717,7 +1785,7 @@ def main(argv=None):
         print(f"EE input fingerprints: {time.monotonic() - fingerprints_started:.3f}s",
               flush=True)
 
-        if args.no_recompile and shared_ir.active(metadata_path) and cache_path.is_file():
+        if args.llvm_to_c is None and args.no_recompile and shared_ir.active(metadata_path) and cache_path.is_file():
             snapshot = shared_ir.read_json(cache_path)
             if snapshot.get("metadata_sha256") != sha256_path(metadata_path):
                 # Shared discovery can advance between boot-session passes.
@@ -1725,7 +1793,30 @@ def main(argv=None):
                 args.no_recompile = False
                 args.relink_existing = True
 
-        if not (args.no_recompile or args.relink_existing):
+        if args.llvm_to_c is not None:
+            import prepare_c23_cache
+            cxx = c23_link_compiler(args.clang)
+            if not shared_ir.active(metadata_path):
+                if args.no_recompile or args.relink_existing:
+                    raise ValueError("C23 reuse requires authenticated shared IR")
+                if shared_ir.ir_directory(work) != work / "ir":
+                    raise ValueError("C23 requires a canonical shared IR directory")
+                try:
+                    prepare_c23_source(elf, work, recomp, entry, functions, ir_sources)
+                except (OSError, ValueError, KeyError, TypeError, RuntimeError,
+                        subprocess.SubprocessError):
+                    print("C23 failure stage: discovery", file=sys.stderr, flush=True)
+                    raise
+            metadata = shared_ir.read_json(metadata_path)
+            if entry not in covered_pcs(metadata):
+                raise ValueError(f"C23 entry 0x{entry:08x} has no translated block")
+            library = prepare_c23_cache.prepare(
+                elf, work, recomp, args.llvm_to_c, args.clang,
+                cxx, args.emit_opt, args.emit_jobs, check=args.no_recompile)
+            c23_session_identity = shared_ir.read_json(
+                library.parent.parent / "generation.json")["identity"]
+            print(f"run_game: EE backend=c23, library={library}", flush=True)
+        elif not (args.no_recompile or args.relink_existing):
             if shared_ir.active(metadata_path):
                 raise ValueError("refusing to regenerate shared EE IR; use a new work directory")
             (work / "ir").mkdir(parents=True, exist_ok=True)
@@ -1956,7 +2047,8 @@ def main(argv=None):
             ranges = executable_segments(elf)
             expanded_count = 0
             overlay_count = 0
-            use_overlays = not args.live_full_relink
+            c23_live = args.llvm_to_c is not None
+            use_overlays = not (args.live_full_relink or c23_live)
             last_library = None
             with tempfile.TemporaryDirectory(
                 prefix="ee-live-expand-", dir=work
@@ -2027,7 +2119,14 @@ def main(argv=None):
                     replacement = session / f"game-translated-live-{sequence:04d}{suffix}"
                     # Never overwrite the DLL loaded by a running Windows
                     # process. Each new generation is a unique host library.
-                    if use_overlays:
+                    if c23_live:
+                        # The existing live replacement protocol loads a new
+                        # immutable generation, never a native LLVM overlay.
+                        replacement = prepare_c23_cache.prepare(
+                            elf, work, recomp, args.llvm_to_c, args.clang,
+                            cxx, args.emit_opt, args.emit_jobs,
+                            live_identity=c23_session_identity)
+                    elif use_overlays:
                         # Emit only the new objects, then link them alone.
                         build_linked_library(
                             source_root, work, metadata_path, object_dir,
@@ -2070,6 +2169,13 @@ def main(argv=None):
                 execution_finished = time.monotonic()
                 print(f"EE native process wall: {execution_finished - execution_started:.3f}s",
                       flush=True)
+                if c23_live:
+                    # Each complete generation has already been validated
+                    # and activated. Do not overwrite loaded libraries or
+                    # create a native translation-cache.json.
+                    print(f"C23 live cache-miss: {expanded_count} new guest module(s)",
+                          flush=True)
+                    return result.returncode
                 if overlay_count and result.returncode != 1:
                     # The runner has exited and unloaded every module. Fold
                     # the overlays into one full library exactly once; all of
@@ -2243,10 +2349,15 @@ def main(argv=None):
             write_translation_cache(cache_path, inputs, args.emit_opt,
                                     metadata_path, library, ir_sources)
         return 3
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"run_game: {error}", file=sys.stderr)
         return 1
     finally:
+        for key, value in saved_aot_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         if lock is not None:
             lock.__exit__(None, None, None)
 

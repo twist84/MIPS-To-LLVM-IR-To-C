@@ -22,7 +22,7 @@ jobs:
     env:
       PS2DEV_IMAGE: ghcr.io/ps2dev/ps2dev@sha256:8e6dc4564598ecce94d078d3111b8c4803f88faa94a6f183ac60240a0ae010a1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
@@ -48,7 +48,7 @@ jobs:
           cd build/ee-issue-hardware
           printf 'source_commit=%s\nsdk_image=%s\n' "$GITHUB_SHA" "$PS2DEV_IMAGE" > provenance.txt
           sha256sum ee_issue_counter.elf bench.S bench_cases.h cases.json > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: ee-issue-counter-console-elf
           path: |

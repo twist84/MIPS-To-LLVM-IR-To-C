@@ -711,7 +711,8 @@ def test_batch_route():
     assert '*forwarded,' in session
     driver = (ROOT / "tools_r5900" / "run_game.py").read_text(encoding="utf-8")
     assert 'parser.add_argument("--live-full-relink", action="store_true"' in driver
-    assert 'use_overlays = not args.live_full_relink' in driver
+    assert 'c23_live = args.llvm_to_c is not None' in driver
+    assert 'use_overlays = not (args.live_full_relink or c23_live)' in driver
 
 
 def main():

@@ -378,6 +378,11 @@ def main(argv=None):
     parser.add_argument("--replay-provenance", action="store_true",
                         help="Record source revision and selected replay environment")
     parser.add_argument("--no-recompile", action="store_true")
+    parser.add_argument("--llvm-to-c", type=Path,
+                        help="Explicit C23 EE converter; forwarded to every pass")
+    parser.add_argument("--clang", help="Explicit C23 compiler")
+    parser.add_argument("--c23-aot-bundle", type=Path,
+                        help="Verified C23 IOP/VU1 runtime bundle")
     parser.add_argument("--skip-headless-expansion", action="store_true",
                         help="Cached graphics replay: skip the preliminary boot; "
                              "retain live cache-miss expansion in final replay")
@@ -410,6 +415,14 @@ def main(argv=None):
         help=argparse.SUPPRESS,
     )
     args, forwarded = parser.parse_known_args(argv)
+    if args.llvm_to_c is not None:
+        if not args.clang or args.replay_after_expand:
+            parser.error("C23 boot requires --clang and live expansion")
+        forwarded.extend([f"--llvm-to-c={args.llvm_to_c.resolve()}", f"--clang={args.clang}"])
+        if args.c23_aot_bundle is not None:
+            forwarded.append(f"--c23-aot-bundle={args.c23_aot_bundle.resolve()}")
+    elif args.clang is not None or args.c23_aot_bundle is not None:
+        parser.error("--clang and --c23-aot-bundle require --llvm-to-c")
     for option, value in (
         ("--max-dispatches", args.max_dispatches),
         ("--max-expansion-dispatches", args.max_expansion_dispatches),
@@ -549,6 +562,13 @@ def main(argv=None):
             Path(__file__).resolve().parents[1], os.environ,
             expansion_limit, replay_limit,
         )
+        provenance["ee_backend"] = "c23" if args.llvm_to_c is not None else "llvm"
+        if args.llvm_to_c is not None:
+            provenance["converter_sha256"] = hashlib.sha256(
+                args.llvm_to_c.read_bytes()).hexdigest()
+        if args.c23_aot_bundle is not None:
+            provenance["c23_aot_bundle_sha256"] = hashlib.sha256(
+                (args.c23_aot_bundle / "bundle.json").read_bytes()).hexdigest()
         provenance_path.write_text(
             json.dumps(provenance, indent=2) + "\n", encoding="utf-8",
         )

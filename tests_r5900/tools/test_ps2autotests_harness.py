@@ -104,7 +104,7 @@ class AutotestsHarness(unittest.TestCase):
     def test_reference_preflight_preserves_individual_errors(self):
         cases = [{"name": "a", "elf": {}, "expected": {}},
                  {"name": "b", "elf": {}, "expected": {}}]
-        args = SimpleNamespace(cache=Path("cache"))
+        args = SimpleNamespace(cache=Path("cache"), backend="native")
         manifest = {"repository": "owner/repo", "revision": "rev"}
         with patch.object(at, "verified_file",
                           side_effect=[ValueError("bad blob"), Path("b.elf"), Path("b.expected")]):

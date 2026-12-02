@@ -11,6 +11,7 @@ on:
       - 'tests_r5900/**'
       - 'tools_r5900/**'
       - 'CMakeLists.txt'
+      - '.github/actions/setup-cmake/**'
       - '.github/workflows/*_r5900.yml'
   workflow_dispatch:
 
@@ -28,14 +29,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
-      - name: Set up CMake 4.5.1
-        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
-        with:
-          cmake-version: '4.5.1'
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
 
       - name: Install the LLVM cross toolchain
         run: |
@@ -61,7 +60,7 @@ jobs:
           sha256sum OpenPS2BIOS.bin > OpenPS2BIOS.bin.sha256
 
       - name: Upload the patched ROM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: openps2bios-v07-patched-rom
           path: build-rom0-source/_deps/openps2bios-build/OpenPS2BIOS.bin*
@@ -72,14 +71,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
-      - name: Set up CMake 4.5.1
-        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
-        with:
-          cmake-version: '4.5.1'
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
 
 
       - name: Configure ROM0 runner
@@ -95,10 +92,25 @@ jobs:
       - name: Build native EE runner for authentic firmware rendezvous
         run: cmake --build build-rom0 --parallel 2 --target ee_recomp ee_game_runner ee_rom0_fetch_probe ee_ram_tlb_test ee_iop_rom0_diagnostic
 
+      - name: Resolve Python wheel cache key
+        id: python-key
+        run: echo "abi=$(python3 -c 'import sys; print(sys.implementation.cache_tag)')" >> "$GITHUB_OUTPUT"
+      - name: Cache pinned llvmlite wheel
+        id: wheel-cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/foundation-wheels
+          key: foundation-wheel-v1-noble-${{ runner.arch }}-${{ steps.python-key.outputs.abi }}-llvmlite-0.50.0
+      - name: Prepare pinned llvmlite wheel
+        if: steps.wheel-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/foundation-wheels"
+          python3 -m pip download --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
+
       - name: Install LLVM Python binding for synthetic EE translation
         run: |
           python3 -m venv .venv-rom0
-          .venv-rom0/bin/python -m pip install llvmlite
+          .venv-rom0/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/foundation-wheels" llvmlite==0.50.0
 
       - name: Verify latest-release bootstrap and cache logic offline
         run: python3 tests_r5900/tools/test_ensure_openps2bios.py
@@ -308,7 +320,7 @@ jobs:
       # execution outside the CI runner, without storing firmware in git.
       - name: Preserve verified official ROM0 for native boot diagnostics
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: openps2bios-v06-verified-rom0
           path: OpenPS2BIOS-0.6.bin
@@ -317,7 +329,7 @@ jobs:
 
       - name: Preserve actual guest execution evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: openps2bios-v06-rom0-execution
           path: |
@@ -341,14 +353,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
-      - name: Set up CMake 4.5.1
-        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2
-        with:
-          cmake-version: '4.5.1'
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
 
       - name: Build strict EE and IOP firmware diagnostics
         run: |
@@ -498,7 +508,7 @@ jobs:
 
       - name: Preserve v0.7 execution evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: openps2bios-v07-rom0-execution
           path: |

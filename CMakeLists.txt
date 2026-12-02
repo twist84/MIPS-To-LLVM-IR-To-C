@@ -3,11 +3,12 @@ project(MIPS_To_LLVM_IR_To_C LANGUAGES C CXX)
 
 option(MIPS_BUILD_R5900 "Build the PlayStation 2 recompiler and runtime" ON)
 option(MIPS_BUILD_R3000A "Build the PlayStation R3000A prototype lifter" ON)
+option(MIPS_BUILD_LLVM_TO_C "Build the experimental LLVM IR-to-C backend" OFF)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 enable_testing()
 
-if(MIPS_BUILD_R5900 OR MIPS_BUILD_R3000A)
+if(MIPS_BUILD_R5900 OR MIPS_BUILD_R3000A OR MIPS_BUILD_LLVM_TO_C)
     add_subdirectory(common)
 endif()
 
@@ -52,4 +53,8 @@ if(MIPS_BUILD_R5900)
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_vif1_join_attribution.py")
     endif()
+endif()
+
+if(MIPS_BUILD_LLVM_TO_C)
+    add_subdirectory(llvm_to_c)
 endif()
