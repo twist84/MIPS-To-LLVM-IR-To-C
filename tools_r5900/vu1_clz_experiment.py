@@ -190,13 +190,13 @@ def native_target_inventory(clang, flags, inventory, frozen, candidate_dir, a, e
                     "unchanged_files": len(frozen) - len(changed), "programs": rows}
 
 
-def prepare(a, root, env, inventory, frozen, p36, dependencies, archived, summary, *, native_target=False):
+def prepare(a, root, env, inventory, frozen, p36, dependencies, archived, summary, *, native_target=False, shift_target=None):
     """Change one guest object, relink identical host PGO objects in isolation."""
     source = root / "r5900"
     pin = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
     require(pin == "ec08080e13040aad5a8efc68024237551449e44c", "P39 R5900 pin differs")
     subprocess.run(["git", "-C", str(source), "diff", "--quiet", "HEAD", "--"], check=True)
-    label = "native-target" if native_target else "clz"
+    label = "alignment-shift" if shift_target is not None else "native-target" if native_target else "clz"
     isolated = a.out / ("host-" + label + "-build")
     config, original_receipt = host_configuration(root, a.build_dir, isolated)
     original = receipt(original_receipt)
@@ -215,7 +215,41 @@ def prepare(a, root, env, inventory, frozen, p36, dependencies, archived, summar
             "host compiler differs from P36")
     flags = list(original["compiler_flags"])
     require(not any("profile" in flag or "lto" in flag for flag in flags), "unexpected guest build flags")
-    if native_target:
+    if shift_target is not None:
+        from vu1_alignment_shift import transform_shift, test_shift
+        require(inventory_hashes(inventory) == frozen, "P43 native inventory differs")
+        require(flags == shift_target["original_flags"] and
+                shift_target["native_flags"] == [*flags, "-march=native"], "P43 compiler flags differ")
+        flags = list(shift_target["native_flags"])
+        ir_name, object_name = "ir/program_52.ll", "program_52.obj"
+        target_log = a.out / "alignment-target.log"
+        logged([clang, *flags, "-###", "-c", inventory / ir_name, "-o", a.out / object_name],
+               target_log, env, archived)
+        target = zen2_target_evidence(target_log.read_text(encoding="utf-8", errors="replace"))
+        require(target == shift_target["target_evidence"], "P43 native target differs from P40")
+        candidate, old, new, clz = transform_shift((inventory / ir_name).read_bytes())
+        summary["alignment_probe"] = test_shift(clang, flags, old, new, clz,
+                                              a.out / "alignment-probe", env, archived)
+        candidate_dir = a.out / "alignment-shift-inventory"
+        shutil.copytree(inventory, candidate_dir)
+        (candidate_dir / ir_name).write_bytes(candidate)
+        logged([clang, *flags, "-c", candidate_dir / ir_name, "-o", candidate_dir / object_name],
+               a.out / "alignment-object-build.log", env, archived)
+        asm = a.out / "alignment-program52.s"
+        logged([clang, *flags, "-S", candidate_dir / ir_name, "-o", asm],
+               a.out / "alignment-assembly.log", env, archived)
+        archived.append(asm)
+        require("vpsrlvd" in asm.read_text(encoding="utf-8").lower(), "P43 packed shifts not emitted")
+        actual = inventory_hashes(candidate_dir)
+        require(set(actual) == set(frozen) and
+                {k for k in frozen if frozen[k] != actual[k]} == {ir_name, object_name},
+                "P43 candidate changed other files or object unchanged")
+        archived.append(candidate_dir / ir_name)
+        summary["alignment_inventory"] = {"changed": {k: {"before": frozen[k], "after": actual[k]}
+                                                       for k in (ir_name, object_name)},
+                                         "unchanged_files": len(frozen) - 2, "compiler_flags": flags,
+                                         "target_evidence": target, "control_inventory_sha256": frozen}
+    elif native_target:
         candidate_dir = a.out / "native-target-inventory"
         shutil.copytree(inventory, candidate_dir)
         actual, summary["native_target_inventory"] = native_target_inventory(
@@ -272,7 +306,8 @@ def prepare(a, root, env, inventory, frozen, p36, dependencies, archived, summar
     require(sha(control) != sha(changed), "candidate runner unchanged")
     require(inventory_hashes(candidate_dir) == actual and inventory_hashes(inventory) == frozen,
             "guest inventory changed during isolated build")
-    summary["native_target_build" if native_target else "clz_build"] = {"control_sha256": sha(control), "candidate_sha256": sha(changed),
+    summary["alignment_build" if shift_target is not None else
+            "native_target_build" if native_target else "clz_build"] = {"control_sha256": sha(control), "candidate_sha256": sha(changed),
                             "host_objects_unchanged": len(host_before), "profile_sha256": sha(profile),
                             "candidate_inventory_sha256": actual, "r5900_sha": pin}
     return control, changed, candidate_dir, profile

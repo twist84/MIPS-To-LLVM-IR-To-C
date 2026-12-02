@@ -285,6 +285,32 @@ entry:
             self.assertEqual(new, list(reversed(original)))
         self.assertTrue(all(limit == 32 for _, _, limit in repeat))
 
+    def test_avx2_alignment_shift_guard(self):
+        import hashlib
+        from unittest.mock import patch
+        import vu1_alignment_shift as shift
+        clz = "define internal <4 x i32> @vu_clz26_4(<4 x i32> %v) {\n  ret <4 x i32> %v\n}"
+        add = "define internal " + shift.RET + " @vu_add4() {\n" + shift.OLD + "\n}"
+        raw = (clz + "\n" + add + "\n").replace("\n", "\r\n").encode()
+        digest = lambda value: hashlib.sha256(value).hexdigest()
+        with self.assertRaises(ValueError):
+            shift.transform_shift(raw)
+        with patch.object(shift, "PROGRAM_SHA", digest(raw)), \
+                patch.object(shift, "CALLER_SHA", digest(add.encode())), \
+                patch.object(shift, "HELPER_SHA", digest(clz.encode())):
+            candidate, original, changed, clz_out = shift.transform_shift(raw)
+            self.assertEqual(original, add)
+            self.assertEqual(clz_out, clz)
+            self.assertEqual(changed, add.replace(shift.OLD, shift.NEW))
+            self.assertEqual(candidate.decode().replace("\r\n", "\n"),
+                             clz + "\n" + changed + "\n\n" + shift.DECL + "\n")
+            with self.assertRaises(ValueError):
+                shift.transform_shift(candidate)
+        for count in range(256):
+            for magnitude in (0, 1, (1 << 24), (1 << 25) - 2, (1 << 25) - 1):
+                self.assertEqual(magnitude >> min(count, 25),
+                                 magnitude >> count if count < 32 else 0)
+
 
 if __name__ == "__main__":
     unittest.main()
