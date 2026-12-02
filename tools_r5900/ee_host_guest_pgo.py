@@ -296,8 +296,9 @@ def native_overlap_diagnostic(worker):
         raise ValueError("native overlap diagnostics not enabled")
     result = {key: worker[key] for key in keys}
     if (any(type(value) is not int or value < 0 for value in result.values()) or
-            result["ee_native_completed_at_entry"] + result["ee_native_completed_at_exit"] >
-            result["ee_native_pending_boundaries"]):
+            result["ee_native_completed_at_entry"] > result["ee_native_pending_boundaries"]):
+        # A job submitted within native MMIO can complete at boundary exit
+        # without having been pending at entry. Exit counts are independent.
         raise ValueError("invalid native overlap diagnostic counters")
     return result
 
@@ -313,3 +314,97 @@ def observation_profile_evidence(folder, report):
     for interval in result["complete_late_intervals"]:
         check_accounting(interval)
     return result
+
+
+def worker_attribution_order():
+    return [("observation-join", "baseline", "worker-observation-baseline"),
+            ("observation-join", "candidate", "worker-observation-candidate"),
+            ("first-service-join", "candidate", "worker-first-service-candidate"),
+            ("first-service-join", "baseline", "worker-first-service-baseline")]
+
+
+def worker_profile_diagnostic(worker):
+    """Only this counter is additionally excluded by worker-only profiling."""
+    keys = ("compiled_attempted_pairs", "compiled_exclusive_ns", "xgkick_exclusive_ns")
+    if any(type(worker[key]) is not int or worker[key] < 0 for key in keys):
+        raise ValueError("invalid VU1 worker profile")
+    if (not 0 < worker["compiled_attempted_pairs"] <= worker["attempted_pairs"] or
+            not 0 < worker["compiled_exclusive_ns"] <= worker["worker_execution_ns"] or
+            worker["xgkick_exclusive_ns"] + worker["compiled_exclusive_ns"] >
+            worker["worker_execution_ns"]):
+        raise ValueError("inconsistent VU1 worker profile")
+    return worker["compiled_attempted_pairs"]
+
+
+def revalidate_p30(archive_path, hashes, prior_archive_hash, evidence, reference, compare):
+    """Re-admit completed P30 data, including the repaired final diagnostic, offline."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    with zipfile.ZipFile(archive_path) as archive, TemporaryDirectory() as tmp:
+        if archive.testzip() is not None:
+            raise ValueError("P30 archive CRC differs")
+        audit = json.loads(archive.read("host-pgo-audit.json"))
+        if (audit["schema"] != "ps2-host-ee-pgo-observation-v1" or
+                audit["error"] not in (None, "invalid native overlap diagnostic counters") or
+                audit["input_sha256"] != hashes or audit["prior_archive_sha256"] != prior_archive_hash or
+                audit["combined_pgo"] != evidence or audit["asynchronous_reference"] != reference or
+                audit["diagnostic_runs_excluded"] is not True):
+            raise ValueError("matching completed P30 observation audit required")
+        order = observation_order()
+        if [(row["group"], row["variant"], row["folder"], row["diagnostic"])
+                for row in audit["runs"]] != order:
+            raise ValueError("P30 run inventory differs")
+        root = Path(tmp)
+        baseline = root / "p22-reference"
+        baseline.mkdir()
+        for filename, digest in evidence["reference_sha256"].items():
+            data = archive.read("p22-reference/" + filename)
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("P30 archived reference differs: " + filename)
+            (baseline / filename).write_bytes(data)
+        checks = {}
+        for row in audit["runs"]:
+            folder = root / row["folder"]
+            folder.mkdir()
+            variant, diagnostic = row["variant"], row["diagnostic"]
+            runner = "candidate_runner_sha256" if variant == "candidate" else "control_runner_sha256"
+            dll = "p22_pgo_library" if variant == "candidate" else "p22_control_library"
+            for filename in ("report.json", "stdout.log", "stderr.log", "gs-webgpu.ppm"):
+                (folder / filename).write_bytes(archive.read(row["folder"] + "/" + filename))
+            report = json.loads((folder / "report.json").read_bytes())
+            worker = report["vu1_worker"]
+            if (row["returncode"] != 4 or row["runner_sha256"] != hashes[runner] or
+                    row["ee_library_sha256"] != hashes[dll] or
+                    row["report_sha256"] != sha(folder / "report.json") or
+                    row["image_sha256"] != sha(folder / "gs-webgpu.ppm") or
+                    row["image_sha256"] != evidence["reference_image_sha256"] or
+                    row["scheduling"] != scheduling_policies()["observation-join"] or
+                    row["worker"] != worker or report["dispatches"] != 40000000 or
+                    report["snapshot_kind"] != "stopped" or not row["reference_image_match"] or
+                    not row["reference_work_match"] or row["iop_service"]["debt"] or
+                    worker["submitted_jobs"] != worker["collected_jobs"] or
+                    worker["controller_wait_calls"] != worker["collected_jobs"] or
+                    worker["controller_poll_calls"] or worker["controller_empty_polls"] or
+                    report["runtime_profile"]["enabled"] != (diagnostic == "ee") or
+                    worker["native_overlap_profile"] != (diagnostic == "overlap")):
+                raise ValueError("P30 replay evidence differs: " + row["folder"])
+            check = compare(baseline, folder, overlap_diagnostic=diagnostic == "overlap")
+            if not check["observed_equivalence"]:
+                raise ValueError("P30 reference equivalence failed: " + row["folder"])
+            checks[row["folder"]] = check
+            if diagnostic == "ee":
+                if observation_profile_evidence(folder, report) != row["attribution"]:
+                    raise ValueError("P30 profile evidence differs")
+            elif diagnostic == "overlap":
+                overlap = native_overlap_diagnostic(worker)
+        groups = []
+        for group in (1, 2, 3):
+            rows = {row["variant"]: row for row in audit["runs"] if row["group"] == group}
+            result = async_group_result([rows["baseline"], rows["control"]], rows["candidate"])
+            if not result["performance_comparable"]:
+                raise ValueError("P30 performance comparison not comparable")
+            groups.append({"group": group, "comparison": result})
+    return {"archive_sha256": sha(archive_path), "original_error": audit["error"],
+            "observed_equivalence": True, "reference_comparisons": checks,
+            "combined_groups": groups, "native_overlap": overlap,
+            "offline_revalidation": True}

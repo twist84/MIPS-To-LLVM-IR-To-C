@@ -28,8 +28,28 @@ class FullGuestPgoTest(unittest.TestCase):
                                    "ee_native_pending_boundaries", "ee_native_completed_at_entry",
                                    "ee_native_completed_at_exit")}
         self.assertEqual(native_overlap_diagnostic(dict(zero, native_overlap_profile=True)), zero)
+        # Real P30 case: two jobs complete at exit after submission by native MMIO.
+        inside = dict(zero, ee_native_overlap_wall_ns=7100, ee_native_overlap_intervals=4,
+                      ee_native_completed_at_exit=2)
+        self.assertEqual(native_overlap_diagnostic(dict(inside, native_overlap_profile=True)), inside)
         with self.assertRaises(ValueError):
             native_overlap_diagnostic(dict(zero, native_overlap_profile=True, ee_native_completed_at_entry=1))
+
+    def test_worker_attribution(self):
+        from ee_host_guest_pgo import worker_attribution_order, worker_profile_diagnostic
+        order = worker_attribution_order()
+        self.assertEqual(len(order), 4)
+        self.assertEqual(len({folder for _, _, folder in order}), 4)
+        for policy in ("observation-join", "first-service-join"):
+            self.assertEqual({variant for name, variant, _ in order if name == policy},
+                             {"baseline", "candidate"})
+        worker = {"compiled_attempted_pairs": 10, "attempted_pairs": 11,
+                  "compiled_exclusive_ns": 5, "xgkick_exclusive_ns": 2, "worker_execution_ns": 8}
+        self.assertEqual(worker_profile_diagnostic(worker), 10)
+        with self.assertRaises(ValueError):
+            worker_profile_diagnostic(dict(worker, compiled_attempted_pairs=12))
+        with self.assertRaises(ValueError):
+            worker_profile_diagnostic(dict(worker, compiled_exclusive_ns=8))
 
     def test_scheduling_isolation(self):
         policies = scheduling_policies()

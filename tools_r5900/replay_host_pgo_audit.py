@@ -23,7 +23,7 @@ from ee_fastmem_evidence import fastmem_environment, fastmem_evidence
 from ee_host_core_evidence import host_core_evidence
 
 
-def compare(left, right, *, overlap_diagnostic=False):
+def compare(left, right, *, overlap_diagnostic=False, worker_diagnostic=False):
     a = normalize(read_json(left / "report.json"))
     b = normalize(read_json(right / "report.json"))
     if overlap_diagnostic:
@@ -37,6 +37,13 @@ def compare(left, right, *, overlap_diagnostic=False):
         for key in ("native_overlap_profile", *measured):
             a["vu1_worker"].pop(key, None)
             b["vu1_worker"].pop(key, None)
+    if worker_diagnostic:
+        from ee_host_guest_pgo import worker_profile_diagnostic
+        worker_profile_diagnostic(read_json(right / "report.json")["vu1_worker"])
+        if a["vu1_worker"]["compiled_attempted_pairs"] != 0:
+            raise ValueError("reference unexpectedly contains worker diagnostics")
+        a["vu1_worker"].pop("compiled_attempted_pairs")
+        b["vu1_worker"].pop("compiled_attempted_pairs")
     differences = sorted(key for key in a.keys() | b.keys()
                          if key not in a or key not in b or a[key] != b[key])
     trace = trace_comparison(left / "stdout.log", right / "stdout.log")
@@ -75,6 +82,8 @@ def main():
                         help="completed rejected P28 archive; isolate publication and batching policies")
     parser.add_argument("--observation-prior", type=Path,
                         help="successful P29 repair archive; confirm observation joins and attribute waits")
+    parser.add_argument("--worker-attribution-prior", type=Path,
+                        help="completed P30 archive; revalidate offline and profile native worker execution")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
     if a.guest_pgo_all and not a.guest_pgo_capture:
@@ -97,6 +106,8 @@ def main():
         parser.error("scheduling isolation requires P27 and P10 inputs")
     if a.observation_prior and not a.scheduling_prior:
         parser.error("observation confirmation requires P28 scheduling prior")
+    if a.worker_attribution_prior and not a.observation_prior:
+        parser.error("worker attribution requires P29 repair and P30 archives")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -124,6 +135,8 @@ def main():
         input_paths.append(a.scheduling_prior)
     if a.observation_prior:
         input_paths.append(a.observation_prior)
+    if a.worker_attribution_prior:
+        input_paths.append(a.worker_attribution_prior)
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
            for path in input_paths):
         parser.error("output overlaps input")
@@ -270,6 +283,25 @@ def main():
                                                           for group, variant, folder, diagnostic in observation_runs],
                                        diagnostic_runs_excluded=True, cycle_equivalence_required=True)
                         summary.pop("scheduling_order")
+                        if a.worker_attribution_prior:
+                            from ee_host_guest_pgo import revalidate_p30, worker_attribution_order
+                            recovered = revalidate_p30(a.worker_attribution_prior, hashes,
+                                                       summary["prior_archive_sha256"], evidence,
+                                                       async_reference, compare)
+                            inputs["p30_archive"] = a.worker_attribution_prior
+                            hashes["p30_archive"] = recovered["archive_sha256"]
+                            worker_order = worker_attribution_order()
+                            policy_labels = {folder: (policy, variant)
+                                             for policy, variant, folder in worker_order}
+                            observation_labels = {folder: (0, variant, "worker")
+                                                  for policy, variant, folder in worker_order}
+                            arms = [(folder, *variants[variant])
+                                    for policy, variant, folder in worker_order]
+                            summary.update(schema="ps2-host-ee-pgo-worker-attribution-v1",
+                                           attribution_only=True, p30_revalidation=recovered,
+                                           worker_order=[{"policy": policy, "variant": variant, "folder": folder}
+                                                         for policy, variant, folder in worker_order])
+                            summary.pop("observation_order")
         elif a.vu1_pgo_build:
             from vu1_ir_pgo import Vu1Pgo
             summary["schema"] = "ps2-vu1-ir-pgo-audit-v1"
@@ -329,6 +361,10 @@ def main():
                     group, variant, diagnostic = observation_labels[name]
                     arm_env["PS2_RUNTIME_PROFILE"] = str(int(diagnostic == "ee"))
                     arm_env["PS2_VU1_NATIVE_OVERLAP_PROFILE"] = str(int(diagnostic == "overlap"))
+                    if diagnostic == "worker":
+                        arm_env["PS2_VU1_WORKER_PROFILE"] = "1"
+                        arm_env["PS2_VU1_WORKER_PROFILE_WINDOW"] = (
+                            f"{a.max_dispatches - 5000000},{a.max_dispatches - 500000}")
             if vu1 is not None and name == "training":
                 summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
                 summary["aa"] = compare(a.out / "baseline", a.out / "control")
@@ -456,7 +492,8 @@ def main():
                     if report["runtime_profile"]["enabled"] != (diagnostic == "ee") or (
                             worker["native_overlap_profile"] != (diagnostic == "overlap")):
                         raise ValueError(name + ": diagnostic policy differs")
-                    check = compare(reference, folder, overlap_diagnostic=diagnostic == "overlap")
+                    check = compare(reference, folder, overlap_diagnostic=diagnostic == "overlap",
+                                    worker_diagnostic=diagnostic == "worker")
                     summary["reference_comparisons"][name] = check
                     if (not check["observed_equivalence"] or not row["reference_image_match"] or
                             not row["reference_work_match"]):
@@ -466,6 +503,13 @@ def main():
                         row["attribution"] = observation_profile_evidence(folder, report)
                     elif diagnostic == "overlap":
                         row["attribution"] = native_overlap_diagnostic(worker)
+                    elif diagnostic == "worker":
+                        from run_gameplay_throughput import profile_attribution
+                        from ee_host_guest_pgo import worker_profile_diagnostic
+                        if b"[vu1] worker_profile=1" not in (folder / "stderr.log").read_bytes().splitlines():
+                            raise ValueError(name + ": worker profile not enabled")
+                        worker_profile_diagnostic(worker)
+                        row["attribution"] = profile_attribution(folder, "vu1-profile", a.max_dispatches)
                 else:
                     summary["reference_comparisons"][name] = compare(reference, folder)
                 continue
@@ -511,7 +555,18 @@ def main():
                 if not check["observed_equivalence"]:
                     summary["observed_equivalence"] = False
                     raise ValueError(name + ": saved P22 reference equivalence failed")
-        if a.observation_prior:
+        if a.worker_attribution_prior:
+            summary["observed_equivalence"] = (
+                len(summary["runs"]) == 4 and len(summary["reference_comparisons"]) == 4 and
+                all(item["observed_equivalence"] for item in summary["reference_comparisons"].values()))
+            if not summary["observed_equivalence"]:
+                raise ValueError("worker attribution incomplete")
+            if evidence["reference_sha256"] != {name: sha(reference / name)
+                                                 for name in evidence["reference_sha256"]}:
+                raise ValueError("P22 replay reference changed")
+            if hashes != {key: sha(path) for key, path in inputs.items()}:
+                raise ValueError("audit inputs changed")
+        elif a.observation_prior:
             from ee_host_guest_pgo import async_group_result
             summary["combined_groups"] = []
             for group in (1, 2, 3):
