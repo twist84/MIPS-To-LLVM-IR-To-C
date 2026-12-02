@@ -329,6 +329,26 @@ entry:
         with self.assertRaises(ValueError):
             verify_runner_identity("control", {"wgpu_native.dll": "changed"}, receipt)
 
+    def test_booth_signed_digit_rows(self):
+        from vu1_booth_signed_digit import transform_booth
+        with self.assertRaises(ValueError):
+            transform_booth(b"not the authenticated program")
+        mask = 0xffffffff
+        for code in range(8):
+            digit = (code & 1) + ((code >> 1) & 1) - ((code >> 1) & 2)
+            for shift in range(0, 16, 2):
+                pos = 1 << shift
+                for a in (0, 1, 0x7fff, 0x800000, 0xffffff, 0x80000000, mask):
+                    base = (a << shift) & mask
+                    magnitude = (base << (code in (3, 4))) & mask
+                    negative = 4 <= code <= 6
+                    original = (magnitude ^ (-pos & mask)) if negative else magnitude
+                    if code in (0, 7):
+                        original = 0
+                    carry = pos if digit < 0 else 0
+                    self.assertEqual(carry, pos if negative else 0)
+                    self.assertEqual((base * digit - carry) & mask, original)
+
 
 if __name__ == "__main__":
     unittest.main()
