@@ -67,11 +67,11 @@ def owners(metadata, addresses):
     return {address: sorted(names) for address, names in result.items()}
 
 
-def discover(recomp, elf, directory, timeout):
+def discover(recomp, elf, directory, timeout, *, flags=()):
     ir = directory / "ir"
     directory.mkdir()
     with (directory / "discovery.log").open("wb") as log:
-        subprocess.run([str(recomp), str(elf), str(ir)], stdout=log,
+        subprocess.run([str(recomp), str(elf), str(ir), *flags], stdout=log,
                        stderr=subprocess.STDOUT, check=True, timeout=timeout)
     meta_path = ir / "ee_functions.json"
     shared_ir.normalize_metadata(meta_path, elf)

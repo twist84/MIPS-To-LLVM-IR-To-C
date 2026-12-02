@@ -8,6 +8,7 @@ on:
       - 'tools_r5900/inspect_ps2_patches.py'
       - 'tools_r5900/project_ps2_patches.py'
       - 'tools_r5900/compare_ps2_patch_ir.py'
+      - 'tools_r5900/refresh_ps2_patch_ir.py'
       - 'tools_r5900/audit_ps2_patch_ir.py'
       - 'tools_r5900/build_ps2_patch_objects.py'
       - 'tools_r5900/audit_ps2_patch_gameplay.py'
@@ -16,6 +17,7 @@ on:
       - 'tests_r5900/tools/test_ps2_patches.py'
       - 'tests_r5900/tools/test_elf_patch_projection.py'
       - 'tests_r5900/tools/test_ps2_patch_ir.py'
+      - 'tests_r5900/tools/test_ps2_patch_matched.py'
       - 'tests_r5900/tools/test_ps2_patch_ir_audit.py'
       - 'tests_r5900/tools/test_ps2_patch_objects.py'
       - 'tests_r5900/tools/test_ps2_patch_gameplay.py'
@@ -29,6 +31,7 @@ on:
       - 'tools_r5900/inspect_ps2_patches.py'
       - 'tools_r5900/project_ps2_patches.py'
       - 'tools_r5900/compare_ps2_patch_ir.py'
+      - 'tools_r5900/refresh_ps2_patch_ir.py'
       - 'tools_r5900/audit_ps2_patch_ir.py'
       - 'tools_r5900/build_ps2_patch_objects.py'
       - 'tools_r5900/audit_ps2_patch_gameplay.py'
@@ -37,6 +40,7 @@ on:
       - 'tests_r5900/tools/test_ps2_patches.py'
       - 'tests_r5900/tools/test_elf_patch_projection.py'
       - 'tests_r5900/tools/test_ps2_patch_ir.py'
+      - 'tests_r5900/tools/test_ps2_patch_matched.py'
       - 'tests_r5900/tools/test_ps2_patch_ir_audit.py'
       - 'tests_r5900/tools/test_ps2_patch_objects.py'
       - 'tests_r5900/tools/test_ps2_patch_gameplay.py'
@@ -67,3 +71,5 @@ jobs:
       - run: python -W error tests_r5900/tools/test_ps2_patch_objects.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_gameplay.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_gameplay_seed.py
+      - run: python -m pip install llvmlite==0.50.0
+      - run: python -W error tests_r5900/tools/test_ps2_patch_matched.py
