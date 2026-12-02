@@ -46,7 +46,8 @@ def indexed_offset_fixture(targets=(0x10a0, 0x10b0, 0x10c0), bad_bound=False):
 
 
 
-def post_delay_fixture(targets=(0x10a0, 0x10b0, 0x10c0), bad_slot=False):
+def post_delay_fixture(targets=(0x10a0, 0x10b0, 0x10c0), bad_slot=False,
+                       delay_slot=None, branch_likely=False, base_register=4):
     data = bytearray(0x30c)
     data[:7] = b'\x7fELF\x01\x01\x01'
     struct.pack_into('<HHIIIIIHHHHHH', data, 16, 2, 8, 1, 0x1000, 52, 0, 0,
@@ -54,10 +55,16 @@ def post_delay_fixture(targets=(0x10a0, 0x10b0, 0x10c0), bad_slot=False):
     struct.pack_into('<8I', data, 52, 1, 0x100, 0x1000, 0x1000, 0x200, 0x200, 5, 4)
     struct.pack_into('<8I', data, 84, 1, 0x300, 0x2000, 0x2000, 12, 12, 6, 4)
     slot = 0x24030001 if bad_slot else 0
+    if delay_slot is not None:
+        slot = delay_slot
+    branch_opcode = 20 if branch_likely else 4
+    branch = (branch_opcode << 26) | (2 << 21) | 0x20
     scaled_index = (3 << 16) | (5 << 11) | (2 << 6)
-    words = [0x2c620003, 0x10400020, slot, scaled_index,
-             0x3c040000, 0x00852021, 0x8c862000,
-             0x00c00008, 0]
+    lui = (15 << 26) | (base_register << 16)
+    addu = (base_register << 21) | (5 << 16) | (base_register << 11) | 0x21
+    load = (35 << 26) | (base_register << 21) | (6 << 16) | 0x2000
+    words = [0x2c620003, branch, slot, scaled_index,
+             lui, addu, load, (6 << 21) | 8, 0]
     struct.pack_into('<9I', data, 0x100, *words)
     struct.pack_into('<2I', data, 0x188, 0x03e00008, 0)
     for target in targets:
@@ -117,6 +124,23 @@ def main():
                 owned_set = {int(pc, 0) for pc in owned}
                 assert len(owned) == len(owned_set)
                 assert {int(pc, 0) for pc in function['block_pcs']} <= owned_set
+
+        positive_variants = [
+            ('store-slot', {'delay_slot': (43 << 26) | (29 << 21) | (8 << 16)}),
+            ('branch-likely', {'branch_likely': True}),
+            ('predicate-base', {'base_register': 2}),
+        ]
+        for name, options in positive_variants:
+            elf.write_bytes(post_delay_fixture(**options))
+            variant_base_meta, variant_base = run(
+                recomp, elf, root / f'post-delay-{name}-base')
+            variant_pilot_meta, variant_pilot = run(
+                recomp, elf, root / f'post-delay-{name}-pilot', True)
+            for target in (0x10a0, 0x10b0, 0x10c0):
+                assert target not in variant_base[0x1000]
+                assert target in variant_pilot[0x1000]
+            assert variant_base.keys() == variant_pilot.keys()
+            assert variant_base[0x1000] <= variant_pilot[0x1000]
 
         elf.write_bytes(post_delay_fixture(bad_slot=True))
         bad_post_base_meta, bad_post_base = run(
