@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Native timing-1 switch test with real translated original and patched code."""
+import argparse
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def make_elf(path, increment):
+    image = bytearray(0x150)
+    image[:7] = b'\x7fELF\x01\x01\x01'
+    struct.pack_into('<HHIIIIIHHHHHH', image, 16, 2, 8, 1, 0x100008, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+    struct.pack_into('<IIIIIIII', image, 52, 1, 0x100, 0x100000, 0x100000, 0x50, 0x50, 5, 16)
+    # Call once before the first field, then run a bounded long loop that
+    # advances across two guest fields, and call the same native target again.
+    words = {8: 0x0c040010, 12: 0, 16: 0x3c080040, 20: 0,
+             24: 0x2508ffff, 28: 0x1500fffe, 32: 0, 36: 0x0c040010, 40: 0,
+             44: 0x02001021, 48: 8, 52: 0, 64: 0x26100000 | increment, 68: 0x03e00008, 72: 0}
+    for offset, word in words.items():
+        struct.pack_into('<I', image, 0x100 + offset, word)
+    path.write_bytes(image)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--recomp', required=True, type=Path)
+    parser.add_argument('--runner', required=True, type=Path)
+    parser.add_argument('--source-root', required=True, type=Path)
+    parser.add_argument('--tools', required=True, type=Path)
+    args = parser.parse_args()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('PS2_', 'EE_WEBGPU_'))}
+    env.update(PS2_IDLE_SKIP='0', PS2_HOST_AUDIO='0', PS2_EE_DIRECT_DISPATCH='0', PS2_EE_SUCCESSOR_LINKS='0')
+    def run(command, expected, *, settings=None):
+        result = subprocess.run([str(x) for x in command], env=env if settings is None else settings,
+                                capture_output=True, text=True, timeout=90)
+        if result.returncode != expected:
+            raise AssertionError(f'{command}: {result.returncode}\n{result.stdout}\n{result.stderr}')
+        return result
+    with tempfile.TemporaryDirectory(prefix='ee-vsync-patch-') as temp:
+        root = Path(temp).resolve()
+        libraries = {}
+        suffix = '.dll' if sys.platform == 'win32' else '.so'
+        for arm, increment in (('original', 1), ('patched', 2)):
+            elf, ir, objects = root / f'{arm}.elf', root / f'{arm}-ir', root / f'{arm}-objects'
+            library = root / (arm + suffix)
+            make_elf(elf, increment)
+            run([args.recomp, elf, ir], 0)
+            run([sys.executable, args.tools / 'verify_ir.py', ir / '*.ll', f'--emit-dir={objects}',
+                 '--emit-opt=0', '--jobs=1'], 0)
+            run([sys.executable, args.tools / 'link_native_objects.py', ir / 'ee_functions.json', objects,
+                 library, '--source-root', args.source_root, '--data-dispatch'], 0)
+            libraries[arm] = library
+        plan = root / 'patch-vsync.txt'
+        plan.write_bytes(b'ps2-executable-vsync-v2\n1\n00100040 26100001 26100002 000000ff\n')
+        original = [args.runner, root / 'original.elf', libraries['original']]
+        candidate = [args.runner, root / 'patched.elf', libraries['patched']]
+        options = ['--hle-startup', '--kseg-ram', '--sif-poll-limit=2048', '--loop-budget=1000000',
+                   '--loop-yield-resumes=16', '--memcard-discard-writes']
+        patch = [f'--patch-vsync-plan={plan}', f'--patch-vsync-library={libraries["patched"]}']
+        def replay(name, command, expected, fields, extra=(), budget=2048, settings=None):
+            report = root / f'{name}.json'
+            result = run(command + options + [f'--max-dispatches={budget}', f'--report={report}', *extra],
+                         3, settings=settings)
+            state = json.loads(report.read_text(encoding='utf-8'))
+            assert state['gpr_lo'][16] == expected and state['gs_fields_started'] == fields, (name, state)
+            if fields == 2:
+                assert state['gpr_lo'][2] == expected and state['final_pc'] == 0, (name, state)
+            return result, state
+        replay('original', original, 2, 2)
+        replay('static', candidate, 4, 2)
+        before, _ = replay('before-field', original, 1, 0, patch, budget=128)
+        assert 'EE patch VSync summary: active=0 fields=0 words=1' in before.stdout
+        for direct, links in (('0', '0'), ('1', '0'), ('1', '1')):
+            result, _ = replay(f'vsync-{direct}-{links}', original, 3, 2, patch,
+                               settings=dict(env, PS2_EE_DIRECT_DISPATCH=direct, PS2_EE_SUCCESSOR_LINKS=links))
+            assert result.stdout.count('EE patch VSync: activated') == 1, result.stdout
+            assert 'EE patch VSync summary: active=1 fields=2 words=1' in result.stdout, result.stdout
+        for bad in (b'ps2-executable-vsync-v2\n1\n00100040 26100001 26100002 0000ff00\n',
+                    b'ps2-executable-vsync-v1\n1\n00100040 26100009 26100002\n'):
+            plan.write_bytes(bad)
+            result = run(original + options + patch, 2)
+            assert 'EE patch VSync plan rejected' in result.stderr, result.stderr
+        plan.write_bytes(b'ps2-executable-vsync-v1\n1\n00100040 26100001 26100002\n')
+        replay('legacy-v1', original, 3, 2, patch)
+        run(original + options + [patch[0]], 2)
+        run(original + options + [patch[0], f'--patch-vsync-library={libraries["original"]}'], 2)
+        run(original + options + patch + [f'--hot-expand-dir={root}'], 2)
+    print('EE executable VSync native transition passed')
+
+
+if __name__ == '__main__':
+    main()
