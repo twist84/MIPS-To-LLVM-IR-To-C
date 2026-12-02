@@ -311,6 +311,24 @@ entry:
                 self.assertEqual(magnitude >> min(count, 25),
                                  magnitude >> count if count < 32 else 0)
 
+    def test_native_hot_capture_receipts(self):
+        from replay_vu1_native_hot_capture import verify_inventory_receipts, verify_runner_identity
+        control = {str(i): "original" for i in range(112)}
+        control.update({"ir/program_52.ll": "ir", "program_52.obj": "obj"})
+        candidate = dict(control)
+        candidate.update({"ir/program_52.ll": "new-ir", "program_52.obj": "new-obj"})
+        verify_inventory_receipts(control, candidate)
+        for bad in (control, dict(candidate, **{"0": "changed"}), dict(candidate, extra="file")):
+            with self.assertRaises(ValueError):
+                verify_inventory_receipts(control, bad)
+        receipt = {"alignment_build": {"control_sha256": "control", "candidate_sha256": "candidate"},
+                   "runner_dependency_sha256": {"wgpu_native.dll": "original"}}
+        verify_runner_identity("control", {"wgpu_native.dll": "original"}, receipt)
+        with self.assertRaises(ValueError):
+            verify_runner_identity("candidate", {"wgpu_native.dll": "original"}, receipt)
+        with self.assertRaises(ValueError):
+            verify_runner_identity("control", {"wgpu_native.dll": "changed"}, receipt)
+
 
 if __name__ == "__main__":
     unittest.main()
