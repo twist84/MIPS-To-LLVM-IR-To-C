@@ -20,7 +20,7 @@ DEFAULT_RECORDINGS = (
     "baseline" / "stderr.log",
 )
 DEFAULT_WORK_DIR = (
-    Path("runtime") / DEFAULT_GAME / "experiments" / "autoexpand-check"
+    Path("runtime") / DEFAULT_GAME / "experiments" / "autoexpand-p40"
 )
 DEFAULT_MEMCARD = Path("runtime") / "memcards" / "slot1.ps2"
 EXPECTED_BASELINE_FUNCTIONS = 15601
@@ -73,7 +73,10 @@ def main(argv=None):
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK_DIR)
     parser.add_argument("--memcard", type=Path, default=DEFAULT_MEMCARD)
-    parser.add_argument("--max-dispatches", type=int, default=8_000_000)
+    parser.add_argument("--max-dispatches", type=int, default=40_000_000)
+    parser.add_argument("--emit-opt", type=int, choices=range(6), default=5)
+    parser.add_argument("--emit-jobs", type=int, choices=range(1, 33), default=8)
+    parser.add_argument("--speed-percent", type=int, choices=range(1001), default=0)
     parser.add_argument("--timeout-seconds", type=int, default=600)
     parser.add_argument("--auto-expand", type=int, default=128)
     parser.add_argument("--auto-expand-table", type=int, default=24)
@@ -115,9 +118,24 @@ def main(argv=None):
     work_dir.mkdir(parents=True, exist_ok=True)
     metadata_path = shared_ee_ir.ir_directory(work_dir) / "ee_functions.json"
     env = os.environ.copy()
-    env["PS2_MEMCARD"] = str(memcard)
-    env["PS2_RTC_FIXED_UTC"] = "1795671645"
-    env.setdefault("PS2_IDLE_SKIP", "1")
+    env.update({
+        "PS2_MEMCARD": str(memcard),
+        "PS2_RTC_FIXED_UTC": "1795671645",
+        "PS2_IDLE_SKIP": "1",
+        "PS2_GS_PACKED_DIRECT": "1",
+        "PS2_VU1_AOT": "static",
+        "PS2_VU1_REQUIRE_NATIVE": "1",
+        "PS2_HOST_AUDIO": "0",
+        "PS2_RUNTIME_PROFILE": "0",
+        "PS2_REPORT_HOTSPOTS": "0",
+        "PS2_REPORT_BOUNDARY_TIMING": "0",
+        "PS2_PROFILE_PCS": "0",
+        "PS2_REPORT_CLOCK_STRIDE": "256",
+        "PS2_SKIP_DISABLED_PROFILE_SCOPES": "1",
+        "PS2_IOP_FAST_QUIET_TURNS": "0",
+        "PS2_IOP_COALESCE_IDLE_TURNS": "0",
+        "PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP": "0",
+    })
     env["PS2_PAD0_REPLAY"] = str(recording)
     for name in (
         "PS2_PAD0_SCRIPT", "PS2_PAD0_RECORD",
@@ -131,6 +149,8 @@ def main(argv=None):
             "--build-dir", str(build_dir),
             "--work-dir", str(work_dir),
             "--functions=all",
+            f"--emit-opt={args.emit_opt}",
+            f"--emit-jobs={args.emit_jobs}",
             "--disc-folder", str(disc_dir),
             "--link-only",
         ]
@@ -181,9 +201,11 @@ def main(argv=None):
         "--build-dir", str(build_dir),
         "--work-dir", str(work_dir),
         "--no-recompile",
+        f"--emit-opt={args.emit_opt}",
+        f"--emit-jobs={args.emit_jobs}",
         "--hle-startup",
         "--gs-webgpu-window",
-        "--speed-percent=100",
+        f"--speed-percent={args.speed_percent}",
         "--disc-folder", str(disc_dir),
         f"--auto-expand={args.auto_expand}",
         f"--auto-expand-table={args.auto_expand_table}",
@@ -191,7 +213,12 @@ def main(argv=None):
         f"--timeout-seconds={args.timeout_seconds}",
         "--report", str(report_path),
     ]
-    print(f"Opening the WebGPU window and replaying {sample_count} recorded PAD0 samples at 100% speed.", flush=True)
+    print(
+        f"Opening the WebGPU window and replaying {sample_count} recorded PAD0 "
+        f"samples with P40 settings (O{args.emit_opt}, "
+        f"{args.max_dispatches} dispatches, speed target {args.speed_percent}%).",
+        flush=True,
+    )
     print(f"Combined runner output: {log_path}", flush=True)
     exit_code = run_logged(command, cwd=ROOT, env=env, log_path=log_path)
 
