@@ -16,18 +16,25 @@ from ee_host_guest_pgo import combined_order, require_full_pgo_inventory, async_
 class FullGuestPgoTest(unittest.TestCase):
     def test_scheduling_isolation(self):
         policies = scheduling_policies()
-        base = policies["async"]
-        self.assertEqual(len(policies), 7)
-        for name in ("gs-sync", "batch-off", "field-join", "observation-join", "first-service-join"):
+        base = policies["field-batch-off"]
+        self.assertEqual(len(policies), 5)
+        self.assertEqual(base["PS2_GS_ASYNC"], "1")
+        self.assertEqual(base["PS2_VU1_JOIN_AT_FIELD"], "1")
+        self.assertEqual(base["PS2_VIF1_BATCH_VU1_LAUNCHES"], "0")
+        for name in ("observation-join", "first-service-join"):
             self.assertEqual(set(policies[name]), set(base))
             self.assertEqual(sum(value != base[key] for key, value in policies[name].items()), 1)
-        self.assertEqual(policies["deterministic"]["PS2_GS_ASYNC"], "0")
-        self.assertEqual(policies["deterministic"]["PS2_VU1_DETERMINISTIC_JOIN"], "1")
-        self.assertEqual(policies["deterministic"]["PS2_VU1_JOIN_AT_FIELD"], "1")
-        self.assertEqual(policies["deterministic"]["PS2_VIF1_BATCH_VU1_LAUNCHES"], "0")
+        for name, parent in (("observation-gs-sync", "observation-join"),
+                             ("deterministic", "first-service-join")):
+            self.assertEqual(policies[name], dict(policies[parent], PS2_GS_ASYNC="0"))
+        for policy in policies.values():
+            self.assertEqual(policy["PS2_VU1_JOIN_AT_FIELD"], "1")
+            self.assertEqual(policy["PS2_VIF1_BATCH_VU1_LAUNCHES"], "0")
+            self.assertFalse(policy["PS2_VU1_DETERMINISTIC_JOIN"] ==
+                             policy["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"] == "1")
         order = scheduling_order()
-        self.assertEqual(len(order), 14)
-        self.assertEqual(len({folder for _, _, folder in order}), 14)
+        self.assertEqual(len(order), 10)
+        self.assertEqual(len({folder for _, _, folder in order}), 10)
         for policy in policies:
             self.assertEqual({variant for name, variant, _ in order if name == policy},
                              {"baseline", "candidate"})

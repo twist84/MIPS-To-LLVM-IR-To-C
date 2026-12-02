@@ -193,19 +193,22 @@ def async_group_result(controls, candidate):
 
 
 def scheduling_policies():
-    """One-factor changes from P28 plus the exact P27 scheduling anchor."""
-    base = {"PS2_GS_ASYNC": "1", "PS2_VU1_JOIN_AT_FIELD": "0",
+    """P29 repair: use effective policies supported by the saved P19 runners.
+
+    Both deterministic join modes force a field join and disable VIF1
+    batching. Compare them against a matched field-join/batch-off control,
+    not against the impossible requested flags from the original P29.
+    """
+    base = {"PS2_GS_ASYNC": "1", "PS2_VU1_JOIN_AT_FIELD": "1",
             "PS2_VU1_DETERMINISTIC_JOIN": "0", "PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN": "0",
-            "PS2_VIF1_BATCH_VU1_LAUNCHES": "1"}
+            "PS2_VIF1_BATCH_VU1_LAUNCHES": "0"}
     return {
-        "async": base,
-        "gs-sync": dict(base, PS2_GS_ASYNC="0"),
-        "batch-off": dict(base, PS2_VIF1_BATCH_VU1_LAUNCHES="0"),
-        "field-join": dict(base, PS2_VU1_JOIN_AT_FIELD="1"),
+        "field-batch-off": base,
         "observation-join": dict(base, PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN="1"),
         "first-service-join": dict(base, PS2_VU1_DETERMINISTIC_JOIN="1"),
-        "deterministic": dict(base, PS2_GS_ASYNC="0", PS2_VU1_JOIN_AT_FIELD="1",
-                              PS2_VU1_DETERMINISTIC_JOIN="1", PS2_VIF1_BATCH_VU1_LAUNCHES="0"),
+        "observation-gs-sync": dict(base, PS2_GS_ASYNC="0",
+                                    PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN="1"),
+        "deterministic": dict(base, PS2_GS_ASYNC="0", PS2_VU1_DETERMINISTIC_JOIN="1"),
     }
 
 
@@ -214,6 +217,7 @@ def scheduling_order():
             for index, policy in enumerate(scheduling_policies())
             for variant in (("baseline", "candidate") if index % 2 == 0
                             else ("candidate", "baseline"))]
+
 
 
 def authenticate_p28(archive_path, hashes, prior_archive_hash, evidence, reference):

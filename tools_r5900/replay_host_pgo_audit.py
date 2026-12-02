@@ -230,6 +230,7 @@ def main():
                     policy_labels = {folder: (policy, variant) for policy, variant, folder in policy_order}
                     arms = [(folder, *variants[variant]) for policy, variant, folder in policy_order]
                     summary.update(schema="ps2-host-ee-pgo-scheduling-v1", attribution_only=True,
+                                   scheduling_revision="effective-join-policies-v2",
                                    scheduling_policies=policies,
                                    scheduling_order=[{"policy": policy, "variant": variant, "folder": folder}
                                                      for policy, variant, folder in policy_order])
@@ -356,6 +357,17 @@ def main():
             row = run_one(a, arm_library, folder, arm_env)
             row["ee_library_sha256"] = sha(arm_library)
             row.update(arm=name, folder=name, runner_sha256=sha(runner))
+            if a.scheduling_prior:
+                # Preserve requested policy even if validation refuses this execution.
+                row.update(policy=policy, variant=variant, scheduling=policies[policy])
+                stdout_path = folder / "stdout.log"
+                if stdout_path.is_file():
+                    markers = ("GS async:", "VU1 deterministic first-service join:",
+                               "VU1 deterministic observation join:", "VU1 join at field:",
+                               "VIF1 batch VU1 launches:")
+                    row["effective_policy_markers"] = [
+                        line for line in stdout_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                        if line.startswith(markers)]
             summary["runs"].append(row)
             if row["returncode"] != 4 or not terminal_budget(folder, a.max_dispatches):
                 raise ValueError(name + ": incomplete replay")
