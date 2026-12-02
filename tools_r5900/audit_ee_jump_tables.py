@@ -48,6 +48,41 @@ def match(words, pc, read_word, executable):
             "table": table, "targets": targets}
 
 
+def match_indexed_offset(words, pc, read_word, executable):
+    # sltiu; beq; scaled-index delay slot; lui; addu; offset lw; jr; nop.
+    guard, branch, slot, hi, add, load, jump, delay = words
+    index = (guard >> 21) & 31
+    predicate = (guard >> 16) & 31
+    count = guard & 0xffff
+    scaled = (slot >> 11) & 31
+    base = (hi >> 16) & 31
+    target = (load >> 16) & 31
+    add_rs = (add >> 21) & 31
+    add_rt = (add >> 16) & 31
+    if (guard >> 26 != 11 or not 1 <= count <= 256 or
+            not index or not predicate or not scaled or not base or not target or
+            branch >> 26 != 4 or (branch >> 21) & 31 != predicate or
+            (branch >> 16) & 31 != 0 or
+            slot != (index << 16 | scaled << 11 | 2 << 6) or
+            hi >> 26 != 15 or (hi >> 21) & 31 or base == scaled or
+            add >> 26 or add & 0x7c0 or add & 63 != 0x21 or
+            (add >> 11) & 31 != base or
+            (add_rs, add_rt) not in ((base, scaled), (scaled, base)) or
+            load >> 26 != 35 or (load >> 21) & 31 != base or
+            jump != (target << 21 | 8) or delay != 0):
+        return None
+    default = pc + 8 + 4 * sign16(branch)
+    table = ((hi & 0xffff) << 16) + sign16(load)
+    if (table < 0 or table + 4 * count > 2**32 or table & 3 or
+            not executable(default)):
+        return None
+    targets = [read_word(table + 4 * i) for i in range(count)]
+    if any(t is None or t & 3 or not executable(t) for t in targets):
+        return None
+    return {"guard": pc, "dispatch": pc + 24, "default": default,
+            "table": table, "targets": targets}
+
+
 def audit(data, cold, production):
     if data[:7] != b'\x7fELF\x01\x01\x01' or len(data) < 52:
         raise ValueError('expected ELF32 little-endian')
@@ -85,6 +120,7 @@ def audit(data, cold, production):
     ce, cb = inventory(cold)
     pe, pb = inventory(production)
     sites = []
+    indexed_offset_sites = []
     for start, end, off, flags in segments:
         if not flags & 1 or start & 3:
             continue
@@ -98,9 +134,36 @@ def audit(data, cold, production):
                 site['table_writable'] = any(mapping(site['table'] + 4*j)[3] & 2
                                              for j in range(len(site['targets'])))
                 sites.append(site)
+            indexed_site = match_indexed_offset(
+                raw[i:i+8], start + 4*i, read_word, executable)
+            if indexed_site:
+                indexed_site['dispatch_block_known'] = indexed_site['guard'] + 12 in cb
+                indexed_site['table_writable'] = any(
+                    mapping(indexed_site['table'] + 4*j)[3] & 2
+                    for j in range(len(indexed_site['targets'])))
+                indexed_offset_sites.append(indexed_site)
     candidates = {t for s in sites for t in s['targets']}
     anchored = {t for s in sites if s['dispatch_block_known'] for t in s['targets']}
-    return {'schema': 'ee-bounded-jump-table-audit-v1', 'sites': sites,
+    indexed_candidates = {t for s in indexed_offset_sites for t in s['targets']}
+    indexed_anchored = {
+        t for s in indexed_offset_sites if s['dispatch_block_known'] for t in s['targets']}
+    combined_anchored = anchored | indexed_anchored
+    return {'schema': 'ee-bounded-jump-table-audit-v2', 'sites': sites,
+            'indexed_offset_sites': indexed_offset_sites,
+            'indexed_offset_site_count': len(indexed_offset_sites),
+            'indexed_offset_anchored_site_count': sum(
+                s['dispatch_block_known'] for s in indexed_offset_sites),
+            'indexed_offset_unique_targets': len(indexed_candidates),
+            'indexed_offset_anchored_targets': len(indexed_anchored),
+            'indexed_offset_anchored_missing_gameplay_entries': sorted(
+                indexed_anchored & (pe-ce)),
+            'indexed_offset_anchored_missing_gameplay_blocks': sorted(
+                indexed_anchored & (pb-cb)),
+            'combined_anchored_missing_gameplay_entries': sorted(
+                combined_anchored & (pe-ce)),
+            'combined_anchored_missing_gameplay_blocks': sorted(
+                combined_anchored & (pb-cb)),
+            'combined_anchored_new_blocks': sorted(combined_anchored-cb),
             'site_count': len(sites), 'anchored_sites': sum(s['dispatch_block_known'] for s in sites),
             'unique_targets': len(candidates), 'anchored_targets': len(anchored),
             'missing_gameplay_entries': len(pe-ce), 'missing_gameplay_blocks': len(pb-cb),
