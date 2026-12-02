@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools_r5900"))
 from refresh_ps2_patch_ir import coverage_reference, check_delta, exact_owners, emit_native
 import run_game
+import refresh_ps2_patch_ir as matched
+import shared_ee_ir as shared_ir
 
 
 class MatchedPatchTests(unittest.TestCase):
@@ -71,6 +73,59 @@ class MatchedPatchTests(unittest.TestCase):
                              (root / "projected/objects/a.o").read_bytes())
             self.assertNotEqual((root / "original/objects/b.o").read_bytes(),
                                 (root / "projected/objects/b.o").read_bytes())
+
+    def test_persistent_control_reuse_and_refusal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            inputs = {"projection": {"original_elf": {"sha256": "original"}, "groups": ["wide"]},
+                      "recompiler": "recompiler", "sources": {"source": "hash"},
+                      "coverage_metadata": "metadata", "coverage_receipt": "receipt",
+                      "policy": {"cold": ["--jump-table-pilot"]}, "opt": 0,
+                      "native_target": matched.native_identity(0), "tooling": matched.tooling_identity(True),
+                      "native": True, "sample": None}
+            # Simulate a prior receipt from the reviewed predecessor.
+            inputs["tooling"]["refresh_ps2_patch_ir.py"] = matched.LEGACY_CONTROL_TOOL
+            key = matched.digest_json(inputs)
+            source = root / ("matched-" + key[:24])
+            hashes = {}
+            def make_ir(directory, value):
+                directory.mkdir(parents=True)
+                data = f"define i32 @ee_fn_00100000() {{ ret i32 {value} }}\n".encode()
+                (directory / "a.ll").write_bytes(data)
+                return {"a.ll": hashlib.sha256(data).hexdigest()}
+            hashes["original"] = make_ir(source / "original" / "ir", 1)
+            hashes["projected"] = make_ir(source / "projected" / "ir", 2)
+            native = emit_native(source, hashes, 0, 1, None)
+            marker = source / "original" / "ir" / "ee_functions.json"
+            shared_ir.write_json(marker, {"function_count": 1, "functions": [{"ir_path": "a.ll"}]})
+            record = {"schema": "ps2-matched-patch-ir-v1", "complete": True, "runtime_executed": False,
+                      "key": key, "inputs": inputs, "native": native,
+                      "arms": {"original": {"ir_sha256": hashes["original"], "modules": 1,
+                                             "metadata_sha256": shared_ir.digest(marker),
+                                             "coverage": {"missing_dispatch_entries": [], "missing_production_block_pcs": []}}}}
+            receipt = source / "matched-comparison.json"
+            shared_ir.write_json(receipt, record)
+            current = dict(inputs, tooling=matched.tooling_identity(True),
+                           projection={"original_elf": {"sha256": "original"}, "groups": ["sprite"]},
+                           control={"key": key, "receipt_sha256": shared_ir.digest(receipt)})
+            target = root / "candidate"
+            fresh = {"original": make_ir(target / "original" / "ir", 1),
+                     "projected": make_ir(target / "projected" / "ir", 3)}
+            result = emit_native(target, fresh, 0, 1, None, prior=source, inputs=current)
+            self.assertEqual((result["control_reused"], result["control_emitted"], result["emitted"]), (1, 0, 1))
+            original_object = source / "original" / "objects" / "a.o"
+            copied = target / "original" / "objects" / "a.o"
+            self.assertEqual(copied.read_bytes(), original_object.read_bytes())
+            copied.write_bytes(b"candidate tamper")
+            self.assertNotEqual(copied.read_bytes(), original_object.read_bytes())
+            for field in ("recompiler", "coverage_receipt", "native_target", "policy"):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    matched.control_receipt(source, dict(current, **{field: "different"}))
+            with self.assertRaises(ValueError):
+                matched.load_control(source, current, fresh["projected"])
+            original_object.write_bytes(b"source tamper")
+            with self.assertRaises(ValueError):
+                matched.load_control(source, current, fresh["original"])
 
 
 if __name__ == "__main__":

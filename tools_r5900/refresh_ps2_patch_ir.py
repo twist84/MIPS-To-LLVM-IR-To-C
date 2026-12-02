@@ -88,7 +88,79 @@ def tooling_identity(native):
             for module in modules}
 
 
-def emit_native(out, hashes, opt, jobs, sample):
+# Only this reviewed predecessor is compatible with the new control reuse path.
+# Its unpatched discovery and native emitter are identical to this revision.
+LEGACY_CONTROL_TOOL = "0d76aa98a7c5842b3104455032494e8bfaa08756412eb480cf55e0bdfb21fa1c"
+
+
+def control_receipt(source, inputs):
+    """Authenticate a prior full matched control, independent of selected patches."""
+    marker = source / "matched-comparison.json"
+    if marker.is_symlink() or marker.resolve(strict=True) != marker:
+        raise ValueError("redirected control receipt")
+    record = shared_ir.read_json(marker)
+    saved, native = record["inputs"], record["native"]
+    tooling = dict(saved["tooling"])
+    if tooling.get("refresh_ps2_patch_ir.py") == LEGACY_CONTROL_TOOL:
+        tooling["refresh_ps2_patch_ir.py"] = inputs["tooling"]["refresh_ps2_patch_ir.py"]
+    if (record["schema"] != "ps2-matched-patch-ir-v1" or record["complete"] is not True or
+            record["runtime_executed"] is not False or record["key"] != digest_json(saved) or
+            source.name != "matched-" + record["key"][:24] or
+            saved["projection"]["original_elf"] != inputs["projection"]["original_elf"] or
+            any(saved[key] != inputs[key] for key in ("recompiler", "sources", "coverage_metadata",
+                                                     "coverage_receipt", "policy", "opt", "native_target")) or
+            tooling != inputs["tooling"] or saved["native"] is not True or saved["sample"] is not None or
+            native["complete"] is not True or native["sample_unchanged"] is not None or
+            native["target"] != inputs["native_target"] or
+            native["emitter_sha256"] != inputs["tooling"]["verify_ir.py"]):
+        raise ValueError("incompatible persistent control generation")
+    return record, shared_ir.digest(marker)
+
+
+def load_control(source, inputs, original_hashes):
+    record, receipt_hash = control_receipt(source, inputs)
+    if receipt_hash != inputs["control"]["receipt_sha256"] or record["key"] != inputs["control"]["key"]:
+        raise ValueError("persistent control receipt changed")
+    arm, native = record["arms"]["original"], record["native"]
+    ir, objects = source / "original" / "ir", source / "original" / "objects"
+    marker, manifest_path = ir / "ee_functions.json", objects / "objects.json"
+    for path in (ir, objects, marker, manifest_path):
+        if path.resolve(strict=True) != path:
+            raise ValueError("redirected persistent control")
+    metadata = shared_ir.read_json(marker)
+    hashes = run_game.hash_ir_modules(ir, metadata["functions"], require_owned_directory=True)
+    if (hashes != original_hashes or hashes != arm["ir_sha256"] or
+            len(hashes) != arm["modules"] or len(hashes) != metadata["function_count"] or
+            shared_ir.digest(marker) != arm["metadata_sha256"] or
+            shared_ir.digest(manifest_path) != native["manifest_sha256"]["original"] or
+            arm["coverage"]["missing_dispatch_entries"] or arm["coverage"]["missing_production_block_pcs"]):
+        raise ValueError("persistent control IR or receipt differs from fresh control")
+    manifest = shared_ir.read_json(manifest_path)
+    rows, misses = select_reusable(manifest, hashes, hashes, objects, inputs["native_target"])
+    if misses or len(rows) != len(hashes) or native["control_objects"] != len(rows):
+        raise ValueError("persistent control object integrity failure")
+    return manifest, rows
+
+
+def copy_control_objects(rows, source, target, ir_dir, identity):
+    import verify_ir
+    target.mkdir()
+    seeds = []
+    for name, row in sorted(rows.items()):
+        data = (source / row["object"]).read_bytes()
+        if len(data) != row["size_bytes"] or hashlib.sha256(data).hexdigest() != row["sha256"]:
+            raise ValueError("control object changed during reuse")
+        with (target / row["object"]).open("xb") as stream:
+            stream.write(data)
+        seeds.append(dict(row, input=verify_ir.relative_input(ir_dir / name, target)))
+    manifest = {**identity, "path_format": "manifest-relative-v1", "complete": True,
+                "object_count": len(seeds), "input_module_count": len(seeds),
+                "object_bytes": sum(row["size_bytes"] for row in seeds), "objects": seeds}
+    shared_ir.write_json(target / "objects.json", manifest)
+    return manifest
+
+
+def emit_native(out, hashes, opt, jobs, sample, *, prior=None, inputs=None):
     """Fresh control objects; seed only hash-identical compatible candidates."""
     import verify_ir
     target = native_identity(opt)
@@ -118,22 +190,20 @@ def emit_native(out, hashes, opt, jobs, sample):
         timings[arm] = time.monotonic() - start
         return shared_ir.read_json(directory / "objects.json")
 
-    manifest = emit("original", control, False)
+    if prior is None:
+        manifest = emit("original", control, False)
+    else:
+        if sample is not None or inputs is None:
+            raise ValueError("persistent control requires a full native generation")
+        start = time.monotonic()
+        source_manifest, source_rows = load_control(prior, inputs, snapshots["original"])
+        manifest = copy_control_objects(source_rows, prior / "original" / "objects", control,
+                                        out / "original" / "ir", target)
+        timings["original"] = 0.0
+        timings["control_validation_and_copy"] = time.monotonic() - start
     reusable, misses = select_reusable(manifest, snapshots["original"],
                                        snapshots["projected"], control, target)
-    candidate.mkdir()
-    seeds = []
-    for name, row in sorted(reusable.items()):
-        data = (control / row["object"]).read_bytes()
-        if hashlib.sha256(data).hexdigest() != row["sha256"]:
-            raise ValueError("control object changed during reuse")
-        with (candidate / row["object"]).open("xb") as stream:
-            stream.write(data)
-        seeds.append(dict(row, input=verify_ir.relative_input(out / "projected" / "ir" / name, candidate)))
-    shared_ir.write_json(candidate / "objects.json", {
-        **target, "path_format": "manifest-relative-v1", "complete": True,
-        "object_count": len(seeds), "input_module_count": len(seeds),
-        "object_bytes": sum(row["size_bytes"] for row in seeds), "objects": seeds})
+    copy_control_objects(reusable, control, candidate, out / "projected" / "ir", target)
     final = emit("projected", candidate, True)
     rows, remaining = select_reusable(final, snapshots["projected"],
                                       snapshots["projected"], candidate, target)
@@ -144,7 +214,13 @@ def emit_native(out, hashes, opt, jobs, sample):
             shared_ir.digest(emitter) != emitter_hash or
             shared_ir.read_json(control / "objects.json") != manifest):
         raise ValueError("native reuse verification failed")
+    if prior is not None:
+        rechecked, _ = load_control(prior, inputs, snapshots["original"])
+        if rechecked != source_manifest:
+            raise ValueError("persistent control changed during emission")
     return {"complete": sample is None, "sample_unchanged": sample,
+            "control_reused": len(snapshots["original"]) if prior is not None else 0,
+            "control_emitted": 0 if prior is not None else len(snapshots["original"]),
             "target": target, "emitter_sha256": emitter_hash,
             "control_objects": manifest["object_count"], "candidate_objects": final["object_count"],
             "reused": len(reusable), "emitted": len(misses), "misses": misses,
@@ -164,6 +240,7 @@ def main():
     parser.add_argument("--coverage-receipt", required=True, type=Path)
     parser.add_argument("--max-entries", type=int, default=1024)
     parser.add_argument("--native", action="store_true")
+    parser.add_argument("--reuse-control", type=Path, help="Prior complete matched generation; exact original IR and native compatibility required")
     parser.add_argument("--sample-unchanged", type=int, help="Bounded native pilot; omit for full emission")
     parser.add_argument("--opt", type=int, choices=range(6), default=5)
     parser.add_argument("--jobs", type=int, choices=range(1, 33), default=4)
@@ -184,6 +261,15 @@ def main():
                   "native": args.native, "sample": args.sample_unchanged, "opt": args.opt,
                   "native_target": native_identity(args.opt) if args.native else None,
                   "jobs": args.jobs, "max_entries": args.max_entries}
+        prior = None
+        if args.reuse_control is not None:
+            if not args.native or args.sample_unchanged is not None:
+                raise ValueError("--reuse-control requires full --native emission")
+            prior = args.reuse_control.resolve(strict=True)
+            if prior.parent != (GENERATED_DIR / "patches" / game).resolve(strict=True):
+                raise ValueError("persistent control must be an isolated matched generation for this game")
+            old, old_digest = control_receipt(prior, inputs)
+            inputs["control"] = {"key": old["key"], "receipt_sha256": old_digest}
         key = digest_json(inputs)
         root = GENERATED_DIR / "patches" / game
         root.mkdir(parents=True, exist_ok=True)
@@ -239,7 +325,7 @@ def main():
         if result["uncovered"] or result["unchanged_affected"] or result["unattributed_changes"] or result["lost_blocks"]:
             raise ValueError("patch delta requires ownership or coverage investigation")
         if args.native:
-            report["native"] = emit_native(out, hashes, args.opt, args.jobs, args.sample_unchanged)
+            report["native"] = emit_native(out, hashes, args.opt, args.jobs, args.sample_unchanged, prior=prior, inputs=inputs)
             if report["native"]["target"] != inputs["native_target"]:
                 raise ValueError("native target changed")
         for arm, meta in metadata.items():
