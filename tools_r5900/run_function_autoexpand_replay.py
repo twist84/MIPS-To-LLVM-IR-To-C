@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the P5e PAD recording while measuring EE auto-expansion discoveries."""
+"""Watch the P5e PAD replay while measuring EE auto-expansion discoveries."""
 
 import argparse
 import json
@@ -163,6 +163,8 @@ def main(argv=None):
         "--work-dir", str(work_dir),
         "--no-recompile",
         "--hle-startup",
+        "--gs-webgpu-window",
+        "--speed-percent=100",
         "--disc-folder", str(disc_dir),
         f"--auto-expand={args.auto_expand}",
         f"--auto-expand-table={args.auto_expand_table}",
@@ -170,7 +172,7 @@ def main(argv=None):
         f"--timeout-seconds={args.timeout_seconds}",
         "--report", str(report_path),
     ]
-    print(f"Replaying {sample_count} recorded PAD0 samples.", flush=True)
+    print(f"Opening the WebGPU window and replaying {sample_count} recorded PAD0 samples at 100% speed.", flush=True)
     print(f"Combined runner output: {log_path}", flush=True)
     exit_code = run_logged(command, cwd=ROOT, env=env, log_path=log_path)
 
