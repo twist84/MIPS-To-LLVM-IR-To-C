@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 from replay_ee_dedup_experiment import sha
-from vu1_register_pilot import host_configuration, save_runner
+from vu1_register_pilot import host_configuration, save_runner, validated_r5900_source
 from vu1_clz_experiment import inventory_hashes, logged, require, zen2_target_evidence
 
 
@@ -24,9 +24,7 @@ def native_host_config(config):
 
 def prepare_host_target(a, root, env, p40, p36, dependencies, archived, summary):
     source = root / "r5900"
-    pin = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
-    require(pin == p40["native_target_build"]["r5900_sha"], "P41 source pin differs")
-    subprocess.run(["git", "-C", str(source), "diff", "--quiet", "HEAD", "--"], check=True)
+    pin = validated_r5900_source(source, p40["native_target_build"]["r5900_sha"])
     inventory = a.host_target_prior.resolve().with_suffix("") / "native-target-inventory"
     expected = p40["native_target_build"]["candidate_inventory_sha256"]
     require(inventory_hashes(inventory) == expected, "retained P40 native inventory differs")

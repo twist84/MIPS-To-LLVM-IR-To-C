@@ -7,6 +7,30 @@ import shutil
 import subprocess
 
 
+# PR #7 squash merge preserved the exact validated Git tree. Historic
+# receipts keep their actual commit SHA; never rewrite an archive to the new pin.
+VALIDATED_R5900_COMMITS = frozenset((
+    "ec08080e13040aad5a8efc68024237551449e44c",
+    "44eeb851100d987bcabbc1104440b863a2155814",
+))
+VALIDATED_R5900_TREE = "f321885cb1069d4e7dc15b1d07e3140746053a89"
+
+
+def validate_r5900_source_identity(pin, tree, expected_pin):
+    if (expected_pin not in VALIDATED_R5900_COMMITS or
+            pin not in VALIDATED_R5900_COMMITS or tree != VALIDATED_R5900_TREE):
+        raise ValueError("R5900 source does not match the validated optimisation tree")
+
+
+def validated_r5900_source(source, expected_pin="ec08080e13040aad5a8efc68024237551449e44c"):
+    prefix = ["git", "-C", str(source)]
+    pin = subprocess.check_output([*prefix, "rev-parse", "HEAD"], text=True).strip()
+    tree = subprocess.check_output([*prefix, "rev-parse", "HEAD^{tree}"], text=True).strip()
+    validate_r5900_source_identity(pin, tree, expected_pin)
+    subprocess.run([*prefix, "diff", "--quiet", "HEAD", "--"], check=True)
+    return pin
+
+
 def sha(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()

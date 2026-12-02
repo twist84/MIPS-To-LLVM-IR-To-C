@@ -17,6 +17,7 @@ from replay_ee_dedup_experiment import replay_environment, run_one, sha
 from replay_ee_graphics_profile import normalize, extract_profile
 from run_gameplay_throughput import recording_script, validate_gameplay
 from ee_fastmem_evidence import fastmem_environment
+from ee_host_guest_pgo import worker_profile_diagnostic
 
 P46_SHA = "80c768d5dda343d3377c79f376db3cec1392b8eeed9a1a20e374b0c67a1b660e"
 PC_COUNTERS = ("calls", "dispatches", "instructions", "idle_charged",
@@ -164,9 +165,14 @@ def main():
             require(any(line.startswith(b"GS async: enabled") for line in stdout) and
                     b"VIF1 deterministic batch: 1" in stdout, "P47 runtime policy differs")
             report = json.loads((folder / "report.json").read_bytes())
-            profile = extract_profile(report, folder / "stderr.log", True,
-                                      require_vu1_profile=False)
+            profile = extract_profile(report, folder / "stderr.log", True)
             actual = normalize(report)
+            if actual["vu1_worker"]["compiled_attempted_pairs"]:
+                require(worker_profile_diagnostic(report["vu1_worker"]) ==
+                        report["vu1_aot"]["native_pairs"] == report["vu1_worker"]["attempted_pairs"] and
+                        expected["vu1_worker"]["compiled_attempted_pairs"] == 0,
+                        "profiled worker coverage differs")
+                actual["vu1_worker"]["compiled_attempted_pairs"] = 0
             row["batch_transport"] = reconcile_batched_worker(actual, expected, row, 32)
             require(row["batch_transport"] == TRANSPORT and actual == expected and
                     raw_trace(folder / "stdout.log") == trace and sha(folder / "gs-webgpu.ppm") == image,

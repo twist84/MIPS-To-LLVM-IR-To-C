@@ -401,6 +401,27 @@ entry:
         program["profiled_attempts"] = 1
         self.assertEqual(validate_vu1_profile_mode(report, True), [program])
 
+    def test_squashed_r5900_source_identity(self):
+        from vu1_register_pilot import (VALIDATED_R5900_COMMITS, VALIDATED_R5900_TREE,
+                                       validate_r5900_source_identity, validated_r5900_source)
+        from unittest.mock import patch
+        for pin in VALIDATED_R5900_COMMITS:
+            for expected in VALIDATED_R5900_COMMITS:
+                validate_r5900_source_identity(pin, VALIDATED_R5900_TREE, expected)
+            with self.assertRaises(ValueError):
+                validate_r5900_source_identity(pin, "different-tree", pin)
+            with self.assertRaises(ValueError):
+                validate_r5900_source_identity(pin, VALIDATED_R5900_TREE, "unknown")
+        with self.assertRaises(ValueError):
+            validate_r5900_source_identity("unknown", VALIDATED_R5900_TREE,
+                                           next(iter(VALIDATED_R5900_COMMITS)))
+        with patch("vu1_register_pilot.subprocess.check_output",
+                   side_effect=["44eeb851100d987bcabbc1104440b863a2155814\n", VALIDATED_R5900_TREE + "\n"]), \
+                patch("vu1_register_pilot.subprocess.run") as check_clean:
+            self.assertEqual(validated_r5900_source(Path("r5900")), "44eeb851100d987bcabbc1104440b863a2155814")
+            check_clean.assert_called_once_with(
+                ["git", "-C", "r5900", "diff", "--quiet", "HEAD", "--"], check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

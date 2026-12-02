@@ -19,7 +19,7 @@ from replay_ee_dedup_experiment import replay_environment, run_one, sha, termina
 from replay_ee_graphics_profile import normalize
 from run_gameplay_throughput import recording_script, validate_gameplay
 from ee_fastmem_evidence import fastmem_environment
-from vu1_register_pilot import host_configuration, save_runner
+from vu1_register_pilot import host_configuration, save_runner, validated_r5900_source
 
 P31_SHA = "32c08061dab20dbaaf83e1472bfe8c2bf0e936e451f65298857e1bf12a4e5a21"
 P32_SHA = "941da805bdd97cf14745039821eafd2c664e57bc5a59cc953baf1b4b254d8dc9"
@@ -412,11 +412,7 @@ def summarize_pgo_comparison(rows):
 def build_matched_pgo(a, root, env, manifest, expected_dependencies, archived,
                       reference, prior, p34, summary):
     source = root / "r5900"
-    pin = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"],
-                                  text=True).strip()
-    require(pin == "ec08080e13040aad5a8efc68024237551449e44c",
-            "P36 requires the validated P34 R5900 pin")
-    subprocess.run(["git", "-C", str(source), "diff", "--quiet", "HEAD", "--"], check=True)
+    pin = validated_r5900_source(source)
     summary["r5900_source_sha"] = pin
     isolated = a.out / "host-build"
     config, _ = host_configuration(root, a.build_dir, isolated)

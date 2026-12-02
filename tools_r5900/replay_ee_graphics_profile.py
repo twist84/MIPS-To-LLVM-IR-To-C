@@ -61,24 +61,7 @@ def check_accounting(profile):
             raise ValueError("nonzero measurements without calls: " + name)
 
 
-def validate_vu1_profile_mode(report, require_vu1_profile):
-    programs = report["vu1_aot"]["program_profiles"]
-    if require_vu1_profile:
-        if not any(row["profiled_attempts"] for row in programs):
-            raise ValueError("no profiled VU1 program attempts")
-    else:
-        # Runner-only diagnostics must not silently accept worker instrumentation.
-        if any(type(row[k]) is not int or row[k] != 0
-               for row in programs for k in PROGRAM_PROFILE_FIELDS):
-            raise ValueError("unexpected VU1 program profiling in runner-only mode")
-        worker = report["vu1_worker"]
-        if any(type(worker[k]) is not int or worker[k] != 0 for k in
-               ("compiled_attempted_pairs", "compiled_exclusive_ns", "xgkick_exclusive_ns")):
-            raise ValueError("unexpected VU1 worker profiling in runner-only mode")
-    return programs
-
-
-def extract_profile(report, stderr, enabled, *, require_vu1_profile=True):
+def extract_profile(report, stderr, enabled):
     p = report["runtime_profile"]
     if p["schema"] != "ee-runtime-profile-v1" or p["enabled"] is not enabled:
         raise ValueError("unexpected runtime profile mode")
@@ -118,7 +101,9 @@ def extract_profile(report, stderr, enabled, *, require_vu1_profile=True):
     for name, row in totals.items():
         if any(value != p["subsystems"][name][key] for key, value in row.items()):
             raise ValueError("interval totals differ: " + name)
-    programs = validate_vu1_profile_mode(report, require_vu1_profile)
+    programs = report["vu1_aot"]["program_profiles"]
+    if not any(row["profiled_attempts"] for row in programs):
+        raise ValueError("no profiled VU1 program attempts")
     unattributed = ["cop1", "mmi", "vu1_dependency_scheduling"]
     vu0_scopes = {"vu0_sync_halted", "vu0_sync_cmsar1",
                   "vu0_sync_micro", "vu0_sync_invalid"}

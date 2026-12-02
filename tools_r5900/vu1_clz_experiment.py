@@ -9,7 +9,7 @@ import subprocess
 import zipfile
 
 from replay_ee_dedup_experiment import sha
-from vu1_register_pilot import host_configuration, receipt, save_runner
+from vu1_register_pilot import host_configuration, receipt, save_runner, validated_r5900_source
 
 P38_SHA = "229c284275d4ac4d806b1b7f315cd8ccea41b361aa361afd06e80a0160e6cf6e"
 HELPER_SHA = "a2de47e73cb11de5c23b3906f8fc47d9f26de41cb4381bcfb8b8791d97035054"
@@ -193,9 +193,7 @@ def native_target_inventory(clang, flags, inventory, frozen, candidate_dir, a, e
 def prepare(a, root, env, inventory, frozen, p36, dependencies, archived, summary, *, native_target=False, shift_target=None, booth_signed_digit=False):
     """Change one guest object, relink identical host PGO objects in isolation."""
     source = root / "r5900"
-    pin = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
-    require(pin == "ec08080e13040aad5a8efc68024237551449e44c", "P39 R5900 pin differs")
-    subprocess.run(["git", "-C", str(source), "diff", "--quiet", "HEAD", "--"], check=True)
+    pin = validated_r5900_source(source)
     require(not booth_signed_digit or shift_target is not None, "P45 requires native target")
     label = "booth-signed-digit" if booth_signed_digit else "alignment-shift" if shift_target is not None else "native-target" if native_target else "clz"
     isolated = a.out / ("host-" + label + "-build")
