@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""P32: rebuild only the host runner and attribute deterministic VIF1 joins.
+
+The P31 reference and P19 corrected inventory are authenticated before build.
+The existing guest DLL and production caches are read-only. Diagnostic runs
+must reproduce the exact normalized report, raw trace and framebuffer.
+"""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import zipfile
+
+from replay_ee_dedup_experiment import replay_environment, run_one, sha, terminal_budget
+from replay_ee_graphics_profile import normalize
+from run_gameplay_throughput import recording_script, validate_gameplay
+from ee_fastmem_evidence import fastmem_environment
+from vu1_register_pilot import host_configuration, save_runner
+
+P31_SHA = "32c08061dab20dbaaf83e1472bfe8c2bf0e936e451f65298857e1bf12a4e5a21"
+SOURCES = ("direct", "background", "field", "status_read", "ordered_read",
+           "ordered_write", "crt", "dma_write", "path3_launch", "vu0_sync", "cmsar1")
+REASONS = ("requested", "dmac17", "dmac18", "intc0", "intc5", "path3_active")
+COUNTERS = ("idle_calls", "pending_calls", "requested_waits", "effective_waits",
+            "ready_at_entry", "completed", "rejected", "still_pending",
+            "controller_wait_ns", "cancelled", "cancel_wait_ns")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def raw_trace(path):
+    with path.open("rb") as stream:
+        return [line.rstrip(b"\r\n") for line in stream if line.startswith(b"dispatch=")]
+
+
+def verify_profile(profile, worker):
+    require(set(profile) == set(COUNTERS) | {"combinations"}, "unknown join profile schema")
+    require(all(type(profile[k]) is int and profile[k] >= 0 for k in COUNTERS),
+            "invalid join counters")
+    pending = profile["pending_calls"]
+    require(pending > 0 and profile["ready_at_entry"] <= pending,
+            "no pending join evidence or invalid readiness count")
+    require(profile["completed"] + profile["rejected"] + profile["still_pending"] == pending,
+            "publication outcomes do not partition pending service calls")
+    require(not profile["rejected"] and not profile["cancelled"],
+            "unexpected transaction rejection or cancellation")
+    require(profile["completed"] > 0, "no completed transactions attributed")
+    require(profile["controller_wait_ns"] + profile["cancel_wait_ns"] <= worker["controller_wait_ns"],
+            "attributed waits exceed total VIF1 controller wait")
+    seen = set()
+    counts = {name: 0 for name in REASONS}
+    sources = {name: 0 for name in SOURCES}
+    wait_by_source = {name: 0 for name in SOURCES}
+    total = requested = effective = wait_ns = 0
+    for row in profile["combinations"]:
+        require(set(row) == {"source", "mask", "calls", "controller_wait_ns"} and
+                all(type(v) is int for v in row.values()), "invalid reason combination")
+        source, mask, calls, wait = (row[k] for k in ("source", "mask", "calls", "controller_wait_ns"))
+        require(0 <= source < len(SOURCES) and 0 <= mask < 64 and calls > 0 and wait >= 0 and
+                (source, mask) not in seen, "invalid or duplicate reason combination")
+        seen.add((source, mask))
+        require(mask or wait == 0, "nonblocking service attributed controller wait")
+        total += calls
+        requested += calls if mask & 1 else 0
+        effective += calls if mask else 0
+        wait_ns += wait
+        sources[SOURCES[source]] += calls
+        wait_by_source[SOURCES[source]] += wait
+        for bit, name in enumerate(REASONS):
+            if mask & (1 << bit):
+                counts[name] += calls
+    require((total, requested, effective, wait_ns) ==
+            (pending, profile["requested_waits"], profile["effective_waits"], profile["controller_wait_ns"]),
+            "reason histogram does not reconcile with pending/effective/requested/wait totals")
+    return {"reason_counts_overlapping": counts, "source_counts_exclusive": sources,
+            "controller_wait_ns_by_source": wait_by_source,
+            "not_ready_at_entry": pending - profile["ready_at_entry"],
+            "unattributed_controller_wait_ns": worker["controller_wait_ns"] -
+                profile["controller_wait_ns"] - profile["cancel_wait_ns"]}
+
+
+def inventory_hashes(directory):
+    return {path.relative_to(directory).as_posix(): sha(path)
+            for path in sorted(directory.rglob("*")) if path.is_file()}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("p31", "p19", "elf", "disc", "recording", "ee-library", "out"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--build-dir", type=Path, default=Path("build"))
+    parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--inventory", type=Path, help="optional relocated P19 packed-correction directory")
+    a = parser.parse_args()
+    for name in ("p31", "p19", "elf", "disc", "recording", "ee_library", "out", "build_dir"):
+        setattr(a, name, getattr(a, name).resolve())
+    root = Path(__file__).resolve().parents[1]
+    archive_path = a.out.with_suffix(".zip")
+    require(not a.out.exists() and not archive_path.exists(), "output already exists; choose a fresh directory")
+    require(a.jobs > 0, "jobs must be positive")
+    a.out.mkdir(parents=True)
+    summary = {"schema": "ps2-vif1-join-attribution-v1", "diagnostic_only": True, "runs": [], "error": None}
+    archived = []
+    try:
+        require(sha(a.p31) == P31_SHA, "P31 archive identity mismatch")
+        with zipfile.ZipFile(a.p31) as archive:
+            require(archive.testzip() is None, "P31 CRC failure")
+            prior = json.loads(archive.read("host-pgo-audit.json"))
+            require(prior["error"] is None and prior["observed_equivalence"] and
+                    prior["p30_revalidation"]["offline_revalidation"] and
+                    len(prior["runs"]) == 4, "P31 was not accepted")
+            reference = a.out / "p22-reference"
+            reference.mkdir()
+            for name, digest in prior["combined_pgo"]["reference_sha256"].items():
+                dest = reference / name
+                dest.write_bytes(archive.read("p22-reference/" + name))
+                archived.append(dest)
+                require(sha(dest) == digest, "P31 reference hash mismatch: " + name)
+        require(sha(a.p19) == prior["prior_archive_sha256"], "P19 archive identity mismatch")
+        with zipfile.ZipFile(a.p19) as archive:
+            require(archive.testzip() is None, "P19 CRC failure")
+            p19 = json.loads(archive.read("gameplay-throughput.json"))
+        build = p19["host_pgo_build"]
+        require(p19["error"] is None and build["training_excluded_from_comparisons"],
+                "P19 was not accepted")
+        inventory = (a.inventory.resolve() if a.inventory else
+                     a.p19.with_suffix("") / "packed-correction")
+        frozen_inventory = inventory_hashes(inventory)
+        require(bool(frozen_inventory) and frozen_inventory == build["guest_input_sha256"],
+                "P19 corrected static inventory identity mismatch or missing: " + str(inventory))
+        manifest = inventory / "vu1-objects.cmake"
+        require(manifest.is_file(), "P19 corrected manifest missing")
+        env = replay_environment(root)
+        require(bool(env.get("PS2_MEMCARD")), "set PS2_MEMCARD to the original replay card")
+        inputs = {"elf": a.elf, "recording": a.recording, "memcard": Path(env["PS2_MEMCARD"]).resolve(),
+                  "p22_pgo_library": a.ee_library}
+        frozen = {k: sha(v) for k, v in inputs.items()}
+        require(all(prior["input_sha256"][k] == v for k, v in frozen.items()), "P31 input identity mismatch")
+        require(p19["pad_script"] == recording_script(a.recording.read_text(encoding="utf-8", errors="replace")),
+                "controller recording differs from P19")
+        summary.update(p31_sha256=P31_SHA, p19_sha256=sha(a.p19), inputs=frozen,
+                       inventory_sha256=frozen_inventory, host_pgo_retrained=False,
+                       host_pgo_used=False, host_ipo=True)
+        env.update(PS2_VU1_AOT="static", PS2_VU1_REQUIRE_NATIVE="1", PS2_PAD0_SCRIPT=p19["pad_script"],
+                   PS2_RTC_FIXED_UTC=str(p19["reference_rtc"]), PS2_VU1_ASYNC="1", PS2_GS_ASYNC="1",
+                   PS2_VU1_JOIN_AT_FIELD="1", PS2_VU1_BACKGROUND_POLL_STRIDE="1",
+                   PS2_VIF1_BATCH_VU1_LAUNCHES="0", PS2_VIF1_BATCH_VU1_LIMIT="8",
+                   PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT="0", PS2_RUNTIME_PROFILE="0",
+                   PS2_VU1_WORKER_PROFILE="0", PS2_VU1_NATIVE_OVERLAP_PROFILE="0",
+                   PS2_REPORT_CLOCK_STRIDE="256", PS2_SKIP_DISABLED_PROFILE_SCOPES="1",
+                   PS2_P5Q_PRESENT_PROGRESS="1", PS2_VU1_MEMO_SHADOW="0",
+                   PS2_PROFILE_PCS="0", PS2_PROFILE_HORIZON="0", PS2_REPORT_HOTSPOTS="0",
+                   PS2_REPORT_BOUNDARY_TIMING="0", PS2_IOP_REUSE_READY_CACHE="0",
+                   PS2_IOP_COALESCE_IDLE_TURNS="0", PS2_IOP_FAST_QUIET_TURNS="0",
+                   PS2_SPU2_CLOCK_FAST_PATH="0", PS2_PROFILE_IOP_SERVICE="0", PS2_PROFILE_IOP_KERNEL="0",
+                   PS2_PROFILE_EE_PHASES="0", PS2_EE_REUSE_EVENT_BUDGET="0",
+                   PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="0", PS2_HOST_CORE_PLACEMENT="unrestricted")
+        env.update(fastmem_environment("baseline"))
+        for key in ("LLVM_PROFILE_FILE", "PS2_VU1_WORKER_PROFILE_WINDOW"):
+            env.pop(key, None)
+        isolated = a.out / "host-build"
+        config, _ = host_configuration(root, a.build_dir, isolated)
+        config += ["-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
+                   "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF",
+                   "-DEE_HOST_RUNTIME_IPO=ON", "-DEE_HOST_RUNTIME_PGO=OFF",
+                   "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(manifest)]
+        for name, command in (("configure", config),
+                              ("build", ["cmake", "--build", str(isolated), "--config", "Release",
+                                         "--target", "ee_game_runner", "--parallel", str(a.jobs)])):
+            log = a.out / (name + ".log")
+            archived.append(log)
+            with log.open("wb") as output:
+                subprocess.run(command, env=env, stdout=output, stderr=subprocess.STDOUT, check=True)
+        a.runner = save_runner(isolated, a.out / "runner")
+        summary["runner_sha256"] = sha(a.runner)
+        summary["runner_dependency_sha256"] = {x.name: sha(x) for x in a.runner.parent.glob("*.dll")}
+        require(summary["runner_dependency_sha256"] == build["shared_dependency_sha256"],
+                "isolated runner dependencies differ from P19")
+        a.max_dispatches = 40000000
+        a.timeout_seconds = 600
+        expected_report = normalize(json.loads((reference / "report.json").read_bytes()))
+        expected_trace = raw_trace(reference / "stdout.log")
+        expected_image = sha(reference / "gs-webgpu.ppm")
+        require(len(expected_trace) == 169591 and expected_image == prior["prior_reference_image_sha256"],
+                "reference raw trace or framebuffer mismatch")
+        for name, observation, enabled in (("control-observation", 1, 0),
+                                           ("profile-observation", 1, 1),
+                                           ("profile-first-service", 0, 1)):
+            folder = a.out / name
+            arm_env = dict(env, PS2_VU1_DETERMINISTIC_JOIN=str(1 - observation),
+                           PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN=str(observation),
+                           PS2_VIF1_JOIN_PROFILE=str(enabled))
+            print("P32:", name, flush=True)
+            row = run_one(a, a.ee_library, folder, arm_env)
+            archived.extend(path for path in folder.iterdir() if path.is_file())
+            summary["runs"].append(dict(row, name=name, observation=observation, profile_enabled=bool(enabled)))
+            row = summary["runs"][-1]
+            require(row["returncode"] == 4 and terminal_budget(folder, a.max_dispatches),
+                    name + ": incomplete execution")
+            row.update(validate_gameplay(folder, row, a.max_dispatches, *prior["requested_fields"],
+                                         1, 1, 0, 0, False, 0, 0, 8,
+                                         deterministic_join=1 - observation, observation_join=observation))
+            require(any(line.startswith(b"GS async: enabled") for line in
+                        (folder / "stdout.log").read_bytes().splitlines()),
+                    name + ": async GS not confirmed")
+            report = json.loads((folder / "report.json").read_bytes())
+            if enabled:
+                profile = report.pop("vif1_join_profile")
+                row["join_profile"] = profile
+                row["attribution"] = verify_profile(profile, report["vu1_worker"])
+            else:
+                require("vif1_join_profile" not in report, "profiling leaked into disabled control")
+            actual = normalize(report)
+            differences = sorted(k for k in actual.keys() | expected_report.keys()
+                                 if k not in actual or k not in expected_report or actual[k] != expected_report[k])
+            row["normalized_report_different_keys"] = differences
+            row["raw_trace_match"] = raw_trace(folder / "stdout.log") == expected_trace
+            row["image_match"] = sha(folder / "gs-webgpu.ppm") == expected_image
+            row["observed_equivalence"] = not differences and row["raw_trace_match"] and row["image_match"]
+            require(row["observed_equivalence"], name + ": architectural equivalence failed")
+        require(frozen == {k: sha(v) for k, v in inputs.items()} and
+                frozen_inventory == inventory_hashes(inventory), "input changed during experiment")
+        summary["observed_equivalence"] = True
+    except Exception as exc:
+        summary["error"] = str(exc)
+        summary["observed_equivalence"] = False
+    finally:
+        report_path = a.out / "join-attribution.json"
+        report_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        archived.append(report_path)
+        with zipfile.ZipFile(archive_path, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in archived:
+                if path.is_file():
+                    archive.write(path, path.relative_to(a.out).as_posix())
+        print("P32 archive:", archive_path)
+    if summary["error"] is not None:
+        print("P32 refused:", summary["error"])
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
