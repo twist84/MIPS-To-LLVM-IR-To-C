@@ -26,6 +26,32 @@ class ReplayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replay.trace_identity(path)
 
+    def test_activation_evidence(self):
+        policy = dict(replay.ARMS)["control"]
+        receipt = {"executable_words": 30, "writes": 61}
+        report = {"gs_fields_started": 5,
+                  "vu1_worker": {"enabled": True, "collected_jobs": 3, "host_failures": 0, "rejected_jobs": 0},
+                  "vu1_aot": {"native_pairs": 12, "interpreter_fallbacks": 0},
+                  "m2_vif1_producer": {"vu_start_rejections": 0},
+                  "timing_observer_failed": False, "m2_iop_guest_fault": False}
+        lines = ["EE patch VSync optimization policy: idle_skip=0 horizon=0",
+                 "EE successor links: 0", "EE event budget offset reuse: 0",
+                 "EE patch VSync summary: active=1 fields=5 words=30",
+                 "EE data patch VSync summary: fields=5 writes=61",
+                 "VU1 deterministic observation join: 1", "VIF1 deterministic batch: 1",
+                 "VIF1 batch VU1 limit: 32",
+                 "EE direct dispatch: enabled (one architectural boundary per entry)",
+                 "GS async: enabled (bounded ordered worker, fenced presentation/readback)",
+                 "EE patch VSync: activated at dispatch=42 cycle=200",
+                 "EE data patch VSync: activated at dispatch=42 cycle=200"]
+        self.assertEqual(replay.patch_evidence("\n".join(lines), report, receipt, policy)["fields"], 5)
+        for index in range(len(lines)):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                replay.patch_evidence("\n".join(lines[:index] + lines[index + 1:]), report, receipt, policy)
+        bad = lines[:-1] + ["EE data patch VSync: activated at dispatch=43 cycle=200"]
+        with self.assertRaises(ValueError):
+            replay.patch_evidence("\n".join(bad), report, receipt, policy)
+
     def test_exact_comparison(self):
         a = {"report": {"pc": 4}, "trace": {"sha256": "a"}, "image": "b", "patch": {"fields": 1}}
         self.assertTrue(replay.compare(a, a)["equivalent"])

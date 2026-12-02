@@ -106,6 +106,9 @@ def patch_evidence(stdout, report, receipt, policy):
     )
     if not fields or any(marker not in lines for marker in markers):
         raise ValueError("requested optimization, patch or field evidence missing")
+    direct = [line for line in lines if line.startswith("EE direct dispatch: enabled (")]
+    if len(direct) != policy[0]:
+        raise ValueError("requested direct dispatch policy not confirmed")
     if not any(line.startswith("GS async: enabled") for line in lines):
         raise ValueError("asynchronous GS not confirmed")
     code = [line for line in lines if line.startswith("EE patch VSync: activated at ")]
