@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from replay_vif1_join_attribution import COUNTERS, verify_profile, verify_dependency
+from replay_vif1_join_attribution import COUNTERS, verify_profile, verify_dependency, reconcile_batched_worker
 
 
 class JoinProfileTest(unittest.TestCase):
@@ -50,6 +50,30 @@ class JoinProfileTest(unittest.TestCase):
                     dict(second, wait_ns=19), dict(second, completed=0)):
             with self.assertRaises(ValueError):
                 verify_dependency({"buckets": [first, bad]}, join, worker)
+
+    def test_batch_transport_exact_guest_count(self):
+        baseline = {"submitted_jobs": 100, "collected_jobs": 100,
+                    "controller_wait_calls": 100, "attempted_pairs": 12345,
+                    "pending": False, "rejected_jobs": 0, "discarded_jobs": 0,
+                    "host_failures": 0, "controller_poll_calls": 0, "controller_empty_polls": 0}
+        worker = dict(baseline, submitted_jobs=40, collected_jobs=40, controller_wait_calls=40)
+        row = {"batched_jobs": 20, "extra_launches": 60, "vif1_starts": 100}
+        actual = {"vu1_worker": dict(worker)}
+        expected = {"vu1_worker": baseline}
+        result = reconcile_batched_worker(actual, expected, row, 8)
+        self.assertEqual(result["saved_handoffs"], 60)
+        self.assertEqual(actual, expected)
+        for bad in (dict(row, extra_launches=59), dict(row, vif1_starts=99),
+                    dict(row, batched_jobs=0), dict(row, batched_jobs=41)):
+            with self.assertRaises(ValueError):
+                reconcile_batched_worker({"vu1_worker": dict(worker)}, expected, bad, 8)
+        for bad in (dict(worker, collected_jobs=39), dict(worker, controller_wait_calls=39),
+                    dict(worker, rejected_jobs=1), dict(worker, pending=True)):
+            with self.assertRaises(ValueError):
+                reconcile_batched_worker({"vu1_worker": bad}, expected, row, 8)
+        changed_pairs = {"vu1_worker": dict(worker, attempted_pairs=12344)}
+        reconcile_batched_worker(changed_pairs, expected, row, 8)
+        self.assertNotEqual(changed_pairs, expected)
 
 
 if __name__ == "__main__":
