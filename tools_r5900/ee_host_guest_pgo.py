@@ -243,3 +243,73 @@ def authenticate_p28(archive_path, hashes, prior_archive_hash, evidence, referen
                     row["ee_library_sha256"] != hashes[dll] or row["image_sha256"] != digest):
                 raise ValueError("P28 replay identity differs: " + row["folder"])
     return sha(archive_path)
+
+
+def authenticate_p29(archive_path, hashes, prior_archive_hash, evidence, reference):
+    """Authenticate the effective-policy screen and every saved-binary replay."""
+    with zipfile.ZipFile(archive_path) as archive:
+        audit = json.loads(archive.read("host-pgo-audit.json"))
+        if (audit["schema"] != "ps2-host-ee-pgo-scheduling-v1" or
+                audit["scheduling_revision"] != "effective-join-policies-v2" or
+                audit["error"] is not None or audit["input_sha256"] != hashes or
+                audit["prior_archive_sha256"] != prior_archive_hash or
+                audit["combined_pgo"] != evidence or audit["asynchronous_reference"] != reference or
+                audit["scheduling_policies"] != scheduling_policies()):
+            raise ValueError("matching P29 effective-policy audit required")
+        if [(row["policy"], row["variant"], row["folder"]) for row in audit["runs"]] != scheduling_order():
+            raise ValueError("P29 run inventory differs")
+        for row in audit["runs"]:
+            variant, policy = row["variant"], row["policy"]
+            runner = "candidate_runner_sha256" if variant == "candidate" else "control_runner_sha256"
+            dll = "p22_pgo_library" if variant == "candidate" else "p22_control_library"
+            digest = hashlib.sha256(archive.read(row["folder"] + "/gs-webgpu.ppm")).hexdigest()
+            exact = policy != "field-batch-off"
+            if (row["returncode"] != 4 or row["runner_sha256"] != hashes[runner] or
+                    row["ee_library_sha256"] != hashes[dll] or row["image_sha256"] != digest or
+                    row["scheduling"] != scheduling_policies()[policy] or
+                    audit["reference_comparisons"][row["folder"]]["observed_equivalence"] != exact or
+                    (exact and digest != evidence["reference_image_sha256"])):
+                raise ValueError("P29 replay identity differs: " + row["folder"])
+        for policy in ("observation-join", "first-service-join", "observation-gs-sync", "deterministic"):
+            if not audit["policy_pairs"][policy]["exact_deterministic_reference"]:
+                raise ValueError("P29 correct scheduling policy missing: " + policy)
+    return sha(archive_path)
+
+
+def observation_order():
+    orders = (("baseline", "candidate", "control"),
+              ("candidate", "control", "baseline"),
+              ("control", "baseline", "candidate"))
+    result = [(group, variant, f"r{group}-{variant}", "none")
+              for group, order in enumerate(orders, 1) for variant in order]
+    return result + [(0, "baseline", "profile-baseline", "ee"),
+                     (0, "candidate", "profile-candidate", "ee"),
+                     (0, "candidate", "overlap-candidate", "overlap")]
+
+
+def native_overlap_diagnostic(worker):
+    """Zero overlap is valid evidence under an observation join."""
+    keys = ("ee_native_overlap_wall_ns", "ee_native_overlap_intervals",
+            "ee_native_pending_boundaries", "ee_native_completed_at_entry",
+            "ee_native_completed_at_exit")
+    if worker["native_overlap_profile"] is not True:
+        raise ValueError("native overlap diagnostics not enabled")
+    result = {key: worker[key] for key in keys}
+    if (any(type(value) is not int or value < 0 for value in result.values()) or
+            result["ee_native_completed_at_entry"] + result["ee_native_completed_at_exit"] >
+            result["ee_native_pending_boundaries"]):
+        raise ValueError("invalid native overlap diagnostic counters")
+    return result
+
+
+def observation_profile_evidence(folder, report):
+    """Attribute measured runner scopes; exclude instrumented runs from throughput."""
+    from replay_ee_graphics_profile import check_accounting
+    from run_gameplay_throughput import profile_attribution
+    result = profile_attribution(folder, "ee-profile", report["dispatches"])
+    check_accounting(result["runner_profile"])
+    if not result["complete_late_intervals"]:
+        raise ValueError("missing late profile intervals")
+    for interval in result["complete_late_intervals"]:
+        check_accounting(interval)
+    return result

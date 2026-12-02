@@ -23,9 +23,20 @@ from ee_fastmem_evidence import fastmem_environment, fastmem_evidence
 from ee_host_core_evidence import host_core_evidence
 
 
-def compare(left, right):
+def compare(left, right, *, overlap_diagnostic=False):
     a = normalize(read_json(left / "report.json"))
     b = normalize(read_json(right / "report.json"))
+    if overlap_diagnostic:
+        # These are exclusively read-only native-overlap diagnostic counters.
+        # Keep all other report fields, sampled transitions and images exact.
+        from ee_host_guest_pgo import native_overlap_diagnostic
+        measured = native_overlap_diagnostic(read_json(right / "report.json")["vu1_worker"])
+        if a["vu1_worker"]["native_overlap_profile"] is not False or any(
+                a["vu1_worker"][key] for key in measured if key != "ee_native_overlap_wall_ns"):
+            raise ValueError("reference unexpectedly contains overlap diagnostics")
+        for key in ("native_overlap_profile", *measured):
+            a["vu1_worker"].pop(key, None)
+            b["vu1_worker"].pop(key, None)
     differences = sorted(key for key in a.keys() | b.keys()
                          if key not in a or key not in b or a[key] != b[key])
     trace = trace_comparison(left / "stdout.log", right / "stdout.log")
@@ -62,6 +73,8 @@ def main():
                         help="original P10 capture archive for asynchronous image/work admission")
     parser.add_argument("--scheduling-prior", type=Path,
                         help="completed rejected P28 archive; isolate publication and batching policies")
+    parser.add_argument("--observation-prior", type=Path,
+                        help="successful P29 repair archive; confirm observation joins and attribute waits")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
     if a.guest_pgo_all and not a.guest_pgo_capture:
@@ -82,6 +95,8 @@ def main():
         parser.error("asynchronous combined audit requires --host-ee-pgo-prior")
     if a.scheduling_prior and not a.host_ee_pgo_async_prior:
         parser.error("scheduling isolation requires P27 and P10 inputs")
+    if a.observation_prior and not a.scheduling_prior:
+        parser.error("observation confirmation requires P28 scheduling prior")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -107,6 +122,8 @@ def main():
         input_paths.extend((a.host_ee_pgo_async_prior, a.async_reference))
     if a.scheduling_prior:
         input_paths.append(a.scheduling_prior)
+    if a.observation_prior:
+        input_paths.append(a.observation_prior)
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
            for path in input_paths):
         parser.error("output overlaps input")
@@ -235,6 +252,24 @@ def main():
                                    scheduling_order=[{"policy": policy, "variant": variant, "folder": folder}
                                                      for policy, variant, folder in policy_order])
                     summary.pop("combined_order")
+                    if a.observation_prior:
+                        from ee_host_guest_pgo import authenticate_p29, observation_order
+                        p29_hash = authenticate_p29(a.observation_prior, hashes,
+                                                    summary["prior_archive_sha256"], evidence, async_reference)
+                        inputs["p29_archive"] = a.observation_prior
+                        hashes["p29_archive"] = p29_hash
+                        observation_runs = observation_order()
+                        observation_labels = {folder: (group, variant, diagnostic)
+                                              for group, variant, folder, diagnostic in observation_runs}
+                        policy_labels = {folder: ("observation-join", variant)
+                                         for group, variant, folder, diagnostic in observation_runs}
+                        arms = [(folder, *variants[variant]) for group, variant, folder, diagnostic in observation_runs]
+                        summary.update(schema="ps2-host-ee-pgo-observation-v1", attribution_only=False,
+                                       observation_order=[{"group": group, "variant": variant,
+                                                           "folder": folder, "diagnostic": diagnostic}
+                                                          for group, variant, folder, diagnostic in observation_runs],
+                                       diagnostic_runs_excluded=True, cycle_equivalence_required=True)
+                        summary.pop("scheduling_order")
         elif a.vu1_pgo_build:
             from vu1_ir_pgo import Vu1Pgo
             summary["schema"] = "ps2-vu1-ir-pgo-audit-v1"
@@ -290,6 +325,10 @@ def main():
             if a.scheduling_prior:
                 policy, variant = policy_labels[name]
                 arm_env.update(policies[policy])
+                if a.observation_prior:
+                    group, variant, diagnostic = observation_labels[name]
+                    arm_env["PS2_RUNTIME_PROFILE"] = str(int(diagnostic == "ee"))
+                    arm_env["PS2_VU1_NATIVE_OVERLAP_PROFILE"] = str(int(diagnostic == "overlap"))
             if vu1 is not None and name == "training":
                 summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
                 summary["aa"] = compare(a.out / "baseline", a.out / "control")
@@ -405,8 +444,30 @@ def main():
                     group, variant = combined_labels[name]
                     row.update(group=group, variant=variant)
                 row.update(async_reference_evidence(row, async_reference))
-                # Divergence is recorded, not used to suppress other measurements.
-                summary["reference_comparisons"][name] = compare(reference, folder)
+                # Ordinary P28/P29 screens retain divergent evidence.
+                if a.observation_prior:
+                    from ee_host_guest_pgo import observation_profile_evidence, native_overlap_diagnostic
+                    row.update(group=group, diagnostic=diagnostic)
+                    worker = row["worker"]
+                    if (worker["submitted_jobs"] != worker["collected_jobs"] or
+                            worker["controller_wait_calls"] != worker["collected_jobs"] or
+                            worker["controller_poll_calls"] or worker["controller_empty_polls"]):
+                        raise ValueError(name + ": observation join accounting differs")
+                    if report["runtime_profile"]["enabled"] != (diagnostic == "ee") or (
+                            worker["native_overlap_profile"] != (diagnostic == "overlap")):
+                        raise ValueError(name + ": diagnostic policy differs")
+                    check = compare(reference, folder, overlap_diagnostic=diagnostic == "overlap")
+                    summary["reference_comparisons"][name] = check
+                    if (not check["observed_equivalence"] or not row["reference_image_match"] or
+                            not row["reference_work_match"]):
+                        summary["observed_equivalence"] = False
+                        raise ValueError(name + ": observation reference equivalence failed")
+                    if diagnostic == "ee":
+                        row["attribution"] = observation_profile_evidence(folder, report)
+                    elif diagnostic == "overlap":
+                        row["attribution"] = native_overlap_diagnostic(worker)
+                else:
+                    summary["reference_comparisons"][name] = compare(reference, folder)
                 continue
             report = read_json(folder / "report.json")
             worker, aot, vif = report["vu1_worker"], report["vu1_aot"], report["m2_vif1_producer"]
@@ -450,7 +511,27 @@ def main():
                 if not check["observed_equivalence"]:
                     summary["observed_equivalence"] = False
                     raise ValueError(name + ": saved P22 reference equivalence failed")
-        if a.scheduling_prior:
+        if a.observation_prior:
+            from ee_host_guest_pgo import async_group_result
+            summary["combined_groups"] = []
+            for group in (1, 2, 3):
+                rows = {row["variant"]: row for row in summary["runs"] if row["group"] == group}
+                controls = [rows["baseline"], rows["control"]]
+                comparison = async_group_result(controls, rows["candidate"])
+                if not comparison["performance_comparable"]:
+                    raise ValueError("observation comparison not comparable")
+                summary["combined_groups"].append({"group": group, "comparison": comparison})
+            summary["observed_equivalence"] = (
+                len(summary["runs"]) == 12 and
+                all(item["observed_equivalence"] for item in summary["reference_comparisons"].values()))
+            if not summary["observed_equivalence"]:
+                raise ValueError("observation confirmation incomplete")
+            if evidence["reference_sha256"] != {name: sha(reference / name)
+                                                 for name in evidence["reference_sha256"]}:
+                raise ValueError("P22 replay reference changed")
+            if hashes != {key: sha(path) for key, path in inputs.items()}:
+                raise ValueError("audit inputs changed")
+        elif a.scheduling_prior:
             summary["policy_pairs"] = {}
             for policy in policies:
                 rows = {row["variant"]: row for row in summary["runs"] if row["policy"] == policy}

@@ -14,6 +14,23 @@ from ee_host_guest_pgo import combined_order, require_full_pgo_inventory, async_
 
 
 class FullGuestPgoTest(unittest.TestCase):
+    def test_observation_confirmation(self):
+        from ee_host_guest_pgo import observation_order, native_overlap_diagnostic
+        order = observation_order()
+        self.assertEqual(len(order), 12)
+        self.assertEqual(len({folder for _, _, folder, _ in order}), 12)
+        for group in (1, 2, 3):
+            self.assertEqual({(variant, diagnostic) for g, variant, _, diagnostic in order if g == group},
+                             {("baseline", "none"), ("control", "none"), ("candidate", "none")})
+        self.assertEqual({(variant, diagnostic) for g, variant, _, diagnostic in order if g == 0},
+                         {("baseline", "ee"), ("candidate", "ee"), ("candidate", "overlap")})
+        zero = {key: 0 for key in ("ee_native_overlap_wall_ns", "ee_native_overlap_intervals",
+                                   "ee_native_pending_boundaries", "ee_native_completed_at_entry",
+                                   "ee_native_completed_at_exit")}
+        self.assertEqual(native_overlap_diagnostic(dict(zero, native_overlap_profile=True)), zero)
+        with self.assertRaises(ValueError):
+            native_overlap_diagnostic(dict(zero, native_overlap_profile=True, ee_native_completed_at_entry=1))
+
     def test_scheduling_isolation(self):
         policies = scheduling_policies()
         base = policies["field-batch-off"]
