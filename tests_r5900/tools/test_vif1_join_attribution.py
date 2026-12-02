@@ -119,6 +119,31 @@ class JoinProfileTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize_pgo_comparison(rows[:-1] + [rows[-2]])
 
+    def test_repeat_pgo_batch_order_and_noise_gate(self):
+        from replay_vif1_join_attribution import repeat_pgo_batch_order, summarize_repeat_pgo_batch
+        order = repeat_pgo_batch_order()
+        self.assertEqual(len(order), 9)
+        for position in range(3):
+            self.assertEqual({order[group * 3 + position][1] for group in range(3)}, {"a", "a2", "b"})
+        rows = []
+        for group, arm, limit in order:
+            self.assertEqual(limit, 32 if arm == "b" else 0)
+            hz = {"a": 25, "a2": 25.2, "b": 27}[arm]
+            rows.append({"comparison_group": group, "comparison_arm": arm,
+                         "wall_seconds": 1000 / hz,
+                         "window": {"guest_fields_per_second": hz},
+                         "final_dispatch_window": {"guest_fields_per_second": hz}})
+        result = summarize_repeat_pgo_batch(rows)
+        self.assertTrue(result["all_groups_above_noise"])
+        changed = [dict(row) for row in rows]
+        next(row for row in changed if row["comparison_arm"] == "b")["window"] = {
+            "guest_fields_per_second": 25.21}
+        self.assertFalse(summarize_repeat_pgo_batch(changed)["all_groups_above_noise"])
+        with self.assertRaises(ValueError):
+            summarize_repeat_pgo_batch(rows[:-1])
+        with self.assertRaises(ValueError):
+            summarize_repeat_pgo_batch(rows[:-1] + [rows[-2]])
+
 
 if __name__ == "__main__":
     unittest.main()
