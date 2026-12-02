@@ -60,3 +60,7 @@ build_ps2_patch_objects.py defaults to read-only eligibility inspection. It chec
 ### Gameplay-expanded baseline
 
 Cold discovery excludes live-appended gameplay functions. The read-only audit_ps2_patch_gameplay.py authenticates the current production IR against its translation receipt, scans patch-address comments and reports missing module entries, dispatch entries and production block PCs separately. The cold native pilot refuses emission if production dispatch coverage is absent. Re-lifting missing entries against the projected ELF and native integration remain follow-up work; do not discard or regenerate the original gameplay inventory.
+
+### Gameplay-seeded IR generation
+
+seed_ps2_patch_gameplay.py retains the cold projected inventory in a new content-keyed generation and re-lifts missing production dispatch entries in ordered batches (128 maximum), retrying skipped entries individually. It does not import original gameplay IR or modify the production cache. The report records the exact candidate IR hashes, remaining production block/entry coverage, instruction comment evidence and delta relative to production. Complete means preserved dispatch coverage, not runtime equivalence or exhaustive instruction coverage. Cold retained comparison hashes were not independently authenticated when first emitted; the delta is rechecked. Native emission from the seeded generation remains a follow-up. Do not run the cold object pilot when coverage is missing.
