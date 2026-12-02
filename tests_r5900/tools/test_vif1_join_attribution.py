@@ -274,6 +274,17 @@ entry:
             with self.assertRaises(ValueError):
                 native_host_config([*control, extra])
 
+    def test_host_repeat_order_counterbalances_previous(self):
+        from replay_vif1_join_attribution import host_repeat_order, repeat_pgo_batch_order
+        prior = repeat_pgo_batch_order()
+        repeat = host_repeat_order()
+        self.assertEqual(len(repeat), 9)
+        for group in range(1, 4):
+            original = [arm for g, arm, _ in prior if g == group]
+            new = [arm for g, arm, limit in repeat if g == group]
+            self.assertEqual(new, list(reversed(original)))
+        self.assertTrue(all(limit == 32 for _, _, limit in repeat))
+
 
 if __name__ == "__main__":
     unittest.main()
