@@ -239,11 +239,13 @@ def main(argv=None):
         command.append(f"--max-dispatches={args.max_dispatches}")
     if args.timeout_seconds is not None:
         command.append(f"--timeout-seconds={args.timeout_seconds}")
+    dispatch_limit = (
+        str(args.max_dispatches) if args.max_dispatches is not None else "unlimited"
+    )
     print(
         f"Opening the WebGPU window and replaying {sample_count} recorded PAD0 "
         f"samples with P40 settings (O{args.emit_opt}, "
-        f"dispatch cap {args.max_dispatches} (None means unlimited), "
-        f"speed target {args.speed_percent}%).",
+        f"dispatch limit {dispatch_limit}, speed target {args.speed_percent}%).",
         flush=True,
     )
     print(f"Combined runner output: {log_path}", flush=True)
