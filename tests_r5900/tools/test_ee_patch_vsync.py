@@ -109,12 +109,42 @@ def main():
             assert result.stdout.count('EE data patch VSync: activated') == 1, result.stdout
             assert 'EE patch VSync summary: active=1 fields=2 words=1' in result.stdout
             assert 'EE data patch VSync summary: fields=2 writes=3' in result.stdout
+        # Each invocation is a new process; a prior active session must not
+        # change the ELF/library or the next session's initial RAM and counters.
+        restart_settings = dict(env, PS2_EE_DIRECT_DISPATCH='1',
+                                PS2_EE_SUCCESSOR_LINKS='1', PS2_EE_REUSE_EVENT_BUDGET='1')
+        restarted, state = replay('combined-restarted', original, 3, 2, patch + data_option,
+                                  settings=restart_settings)
+        assert state['gpr_lo'][3] == 0x12345678, state
+        assert restarted.stdout.count('EE patch VSync: activated') == 1
+        assert restarted.stdout.count('EE data patch VSync: activated') == 1
+        assert 'EE event budget offset reuse: 1' in restarted.stdout
+        assert 'EE patch VSync summary: active=1 fields=2 words=1' in restarted.stdout
+        assert 'EE data patch VSync summary: fields=2 writes=3' in restarted.stdout
+        before, state = replay('restart-before-field', original, 1, 0, patch + data_option,
+                               budget=128, settings=restart_settings)
+        assert state['gpr_lo'][3] == 0, state
+        assert 'EE patch VSync summary: active=0 fields=0 words=1' in before.stdout
+        assert 'EE data patch VSync summary: fields=0 writes=3' in before.stdout
+        clean, state = replay('restart-unpatched', original, 2, 2, settings=restart_settings)
+        assert state['gpr_lo'][3] == 0, state
+        assert 'EE patch VSync:' not in clean.stdout and 'EE data patch VSync:' not in clean.stdout
         run(original + options + data_option + [f'--hot-expand-dir={root}'], 2)
         data.write_bytes(b'ps2-data-vsync-v1\n1\n00100040 4 00000000\n')
         result = run(original + options + data_option, 2)
         assert 'EE data patch VSync plan rejected' in result.stderr
         result = run(original + options + patch + data_option, 2)
         assert 'EE data patch VSync plan rejected' in result.stderr
+        assert 'EE patch VSync: activated' not in result.stdout
+        assert 'EE data patch VSync: activated' not in result.stdout
+        data.write_bytes(b'ps2-data-vsync-v1\n3\n00100080 1 00000078\n00100081 2 00003456\n00100083 1 00000012\n')
+        recovered, state = replay('restart-after-rejection', original, 3, 2,
+                                  patch + data_option, settings=restart_settings)
+        assert state['gpr_lo'][3] == 0x12345678, state
+        assert recovered.stdout.count('EE patch VSync: activated') == 1
+        assert recovered.stdout.count('EE data patch VSync: activated') == 1
+        assert 'EE patch VSync summary: active=1 fields=2 words=1' in recovered.stdout
+        assert 'EE data patch VSync summary: fields=2 writes=3' in recovered.stdout
     print('EE executable VSync native transition passed')
 
 
