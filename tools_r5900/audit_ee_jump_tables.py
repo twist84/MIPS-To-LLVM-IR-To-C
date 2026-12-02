@@ -113,10 +113,9 @@ def post_delay_indexed_offset(words, pc, read_word, executable):
             opcode not in (4, 20) or
             (branch >> 21) & 31 != predicate or
             (branch >> 16) & 31 != 0 or
-            _delay_slot_control(slot) or
-            _writes_gpr(slot) in (-1, index) or
+            not _delay_slot_preserves_index(slot, index) or
             shift != (index << 16 | scaled << 11 | 2 << 6) or
-            not scaled or not base or base in (index, predicate, scaled) or
+            not scaled or not base or base in (index, scaled) or
             hi >> 26 != 15 or (hi >> 21) & 31 or
             add >> 26 or add & 0x7c0 or add & 63 != 0x21 or
             (add >> 11) & 31 != base or
@@ -145,6 +144,34 @@ def _delay_slot_control(word):
     if opcode in (16, 17, 18) and ((word >> 21) & 31) == 8:
         return True
     return opcode == 0 and (word & 63) in (8, 9)
+
+
+def _delay_slot_preserves_index(word, index):
+    """Match the conservative safe-slot contract used by the C++ pilot."""
+    if word == 0:
+        return True
+    opcode = word >> 26
+    if opcode == 1 or 2 <= opcode <= 7 or 20 <= opcode <= 23:
+        return False
+    if opcode == 0:
+        funct = word & 63
+        if funct in (0x00, 0x02, 0x03, 0x04, 0x06, 0x07, 0x0a, 0x0b,
+                     0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+                     0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f):
+            return ((word >> 11) & 31) != index
+        return False
+    if 8 <= opcode <= 15 or 32 <= opcode <= 38 or 48 <= opcode <= 55:
+        return ((word >> 16) & 31) != index
+    if 40 <= opcode <= 47:
+        return True
+    if opcode in (16, 17, 18):
+        cop_rs = (word >> 21) & 31
+        if cop_rs == 8:
+            return False
+        if cop_rs in (0, 2):
+            return ((word >> 16) & 31) != index
+        return True
+    return False
 
 
 def _writes_gpr(word):
@@ -479,3 +506,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
