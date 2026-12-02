@@ -40,15 +40,33 @@ class PatchTests(unittest.TestCase):
         for line in (
                 "patch=1,IOP,20000000,extended,00000000",
                 "patch=1,EE,D0000000,extended,00000000",
-                "patch=1,EE,20000001,extended,00000000",
                 "patch=1,EE,22000000,extended,00000000",
                 "patch=1,EE,20000000,extended,100000000",
                 "patch=3,EE,20000000,extended,00000000",
-                "patch=1,EE,20000000,word,00000000",
                 "patch=1,EE,20000000,extended",
                 "unknown=anything"):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 parse_pnach(("[test]\n" + line).encode())
+
+    def test_typed_writes_and_disabled_groups(self):
+        patch = parse_pnach(b"[byte]\npatch=1,EE,00000003,extended,00000006\n"
+                            b"[half]\npatch=1,EE,10000004,extended,000000ff\n"
+                            b"[direct]\npatch=1,EE,20000004,word,12345678\n"
+                            b"[unaligned]\npatch=1,EE,20000006,extended,12345678\n"
+                            b"[disabled]\n//patch=1,EE,20000008,extended,12345678\n")
+        self.assertEqual([(w.address, w.width, w.value) for w in
+                          select_groups(patch, ["byte", "half"])], [(3, 1, 6), (4, 2, 255)])
+        self.assertEqual(select_groups(patch, ["direct"])[0].address, 4)
+        self.assertEqual(select_groups(patch, ["unaligned"])[0].address, 6)
+        self.assertEqual(patch.groups[-1].writes, [])
+        for names in (["half", "direct"], ["direct", "unaligned"], ["disabled"]):
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                select_groups(patch, names)
+        for text in ("00000000,extended,00000100", "10000000,extended,00010000",
+                     "01ffffff,word,00000000", "22000000,word,00000000",
+                     "80000000,word,00000000"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse_pnach(("[bad]\npatch=1,EE," + text).encode())
 
     def test_selection_conflicts(self):
         patch = parse_pnach(b"[a]\npatch=0,EE,20000004,extended,00000001\n"

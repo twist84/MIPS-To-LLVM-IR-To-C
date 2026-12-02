@@ -1,4 +1,4 @@
-"""Strict, read-only PNACH subset for EE extended 32-bit writes.
+"""Strict, read-only PNACH subset for EE byte, halfword and word writes.
 
 Parsing and selection do not apply writes to the ELF, guest RAM or caches.
 """
@@ -17,6 +17,7 @@ class PatchWrite:
     address: int
     value: int
     line: int
+    width: int = 4
 
 
 @dataclass
@@ -78,21 +79,31 @@ def parse_pnach(data: bytes) -> PatchFile:
             timing, cpu, encoded, kind, word = parts
             if timing not in ("0", "1", "2") or cpu.upper() != "EE":
                 fail("unsupported timing or CPU")
-            if kind.lower() != "extended":
-                fail("only extended writes are supported")
             if not all(re.fullmatch(r"[0-9a-fA-F]{8}", token) for token in (encoded, word)):
                 fail("expected eight hexadecimal digits")
             code = int(encoded, 16)
-            if code >> 28 != 2:
-                fail("only extended type-2 (32-bit write) is supported")
-            address = code & 0x0FFFFFFF
-            if address % 4 or address + 4 > EE_RAM_SIZE:
-                fail("unaligned or out-of-range EE RAM write")
-            group.writes.append(PatchWrite(int(timing), address, int(word, 16), number))
+            if kind.lower() == "extended":
+                width = {0: 1, 1: 2, 2: 4}.get(code >> 28)
+                if width is None:
+                    fail("unsupported extended write type")
+                address = code & 0x0FFFFFFF
+            elif kind.lower() in ("byte", "short", "word"):
+                width = {"byte": 1, "short": 2, "word": 4}[kind.lower()]
+                # The HLE runner supports the explicit 0x20000000 RAM alias.
+                # Normalize only this known mirror, not arbitrary MMIO/virtual addresses.
+                address = code - 0x20000000 if 0x20000000 <= code < 0x22000000 else code
+            else:
+                fail("unsupported direct write type")
+            data_value = int(word, 16)
+            if address + width > EE_RAM_SIZE or data_value >= 1 << (width * 8):
+                fail("out-of-range EE RAM write or value")
+            # Byte alignment is a consumer-specific restriction. In particular,
+            # the existing static projector still accepts only aligned words.
+            group.writes.append(PatchWrite(int(timing), address, data_value, number, width))
         else:
             fail(f"unsupported directive {key!r}")
-    if not groups or any(not item.writes for item in groups):
-        raise ValueError("PNACH requires nonempty named patch groups")
+    if not groups:
+        raise ValueError("PNACH requires named patch groups")
     return PatchFile(title, groups, hashlib.sha256(data).hexdigest())
 
 
@@ -126,9 +137,12 @@ def select_groups(patch: PatchFile, names: list[str]) -> list[PatchWrite]:
     for group in patch.groups:
         if group.name not in selected:
             continue
+        if not group.writes:
+            raise ValueError(f"empty patch group: {group.name}")
         for write in group.writes:
-            if write.address in addresses:
+            span = set(range(write.address, write.address + write.width))
+            if span & addresses:
                 raise ValueError(f"overlapping selected write at 0x{write.address:08X}")
-            addresses.add(write.address)
+            addresses.update(span)
             writes.append(write)
     return writes

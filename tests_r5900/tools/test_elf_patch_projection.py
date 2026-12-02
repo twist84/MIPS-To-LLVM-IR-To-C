@@ -70,7 +70,9 @@ class ProjectionTests(unittest.TestCase):
         for data in (b"", fixture()[:100], fixture()[:0x105]):
             with self.assertRaises(ValueError):
                 analyze_projection(data, [write(0x100004)])
-        for writes in ([], [write(0x100001)], [write(0x100004)] * 2):
+        for writes in ([], [write(0x100001)], [write(0x100004)] * 2,
+                       [PatchWrite(1, 0x100004, 1, 1, 1)],
+                       [PatchWrite(1, 0x100004, 1, 1, 2)]):
             with self.assertRaises(ValueError):
                 project_words(fixture(), writes)
 

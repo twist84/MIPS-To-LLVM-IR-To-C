@@ -55,9 +55,9 @@ def analyze_projection(data: bytes, writes: list[PatchWrite]) -> list[dict]:
     seen = set()
     for write in writes:
         address = write.address
-        if (address < 0 or address % 4 or address + 4 > EE_RAM_SIZE or
+        if (write.width != 4 or address < 0 or address % 4 or address + 4 > EE_RAM_SIZE or
                 not 0 <= write.value <= 0xffffffff or write.timing not in (0, 1, 2)):
-            raise ValueError("invalid EE word write")
+            raise ValueError("static projection requires aligned 32-bit EE writes")
         if address in seen:
             raise ValueError("duplicate EE word write")
         seen.add(address)
