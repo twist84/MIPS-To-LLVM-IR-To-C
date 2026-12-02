@@ -48,7 +48,7 @@ def indexed_offset_fixture(targets=(0x10a0, 0x10b0, 0x10c0), bad_bound=False):
 
 def post_delay_fixture(targets=(0x10a0, 0x10b0, 0x10c0), bad_slot=False):
     data = bytearray(0x30c)
-    data[:7] = b'\\x7fELF\\x01\\x01\\x01'
+    data[:7] = b'\x7fELF\x01\x01\x01'
     struct.pack_into('<HHIIIIIHHHHHH', data, 16, 2, 8, 1, 0x1000, 52, 0, 0,
                      52, 32, 2, 0, 0, 0)
     struct.pack_into('<8I', data, 52, 1, 0x100, 0x1000, 0x1000, 0x200, 0x200, 5, 4)
