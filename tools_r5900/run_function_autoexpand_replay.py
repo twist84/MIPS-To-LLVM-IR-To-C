@@ -229,6 +229,7 @@ def main(argv=None):
         "--kseg-ram",
         "--gs-webgpu-window",
         "--disc-root", str(disc_dir),
+        "--disc-folder", str(disc_dir),
         f"--emit-opt={args.emit_opt}",
         f"--emit-jobs={args.emit_jobs}",
         f"--speed-percent={args.speed_percent}",
