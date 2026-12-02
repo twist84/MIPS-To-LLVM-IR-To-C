@@ -6,6 +6,7 @@ The existing guest DLL and production caches are read-only. Diagnostic runs
 must reproduce the exact normalized report, raw trace and framebuffer.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -18,6 +19,7 @@ from ee_fastmem_evidence import fastmem_environment
 from vu1_register_pilot import host_configuration, save_runner
 
 P31_SHA = "32c08061dab20dbaaf83e1472bfe8c2bf0e936e451f65298857e1bf12a4e5a21"
+P32_SHA = "941da805bdd97cf14745039821eafd2c664e57bc5a59cc953baf1b4b254d8dc9"
 SOURCES = ("direct", "background", "field", "status_read", "ordered_read",
            "ordered_write", "crt", "dma_write", "path3_launch", "vu0_sync", "cmsar1")
 REASONS = ("requested", "dmac17", "dmac18", "intc0", "intc5", "path3_active")
@@ -82,6 +84,73 @@ def verify_profile(profile, worker):
                 profile["controller_wait_ns"] - profile["cancel_wait_ns"]}
 
 
+def verify_dependency(profile, join, worker):
+    require(set(profile) == {"buckets"}, "unknown dependency shadow schema")
+    keys = {"mask", "calls", "completed", "collected_jobs", "wait_calls", "wait_ns", "max_jobs"}
+    totals = dict.fromkeys(("calls", "completed", "collected_jobs", "wait_calls", "wait_ns"), 0)
+    seen = set()
+    max_jobs = 0
+    for row in profile["buckets"]:
+        require(set(row) == keys and all(type(v) is int and v >= 0 for v in row.values()),
+                "invalid dependency bucket")
+        mask = row["mask"]
+        require(mask < 64 and mask not in seen and row["calls"] > 0 and
+                row["completed"] <= row["calls"] and row["max_jobs"] <= row["collected_jobs"] <=
+                row["calls"] * row["max_jobs"], "invalid dependency histogram")
+        seen.add(mask)
+        for key in totals:
+            totals[key] += row[key]
+        max_jobs = max(max_jobs, row["max_jobs"])
+    require(totals["calls"] == join["pending_calls"] and
+            totals["completed"] == join["completed"] and
+            totals["wait_ns"] == join["controller_wait_ns"],
+            "dependency buckets do not reconcile with join attribution")
+    require(totals["collected_jobs"] == worker["collected_jobs"] and
+            totals["wait_calls"] == worker["controller_wait_calls"],
+            "dependency buckets do not account for all worker collections/waits")
+    return dict(totals, max_jobs_per_service=max_jobs)
+
+
+def authenticate_p32(path, reference, frozen, inventory):
+    require(sha(path) == P32_SHA, "P32 archive identity mismatch")
+    with zipfile.ZipFile(path) as archive:
+        require(archive.testzip() is None, "P32 CRC failure")
+        audit = json.loads(archive.read("join-attribution.json"))
+        require(audit["error"] is None and audit["observed_equivalence"] is True and
+                audit["p31_sha256"] == P31_SHA and audit["inputs"] == frozen and
+                audit["inventory_sha256"] == inventory, "P32 receipts differ")
+        for name in ("report.json", "stdout.log", "gs-webgpu.ppm"):
+            require(archive.read("p22-reference/" + name) == (reference / name).read_bytes(),
+                    "P32 archived reference differs: " + name)
+        expected = normalize(json.loads((reference / "report.json").read_bytes()))
+        trace = raw_trace(reference / "stdout.log")
+        image = sha(reference / "gs-webgpu.ppm")
+        require([row["name"] for row in audit["runs"]] ==
+                ["control-observation", "profile-observation", "profile-first-service"],
+                "P32 run inventory differs")
+        for row in audit["runs"]:
+            prefix = row["name"] + "/"
+            raw = archive.read(prefix + "report.json")
+            report = json.loads(raw)
+            require(hashlib.sha256(raw).hexdigest() == row["report_sha256"] and
+                    hashlib.sha256(archive.read(prefix + "gs-webgpu.ppm")).hexdigest() ==
+                    row["image_sha256"] == image, "P32 actual report/image differs")
+            require([line for line in archive.read(prefix + "stdout.log").splitlines()
+                     if line.startswith(b"dispatch=")] == trace, "P32 raw trace differs")
+            if row["profile_enabled"]:
+                join = report.pop("vif1_join_profile")
+                require(join == row["join_profile"], "P32 join report differs")
+                verify_profile(join, report["vu1_worker"])
+            require(normalize(report) == expected and row["returncode"] == 4 and
+                    row["observed_equivalence"], "P32 architectural gate failed")
+        observation = audit["runs"][1]["join_profile"]
+        require(observation["pending_calls"] == observation["completed"] == 811 and
+                observation["combinations"] == [{"source": 1, "mask": 2, "calls": 811,
+                    "controller_wait_ns": observation["controller_wait_ns"]}],
+                "P32 expected mask-17 attribution missing")
+    return {"archive_sha256": P32_SHA, "revalidated_runs": 3}
+
+
 def inventory_hashes(directory):
     return {path.relative_to(directory).as_posix(): sha(path)
             for path in sorted(directory.rglob("*")) if path.is_file()}
@@ -94,6 +163,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--inventory", type=Path, help="optional relocated P19 packed-correction directory")
+    parser.add_argument("--dependency-shadow-prior", type=Path, help="P32 archive; run deterministic dependency/batch shadow")
     a = parser.parse_args()
     for name in ("p31", "p19", "elf", "disc", "recording", "ee_library", "out", "build_dir"):
         setattr(a, name, getattr(a, name).resolve())
@@ -104,6 +174,9 @@ def main():
     a.out.mkdir(parents=True)
     summary = {"schema": "ps2-vif1-join-attribution-v1", "diagnostic_only": True, "runs": [], "error": None}
     archived = []
+    stage = "P33" if a.dependency_shadow_prior else "P32"
+    if a.dependency_shadow_prior:
+        summary["schema"] = "ps2-vif1-dependency-shadow-v1"
     try:
         require(sha(a.p31) == P31_SHA, "P31 archive identity mismatch")
         with zipfile.ZipFile(a.p31) as archive:
@@ -144,6 +217,8 @@ def main():
         summary.update(p31_sha256=P31_SHA, p19_sha256=sha(a.p19), inputs=frozen,
                        inventory_sha256=frozen_inventory, host_pgo_retrained=False,
                        host_pgo_used=False, host_ipo=True)
+        if a.dependency_shadow_prior:
+            summary["p32_revalidation"] = authenticate_p32(a.dependency_shadow_prior, reference, frozen, frozen_inventory)
         env.update(PS2_VU1_AOT="static", PS2_VU1_REQUIRE_NATIVE="1", PS2_PAD0_SCRIPT=p19["pad_script"],
                    PS2_RTC_FIXED_UTC=str(p19["reference_rtc"]), PS2_VU1_ASYNC="1", PS2_GS_ASYNC="1",
                    PS2_VU1_JOIN_AT_FIELD="1", PS2_VU1_BACKGROUND_POLL_STRIDE="1",
@@ -186,14 +261,20 @@ def main():
         expected_image = sha(reference / "gs-webgpu.ppm")
         require(len(expected_trace) == 169591 and expected_image == prior["prior_reference_image_sha256"],
                 "reference raw trace or framebuffer mismatch")
-        for name, observation, enabled in (("control-observation", 1, 0),
-                                           ("profile-observation", 1, 1),
-                                           ("profile-first-service", 0, 1)):
+        arms = (("control-observation", 1, 0, 0, 8),
+                ("profile-observation", 1, 1, 0, 8),
+                ("profile-first-service", 0, 1, 0, 8))
+        if a.dependency_shadow_prior:
+            arms = (("control-observation", 1, 0, 0, 8),
+                    ("shadow-limit8", 1, 1, 1, 8),
+                    ("shadow-limit32", 1, 1, 1, 32))
+        for name, observation, enabled, probe, limit in arms:
             folder = a.out / name
             arm_env = dict(env, PS2_VU1_DETERMINISTIC_JOIN=str(1 - observation),
                            PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN=str(observation),
-                           PS2_VIF1_JOIN_PROFILE=str(enabled))
-            print("P32:", name, flush=True)
+                           PS2_VIF1_JOIN_PROFILE=str(enabled),
+                           PS2_VIF1_BATCH_VU1_PROBE=str(probe), PS2_VIF1_BATCH_VU1_LIMIT=str(limit))
+            print(stage + ":", name, flush=True)
             row = run_one(a, a.ee_library, folder, arm_env)
             archived.extend(path for path in folder.iterdir() if path.is_file())
             summary["runs"].append(dict(row, name=name, observation=observation, profile_enabled=bool(enabled)))
@@ -201,7 +282,7 @@ def main():
             require(row["returncode"] == 4 and terminal_budget(folder, a.max_dispatches),
                     name + ": incomplete execution")
             row.update(validate_gameplay(folder, row, a.max_dispatches, *prior["requested_fields"],
-                                         1, 1, 0, 0, False, 0, 0, 8,
+                                         1, 1, 0, 0, False, 0, probe, limit,
                                          deterministic_join=1 - observation, observation_join=observation))
             require(any(line.startswith(b"GS async: enabled") for line in
                         (folder / "stdout.log").read_bytes().splitlines()),
@@ -211,8 +292,17 @@ def main():
                 profile = report.pop("vif1_join_profile")
                 row["join_profile"] = profile
                 row["attribution"] = verify_profile(profile, report["vu1_worker"])
+                dependency = report.pop("vif1_dependency_profile")
+                row["dependency_profile"] = dependency
+                row["dependency_totals"] = verify_dependency(dependency, profile, report["vu1_worker"])
+                if probe:
+                    require(profile["pending_calls"] == profile["completed"] == 811 and
+                            row["attribution"]["reason_counts_overlapping"]["dmac17"] == 811 and
+                            row["attribution"]["unattributed_controller_wait_ns"] == 0,
+                            "P33 transaction or mask-17 attribution differs")
             else:
-                require("vif1_join_profile" not in report, "profiling leaked into disabled control")
+                require("vif1_join_profile" not in report and "vif1_dependency_profile" not in report,
+                        "profiling leaked into disabled control")
             actual = normalize(report)
             differences = sorted(k for k in actual.keys() | expected_report.keys()
                                  if k not in actual or k not in expected_report or actual[k] != expected_report[k])
@@ -235,9 +325,9 @@ def main():
             for path in archived:
                 if path.is_file():
                     archive.write(path, path.relative_to(a.out).as_posix())
-        print("P32 archive:", archive_path)
+        print(stage + " archive:", archive_path)
     if summary["error"] is not None:
-        print("P32 refused:", summary["error"])
+        print(stage + " refused:", summary["error"])
         return 1
     return 0
 

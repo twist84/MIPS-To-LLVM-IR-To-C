@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from replay_vif1_join_attribution import COUNTERS, verify_profile
+from replay_vif1_join_attribution import COUNTERS, verify_profile, verify_dependency
 
 
 class JoinProfileTest(unittest.TestCase):
@@ -34,6 +34,22 @@ class JoinProfileTest(unittest.TestCase):
                 verify_profile(bad, {"controller_wait_ns": 31})
         with self.assertRaises(ValueError):
             verify_profile(profile, {"controller_wait_ns": 29})
+
+    def test_dependency_partition(self):
+        join = {"pending_calls": 2, "completed": 2, "controller_wait_ns": 100}
+        worker = {"collected_jobs": 500, "controller_wait_calls": 500}
+        first = {"mask": 57, "calls": 1, "completed": 1, "collected_jobs": 400,
+                 "wait_calls": 400, "wait_ns": 80, "max_jobs": 400}
+        second = {"mask": 55, "calls": 1, "completed": 1, "collected_jobs": 100,
+                  "wait_calls": 100, "wait_ns": 20, "max_jobs": 100}
+        result = verify_dependency({"buckets": [first, second]}, join, worker)
+        self.assertEqual(result["max_jobs_per_service"], 400)
+        self.assertEqual(result["collected_jobs"], 500)
+        for bad in (dict(second, mask=57), dict(second, max_jobs=101),
+                    dict(second, collected_jobs=99), dict(second, wait_calls=99),
+                    dict(second, wait_ns=19), dict(second, completed=0)):
+            with self.assertRaises(ValueError):
+                verify_dependency({"buckets": [first, bad]}, join, worker)
 
 
 if __name__ == "__main__":
