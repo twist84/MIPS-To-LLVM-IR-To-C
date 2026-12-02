@@ -110,6 +110,22 @@ class JumpTableTests(unittest.TestCase):
         self.assertEqual(site, {'guard': pc, 'fallthrough': pc + 12,
                                 'dispatch': pc + 28, 'default': 0x1088,
                                 'table': 0x2000, 'targets': list(memory.values())})
+        safe_store_slot = words.copy()
+        safe_store_slot[2] = (43 << 26) | (29 << 21) | (8 << 16)
+        self.assertIsNotNone(post_delay_indexed_offset(
+            safe_store_slot, pc, memory.get, executable))
+        branch_likely = words.copy()
+        branch_likely[1] = (20 << 26) | (2 << 21) | 0x20
+        self.assertIsNotNone(post_delay_indexed_offset(
+            branch_likely, pc, memory.get, executable))
+        base_overwrites_predicate = words.copy()
+        base_overwrites_predicate[4] = (15 << 26) | (2 << 16)
+        base_overwrites_predicate[5] = (
+            (2 << 21) | (5 << 16) | (2 << 11) | 0x21)
+        base_overwrites_predicate[6] = (
+            (35 << 26) | (2 << 21) | (6 << 16) | 0x2000)
+        self.assertIsNotNone(post_delay_indexed_offset(
+            base_overwrites_predicate, pc, memory.get, executable))
         bad_slot = words.copy()
         bad_slot[2] = 0x24030001  # Clobbers the bounded index before dispatch.
         self.assertIsNone(post_delay_indexed_offset(
@@ -173,3 +189,4 @@ class JumpTableTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
