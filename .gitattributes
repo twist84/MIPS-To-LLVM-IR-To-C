@@ -1,3 +1,6 @@
 # Windows cmd.exe batch labels require reliable CRLF working-tree endings.
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Preserve maintainer-supplied PNACH fixture bytes on every platform.
+tests_r5900/fixtures/patches/*.pnach -text
