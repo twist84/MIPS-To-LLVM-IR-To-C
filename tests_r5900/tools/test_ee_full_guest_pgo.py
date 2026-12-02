@@ -10,7 +10,32 @@ from ee_ir_pgo import exercised_guest_modules, profile_use_entries, validate_thi
 from vu1_ir_pgo import profile_program_symbols, training_link_config, symbol_evidence, vu1_build_plan
 
 
+from ee_host_guest_pgo import combined_order, require_full_pgo_inventory
+
+
 class FullGuestPgoTest(unittest.TestCase):
+    def test_combined_host_ee_schedule(self):
+        order = combined_order()
+        self.assertEqual(len(order), 15)
+        self.assertEqual(len({folder for _, _, folder in order}), 15)
+        for group in (1, 2, 3):
+            self.assertEqual({variant for g, variant, _ in order if g == group},
+                             {"baseline", "control", "host_pgo", "ee_pgo", "candidate"})
+
+    def test_combined_host_ee_full_inventory(self):
+        data = {"full_inventory": True,
+                "builds": {"control": {"selected_objects": {"a": {}, "b": {}}},
+                           "use": {"selected_objects": {"a": {}}, "unchanged_objects": 1,
+                                   "unchanged_object_source": "matched-clang-control"}},
+                "profile_coverage": {"exercised_module_names": ["a"], "instrumented_modules": 2,
+                                     "exercised_modules": 1, "unexercised_modules": 1}}
+        self.assertEqual(require_full_pgo_inventory(data, ["a", "b"]), (2, 1))
+        with self.assertRaises(ValueError):
+            require_full_pgo_inventory(data, ["a", "c"])
+        data["builds"]["use"]["unchanged_object_source"] = "production-o5"
+        with self.assertRaises(ValueError):
+            require_full_pgo_inventory(data, ["a", "b"])
+
     def test_vu1_profile_identity_and_link_isolation(self):
         self.assertEqual(profile_program_symbols(2),
                          {"program_0.ll": "ee_vu1_program_0", "program_1.ll": "ee_vu1_program_1"})

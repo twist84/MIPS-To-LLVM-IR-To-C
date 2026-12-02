@@ -54,6 +54,8 @@ def main():
                         help="active Ninja Release build; profile P19's authenticated P6 guest VU1 inventory")
     parser.add_argument("--vu1-thinlto-prior", type=Path,
                         help="P25 archive; compare VU1 ThinLTO and combined profile-use bitcode")
+    parser.add_argument("--host-ee-pgo-prior", type=Path,
+                        help="P22 archive and saved DLLs; repeated combined host/EE PGO diagnostic")
     parser.add_argument("--jobs", type=int, default=8)
     a = parser.parse_args()
     if a.guest_pgo_all and not a.guest_pgo_capture:
@@ -66,6 +68,8 @@ def main():
         parser.error("VU1 PGO and EE guest PGO must be isolated")
     if a.vu1_thinlto_prior and not a.vu1_pgo_build:
         parser.error("--vu1-thinlto-prior requires --vu1-pgo-build")
+    if a.host_ee_pgo_prior and (a.vu1_pgo_build or a.guest_pgo_capture):
+        parser.error("combined saved-binary audit must be isolated")
     if not 1 <= a.jobs <= 16:
         parser.error("invalid job count")
     for key, value in vars(a).items():
@@ -85,6 +89,8 @@ def main():
         input_paths.append(a.vu1_pgo_build)
     if a.vu1_thinlto_prior:
         input_paths.append(a.vu1_thinlto_prior)
+    if a.host_ee_pgo_prior:
+        input_paths.extend((a.host_ee_pgo_prior, a.host_ee_pgo_prior.with_suffix("")))
     if any(a.out.is_relative_to(path) or path.is_relative_to(a.out)
            for path in input_paths):
         parser.error("output overlaps input")
@@ -156,7 +162,29 @@ def main():
             env.pop(key, None)
         guest = None
         vu1 = None
-        if a.vu1_pgo_build:
+        if a.host_ee_pgo_prior:
+            from ee_host_guest_pgo import adopt_ee_pgo, combined_order
+            summary["schema"] = "ps2-host-ee-pgo-combined-audit-v1"
+            ee_control, ee_pgo, reference, evidence = adopt_ee_pgo(
+                a.host_ee_pgo_prior, a.profile, library, hashes,
+                summary["prior_archive_sha256"], a.out)
+            inputs.update(p22_archive=a.host_ee_pgo_prior, p22_control_library=ee_control,
+                          p22_pgo_library=ee_pgo, ee_object_manifest=a.profile / "objects" / "objects.json")
+            hashes.update({key: sha(inputs[key]) for key in (
+                "p22_archive", "p22_control_library", "p22_pgo_library", "ee_object_manifest")})
+            variants = {"baseline": (control, ee_control), "control": (control, ee_control),
+                        "host_pgo": (candidate, ee_control), "ee_pgo": (control, ee_pgo),
+                        "candidate": (candidate, ee_pgo)}
+            order = combined_order()
+            combined_labels = {folder: (group, variant) for group, variant, folder in order}
+            combined_labels["original"] = (0, "original")
+            arms = [("original", control, library)] + [
+                (folder, *variants[variant]) for group, variant, folder in order]
+            summary["combined_pgo"] = evidence
+            summary["combined_order"] = [{"group": group, "variant": variant, "folder": folder}
+                                         for group, variant, folder in order]
+            summary["reference_comparisons"] = {}
+        elif a.vu1_pgo_build:
             from vu1_ir_pgo import Vu1Pgo
             summary["schema"] = "ps2-vu1-ir-pgo-audit-v1"
             vu1 = Vu1Pgo(a, env, prior, saved, control)
@@ -312,6 +340,14 @@ def main():
                        image_sha256=sha(folder / "gs-webgpu.ppm"),
                        worker=worker, fastmem=fastmem_evidence(stdout, "baseline"),
                        host_core=host_core_evidence(stdout, "unrestricted"))
+            if a.host_ee_pgo_prior:
+                group, variant = combined_labels[name]
+                row.update(group=group, variant=variant)
+                check = compare(reference, folder)
+                summary["reference_comparisons"][name] = check
+                if not check["observed_equivalence"]:
+                    summary["observed_equivalence"] = False
+                    raise ValueError(name + ": saved P22 reference equivalence failed")
         summary["aa"] = compare(a.out / "baseline", a.out / "control")
         summary["ab"] = compare(a.out / "baseline", a.out / "candidate")
         summary["control_candidate"] = compare(a.out / "control", a.out / "candidate")
@@ -342,6 +378,26 @@ def main():
                 summary["observed_equivalence"] &= summary["training_baseline"]["observed_equivalence"]
             vu1.verify()
             summary["vu1_pgo"] = vu1.result
+        if a.host_ee_pgo_prior:
+            summary["original_baseline"] = compare(a.out / "original", a.out / "baseline")
+            summary["combined_groups"] = []
+            for group in (1, 2, 3):
+                suffix = "" if group == 1 else f"-{group}"
+                baseline = a.out / ("baseline" + suffix)
+                comparisons = {variant: compare(baseline, a.out / (variant + suffix))
+                               for variant in ("control", "host_pgo", "ee_pgo", "candidate")}
+                summary["combined_groups"].append({"group": group, "comparisons": comparisons})
+            summary["observed_equivalence"] &= (
+                summary["original_baseline"]["observed_equivalence"] and
+                len(summary["reference_comparisons"]) == 16 and
+                all(item["observed_equivalence"] for item in summary["reference_comparisons"].values()) and
+                all(item["observed_equivalence"] for group in summary["combined_groups"]
+                    for item in group["comparisons"].values()))
+            if not summary["observed_equivalence"]:
+                raise ValueError("combined host/EE PGO equivalence failed")
+            if evidence["reference_sha256"] != {name: sha(reference / name)
+                                                 for name in evidence["reference_sha256"]}:
+                raise ValueError("P22 replay reference changed")
         if hashes != {key: sha(path) for key, path in inputs.items()}:
             raise ValueError("audit inputs changed")
     except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
