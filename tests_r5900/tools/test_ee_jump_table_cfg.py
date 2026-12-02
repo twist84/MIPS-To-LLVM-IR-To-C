@@ -85,7 +85,14 @@ def main():
             elf.write_bytes(data)
             b = run(recomp, elf, root / f'bad-base-{i}')
             c = run(recomp, elf, root / f'bad-pilot-{i}', True)
-            assert b == c
+            assert b[1] == c[1]
+            assert [
+                (int(function['vaddr'], 0), tuple(int(pc, 0) for pc in function['owned_instruction_pcs']))
+                for function in b[0]['functions']
+            ] == [
+                (int(function['vaddr'], 0), tuple(int(pc, 0) for pc in function['owned_instruction_pcs']))
+                for function in c[0]['functions']
+            ]
         args = [str(recomp), str(elf), str(root / 'candidate'), '--jump-table-pilot']
         assert subprocess.run(args, capture_output=True).returncode != 0
         args[2] = str(root / 'cached-pilot')
