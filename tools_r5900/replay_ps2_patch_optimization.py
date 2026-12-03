@@ -141,10 +141,17 @@ def compare(reference, candidate):
             "patch_match": candidate["patch"] == reference["patch"]}
 
 
-def run_arm(args, folder, plan, receipt, env, policy):
+def run_arm(args, folder, plan, receipt, env, policy, *, experimental_libraries=None):
     folder.mkdir()
     command = launch.command_for(args.runner, args.pair, plan, args.disc_folder,
                                  args.window, args.max_dispatches, combined=True)
+    if experimental_libraries is not None:
+        # Internal experiment hook only. The ordinary launch path never
+        # substitutes DLLs; the guest PGO audit owns and validates these.
+        original, projected = experimental_libraries
+        command[2] = str(original)
+        index = next(i for i, item in enumerate(command) if item.startswith("--patch-vsync-library="))
+        command[index] = "--patch-vsync-library=" + str(projected)
     command += ["--ee-clock=reference-compat", "--trace",
                 f"--report={folder / 'report.json'}",
                 f"--gs-webgpu-snapshot={folder / 'gs-webgpu.ppm'}"]

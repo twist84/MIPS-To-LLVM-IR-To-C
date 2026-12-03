@@ -516,6 +516,8 @@ declare i32 @cold_target(i32)
         command = [sys.executable, Path(__file__).with_name("link_native_objects.py"),
                    meta, obj_dir, library, "--cxx", self.cxx,
                    "--cache-base", self.root / "common-cache.dll"]
+        if getattr(self, "data_dispatch", False):
+            command += ["--data-dispatch"]
         if mode == "generate":
             command += ["--guest-ir-pgo-training"]
         if mode in ("thinlto", "use-thinlto"):
