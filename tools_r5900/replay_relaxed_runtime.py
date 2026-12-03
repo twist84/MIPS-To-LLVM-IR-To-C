@@ -115,8 +115,11 @@ def candidate_inventory(native_archive, native_dir):
     return folder, inventory
 
 
-def execute(args, runner, libraries, plan, auth, env, folder, window, speed):
+def execute(args, runner, libraries, plan, auth, env, folder, window, speed, *, frame_dump_interval=0):
     folder.mkdir()
+    if frame_dump_interval:
+        (folder / "frames").mkdir()
+        env = dict(env, PS2_FRAME_DUMP=f"{folder / 'frames'}:{frame_dump_interval}")
     command = launch.command_for(runner, args.pair, plan, args.disc_folder,
                                  window, args.max_dispatches, combined=True)
     command[2] = str(libraries[0])

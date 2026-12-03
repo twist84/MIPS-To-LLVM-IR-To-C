@@ -96,3 +96,9 @@ source map. No retained receipt is edited or republished. This is an
 experimental cross-host execution, not an ordinary launch approval.
 Preflight verifies the historical host and pair before compilation; use
 `--preflight-only` with a fresh output path for a no-build check.
+
+## P1 result and P2 selection
+
+P1 repair (SHA-256 162ea4be62c4bea8c6cfbc581cfed8435c2f1b16fa781b4a18bb70eedef8bc49) completed all 20 measured runs. Deterministic headless 29.794 fields/s; field join 49.348; unrestricted 48.548; fixed stride32 44.739; backoff32 50.851. All relaxed arms changed guest reports/traces. Fixed stride changed both terminal images and field counts; backoff suppressed zero polls in both repetitions. Neither is selected. Field join retained both final raw images and 2508 fields but is still a functional candidate, not an exact replacement. Presentation-only skipping retained exact reports/traces/raw images with under 1% late throughput gain.
+
+P2 reuses the hash-authenticated P1 runner directly from the ZIP, with the same guest DLLs and patch pair. It runs 6 unlimited window comparisons (full deterministic, field join, field join interval2), 4 locked window runs with audio enabled, and 4 separate periodic field-capture diagnostic runs. No new compilation. Compare audio counters, raw captures at equal guest fields, late presentation call rates and executed field progression. Do not use diagnostic capture timing as throughput evidence. No actual guest rendering skipping or default promotion yet.
