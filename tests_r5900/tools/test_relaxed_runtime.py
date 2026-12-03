@@ -14,6 +14,31 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_offline_fixture_receipt(self):
+        import replay_ee_offline as offline
+        import subprocess
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            case = {"entry": 0x00178de8, "owner": 0x00178de8,
+                    "reason": 0, "events": 5}
+            header = ",".join(offline.COLUMNS) + "\n"
+            values = [case["entry"], case["owner"], 5, 0] + [1] * 9
+            output = (header + ",".join(map(str, values)) + "\n").encode("ascii")
+            completed = subprocess.CompletedProcess([], 0, stdout=output, stderr=b"")
+            with patch.object(offline.subprocess, "run", return_value=completed):
+                row = offline.run_fixture(root / "fixture", root / "library",
+                                          root / "case", case, root / "probe")
+                self.assertEqual(row["exact"], 1)
+                self.assertEqual((root / "probe.stdout").read_bytes(), output)
+            values[3] = 1
+            bad = subprocess.CompletedProcess([], 0,
+                stdout=(header + ",".join(map(str, values)) + "\n").encode("ascii"),
+                stderr=b"")
+            with patch.object(offline.subprocess, "run", return_value=bad):
+                with self.assertRaisesRegex(ValueError, "offline replay differs"):
+                    offline.run_fixture(root / "fixture", root / "library",
+                                        root / "case", case, root / "probe")
+
     def test_ee_isolated_target_selection(self):
         import ee_replay_targets as targets
         rows = []
