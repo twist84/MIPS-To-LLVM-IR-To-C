@@ -14,6 +14,67 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_independent_entries(self):
+        import ee_independent_entries as entries
+        source = """%ee_cpu_state = type { i32, i32, i32, i32, i32, i32, i32 }
+define i32 @ee_fn_00001000(ptr %cpu, ptr %rt) {
+entry:
+  %t0 = getelementptr %ee_cpu_state, ptr %cpu, i32 0, i32 6
+  %t1 = load i32, ptr %t0
+  switch i32 %t1, label %dispatch_unknown [
+    i32 4096, label %bb_0x1000
+    i32 0, label %bb_0x1000
+    i32 4100, label %bb_0x1004
+  ]
+dispatch_unknown:
+  ret i32 3
+bb_0x1000:
+  ret i32 0
+bb_0x1004:
+  ret i32 2
+}
+"""
+        for policy, attribute in (("shared", "noinline"), ("inline", "alwaysinline")):
+            changed = entries.transform(source, 0x1000, [0x1000, 0x1004], policy)
+            self.assertIn(f"i32 %selector) {attribute}", changed)
+            self.assertEqual(changed.count("bb_0x1004:"), 1)
+            self.assertEqual(changed.count("switch i32 %selector"), 1)
+            self.assertIn("i32 0, label %bb_0x1000", changed)
+            self.assertIn("define i32 @ee_fn_00001000(ptr %cpu, ptr %rt)", changed)
+            self.assertIn("icmp eq i32 %pc, 4100", changed)
+            self.assertIn("@ee_fn_00001000_entry_body(ptr %cpu, ptr %rt, i32 4100)", changed)
+            self.assertEqual(changed.count("tail call i32 @ee_fn_00001000(ptr %cpu, ptr %rt)"), 2)
+        with self.assertRaisesRegex(ValueError, "missing entry case"):
+            entries.transform(source, 0x1000, [0x1008], "shared")
+        with self.assertRaisesRegex(ValueError, "SSA escapes"):
+            entries.transform(source.replace("ret i32 2", "ret i32 %t1"),
+                              0x1000, [0x1004], "inline")
+        with self.assertRaisesRegex(ValueError, "owner symbol"):
+            entries.transform(source, 0x1004, [0x1004], "inline")
+
+    def test_ee_independent_resolver_keeps_canonical_fallback(self):
+        import ee_independent_entries as entries
+        source = """extern "C" EE_GAME_EXPORT ee::t_ee_translated_entry ee_game_resolve_entry(
+    std::uint32_t guest_pc)
+{
+    return ee::ee_resolve_dispatch_entry(g_dispatch_table, g_index, guest_pc);
+}
+extern "C" EE_GAME_EXPORT std::uint32_t ee_game_resolve_owner(
+    std::uint32_t guest_pc, ee::t_ee_translated_entry entry)
+{
+    return ee::ee_resolve_dispatch_owner_vaddr(g_dispatch_table, g_index, guest_pc, entry);
+}
+"""
+        changed = entries.dispatch_source(source, [(0x1004, 0x1000)])
+        self.assertIn("ordinary == &ee_fn_00001000", changed)
+        self.assertIn("return &ee_independent_00001004;", changed)
+        self.assertIn("return ordinary;", changed)
+        self.assertIn("guest_pc == 0x00001004u && entry == &ee_independent_00001004", changed)
+        self.assertIn("entry = &ee_fn_00001000;", changed)
+        with self.assertRaisesRegex(ValueError, "resolve body differs"):
+            entries.dispatch_source(source.replace("return ee::ee_resolve_dispatch_entry", "return nullptr; //"),
+                                    [(0x1004, 0x1000)])
+
     def test_ee_offline_fixture_receipt(self):
         import replay_ee_offline as offline
         import subprocess
