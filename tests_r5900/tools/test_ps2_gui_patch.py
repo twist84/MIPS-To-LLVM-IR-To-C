@@ -9,9 +9,25 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
 import launch_ps2_gui_patch as gui
+import prepare_ps2_gui_patch as prep
 
 
 class GuiPatchTests(unittest.TestCase):
+    def test_generation_reuse(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            key = "a" * 64
+            candidate = root / ("matched-" + key[:24])
+            candidate.mkdir()
+            with patch.object(prep.publication, "validate_generation", return_value=({}, {}, {"key": key})):
+                self.assertEqual(prep.existing_generation(root, root, root, root, root, root, root), candidate)
+            with patch.object(prep.publication, "validate_generation", side_effect=ValueError("bad")):
+                self.assertIsNone(prep.existing_generation(root, root, root, root, root, root, root))
+            with patch.object(prep.refresh, "control_receipt", return_value=({}, "digest")):
+                self.assertEqual(prep.compatible_control(root, {}), candidate)
+            with patch.object(prep.refresh, "control_receipt", side_effect=ValueError("bad")):
+                self.assertIsNone(prep.compatible_control(root, {}))
+
     def test_selection_partition(self):
         catalogue = SimpleNamespace(groups=[{"name": "code", "kind": "executable"},
                                              {"name": "data", "kind": "ram"},
@@ -53,6 +69,17 @@ class GuiPatchTests(unittest.TestCase):
         self.assertNotIn("PS2_PAD0_SCRIPT", env)
         self.assertNotIn("LLVM_PROFILE_FILE", env)
         self.assertNotIn("PS2_GS_PARENT_HWND", gui.presentation_environment(env, {}))
+
+    def test_missing_pair_is_distinct_from_failed_authentication(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            with self.assertRaises(gui.NoPreparedPair):
+                gui.select_pair(root, root, root, None, ["code"], [], root)
+            with patch.object(gui, "candidate_records", return_value=[(root, root)]), \
+                    patch.object(gui, "authenticate_selection", side_effect=ValueError("invalid receipt")):
+                with self.assertRaisesRegex(ValueError, "invalid receipt") as error:
+                    gui.select_pair(root, root, root, None, ["code"], [], root)
+                self.assertNotIsInstance(error.exception, gui.NoPreparedPair)
 
     def test_matching_pairs_and_no_fallback(self):
         with tempfile.TemporaryDirectory() as temp:

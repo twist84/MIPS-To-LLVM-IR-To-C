@@ -787,6 +787,7 @@ class Launcher(ttk.Frame):
         self.patch_catalogue = None
         # Saved selections never constitute launch consent.
         self.patch_launch_mode = tk.StringVar(value="Unpatched")
+        self.patch_prepare_missing = tk.BooleanVar(value=False)
         self.patch_status = tk.StringVar(value="Refresh to inspect the selected game's PNACH.")
         self.disc = self.fields["disc"]
         self.card = self.fields["card"]
@@ -1134,6 +1135,9 @@ class Launcher(ttk.Frame):
                   "Optimized: accepted retained experiment binaries. Both use live input, "
                   "unlimited speed, disabled audio and discard memory card writes.",
                   wraplength=720).grid(row=7, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(page, text="Prepare missing executable selections (Authenticated mode only)",
+                        variable=self.patch_prepare_missing).grid(
+            row=8, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
     def inspect_current_patches(self):
         directory = self.fields["patch_directory"].get().strip()
@@ -1587,8 +1591,10 @@ class Launcher(ttk.Frame):
                    "--catalogue-key", current.key, "--mode",
                    "optimized" if self.patch_launch_mode.get() == "Optimized (retained)" else "authenticated",
                    "--runner", str(Path(self.executable.get()).expanduser().resolve())]
+        if self.patch_launch_mode.get() == "Authenticated" and self.patch_prepare_missing.get():
+            command.append("--prepare-missing")
         for group in selected["groups"]:
-            command += ["--group", group]
+            command.append("--group=" + group)
         if self.card.get().strip():
             command += ["--memcard", str(Path(self.card.get()).expanduser().resolve())]
         return command

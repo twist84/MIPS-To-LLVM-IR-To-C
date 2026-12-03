@@ -88,6 +88,10 @@ def authenticate_selection(elf, directory, catalogue, executable, ram, pair, gen
                   "runner_sha256": runtime.ir.digest(runner)}
 
 
+class NoPreparedPair(ValueError):
+    """No eligible prepared pair was found; never signals a failed authentication."""
+
+
 def select_pair(root, elf, directory, catalogue, executable, ram, runner, expected=None):
     errors = []
     for pair, generation in candidate_records(root, catalogue, executable):
@@ -99,9 +103,9 @@ def select_pair(root, elf, directory, catalogue, executable, ram, runner, expect
             return pair, generation, plan, receipt
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
             errors.append(pair.name + ": " + str(error))
-    detail = "; ".join(errors) if errors else "no matching prepared pair"
-    raise ValueError("Patched launch refused: " + detail +
-                     ". Prepare the exact selection with the patch tools or explicitly select Unpatched.")
+    if errors:
+        raise ValueError("Patched launch refused: " + "; ".join(errors))
+    raise NoPreparedPair("No matching prepared pair. Prepare the exact selection or explicitly select Unpatched.")
 
 
 def presentation_environment(env, parent):
@@ -146,7 +150,7 @@ def run(args):
     require(catalogue is not None and catalogue.key == args.catalogue_key,
             "ELF/PNACH changed; refresh and select again")
     executable, ram = split_selection(catalogue, args.group)
-    root = (GENERATED_DIR / "patches" / catalogue.game).resolve(strict=True)
+    root = (GENERATED_DIR / "patches" / catalogue.game).resolve()
     require(root == (GENERATED_DIR / "patches" / catalogue.game).absolute(),
             "redirected patch artifact directory")
     parent = dict(os.environ)
@@ -176,8 +180,18 @@ def run(args):
         require(runner.is_file(), "choose an existing native runner in Direct command")
         expected = None
         env = baseline_environment(card, parent)
-    pair, generation, plan, receipt = select_pair(root, elf, directory, catalogue,
-                                                  executable, ram, runner, expected)
+    try:
+        pair, generation, plan, receipt = select_pair(root, elf, directory, catalogue,
+                                                      executable, ram, runner, expected)
+    except NoPreparedPair:
+        if args.mode != "authenticated" or not args.prepare_missing:
+            raise
+        require(bool(executable), "RAM-only launch requires an existing authenticated original arm")
+        from prepare_ps2_gui_patch import prepare_selection
+        print("Preparing missing executable selection; existing caches remain read-only.", flush=True)
+        pair, generation = prepare_selection(root, elf, directory, catalogue, executable, runner)
+        plan, receipt = authenticate_selection(elf, directory, catalogue, executable,
+                                               ram, pair, generation, runner)
     runner_hash = runtime.ir.digest(runner)
     print(json.dumps({"schema": "ps2-authenticated-gui-launch-v1", "mode": args.mode,
                       "catalogue_key": catalogue.key, "authentication": receipt,
@@ -221,8 +235,12 @@ def main():
     parser.add_argument("--catalogue-key", required=True)
     parser.add_argument("--mode", choices=("authenticated", "optimized"), required=True)
     parser.add_argument("--group", action="append", required=True)
+    parser.add_argument("--prepare-missing", action="store_true")
+
     args = parser.parse_args()
     try:
+        require(not args.prepare_missing or args.mode == "authenticated",
+                "optimized mode cannot compile replacement artifacts")
         return run(args)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         print("GUI patch launch refused:", error, flush=True)
