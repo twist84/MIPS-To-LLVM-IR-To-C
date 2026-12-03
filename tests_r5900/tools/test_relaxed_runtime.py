@@ -292,6 +292,16 @@ class RelaxedMatrixTest(unittest.TestCase):
         self.assertEqual([r[2] for r in rows[:3]], list(reversed([r[2] for r in rows[3:]])))
         self.assertTrue(all(r[5] == rows[0][5] and r[3] and r[4] == 0 for r in rows))
 
+    def test_p12_native_mul_matrix(self):
+        import native_mul_experiment as shortcut
+        rows = list(shortcut.matrix([shortcut.ARM]))
+        self.assertEqual(len(rows), 8)
+        self.assertEqual([r[2] for r in rows], ["field-join", shortcut.ARM, shortcut.ARM, "field-join"] * 2)
+        self.assertTrue(all(r[0] == "vu1-native-mul" and r[3] and r[4] == 0 and
+                            r[5]["PS2_IOP_IDLE_SERVICE_QUANTUM"] == "1" for r in rows))
+        with self.assertRaises(ValueError):
+            list(shortcut.matrix(["unknown"]))
+
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
                    "fields": 60, "instruction_attempts": 100, "activation": "x"}

@@ -15,6 +15,7 @@ import vu1_fmac_outline as outline
 import spu2_phase_experiment as phase
 import host_target_experiment as target
 import host_opt_experiment as host_opt
+import native_mul_experiment as native_mul
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -256,7 +257,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
@@ -265,6 +266,7 @@ def main():
     parser.add_argument("--p8-prior", type=Path, help="authenticated P8 archive for host-fp")
     parser.add_argument("--p9-prior", type=Path, help="P9 profile and build evidence for host-opt")
     parser.add_argument("--p10-prior", type=Path, help="P10 exact runner confirmation for host-opt")
+    parser.add_argument("--p11-prior", type=Path, help="authenticated P11 archive for vu1-native-mul")
     parser.add_argument("--preflight-only", action="store_true",
                         help="authenticate all retained inputs without building or executing")
     args = parser.parse_args()
@@ -285,7 +287,8 @@ def main():
         created = True
         accepted = optimized.accepted_receipt(args.evidence)
         prior_image = None
-        p6 = args.suite == "vu1-outline"
+        p12 = args.suite == "vu1-native-mul"
+        p6 = args.suite == "vu1-outline" or p12
         candidates = {}
         p7 = args.suite == "spu2-phase"
         p9 = args.suite == "host-fp"
@@ -317,7 +320,15 @@ def main():
                     host.without_runner(p6_data["authentication"]) == host.without_runner(accepted["authentication"]) and
                     p6_data["library_sha256"] == accepted["library_sha256"]["pgo"], "P6a retained workload differs")
             summary["p6_prior_sha256"] = phase.P6_SHA
-        if p6:
+        if p12:
+            require(args.p11_prior is not None and args.host_pgo == "fresh", "P12 requires P11 and fresh host PGO")
+            p11_data, p11_ref = native_mul.read_prior(args.p11_prior)
+            require(p11_data["inputs"] == accepted["inputs"] and
+                    host.without_runner(p11_data["authentication"]) == host.without_runner(accepted["authentication"]) and
+                    p11_data["library_sha256"] == accepted["library_sha256"]["pgo"], "P11 workload differs")
+            prior_image = p11_ref["raw_sha256"]
+            summary["p11_prior_sha256"] = native_mul.P11_SHA
+        if p6 and not p12:
             require(args.p5_prior is not None, "VU1 outlining requires --p5-prior")
             p5, prior_image = outline.prior(args.p5_prior)
             require(p5["inputs"] == accepted["inputs"] and
@@ -344,8 +355,10 @@ def main():
             args.guest_dir / ("guest-pgo-" + arm) / "use" / "game-translated.dll",
             accepted["library_sha256"]["pgo"][arm]) for arm in optimized.ARMS)
         native, inventory = candidate_inventory(args.native_prior, args.native_dir)
-        if p6:
+        if p6 and not p12:
             require(p5["native_inventory"] == inventory, "P5 native inventory differs")
+        if p12:
+            require(p11_data["native_inventory"] == inventory, "P11 native inventory differs")
         if p7:
             require(p6_data["native_inventory"] == inventory, "P6a native inventory differs")
         if p8:
@@ -396,13 +409,16 @@ def main():
             require({"compiler": replay.digest(compiler), "profdata": replay.digest(profdata)} ==
                     tool_identity, "P8 compiler differs from accepted native toolchain")
             summary["tool_sha256"] = tool_identity
+        if p12:
+            config = host_opt.config(config, "field-join")
         if args.preflight_only:
             print("Preflight passed; no host build or execution requested", flush=True)
             return 0
 
         if p6:
             require(args.host_pgo == "fresh", "VU1 outline requires matched host PGO")
-            candidates, summary["native_outline"] = outline.prepare(
+            prepare = native_mul.prepare if p12 else outline.prepare
+            candidates, summary["native_shortcut" if p12 else "native_outline"] = prepare(
                 native, inventory, args.native_prior, compiler, profdata, args.out)
 
         def logged(command, name):
@@ -422,6 +438,9 @@ def main():
             summary["build_commands"][label] = [command, compile_command]
             logged(command, label + "-configure")
             logged(compile_command, label + "-build")
+            if p12 and mode == "USE" and manifest is None:
+                summary["host_target_compile_evidence"] = host_opt.compile_evidence(
+                    (args.out / (label + "-build.log")).read_text(encoding="utf-8", errors="replace"), "field-join")
             if target_arm is not None:
                 log = (args.out / (label + "-build.log")).read_text(encoding="utf-8", errors="replace")
                 summary.setdefault("host_target_compile_evidence", {})[target_arm] = (
@@ -521,12 +540,18 @@ def main():
             for arm, (binary, tag) in runners.items():
                 current = authenticate(binary, tag)
                 folder = args.out / ("deterministic-" + arm)
-                print("P6 deterministic gate:", arm, flush=True)
+                print("P12 execution gate:" if p12 else "P6 deterministic gate:", arm, flush=True)
                 row, state = execute(args, binary, libraries, plan_path, current, env, folder, False, 0,
                                      late_end=39500000)
                 row.update(arm=arm, folder=folder.name, runner_sha256=current["runner_sha256"])
                 if reference is None:
+                    if p12:
+                        require(all(row[k] == p11_ref[k] for k in (
+                            "trace", "raw_sha256", "display_sha256", "fields", "instruction_attempts", "activation")),
+                            "P12 accurate deterministic control differs from P11")
                     reference = row, state
+                if p12:
+                    row["target_program"] = native_mul.coverage(folder)
                 row["comparison"] = compare(row, state, *reference)
                 c = row["comparison"]
                 row["exact"] = (c["guest_report_match"] and c["trace_match"] and c["raw_image_match"] and
@@ -534,9 +559,9 @@ def main():
                                 c["activation_match"] and row["display_sha256"] == reference[0]["display_sha256"])
                 summary["deterministic_runs"].append(row)
                 require(authenticate(binary, tag) == current, "deterministic inputs changed")
-                if arm != "field-join" and row["exact"]:
+                if arm != "field-join" and (row["exact"] or p12):
                     eligible.append(arm)
-            require(bool(eligible), "all P6 native candidates failed deterministic gate")
+            require(bool(eligible), "all native candidates failed execution gate")
             summary["eligible_arms"] = eligible
         if p8:
             require(summary["runners"][label]["dependencies"] == p7_data["runners"]["use"]["dependencies"],
@@ -609,7 +634,7 @@ def main():
                     eligible.append(arm)
             require(bool(eligible), "all P7 candidates failed deterministic gate")
             summary["eligible_arms"] = eligible
-        cases = (host_opt.matrix(eligible) if p11 else target.matrix(eligible, p9) if p8 else phase.matrix(eligible) if p7 else outline.matrix(eligible) if p6 else
+        cases = (native_mul.matrix(eligible) if p12 else host_opt.matrix(eligible) if p11 else target.matrix(eligible, p9) if p8 else phase.matrix(eligible) if p7 else outline.matrix(eligible) if p6 else
                  p5_matrix() if args.suite == "iop-quantum" else matrix())
         for group, repeat, name, window, speed, flags in cases:
             if args.suite not in ("all", group):
@@ -621,7 +646,10 @@ def main():
             row, state = execute(args, active_runner, libraries, plan_path, active_auth, dict(env, **flags),
                                  folder, window, speed, late_end=39500000 if p6 or p7 or p8 else None)
             if p6:
-                row.update(runner_sha256=active_auth["runner_sha256"], p5_raw_image_match=row["raw_sha256"] == prior_image)
+                row.update(runner_sha256=active_auth["runner_sha256"])
+                row["p11_raw_image_match" if p12 else "p5_raw_image_match"] = row["raw_sha256"] == prior_image
+                if p12:
+                    row["target_program"] = native_mul.coverage(folder)
                 require(row["presentation"]["window_present_succeeded"] == row["fields"] and
                         row["presentation"]["skipped_window_fields"] == 0, "P6 requires full presentation")
             if p7:
@@ -670,7 +698,7 @@ def main():
                     flags.update(phase.flags(arm, True), PS2_PROFILE_IOP_KERNEL="1")
                 if p8:
                     flags.update(phase.flags("field-join", True), PS2_PROFILE_IOP_KERNEL="1")
-                print("P11 attribution:" if p11 else "P9 attribution:" if p9 else "P8 attribution:" if p8 else "P7 attribution:" if p7 else "P6 attribution:", arm, flush=True)
+                print("P12 attribution:" if p12 else "P11 attribution:" if p11 else "P9 attribution:" if p9 else "P8 attribution:" if p8 else "P7 attribution:" if p7 else "P6 attribution:", arm, flush=True)
                 row, _ = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
                                  folder, True, 0, late_end=39500000)
                 row.update(arm=arm, folder=folder.name, runner_sha256=current["runner_sha256"])
@@ -680,9 +708,38 @@ def main():
                 if p8:
                     row["clock_coverage"] = phase.coverage(
                         (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), "field-join")
+                if p12:
+                    row["target_program"] = native_mul.coverage(folder)
                 summary["attribution_runs"].append(row)
                 require(authenticate(binary, tag) == current, "attribution inputs changed")
             require(replay.digest(profile) == summary["profile_sha256"], "host profile changed")
+        if p12:
+            from replay_relaxed_window import audio_evidence, compare_frames, frame_evidence
+            summary["functional_runs"] = []
+            for suite, speed, dump in (("captures", 0, 120), ("locked-audio", 100, 0)):
+                frame_control = None
+                for arm, (binary, tag) in runners.items():
+                    current = authenticate(binary, tag)
+                    folder = args.out / (suite + "-" + arm)
+                    flags = phase.flags("field-join", True)
+                    flags["PS2_HOST_AUDIO"] = str(int(speed == 100))
+                    row, _ = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
+                                     folder, True, speed, frame_dump_interval=dump, late_end=39500000)
+                    row.update(arm=arm, suite=suite, folder=folder.name, runner_sha256=current["runner_sha256"],
+                               target_program=native_mul.coverage(folder),
+                               audio=audio_evidence((folder / "stdout.log").read_text(encoding="utf-8", errors="replace")))
+                    require(row["presentation"]["window_present_succeeded"] == row["fields"] and
+                            row["presentation"]["skipped_window_fields"] == 0, "P12 full presentation failed")
+                    if speed == 100:
+                        require(row["audio"]["callbacks"] > 0 and row["audio"]["produced"] > 0,
+                                "P12 audio device not exercised")
+                    if dump:
+                        row["frames"] = frame_evidence(folder)
+                        if frame_control is None:
+                            frame_control = row["frames"]
+                        row["frame_comparison"] = compare_frames(frame_control, row["frames"])
+                    summary["functional_runs"].append(row)
+                    require(authenticate(binary, tag) == current, "P12 functional inputs changed")
         summary["means"] = {
             group + "/" + name: {
                 "guest_fields_per_second": statistics.mean(r["late"]["guest_fields_per_second"] for r in rows),
