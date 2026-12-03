@@ -18,6 +18,7 @@ import host_opt_experiment as host_opt
 import native_mul_experiment as native_mul
 import vu1_final_retail as final_vu1
 import ee_transfer_replay as ee_feedback
+import ee_replay_targets as ee_targets
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -259,7 +260,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
@@ -271,6 +272,7 @@ def main():
     parser.add_argument("--p11-prior", type=Path, help="authenticated P11 archive for vu1-native-mul")
     parser.add_argument("--p12-prior", type=Path, help="authenticated P12 archive for vu1-native-add")
     parser.add_argument("--p13-prior", type=Path, help="authenticated P13 archive for vu1-native-wide")
+    parser.add_argument("--p21-prior", type=Path, help="authenticated P21 exact transfer archive")
     parser.add_argument("--p20-prior", type=Path, help="authenticated P20 final retail archive")
     parser.add_argument("--p19-prior", type=Path, help="authenticated P19 isolated VU1 archive")
     parser.add_argument("--p14-capture", type=Path, help="authenticated P14 VU1 corpus")
@@ -298,7 +300,8 @@ def main():
         p14 = args.suite == "vu1-native-wide"
         capture = args.suite == "vu1-state-capture"
         p20 = args.suite == "vu1-final-retail"
-        p21 = args.suite == "ee-transfer-feedback"
+        p22 = args.suite == "ee-isolated-replay"
+        p21 = args.suite == "ee-transfer-feedback" or p22
         p12 = args.suite == "vu1-native-mul" or p13 or p14 or p20
         native_coverage = final_vu1.coverage if p20 else native_mul.coverage
         p6 = args.suite == "vu1-outline" or p12
@@ -362,6 +365,11 @@ def main():
                     p20_data["library_sha256"] == accepted["library_sha256"]["pgo"],
                     "P20 workload differs")
             summary["p20_prior_sha256"] = ee_feedback.P20_SHA
+            if p22:
+                require(args.p21_prior is not None, "P22 requires authenticated P21 feedback")
+                p21_data, transfer_rows = ee_targets.audit(args.p20_prior, args.p21_prior)
+                summary["p21_prior_sha256"] = ee_targets.P21_SHA
+                summary["ee_replay_targets"] = ee_targets.select(transfer_rows)
         if p20:
             require(args.p19_prior is not None and args.p14_capture is not None and
                     replay.digest(args.p19_prior) == final_vu1.P19_SHA and
@@ -570,7 +578,8 @@ def main():
             prior_state.pop("m2_gs_presentation")
             summary["ee_transfer_runs"] = []
             control_folder = args.out / "feedback-control"
-            print("P21 control: exact P20 inventory, observer disabled", flush=True)
+            print("P22 control: exact P20 inventory, replay disabled" if p22 else
+                  "P21 control: exact P20 inventory, observer disabled", flush=True)
             control, state = execute(args, runner, libraries, plan_path, auth,
                                      env, control_folder, False, 0)
             control.update(arm="control", folder=control_folder.name,
@@ -583,7 +592,32 @@ def main():
                     control["comparison_to_p20"]["instruction_attempts_delta"] == 0 and
                     control["display_sha256"] == p20_ref["display_sha256"],
                     "P21 observer-off control differs from P20 exact reference")
-            require(authenticate(runner, label) == auth, "P21 control inputs changed")
+            require(authenticate(runner, label) == auth, "P21/P22 control inputs changed")
+            if p22:
+                corpus_path = args.out / "ee-replay-states"
+                folder = args.out / "isolated-replay"
+                flags = dict(env, PS2_EE_ISOLATED_REPLAY=str(corpus_path))
+                print("P22 isolated native entry replay and state corpus (diagnostic)", flush=True)
+                row, observed = execute(args, runner, libraries, plan_path, auth, flags,
+                                        folder, False, 0)
+                row.update(arm="isolated-replay", folder=folder.name,
+                           target_program=final_vu1.coverage(folder))
+                row["comparison"] = compare(row, observed, control, state)
+                summary["ee_transfer_runs"].append(row)
+                summary["ee_isolated_replay"] = ee_targets.corpus(
+                    corpus_path, summary["library_sha256"][optimized.ARMS[1]])
+                exact = (all(row["comparison"][key] for key in
+                             ("guest_report_match", "trace_match", "raw_image_match", "activation_match")) and
+                         row["comparison"]["fields_delta"] == 0 and
+                         row["comparison"]["instruction_attempts_delta"] == 0 and
+                         row["display_sha256"] == control["display_sha256"])
+                summary["ee_isolated_replay"]["capture_exact"] = exact
+                require(exact, "P22 live guest state changed during isolated replay")
+                require(authenticate(runner, label) == auth, "P22 capture inputs changed")
+                print("P22 exact isolated cases:", summary["ee_isolated_replay"]["exact"],
+                      "callback-dependent:", summary["ee_isolated_replay"]["callback_dependent"],
+                      flush=True)
+                return 0
             folder = args.out / "feedback-sampled"
             feedback_path = args.out / "ee-transfer-feedback.csv"
             flags = dict(env, PS2_EE_TRANSFER_FEEDBACK=str(feedback_path),
@@ -891,7 +925,7 @@ def main():
                                 # Keep every targeted candidate IR/object, even after a stopped build.
                                 for index in native_mul.WIDE_INDICES:
                                     retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
-                            if args.suite in ("vu1-final-retail", "ee-transfer-feedback"):
+                            if args.suite in ("vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay"):
                                 for index in final_vu1.COUNTS:
                                     retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
                             if relative.parts[1:] not in retained:
