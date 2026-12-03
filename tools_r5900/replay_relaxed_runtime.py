@@ -16,6 +16,7 @@ import spu2_phase_experiment as phase
 import host_target_experiment as target
 import host_opt_experiment as host_opt
 import native_mul_experiment as native_mul
+import vu1_final_retail as final_vu1
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -257,7 +258,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
@@ -269,6 +270,8 @@ def main():
     parser.add_argument("--p11-prior", type=Path, help="authenticated P11 archive for vu1-native-mul")
     parser.add_argument("--p12-prior", type=Path, help="authenticated P12 archive for vu1-native-add")
     parser.add_argument("--p13-prior", type=Path, help="authenticated P13 archive for vu1-native-wide")
+    parser.add_argument("--p19-prior", type=Path, help="authenticated P19 isolated VU1 archive")
+    parser.add_argument("--p14-capture", type=Path, help="authenticated P14 VU1 corpus")
     parser.add_argument("--preflight-only", action="store_true",
                         help="authenticate all retained inputs without building or executing")
     args = parser.parse_args()
@@ -292,7 +295,9 @@ def main():
         p13 = args.suite == "vu1-native-add"
         p14 = args.suite == "vu1-native-wide"
         capture = args.suite == "vu1-state-capture"
-        p12 = args.suite == "vu1-native-mul" or p13 or p14
+        p20 = args.suite == "vu1-final-retail"
+        p12 = args.suite == "vu1-native-mul" or p13 or p14 or p20
+        native_coverage = final_vu1.coverage if p20 else native_mul.coverage
         p6 = args.suite == "vu1-outline" or p12
         candidates = {}
         p7 = args.suite == "spu2-phase"
@@ -328,7 +333,7 @@ def main():
         if p12 or capture:
             require(args.host_pgo == ("off" if capture else "fresh"),
                     "capture requires --host-pgo off; arithmetic experiments require fresh PGO")
-            if p14 or capture:
+            if p14 or capture or p20:
                 require(args.p13_prior is not None, "P14 requires authenticated P13 archive")
                 p11_data, p11_ref = native_mul.read_p13_prior(args.p13_prior)
                 summary["p13_prior_sha256"] = native_mul.P13_SHA
@@ -344,6 +349,11 @@ def main():
                     host.without_runner(p11_data["authentication"]) == host.without_runner(accepted["authentication"]) and
                     p11_data["library_sha256"] == accepted["library_sha256"]["pgo"], "P11 workload differs")
             prior_image = p11_ref["raw_sha256"]
+        if p20:
+            require(args.p19_prior is not None and args.p14_capture is not None and
+                    replay.digest(args.p19_prior) == final_vu1.P19_SHA and
+                    replay.digest(args.p14_capture) == final_vu1.P14_CAPTURE_SHA,
+                    "P20 requires authenticated P19 and P14 archives")
         if p6 and not p12:
             require(args.p5_prior is not None, "VU1 outlining requires --p5-prior")
             p5, prior_image = outline.prior(args.p5_prior)
@@ -433,8 +443,9 @@ def main():
 
         if p6:
             require(args.host_pgo == "fresh", "VU1 outline requires matched host PGO")
-            prepare = native_mul.prepare if p12 else outline.prepare
-            extra = {"p13_prior": args.p13_prior} if p14 else {"p12_prior": args.p12_prior} if p13 else {}
+            prepare = final_vu1.prepare if p20 else native_mul.prepare if p12 else outline.prepare
+            extra = ({"capture_archive": args.p14_capture, "p19_archive": args.p19_prior} if p20 else
+                     {"p13_prior": args.p13_prior} if p14 else {"p12_prior": args.p12_prior} if p13 else {})
             candidates, summary["native_shortcut" if p12 else "native_outline"] = prepare(
                 native, inventory, args.native_prior, compiler, profdata, args.out, **extra)
 
@@ -573,7 +584,7 @@ def main():
             for arm, (binary, tag) in runners.items():
                 current = authenticate(binary, tag)
                 folder = args.out / ("deterministic-" + arm)
-                print("P14 execution gate:" if p14 else "P13 execution gate:" if p13 else "P12 execution gate:" if p12 else "P6 deterministic gate:", arm, flush=True)
+                print("P20 execution gate:" if p20 else "P14 execution gate:" if p14 else "P13 execution gate:" if p13 else "P12 execution gate:" if p12 else "P6 deterministic gate:", arm, flush=True)
                 row, state = execute(args, binary, libraries, plan_path, current, env, folder, False, 0,
                                      late_end=39500000)
                 row.update(arm=arm, folder=folder.name, runner_sha256=current["runner_sha256"])
@@ -584,7 +595,7 @@ def main():
                             "P12 accurate deterministic control differs from P11")
                     reference = row, state
                 if p12:
-                    row["target_program"] = native_mul.coverage(folder)
+                    row["target_program"] = native_coverage(folder)
                 row["comparison"] = compare(row, state, *reference)
                 c = row["comparison"]
                 row["exact"] = (c["guest_report_match"] and c["trace_match"] and c["raw_image_match"] and
@@ -592,7 +603,9 @@ def main():
                                 c["activation_match"] and row["display_sha256"] == reference[0]["display_sha256"])
                 summary["deterministic_runs"].append(row)
                 require(authenticate(binary, tag) == current, "deterministic inputs changed")
-                if arm != "field-join" and (row["exact"] or p12):
+                if p20 and arm == final_vu1.EXACT:
+                    require(row["exact"], "P20 exact candidate failed deterministic parity")
+                if arm != "field-join" and (row["exact"] or (p12 and (not p20 or arm == final_vu1.APPROX))):
                     eligible.append(arm)
             require(bool(eligible), "all native candidates failed execution gate")
             summary["eligible_arms"] = eligible
@@ -667,7 +680,7 @@ def main():
                     eligible.append(arm)
             require(bool(eligible), "all P7 candidates failed deterministic gate")
             summary["eligible_arms"] = eligible
-        cases = (native_mul.matrix(eligible, p13, p14) if p12 else host_opt.matrix(eligible) if p11 else target.matrix(eligible, p9) if p8 else phase.matrix(eligible) if p7 else outline.matrix(eligible) if p6 else
+        cases = (final_vu1.matrix(eligible) if p20 else native_mul.matrix(eligible, p13, p14) if p12 else host_opt.matrix(eligible) if p11 else target.matrix(eligible, p9) if p8 else phase.matrix(eligible) if p7 else outline.matrix(eligible) if p6 else
                  p5_matrix() if args.suite == "iop-quantum" else matrix())
         for group, repeat, name, window, speed, flags in cases:
             if args.suite not in ("all", group):
@@ -680,9 +693,9 @@ def main():
                                  folder, window, speed, late_end=39500000 if p6 or p7 or p8 else None)
             if p6:
                 row.update(runner_sha256=active_auth["runner_sha256"])
-                row["p13_raw_image_match" if p14 else "p12_raw_image_match" if p13 else "p11_raw_image_match" if p12 else "p5_raw_image_match"] = row["raw_sha256"] == prior_image
+                row["p13_raw_image_match" if p14 or p20 else "p12_raw_image_match" if p13 else "p11_raw_image_match" if p12 else "p5_raw_image_match"] = row["raw_sha256"] == prior_image
                 if p12:
-                    row["target_program"] = native_mul.coverage(folder)
+                    row["target_program"] = native_coverage(folder)
                 require(row["presentation"]["window_present_succeeded"] == row["fields"] and
                         row["presentation"]["skipped_window_fields"] == 0, "P6 requires full presentation")
             if p7:
@@ -731,7 +744,7 @@ def main():
                     flags.update(phase.flags(arm, True), PS2_PROFILE_IOP_KERNEL="1")
                 if p8:
                     flags.update(phase.flags("field-join", True), PS2_PROFILE_IOP_KERNEL="1")
-                print("P14 attribution:" if p14 else "P13 attribution:" if p13 else "P12 attribution:" if p12 else "P11 attribution:" if p11 else "P9 attribution:" if p9 else "P8 attribution:" if p8 else "P7 attribution:" if p7 else "P6 attribution:", arm, flush=True)
+                print("P20 attribution:" if p20 else "P14 attribution:" if p14 else "P13 attribution:" if p13 else "P12 attribution:" if p12 else "P11 attribution:" if p11 else "P9 attribution:" if p9 else "P8 attribution:" if p8 else "P7 attribution:" if p7 else "P6 attribution:", arm, flush=True)
                 row, _ = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
                                  folder, True, 0, late_end=39500000)
                 row.update(arm=arm, folder=folder.name, runner_sha256=current["runner_sha256"])
@@ -742,7 +755,7 @@ def main():
                     row["clock_coverage"] = phase.coverage(
                         (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), "field-join")
                 if p12:
-                    row["target_program"] = native_mul.coverage(folder)
+                    row["target_program"] = native_coverage(folder)
                 if p14:
                     indices = summary["native_shortcut"]["candidates"][native_mul.WIDE_ARM]["changed_indices"]
                     row["wide_programs"] = native_mul.wide_coverage(folder, indices)
@@ -762,7 +775,7 @@ def main():
                     row, _ = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
                                      folder, True, speed, frame_dump_interval=dump, late_end=39500000)
                     row.update(arm=arm, suite=suite, folder=folder.name, runner_sha256=current["runner_sha256"],
-                               target_program=native_mul.coverage(folder),
+                               target_program=native_coverage(folder),
                                audio=audio_evidence((folder / "stdout.log").read_text(encoding="utf-8", errors="replace")))
                     require(row["presentation"]["window_present_succeeded"] == row["fields"] and
                             row["presentation"]["skipped_window_fields"] == 0, "P12 full presentation failed")
@@ -805,6 +818,9 @@ def main():
                             if args.suite == "vu1-native-wide" and relative.parts[0] == "inventory-native-mul-wide":
                                 # Keep every targeted candidate IR/object, even after a stopped build.
                                 for index in native_mul.WIDE_INDICES:
+                                    retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
+                            if args.suite == "vu1-final-retail":
+                                for index in final_vu1.COUNTS:
                                     retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
                             if relative.parts[1:] not in retained:
                                 continue
