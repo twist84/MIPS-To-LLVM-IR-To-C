@@ -17,6 +17,7 @@ from vu1_shortcut import transform as native_mul
 from vu1_native_add import transform as native_add
 from vu1_flag_liveness import transform as flag_liveness
 from vu1_flag_read_mask import transform as flag_read_mask
+from vu1_flag_local import transform as flag_local
 
 TARGETS = {
     (0x0730, "80e18246ed4922d9"): 52,
@@ -212,12 +213,15 @@ def main():
     parser.add_argument("--march", default="native")
     parser.add_argument("--flag-liveness", action="store_true", help="compare accurate native with exact dead-history elimination")
     parser.add_argument("--flag-read-mask", action="store_true", help="compare accurate, liveness and liveness plus mask-based history reads")
+    parser.add_argument("--flag-combined", action="store_true", help="compare selected flags, flag localization, and arithmetic composition")
     parser.add_argument("--rounds", type=int, default=1, help="repeat matched measurements with rotated order")
     args = parser.parse_args()
     require(1 <= args.jobs <= 32 and 1 <= args.repetitions <= 100000 and 1 <= args.rounds <= 16, "invalid replay limits")
-    require(not (args.flag_liveness and args.flag_read_mask), "select one exact experiment")
-    policies = (("accurate", "flag-liveness", "flag-liveness-mask") if args.flag_read_mask else
+    require(sum((args.flag_liveness, args.flag_read_mask, args.flag_combined)) <= 1, "select one experiment")
+    policies = (("accurate", "flags-selected", "flags-local", "arithmetic-selected", "flags-arithmetic")
+                if args.flag_combined else ("accurate", "flag-liveness", "flag-liveness-mask") if args.flag_read_mask else
                 ("accurate", "flag-liveness") if args.flag_liveness else POLICIES)
+    exact_policies = ("accurate", "flag-liveness", "flag-liveness-mask", "flags-selected", "flags-local")
     args.out = args.out.resolve()
     args.fixture = args.fixture.resolve(strict=True)
     args.clang = args.clang.resolve(strict=True)
@@ -227,7 +231,7 @@ def main():
     report = {"archive_sha256": args.expected_sha256, "fixture_sha256": digest(args.fixture),
               "clang_sha256": digest(args.clang), "march": args.march, "rows": [], "error": None,
               "policies": policies, "rounds": args.rounds, "flag_liveness": args.flag_liveness,
-              "flag_read_mask": args.flag_read_mask}
+              "flag_read_mask": args.flag_read_mask, "flag_combined": args.flag_combined}
     try:
         manifest = load_corpus(args.capture_archive, args.expected_sha256, args.out)
         report["capture_source"] = manifest["source"]
@@ -241,12 +245,21 @@ def main():
             ir = args.out / f"{index}-{policy}.ll"
             flags_evidence = None
             mask_evidence = None
-            if policy in ("flag-liveness", "flag-liveness-mask"):
+            local_evidence = None
+            selected = policy in ("flags-selected", "flags-local", "flags-arithmetic")
+            if policy in ("flag-liveness", "flag-liveness-mask") or (selected and index in (52, 49, 46)):
                 source, flags_evidence = flag_liveness(source)
-            if policy == "flag-liveness-mask":
+            if policy == "flag-liveness-mask" or (selected and index == 52):
                 source, mask_evidence = flag_read_mask(source)
-            ir.write_text(dynamic_ir(source, index, "accurate" if flags_evidence is not None else policy, windows),
-                          encoding="utf-8")
+            if policy == "flags-local":
+                source, local_evidence = flag_local(source)
+            if policy in ("arithmetic-selected", "flags-arithmetic"):
+                arithmetic_policy = "native-mul" if index in (28, 44) else "native-mul-add"
+            elif policy in exact_policies:
+                arithmetic_policy = "accurate"
+            else:
+                arithmetic_policy = policy
+            ir.write_text(dynamic_ir(source, index, arithmetic_policy, windows), encoding="utf-8")
             library = ir.with_suffix(".dll" if windows else ".so")
             flags = ["-shared", "-fuse-ld=lld", "-O3", "-Wno-override-module", "-march=" + args.march]
             if windows:
@@ -257,7 +270,8 @@ def main():
             with ir.with_suffix(".log").open("wb") as log:
                 subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
             return item, library, {"ir_sha256": digest(ir), "library_sha256": digest(library), "command": command,
-                                   "flag_liveness": flags_evidence, "flag_read_mask": mask_evidence}
+                                   "flag_liveness": flags_evidence, "flag_read_mask": mask_evidence,
+                                   "flag_local": local_evidence, "arithmetic_policy": arithmetic_policy}
 
         work = [(index, policy) for index in TARGETS.values() for policy in policies if policy != "interpreter"]
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -278,7 +292,7 @@ def main():
                 (args.out / (label + ".stdout.log")).write_text(run.stdout, encoding="utf-8")
                 (args.out / (label + ".stderr.log")).write_text(run.stderr, encoding="utf-8")
                 if run.returncode != 0:
-                    if policy in ("accurate", "flag-liveness", "flag-liveness-mask"):
+                    if policy in exact_policies:
                         raise ValueError(f"accurate native replay rejected: {label}")
                     report.setdefault("rejected", []).append({"policy": policy, "capture": row["path"],
                                                               "returncode": run.returncode, "label": label})
@@ -291,7 +305,7 @@ def main():
                         f"isolated replay provenance differs: {label}")
                 report["rows"].append(dict(result, policy=policy, capture=row["path"], round=round_index + 1,
                                            ns_per_pair=result["elapsed_ns"] / result["pairs"]))
-                if policy in ("accurate", "flag-liveness", "flag-liveness-mask"):
+                if policy in exact_policies:
                     require(all(result[key] for key in ("state_match", "data_match", "path_match", "issue_match", "kick_match")) and
                             result["pairs"] == row["pairs"] * args.repetitions, f"accurate capture replay differs: {label}")
         report["summary"] = {
