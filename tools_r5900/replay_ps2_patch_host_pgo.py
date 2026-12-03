@@ -310,8 +310,21 @@ def main():
             logged(compile_command, label + "-build")
             raw = (args.out / (label + "-build.log")).read_bytes()
             require((b"-flto=thin" in raw) == ipo, "unexpected host ThinLTO evidence")
-            require((b"-fprofile-instr-generate" in raw) == (mode == "GENERATE") and
-                    (b"-fprofile-instr-use=" in raw) == (mode == "USE"), "unexpected PGO evidence")
+            if manifest is None:
+                require((b"-fprofile-instr-generate" in raw) == (mode == "GENERATE") and
+                        (b"-fprofile-instr-use=" in raw) == (mode == "USE"), "unexpected PGO evidence")
+            else:
+                # PGO USE is a compile-only flag. A successful relink of
+                # existing host objects need not print it again. Check the
+                # retained profile configuration and exact host object hashes
+                # (the latter immediately after this build).
+                from vu1_register_pilot import cmake_cache
+                cache = cmake_cache(isolated / "CMakeCache.txt")
+                require(mode == "USE" and b"-fprofile-instr-generate" not in raw and
+                        cache["EE_HOST_RUNTIME_PGO"][1] == "USE" and
+                        Path(cache["EE_HOST_RUNTIME_PGO_DATA"][1]).resolve() == profile and
+                        Path(cache["EE_VU1_AOT_STATIC_MANIFEST"][1]).resolve() == manifest,
+                        "native relink configuration differs")
             runner = save_runner(isolated, args.out / ("runner-" + label))
             require(dependencies(runner) == prior["runner_dependencies"], "runner dependencies differ")
             summary["runners"][label] = {"sha256": replay.digest(runner), "path": str(runner)}
