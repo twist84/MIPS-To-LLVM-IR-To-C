@@ -152,7 +152,7 @@ class AutotestsHarness(unittest.TestCase):
                 at.verify_prebuilt_tools(path, "rev", dict(hashes, ee_recomp="changed"))
 
     def test_full_summary_requires_complete_consistent_coverage(self):
-        from ci.summarize_ps2autotests import all_pass, combine, markdown, native_mul_covered
+        from ci.summarize_ps2autotests import all_pass, combine, directed_mul_covered, markdown, native_mul_covered
         manifest = {"revision": "ref", "tests": [{"name": "a"}, {"name": "b"}]}
         base = {"runtime_revision": "head", "reference_revision": "ref",
                 "native_tool_sha256": {"ee_recomp": "a", "ee_game_runner": "b"},
@@ -173,7 +173,14 @@ class AutotestsHarness(unittest.TestCase):
                                                     "host_mul_calls": 2, "exact_fallback_calls": 1}}])
         other = dict(candidate, results=[{"name": "b", "status": "PASS", "vu1_policy": "native-mul",
                                          "vu1_coverage": {}}])
-        self.assertTrue(native_mul_covered(combine([candidate, other], manifest)))
+        candidate_summary = combine([candidate, other], manifest)
+        self.assertTrue(native_mul_covered(candidate_summary))
+        proof = {"runtime_revision": "head", "vu1_recomp_sha256": "v", "vu1_fixture_sha256": "fixture",
+                 "native_runs": 2, "native_pairs": 4, "vector_mul_calls": 2,
+                 "host_mul_calls": 1, "exact_fallback_calls": 1}
+        self.assertTrue(directed_mul_covered(candidate_summary, proof))
+        self.assertFalse(directed_mul_covered(candidate_summary, dict(proof, host_mul_calls=0)))
+        self.assertFalse(directed_mul_covered(candidate_summary, dict(proof, runtime_revision="old")))
         self.assertFalse(native_mul_covered(combine([
             dict(candidate, results=[dict(candidate["results"][0], vu1_coverage={})]), other], manifest)))
         with self.assertRaises(ValueError):

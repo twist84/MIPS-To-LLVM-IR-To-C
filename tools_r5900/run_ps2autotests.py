@@ -345,7 +345,7 @@ def run_case(case, args, manifest, run_dir, reference):
         (out / "test.out").write_bytes(b"\n".join(got) + (b"\n" if got else b""))
         if diff:
             (out / "test.diff").write_bytes(diff.encode("latin-1"))
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         result.update(status="ERROR", error=str(error), failure_stage="harness")
     result["seconds"] = round(time.monotonic() - start, 3)
     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

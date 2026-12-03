@@ -50,7 +50,7 @@ jobs:
         run: cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build only required targets
-        run: cmake --build build --parallel 2 --target ee_recomp ee_game_runner vu1_recomp
+        run: cmake --build build --parallel 2 --target ee_recomp ee_game_runner vu1_recomp ee_vu1_aot_fixture
 
       - name: Diagnose direct EFU arithmetic (observational)
         shell: bash
@@ -79,6 +79,7 @@ jobs:
               "runtime_revision": subprocess.check_output(
                   ["git", "rev-parse", "HEAD"], text=True).strip(),
               "vu1_recomp_sha256": hashlib.sha256((build / "vu1_recomp").read_bytes()).hexdigest(),
+              "vu1_fixture_sha256": hashlib.sha256((build / "ee_vu1_aot_fixture").read_bytes()).hexdigest(),
               "native_tool_sha256": {
                   name: hashlib.sha256((build / name).read_bytes()).hexdigest()
                   for name in tools
@@ -88,7 +89,7 @@ jobs:
               json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           PY
           tar -czf "$RUNNER_TEMP/ee-autotest-tools.tar.gz" \
-            build/ee_recomp build/ee_game_runner build/vu1_recomp build/autotest-tools.json
+            build/ee_recomp build/ee_game_runner build/vu1_recomp build/ee_vu1_aot_fixture build/autotest-tools.json
 
       - name: Upload autotest tools
         uses: actions/upload-artifact@v7.0.2
@@ -168,9 +169,34 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  shortcut_probe:
+    name: Directed native VU1 shortcut coverage
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ee-autotest-tools
+          path: .
+      - name: Restore revision-pinned fixture
+        run: tar -xzf ee-autotest-tools.tar.gz
+      - name: Execute both native multiply branches
+        run: python3 tools_r5900/ci/check_vu1_shortcut.py --build-dir build --manifest build/autotest-tools.json --out shortcut-proof
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: vu1-shortcut-proof
+          path: shortcut-proof/
+          if-no-files-found: warn
+          retention-days: 7
+
   summary:
     name: All 55 original transcripts (${{ matrix.policy }})
-    needs: [build, autotests]
+    needs: [build, autotests, shortcut_probe]
     if: always()
     runs-on: ubuntu-latest
     strategy:
@@ -188,10 +214,16 @@ jobs:
           pattern: ps2autotests-${{ matrix.policy }}-*
           path: reports
 
+      - uses: actions/download-artifact@v8.0.2
+        if: matrix.policy == 'native-mul'
+        with:
+          name: vu1-shortcut-proof
+          path: shortcut-proof
+
       - name: Aggregate exact transcript outcomes
         run: |
           flags=(--require-pass)
-          if test "$VU1_POLICY" = native-mul; then flags+=(--require-native-mul); fi
+          if test "$VU1_POLICY" = native-mul; then flags+=(--require-native-mul --shortcut-proof shortcut-proof/proof.json); fi
           python3 tools_r5900/ci/summarize_ps2autotests.py reports --output combined "${flags[@]}"
         env:
           VU1_POLICY: ${{ matrix.policy }}
