@@ -109,6 +109,27 @@ class RelaxedMatrixTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             iop_quantum_evidence(log.replace("max_deferred_debt=7", "max_deferred_debt=8"), 8)
 
+    def test_p6_coff_reproduction_timestamp_only(self):
+        import struct
+        import vu1_fmac_outline as outline
+        retained = struct.pack("<HHIIIHH", 0x8664, 1, 123, 0, 0, 0, 0) + b"section and code"
+        expected = hashlib.sha256(retained).hexdigest()
+        rebuilt = retained[:4] + struct.pack("<I", 456) + retained[8:]
+        result = outline.coff_reproduction(retained, rebuilt, expected)
+        self.assertEqual(result["restored_sha256"], expected)
+        self.assertEqual(result["retained_timestamp"], 123)
+        self.assertEqual(result["rebuilt_timestamp"], 456)
+        self.assertTrue(result["timestamp_only_difference"])
+        self.assertFalse(outline.coff_reproduction(retained, retained, expected)["timestamp_only_difference"])
+        with self.assertRaisesRegex(ValueError, "outside COFF timestamp"):
+            outline.coff_reproduction(retained, rebuilt[:-1] + b"X", expected)
+        with self.assertRaisesRegex(ValueError, "outside COFF timestamp"):
+            outline.coff_reproduction(retained, rebuilt + b"\x00", expected)
+        with self.assertRaisesRegex(ValueError, "identity differs"):
+            outline.coff_reproduction(rebuilt, retained, expected)
+        with self.assertRaisesRegex(ValueError, "standard AMD64 COFF"):
+            outline.coff_reproduction(retained, b"\x00" + rebuilt[1:], expected)
+
     def test_p6_outline_reversible_and_isolated(self):
         import vu1_fmac_outline as outline
         fixture = ("define internal i32 @vu_fmac4(i32 %op, i32 %a) alwaysinline {\n"

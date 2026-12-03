@@ -29,6 +29,26 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def coff_reproduction(retained, rebuilt, expected_sha):
+    """Compare standard AMD64 COFF objects, allowing only TimeDateStamp to differ."""
+    require(hashlib.sha256(retained).hexdigest() == expected_sha,
+            "retained control object identity differs")
+    for data in (retained, rebuilt):
+        require(len(data) >= 20 and data[:2] == b"\x64\x86" and
+                int.from_bytes(data[2:4], "little") > 0 and data[16:18] == b"\x00\x00",
+                "expected standard AMD64 COFF object")
+    # IMAGE_FILE_HEADER.TimeDateStamp occupies precisely bytes 4 through 7.
+    # Do not mask code, section headers, symbol tables or any other metadata.
+    restored = rebuilt[:4] + retained[4:8] + rebuilt[8:]
+    require(restored == retained, "control object reproduction differs outside COFF timestamp")
+    return {"retained_sha256": expected_sha, "rebuilt_sha256": hashlib.sha256(rebuilt).hexdigest(),
+            "restored_sha256": hashlib.sha256(restored).hexdigest(),
+            "retained_timestamp": int.from_bytes(retained[4:8], "little"),
+            "rebuilt_timestamp": int.from_bytes(rebuilt[4:8], "little"),
+            "timestamp_only_difference": retained != rebuilt,
+            "bytes": len(retained)}
+
+
 def outline(ir, ops):
     require(bool(ops) and len(set(ops)) == len(ops) and set(ops) <= set(OPS),
             "invalid FMAC selection")
@@ -201,7 +221,8 @@ def prepare(native, inventory, native_prior, compiler, profdata, out):
     logged([clang, *flags, "-###", "-c", native / IR, "-o", audit / OBJ], audit / "native-target.log")
     target = zen2_target_evidence((audit / "native-target.log").read_text(encoding="utf-8"))
     logged([clang, *flags, "-c", native / IR, "-o", audit / OBJ], audit / "control-build.log")
-    require(digest(audit / OBJ) == OBJ_SHA, "control object reproduction differs")
+    reproduction = coff_reproduction((native / OBJ).read_bytes(), (audit / OBJ).read_bytes(), OBJ_SHA)
+    (audit / "control-reproduction.json").write_text(json.dumps(reproduction, indent=2) + "\n", encoding="utf-8")
     logged([objdump, "-d", audit / OBJ], audit / "control.disasm.txt")
     (audit / "probe.ll").write_text(probe_ir(raw), encoding="utf-8")
     (audit / "driver.c").write_text(DRIVER, encoding="utf-8")
@@ -242,7 +263,8 @@ def prepare(native, inventory, native_prior, compiler, profdata, out):
         evidence[arm] = {"inventory_sha256": actual, "object_bytes": (folder / OBJ).stat().st_size,
                          "assembly": assembly_metrics((audit / (arm + ".s")).read_text(encoding="utf-8"))}
     require(inventory_hashes(native) == inventory, "original native inventory changed")
-    return candidates, {"target": target, "flags": flags, "probe_vectors_per_opt": 1250000,
+    return candidates, {"target": target, "flags": flags, "control_reproduction": reproduction,
+                        "probe_vectors_per_opt": 1250000,
                         "probe_optimisation_levels": [0, 3],
                         "control": {"object_bytes": (native / OBJ).stat().st_size,
                                     "assembly": assembly_metrics(original_asm.decode("utf-8"))},
