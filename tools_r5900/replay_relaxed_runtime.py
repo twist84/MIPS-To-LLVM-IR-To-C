@@ -257,7 +257,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
@@ -291,6 +291,7 @@ def main():
         prior_image = None
         p13 = args.suite == "vu1-native-add"
         p14 = args.suite == "vu1-native-wide"
+        capture = args.suite == "vu1-state-capture"
         p12 = args.suite == "vu1-native-mul" or p13 or p14
         p6 = args.suite == "vu1-outline" or p12
         candidates = {}
@@ -324,9 +325,10 @@ def main():
                     host.without_runner(p6_data["authentication"]) == host.without_runner(accepted["authentication"]) and
                     p6_data["library_sha256"] == accepted["library_sha256"]["pgo"], "P6a retained workload differs")
             summary["p6_prior_sha256"] = phase.P6_SHA
-        if p12:
-            require(args.host_pgo == "fresh", "native arithmetic experiments require matched fresh host PGO")
-            if p14:
+        if p12 or capture:
+            require(args.host_pgo == ("off" if capture else "fresh"),
+                    "capture requires --host-pgo off; arithmetic experiments require fresh PGO")
+            if p14 or capture:
                 require(args.p13_prior is not None, "P14 requires authenticated P13 archive")
                 p11_data, p11_ref = native_mul.read_p13_prior(args.p13_prior)
                 summary["p13_prior_sha256"] = native_mul.P13_SHA
@@ -371,8 +373,8 @@ def main():
         native, inventory = candidate_inventory(args.native_prior, args.native_dir)
         if p6 and not p12:
             require(p5["native_inventory"] == inventory, "P5 native inventory differs")
-        if p12:
-            require(p11_data["native_inventory"] == inventory, "P11 native inventory differs")
+        if p12 or capture:
+            require(p11_data["native_inventory"] == inventory, "prior native inventory differs")
         if p7:
             require(p6_data["native_inventory"] == inventory, "P6a native inventory differs")
         if p8:
@@ -423,7 +425,7 @@ def main():
             require({"compiler": replay.digest(compiler), "profdata": replay.digest(profdata)} ==
                     tool_identity, "P8 compiler differs from accepted native toolchain")
             summary["tool_sha256"] = tool_identity
-        if p12:
+        if p12 or capture:
             config = host_opt.config(config, "field-join")
         if args.preflight_only:
             print("Preflight passed; no host build or execution requested", flush=True)
@@ -525,6 +527,22 @@ def main():
             label = "control"
         auth = authenticate(runner, label)
         summary["authentication"] = auth
+        if capture:
+            from vu1_isolated_replay import capture_manifest
+            capture_dir = args.out / "vu1-states"
+            capture_flags = phase.flags("field-join", True)
+            capture_flags["PS2_VU1_REPLAY_CAPTURE"] = str(capture_dir)
+            print("Capturing accurate native VU1 launch states (not a throughput test)", flush=True)
+            row, _ = execute(args, runner, libraries, plan_path, auth, dict(env, **capture_flags),
+                             args.out / "capture-run", True, 0, late_end=39500000)
+            summary["capture_run"] = row
+            require(row["presentation"]["window_present_succeeded"] == row["fields"] and
+                    row["presentation"]["skipped_window_fields"] == 0, "capture presentation incomplete")
+            require(authenticate(runner, label) == auth, "capture inputs changed")
+            summary["vu1_state_capture"] = capture_manifest(
+                args.out, native, inventory, source, capture_flags)
+            print("Captured", len(summary["vu1_state_capture"]["records"]), "unique VU1 states", flush=True)
+            return 0
         controls = {}
         runners = {"field-join": (runner, label)}
         eligible = []
