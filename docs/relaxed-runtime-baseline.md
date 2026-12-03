@@ -281,3 +281,23 @@ P19 ZIP `641482e64004af9493a491d8e3331402f17b314ecfa3d69568ceb6959c9cd4cf` verif
 Sum of selected measured rows: 4753.3183 / 3591.8409 ms (5.82% / 28.83% lower than control). These are isolated recombined totals, not measured retail performance. All selected modified arms win every matched round. Noalias rejected outside approximate program 46; approximate policy remains subject to functional acceptance.
 
 P20 `--suite vu1-final-retail --host-pgo fresh --p13-prior ... --p14-capture ... --p19-prior ...` uses authenticated P13 workload/retained native and guest artifacts, authenticates P14 records and P19 logs, pair counts, exact parity, IR/DLL hashes and aggregate receipts. Reconstitutes the archived selected static IR by reversing only the dynamic fixture export rewrite (round-trip verified), reproduces all five accepted control COFF objects (timestamp-only differences permitted), checks compiler identity and all five target native entry/code identities, builds separate candidate inventories and verifies unrelated files unchanged. Local Clang17 O0 Windows COFF compilation: all ten selected/control modules passed after export reversal. Target Windows LLVM22 control object reproduction, native relink, retail results and CI are pending. Uses one matched fresh host profile, three deterministic execution gates, three rotated three-arm throughput rounds, separate attribution, intermediate captures and locked audio runs. Exact arm must satisfy deterministic parity; approximate differences retained as diagnostics; full presentation mandatory. No production default, original IR, guest DLL, discovery, or submodule changes. Candidate IR/objects retained in the new output ZIP.
+
+### P20 validated — final retail VU1 selection
+
+Archive SHA-256 `e577d318425b9c7acbdb1f0f93a021e8ebd16343e743c7dd524c0d7e16a88156`, parent `3d47bc7b1f2f5babf796ba516e620c59b5c0c333`, R5900 `560e0a7cd6209d5289c46daae314f7b46e913bcc`. All 280 unique entries CRC-clean; all 21 evaluation report/raw/display hashes, 63 intermediate capture hashes, four runner/dependency identities, archived candidate IR/object hashes and five COFF control reproductions (only timestamp bytes differ) verified directly. Training report hash verified. All 21 evaluation runs use native execution for all five selected identities with matching native/attempted pair counts. All 15 presented evaluation runs present 2508/2508 fields; deterministic headless runs intentionally do not present. No error. Fresh matched host PGO; no guest DLL change.
+
+| Metric | Field-join control | Final exact | Final approximate |
+|---|---:|---:|---:|
+| Mean late gameplay Hz (3 rotated runs) | 42.6513 | 46.5188 | 51.1618 |
+| Mean wall seconds | 28.391 | 27.406 | 26.167 |
+| Mean worker execution seconds | 10.592 | 9.535 | 7.387 |
+| Attribution compiled exclusive seconds | 10.382 | 9.235 | 7.118 |
+| Deterministic report/trace/raw parity | pass | pass | report/raw differ; trace matches |
+| Captured fields identical (of 21) | 21 | 21 | 14 |
+| Locked audio underrun frames | 9152 | 6112 | 4960 |
+| Locked audio dropped frames | 768 | 2048 | 896 |
+| Locked audio rebuffer events | 68 | 58 | 36 |
+
+Both candidates beat control in every throughput round; exact +9.07%, approximate +19.95%. Approximate changed frames 1681/1801/1921/2041/2161/2281/2401: actual pixel mismatch rates 0.107/0.006/0.003/0.822/1.265/1.263/1.310 percent, respectively; only nine pixels across these seven frames have any channel difference above 16/255. This bounds sampled raster differences, not gameplay equivalence. All deterministic runs have 12,137,370,490 instruction attempts and equal sampled dispatch traces. Relaxed runs show scheduling variation even among control repetitions. Locked audio is a single run per arm, neither candidate has completely stable audio. Full retail matrix records performance_accepted=false and functional_review_required=true; do not misinterpret a completed matrix as production acceptance.
+
+Retain final exact as correctness-qualified experimental reference for subsequent optimisation; retain approximate as separately gated functional-review performance candidate, not a default or a substitute for exact autotest coverage. The exact candidate changes only four selected program IR/object pairs; approximate changes all five. P20 control object reproduction confirms target Windows compilation. Parent P20 CI 10/10 successful, R5900 independent transfer-classifier standalone CI successful. Do not repeat P19/P20 solely for performance. Continue precise EE transfer feedback, isolated EE replay, and safe native internal-entry/dispatch optimisation; require matched baseline measurements and keep existing production defaults and R5900 pin until separately validated. No merge.
