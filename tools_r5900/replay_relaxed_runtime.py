@@ -13,6 +13,7 @@ import zipfile
 
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
+import prepare_ps2_patch_runtime as runtime_pair
 import replay_ps2_patch_optimization as replay
 import replay_ps2_patch_host_pgo as host
 from replay_ee_dedup_experiment import late_execution_window
@@ -56,6 +57,46 @@ def matrix():
         for repeat, order in enumerate((arms, list(reversed(arms))), 1):
             for name, flags in order:
                 yield group, repeat, name, window, speed, flags
+
+
+def validate_retained_pair(pair, elf, patches, accepted):
+    """Read-only experiment admission: the accepted archive pins the old pair.
+
+    Never substitute the old link source map into ordinary launcher validation.
+    The exact accepted receipt authenticates historical build provenance; every
+    file, projected ELF, plan, link receipt and current target is checked again.
+    """
+    pub = runtime_pair.pub
+    expected = accepted["authentication"]["pair_receipt_sha256"]
+    require(pub.digest(pair, "runtime-pair.json") == expected,
+            "retained runtime-pair receipt differs from accepted P6e.4h evidence")
+    record = runtime_pair.ir.read_json(pair / "runtime-pair.json")
+    inputs = record["inputs"]
+    game, projection = pub.authenticate_projection(elf, patches, pair)
+    require(record["schema"] == runtime_pair.SCHEMA and record["complete"] is True and
+            record["runtime_launch_allowed"] is False and
+            record["key"] == runtime_pair.digest_json(inputs) and
+            record["key"] == accepted["authentication"]["pair"] and
+            pair.name == "runtime-pair-" + record["key"][:24] and
+            inputs["game"] == game and inputs["projection"] == projection,
+            "retained runtime pair identity or projection differs")
+    require(inputs["target"] == pub.native_identity(inputs["opt"]),
+            "retained guest native target differs")
+    current = pub.link_identity()
+    recorded = inputs["link"]
+    require(isinstance(recorded.get("sources"), dict) and isinstance(current.get("sources"), dict) and
+            runtime_pair.link_identity_matches(dict(recorded, sources=current["sources"]),
+                                               current, runtime=True),
+            "retained guest link tooling or toolchain differs (excluding historical source map)")
+    require(record["files"] == {name: pub.digest(pair, name) for name in runtime_pair.FILES} and
+            record["files"]["original.elf"] == projection["original_elf"]["sha256"] and
+            record["files"]["patched.elf"] == projection["projected_elf"]["sha256"] and
+            (pair / runtime_pair.PLAN).read_bytes() == runtime_pair.plan_bytes(projection),
+            "retained runtime pair file or plan integrity mismatch")
+    for arm in ("original", "projected"):
+        runtime_pair.validate_link(pair / arm, inputs, arm)
+    require(pub.digest(pair, "runtime-pair.json") == expected, "retained pair receipt changed")
+    return record
 
 
 def candidate_inventory(native_archive, native_dir):
@@ -167,6 +208,8 @@ def main():
     parser.add_argument("--timeout-seconds", type=int, default=900)
     parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off"), default="fresh")
+    parser.add_argument("--preflight-only", action="store_true",
+                        help="authenticate all retained inputs without building or executing")
     args = parser.parse_args()
     args.max_dispatches = 40000000
     summary = {"schema": "ps2-relaxed-runtime-matrix-v1", "runs": [], "error": None,
@@ -199,6 +242,22 @@ def main():
         require(host.comparable_environment(env) == accepted["environment"], "accepted runtime environment differs")
         env.update(PS2_GS_PRESENT_INTERVAL="1", PS2_GS_ADAPTIVE_PRESENT="0",
                    PS2_VU1_BACKGROUND_POLL_BACKOFF="1")
+        groups = accepted["authentication"]["groups"]
+        validator = lambda pair, elf, patches: validate_retained_pair(pair, elf, patches, accepted)
+        # Validate the complete historical patch pair and data plan before any
+        # expensive build. The old host is verified but is never executed.
+        retained_runner, retained_libraries = optimized.retained_paths(
+            args.native_dir, args.guest_dir, accepted)
+        require(retained_libraries == libraries, "retained guest library paths differ")
+        plan, old_auth = launch.authenticate(args.elf, args.pair, args.pair_patch_dir,
+                                             args.generation, args.data_patch_dir, groups,
+                                             retained_runner, True, pair_validator=validator)
+        require(old_auth == accepted["authentication"], "retained patch selection differs")
+        summary["retained_authentication"] = old_auth
+        summary["retained_pair_preflight_passed"] = True
+        plan_path = args.out / "data-vsync.txt"
+        plan_path.write_bytes(plan)
+        print("Retained P6e.4h guest pair and patch plan authenticated", flush=True)
         config, static = host_configuration(root, args.build_dir, args.out / "host-build")
         require(not any(re.search(r"-f(?:lto|profile-instr)|/LTCG|/GL(?:\s|$)", item)
                         for item in config if item.startswith(("-DCMAKE_C", "-DCMAKE_EXE_LINKER_FLAGS",
@@ -215,8 +274,9 @@ def main():
                        library_sha256=accepted["library_sha256"]["pgo"],
                        host_pgo=args.host_pgo, host_ipo=True, environment=host.comparable_environment(env),
                        build_commands={}, runners={}, disc_contents_hashed=False)
-        plan_path = args.out / "data-vsync.txt"
-        groups = accepted["authentication"]["groups"]
+        if args.preflight_only:
+            print("Preflight passed; no host build or execution requested", flush=True)
+            return 0
 
         def logged(command, name):
             with (args.out / (name + ".log")).open("wb") as output:
@@ -245,7 +305,8 @@ def main():
                     host.dependencies(runner) == summary["runners"][label]["dependencies"],
                     "experiment input identity changed")
             plan, auth = launch.authenticate(args.elf, args.pair, args.pair_patch_dir,
-                                             args.generation, args.data_patch_dir, groups, runner, True)
+                                             args.generation, args.data_patch_dir, groups, runner, True,
+                                             pair_validator=validator)
             require(host.without_runner(auth) == host.without_runner(accepted["authentication"]),
                     "patch pair or data selection differs from accepted evidence")
             if plan_path.exists():

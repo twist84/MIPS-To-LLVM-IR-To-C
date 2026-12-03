@@ -84,3 +84,15 @@ patch activation stops the matrix and produces a diagnostic archive.
 No guest PGO retraining or source IR regeneration is performed. Host
 PGO is freshly trained because the old host profile is source-bound.
 The evidence ZIP excludes the isolated CMake build tree.
+
+### Retained pair admission across host revisions
+
+The ordinary launcher still requires current-source guest link provenance.
+The relaxed runtime replay authenticates the historical runtime pair against
+the exact accepted P6e.4h archive receipt, all retained file hashes, current
+native target, linker tooling, projected ELF, ownership and data plan. The
+historical source map is not required to equal the newly rebuilt host's
+source map. No retained receipt is edited or republished. This is an
+experimental cross-host execution, not an ordinary launch approval.
+Preflight verifies the historical host and pair before compilation; use
+`--preflight-only` with a fresh output path for a no-build check.
