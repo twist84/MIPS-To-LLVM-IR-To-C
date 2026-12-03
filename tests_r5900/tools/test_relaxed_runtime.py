@@ -235,6 +235,41 @@ class RelaxedMatrixTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(target.matrix(["host-zen2"], True))
 
+    def test_p10_retained_host_validation(self):
+        import replay_relaxed_host_validation as p10
+        rows = list(p10.matrix())
+        self.assertEqual(len(rows), 16)
+        throughput = [r for r in rows if r[0] == "throughput"]
+        self.assertEqual(len(throughput), 8)
+        self.assertEqual([r[2] for r in throughput],
+                         ["field-join", "zen2-no-fma", "zen2-no-fma", "field-join"] * 2)
+        for suite, repeat, arm, speed, dump, flags in rows:
+            self.assertEqual(flags["PS2_HOST_AUDIO"], str(int(suite == "locked-audio")))
+            self.assertEqual(flags["PS2_SPEED_PERCENT"], str(speed))
+            self.assertEqual(flags["PS2_GS_PRESENT_INTERVAL"], "1")
+            self.assertEqual(flags["PS2_VU1_JOIN_AT_FIELD"], "1")
+            self.assertEqual(flags["PS2_SPU2_PHASE_CLOCK"], "0")
+            self.assertEqual(flags["PS2_IOP_IDLE_SERVICE_QUANTUM"], "1")
+            self.assertEqual(dump, 120 if suite.endswith("captures") else 0)
+            self.assertEqual("PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN" in flags,
+                             suite != "deterministic-captures")
+        comparison = {"common": 21, "exact": 21, "control_only": [], "candidate_only": []}
+        self.assertTrue(p10.exact_frames(comparison))
+        self.assertFalse(p10.exact_frames(dict(comparison, common=0, exact=0)))
+        self.assertFalse(p10.exact_frames(dict(comparison, exact=20)))
+        self.assertFalse(p10.exact_frames(dict(comparison, candidate_only=[2520])))
+        self.assertTrue(p10.full_present({"fields": 2508, "presentation": {
+            "window_present_succeeded": 2508, "skipped_window_fields": 0}}))
+        self.assertFalse(p10.full_present({"fields": 2508, "presentation": {
+            "window_present_succeeded": 2507, "skipped_window_fields": 1}}))
+        samples = [{"suite": "throughput", "arm": arm, "late": {"guest_fields_per_second": rate},
+                    "wall_seconds": 30.0 if arm == "field-join" else 29.0}
+                   for arm, rates in (("field-join", [42, 43, 42, 43]),
+                                      ("zen2-no-fma", [44, 44, 45, 44])) for rate in rates]
+        self.assertTrue(p10.throughput_summary(samples)["all_candidate_rates_above_control"])
+        with self.assertRaises(ValueError):
+            p10.throughput_summary(samples[:-1])
+
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
                    "fields": 60, "instruction_attempts": 100, "activation": "x"}
