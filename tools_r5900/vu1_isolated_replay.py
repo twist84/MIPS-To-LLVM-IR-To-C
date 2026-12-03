@@ -15,6 +15,7 @@ import zipfile
 
 from vu1_shortcut import transform as native_mul
 from vu1_native_add import transform as native_add
+from vu1_flag_liveness import transform as flag_liveness
 
 TARGETS = {
     (0x0730, "80e18246ed4922d9"): 52,
@@ -208,8 +209,11 @@ def main():
     parser.add_argument("--repetitions", type=int, default=256)
     parser.add_argument("--jobs", type=int, default=4, help="parallel library compilation; timed invocations remain serial")
     parser.add_argument("--march", default="native")
+    parser.add_argument("--flag-liveness", action="store_true", help="compare accurate native with exact dead-history elimination")
+    parser.add_argument("--rounds", type=int, default=1, help="repeat matched measurements with rotated order")
     args = parser.parse_args()
-    require(1 <= args.jobs <= 32 and 1 <= args.repetitions <= 100000, "invalid replay limits")
+    require(1 <= args.jobs <= 32 and 1 <= args.repetitions <= 100000 and 1 <= args.rounds <= 16, "invalid replay limits")
+    policies = ("accurate", "flag-liveness") if args.flag_liveness else POLICIES
     args.out = args.out.resolve()
     args.fixture = args.fixture.resolve(strict=True)
     args.clang = args.clang.resolve(strict=True)
@@ -217,7 +221,8 @@ def main():
     require(not archive_path.exists(), "use a fresh replay archive path")
     args.out.mkdir(parents=True, exist_ok=False)
     report = {"archive_sha256": args.expected_sha256, "fixture_sha256": digest(args.fixture),
-              "clang_sha256": digest(args.clang), "march": args.march, "rows": [], "error": None}
+              "clang_sha256": digest(args.clang), "march": args.march, "rows": [], "error": None,
+              "policies": policies, "rounds": args.rounds, "flag_liveness": args.flag_liveness}
     try:
         manifest = load_corpus(args.capture_archive, args.expected_sha256, args.out)
         report["capture_source"] = manifest["source"]
@@ -229,7 +234,11 @@ def main():
             index, policy = item
             source = (args.out / f"replay-inputs/program_{index}.ll").read_text(encoding="utf-8")
             ir = args.out / f"{index}-{policy}.ll"
-            ir.write_text(dynamic_ir(source, index, policy, windows), encoding="utf-8")
+            flags_evidence = None
+            if policy == "flag-liveness":
+                source, flags_evidence = flag_liveness(source)
+            ir.write_text(dynamic_ir(source, index, "accurate" if policy == "flag-liveness" else policy, windows),
+                          encoding="utf-8")
             library = ir.with_suffix(".dll" if windows else ".so")
             flags = ["-shared", "-fuse-ld=lld", "-O3", "-Wno-override-module", "-march=" + args.march]
             if windows:
@@ -239,24 +248,29 @@ def main():
             command = [str(args.clang), *flags, str(ir), "-o", str(library)]
             with ir.with_suffix(".log").open("wb") as log:
                 subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
-            return item, library, {"ir_sha256": digest(ir), "library_sha256": digest(library), "command": command}
+            return item, library, {"ir_sha256": digest(ir), "library_sha256": digest(library), "command": command,
+                                   "flag_liveness": flags_evidence}
 
-        work = [(index, policy) for index in TARGETS.values() for policy in POLICIES[1:]]
+        work = [(index, policy) for index in TARGETS.values() for policy in policies if policy != "interpreter"]
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             libraries = dict((item, (library, identity)) for item, library, identity in pool.map(compile_library, work))
         report["libraries"] = {f"{index}/{policy}": identity for (index, policy), (_, identity) in libraries.items()}
         # Keep timed measurements serial; rotate native policy order across inputs.
-        for ordinal, row in enumerate(manifest["records"]):
-            order = POLICIES[ordinal % len(POLICIES):] + POLICIES[:ordinal % len(POLICIES)]
+        for ordinal, row in enumerate(manifest["records"] * args.rounds):
+            round_index = ordinal // len(manifest["records"])
+            offset = ordinal % len(policies)
+            order = policies[offset:] + policies[:offset]
             for policy in order:
                 lib = "interpreter" if policy == "interpreter" else str(libraries[(row["index"], policy)][0])
                 command = [str(args.fixture), "replay-state", str(args.out / row["path"]), lib, str(args.repetitions)]
                 run = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
                 label = Path(row["path"]).stem + "-" + policy
+                if args.rounds > 1:
+                    label += f"-r{round_index + 1}"
                 (args.out / (label + ".stdout.log")).write_text(run.stdout, encoding="utf-8")
                 (args.out / (label + ".stderr.log")).write_text(run.stderr, encoding="utf-8")
                 if run.returncode != 0:
-                    if policy == "accurate":
+                    if policy in ("accurate", "flag-liveness"):
                         raise ValueError(f"accurate native replay rejected: {label}")
                     report.setdefault("rejected", []).append({"policy": policy, "capture": row["path"],
                                                               "returncode": run.returncode, "label": label})
@@ -267,14 +281,14 @@ def main():
                         result["pairs"] > 0 and result["elapsed_ns"] > 0 and result["fallbacks"] == 0 and
                         result["native_runs"] == (0 if policy == "interpreter" else args.repetitions + 1),
                         f"isolated replay provenance differs: {label}")
-                report["rows"].append(dict(result, policy=policy, capture=row["path"],
+                report["rows"].append(dict(result, policy=policy, capture=row["path"], round=round_index + 1,
                                            ns_per_pair=result["elapsed_ns"] / result["pairs"]))
-                if policy == "accurate":
+                if policy in ("accurate", "flag-liveness"):
                     require(all(result[key] for key in ("state_match", "data_match", "path_match", "issue_match", "kick_match")) and
                             result["pairs"] == row["pairs"] * args.repetitions, f"accurate capture replay differs: {label}")
         report["summary"] = {
             f"{index}/{policy}": {
-                "captures": len(rows), "pairs": sum(row["pairs"] for row in rows),
+                "captures": len({row["capture"] for row in rows}), "measurements": len(rows), "pairs": sum(row["pairs"] for row in rows),
                 "elapsed_ns": sum(row["elapsed_ns"] for row in rows),
                 "median_ns_per_pair": statistics.median(row["ns_per_pair"] for row in rows),
                 "state_mismatches": sum(not row["state_match"] for row in rows),
@@ -282,7 +296,7 @@ def main():
                 "path_mismatches": sum(not row["path_match"] for row in rows),
                 "issue_mismatches": sum(not row["issue_match"] for row in rows),
             }
-            for index in TARGETS.values() for policy in POLICIES
+            for index in TARGETS.values() for policy in policies
             if (rows := [row for row in report["rows"] if row["policy"] == policy and
                          TARGETS[(row["pc"], row["code_fnv1a64"])] == index])
         }
