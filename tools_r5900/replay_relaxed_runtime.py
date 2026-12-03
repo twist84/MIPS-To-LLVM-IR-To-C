@@ -19,6 +19,7 @@ import native_mul_experiment as native_mul
 import vu1_final_retail as final_vu1
 import ee_transfer_replay as ee_feedback
 import ee_replay_targets as ee_targets
+import ee_retail_entries as ee_retail
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -260,7 +261,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
@@ -272,6 +273,8 @@ def main():
     parser.add_argument("--p11-prior", type=Path, help="authenticated P11 archive for vu1-native-mul")
     parser.add_argument("--p12-prior", type=Path, help="authenticated P12 archive for vu1-native-add")
     parser.add_argument("--p13-prior", type=Path, help="authenticated P13 archive for vu1-native-wide")
+    for stage in ("p22", "p24", "p25"):
+        parser.add_argument("--" + stage + "-prior", type=Path, help="authenticated " + stage.upper() + " archive")
     parser.add_argument("--p21-prior", type=Path, help="authenticated P21 exact transfer archive")
     parser.add_argument("--p20-prior", type=Path, help="authenticated P20 final retail archive")
     parser.add_argument("--p19-prior", type=Path, help="authenticated P19 isolated VU1 archive")
@@ -301,7 +304,8 @@ def main():
         capture = args.suite == "vu1-state-capture"
         p20 = args.suite == "vu1-final-retail"
         p22 = args.suite == "ee-isolated-replay"
-        p21 = args.suite == "ee-transfer-feedback" or p22
+        p26 = args.suite == "ee-retail-entries"
+        p21 = args.suite == "ee-transfer-feedback" or p22 or p26
         p12 = args.suite == "vu1-native-mul" or p13 or p14 or p20
         native_coverage = final_vu1.coverage if p20 else native_mul.coverage
         p6 = args.suite == "vu1-outline" or p12
@@ -370,6 +374,13 @@ def main():
                 p21_data, transfer_rows = ee_targets.audit(args.p20_prior, args.p21_prior)
                 summary["p21_prior_sha256"] = ee_targets.P21_SHA
                 summary["ee_replay_targets"] = ee_targets.select(transfer_rows)
+            if p26:
+                require(all(p is not None for p in (args.p22_prior, args.p24_prior, args.p25_prior)),
+                        "P26 requires authenticated P22/P24/P25 archives")
+                overlay_dir = args.out / "entry-libraries"
+                summary["entry_overlay"] = ee_retail.prepare(
+                    args.p22_prior, args.p24_prior, args.p25_prior, overlay_dir,
+                    p20_data["library_sha256"]["projected"])
         if p20:
             require(args.p19_prior is not None and args.p14_capture is not None and
                     replay.digest(args.p19_prior) == final_vu1.P19_SHA and
@@ -571,6 +582,94 @@ def main():
             label = "control"
         auth = authenticate(runner, label)
         summary["authentication"] = auth
+        if p26:
+            with zipfile.ZipFile(args.p20_prior) as previous:
+                prior_state = normalize(json.loads(previous.read(p20_ref["folder"] + "/report.json")))
+            prior_state.pop("vu1_worker")
+            prior_state.pop("m2_gs_presentation")
+            summary["deterministic_runs"] = []
+            reference = p20_ref, prior_state
+            identities = summary["entry_overlay"]["libraries"]
+
+            def verify_overlays():
+                require(all(replay.digest(overlay_dir / arm / "game-translated.dll") ==
+                            identity["sha256"] for arm, identity in identities.items()),
+                        "P26 candidate library changed")
+                require(authenticate(runner, label) == auth, "P26 retained inputs changed")
+
+            def entry_run(arm, folder, window, speed, flags, dump=0):
+                verify_overlays()
+                row, state = execute(args, runner, libraries, plan_path, auth,
+                                     dict(env, **flags, **ee_retail.flags(overlay_dir, arm)),
+                                     folder, window, speed, frame_dump_interval=dump,
+                                     late_end=39500000)
+                row.update(arm=arm, folder=folder.name,
+                           target_program=final_vu1.coverage(folder),
+                           overlay_coverage=ee_retail.coverage(
+                               (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), arm))
+                if arm != "retail":
+                    row["overlay_sha256"] = identities[arm]["sha256"]
+                if window:
+                    require(row["presentation"]["window_present_succeeded"] == row["fields"] and
+                            row["presentation"]["skipped_window_fields"] == 0,
+                            "P26 requires full presentation")
+                verify_overlays()
+                return row, state
+
+            for arm in ee_retail.ARMS:
+                print("P26 deterministic entry gate:", arm, flush=True)
+                row, state = entry_run(arm, args.out / ("deterministic-" + arm),
+                                       False, 0, {})
+                comparison = compare(row, state, *reference)
+                row["comparison_to_p20"] = comparison
+                row["exact"] = (all(comparison[k] for k in
+                                ("guest_report_match", "trace_match", "raw_image_match", "activation_match")) and
+                                comparison["fields_delta"] == comparison["instruction_attempts_delta"] == 0 and
+                                row["display_sha256"] == p20_ref["display_sha256"])
+                summary["deterministic_runs"].append(row)
+                require(row["exact"], "P26 deterministic retail entry gate failed: " + arm)
+            control_counts = summary["deterministic_runs"][1]["overlay_coverage"]
+            require(summary["deterministic_runs"][2]["overlay_coverage"] == control_counts,
+                    "P26 deterministic candidate invocation counts differ")
+            relaxed_reference = None
+            for repeat, arm in ee_retail.rotated():
+                print("P26 presented throughput:", repeat, arm, flush=True)
+                flags = phase.flags("field-join", True)
+                row, state = entry_run(arm, args.out / f"throughput-{repeat}-{arm}",
+                                       True, 0, flags)
+                if relaxed_reference is None:
+                    relaxed_reference = row, state
+                row.update(group="ee-retail-entries", repeat=repeat, flags=flags,
+                           comparison=compare(row, state, *relaxed_reference),
+                           p20_raw_image_match=row["raw_sha256"] == p20_ref["raw_sha256"])
+                summary["runs"].append(row)
+            summary["means"] = {arm: {
+                "guest_fields_per_second": statistics.mean(
+                    row["late"]["guest_fields_per_second"] for row in summary["runs"] if row["arm"] == arm),
+                "wall_seconds": statistics.mean(
+                    row["wall_seconds"] for row in summary["runs"] if row["arm"] == arm)
+            } for arm in ee_retail.ARMS}
+            from replay_relaxed_window import audio_evidence, compare_frames, frame_evidence
+            summary["functional_runs"] = []
+            for suite, speed, dump in (("captures", 0, 120), ("locked-audio", 100, 0)):
+                frame_control = None
+                for arm in ee_retail.ARMS:
+                    flags = dict(phase.flags("field-join", True), PS2_HOST_AUDIO=str(int(speed == 100)))
+                    folder = args.out / (suite + "-" + arm)
+                    print("P26 functional:", suite, arm, flush=True)
+                    row, _ = entry_run(arm, folder, True, speed, flags, dump)
+                    row.update(suite=suite, audio=audio_evidence(
+                        (folder / "stdout.log").read_text(encoding="utf-8", errors="replace")))
+                    if speed == 100:
+                        require(row["audio"]["callbacks"] > 0 and row["audio"]["produced"] > 0,
+                                "P26 audio device not exercised")
+                    if dump:
+                        row["frames"] = frame_evidence(folder)
+                        if frame_control is None:
+                            frame_control = row["frames"]
+                        row["frame_comparison"] = compare_frames(frame_control, row["frames"])
+                    summary["functional_runs"].append(row)
+            return 0
         if p21:
             with zipfile.ZipFile(args.p20_prior) as previous:
                 prior_state = normalize(json.loads(previous.read(p20_ref["folder"] + "/report.json")))
@@ -925,7 +1024,7 @@ def main():
                                 # Keep every targeted candidate IR/object, even after a stopped build.
                                 for index in native_mul.WIDE_INDICES:
                                     retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
-                            if args.suite in ("vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay"):
+                            if args.suite in ("vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries"):
                                 for index in final_vu1.COUNTS:
                                     retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
                             if relative.parts[1:] not in retained:
