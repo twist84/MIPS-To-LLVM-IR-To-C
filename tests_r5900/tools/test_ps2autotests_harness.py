@@ -127,6 +127,8 @@ class AutotestsHarness(unittest.TestCase):
         self.assertNotIn("ee-ctest-build", workflow)
         self.assertIn("--target ee_recomp ee_game_runner", workflow)
         self.assertIn("--prebuilt-manifest build/autotest-tools.json", workflow)
+        self.assertNotIn("--report-only", workflow)
+        self.assertIn("--require-pass", workflow)
         self.assertNotIn("autotests_full", workflow)
         groups = json.loads(re.search(r"fromJSON\('([^']+)'\)", workflow).group(1))
         tests = json.loads(at.MANIFEST.read_text())["tests"]
@@ -148,7 +150,7 @@ class AutotestsHarness(unittest.TestCase):
                 at.verify_prebuilt_tools(path, "rev", dict(hashes, ee_recomp="changed"))
 
     def test_full_summary_requires_complete_consistent_coverage(self):
-        from ci.summarize_ps2autotests import combine, markdown
+        from ci.summarize_ps2autotests import all_pass, combine, markdown
         manifest = {"revision": "ref", "tests": [{"name": "a"}, {"name": "b"}]}
         base = {"runtime_revision": "head", "reference_revision": "ref",
                 "native_tool_sha256": {"ee_recomp": "a", "ee_game_runner": "b"},
@@ -159,6 +161,8 @@ class AutotestsHarness(unittest.TestCase):
         self.assertEqual(combined["counts"]["PASS"], 1)
         self.assertEqual(combined["counts"]["DIFF"], 1)
         self.assertIn("1/2 exact transcripts", markdown(combined))
+        self.assertFalse(all_pass(combined))
+        self.assertTrue(all_pass(combine([a, dict(b, results=[{"name": "b", "status": "PASS"}])], manifest)))
         self.assertEqual([r["name"] for r in combined["results"]], ["a", "b"])
         with self.assertRaisesRegex(ValueError, "missing original tests"):
             combine([a], manifest)

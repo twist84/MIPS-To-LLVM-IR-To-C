@@ -99,7 +99,7 @@ jobs:
           retention-days: 1
 
   autotests:
-    name: "Original ps2autotests (${{ matrix.group }}; observational)"
+    name: "Original ps2autotests (${{ matrix.group }})"
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -151,7 +151,7 @@ jobs:
         run: |
           read -r -a patterns <<< "$AUTOTEST_PATTERNS"
           .venv/bin/python tools_r5900/run_ps2autotests.py "${patterns[@]}" \
-            --jobs 2 --emit-jobs 1 --report-only --build-dir build \
+            --jobs 2 --emit-jobs 1 --build-dir build \
             --prebuilt-manifest build/autotest-tools.json
         env:
           AUTOTEST_PATTERNS: ${{ matrix.patterns }}
@@ -183,8 +183,13 @@ jobs:
 
       - name: Aggregate exact transcript outcomes
         run: |
-          python3 tools_r5900/ci/summarize_ps2autotests.py reports --output combined
-          cat combined/summary.md >> "$GITHUB_STEP_SUMMARY"
+          python3 tools_r5900/ci/summarize_ps2autotests.py reports --output combined --require-pass
+      - name: Publish exact transcript summary
+        if: always()
+        run: |
+          if test -f combined/summary.md; then
+            cat combined/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload combined summary
         if: always()

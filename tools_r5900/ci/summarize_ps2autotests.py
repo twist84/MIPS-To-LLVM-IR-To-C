@@ -61,10 +61,17 @@ def markdown(summary):
     return "\n".join(rows) + "\n"
 
 
+def all_pass(summary):
+    return (summary["selected"] == summary["suite_total"] and
+            summary["counts"]["PASS"] == summary["suite_total"] and
+            all(summary["counts"][status] == 0 for status in STATUSES if status != "PASS"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--require-pass", action="store_true", help="fail unless every original transcript passes")
     args = parser.parse_args()
     manifest = json.loads((ROOT / "tools_r5900/ps2autotests_manifest.json").read_text())
     reports = [json.loads(path.read_text()) for path in
@@ -75,7 +82,8 @@ def main():
     rendered = markdown(summary)
     (args.output / "summary.md").write_text(rendered)
     print(rendered)
+    return 1 if args.require_pass and not all_pass(summary) else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
