@@ -120,9 +120,13 @@ def execute(args, runner, libraries, plan, auth, env, folder, window, speed):
     if interval != "1" or adaptive != "0":
         require(f"GS host presentation policy: interval={interval} adaptive={adaptive}" in lines,
                 "requested presentation policy not observed")
+    backoff_counts = None
     if backoff != "1":
         require(f"VU1 background poll backoff limit: {backoff}" in lines,
                 "requested backoff not observed")
+        matches = re.findall(r"(?m)^VU1 background backoff: suppressed=(\d+) bypassed=(\d+)\r?$", stderr)
+        require(len(matches) == 1, "missing background backoff counters")
+        backoff_counts = dict(zip(("suppressed", "bypassed"), map(int, matches[0])))
     late = late_execution_window(folder / "stderr.log", args.max_dispatches, 35000000,
                                  require_presents=window)
     state = normalize(report)
@@ -135,6 +139,7 @@ def execute(args, runner, libraries, plan, auth, env, folder, window, speed):
         "wall_seconds": elapsed, "fields": fields,
         "instruction_attempts": report["guest_instruction_attempts"],
         "late": late, "worker": worker, "presentation": presentation,
+        "backoff_counts": backoff_counts,
         "activation": code[0], "raw_sha256": replay.digest(folder / "gs-webgpu.ppm"),
         "display_sha256": replay.digest(folder / "gs-webgpu-display.ppm"),
         "report_sha256": replay.digest(folder / "report.json"),
