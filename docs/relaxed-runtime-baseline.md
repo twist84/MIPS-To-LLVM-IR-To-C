@@ -120,3 +120,20 @@ P4 keeps the same runner, full presentation and field fence: two reversed passes
 P4 archive SHA-256 238019a8891e8b9d2a1f954e6357725ac0a1688084bd89bee622cb7f9d6d1790. 15/15 completed with identical final raw and display images and 2508 fields. Mean field-join 42.571 fields/s; stride2 40.299; stride4 41.262; quad fastmem 41.198; all fastmem 41.276; lean reporting 41.463; idle lookup 41.492. None selected. Stride4 reduced 50.10M polls to 12.56M without gain. Instrumented IOP 36.39M batches, 25.25M without guest instructions (69.38%); no-guest sampled kernel total 19.167ms, guest 17.998ms (1-in-256 sampling, not exclusive full runtime). No-guest sampled idle advance largest measured kernel phase. Native and IOP service remain primary CPU targets.
 
 P5 adds opt-in PS2_IOP_IDLE_SERVICE_QUANTUM=1..64 (1 default). A known strictly future IOP idle event and bounded outstanding debt are required at each checkpoint. Field transitions, pending IRQs, active SIF DMA/RPC, reboot, callbacks, non-native stops and final dispatch bypass deferral. Debt is retained and budget-stop residual debt rejected. This is experimental relaxed scheduling across EE boundaries; no general pre-MMIO equivalence proof. No cycles are intentionally discarded, no guest IR modified. Run replay_relaxed_runtime.py --suite iop-quantum --p4-prior <P4 zip> with fresh host PGO: two counterbalanced passes of control and quantum 8/32/64 (eight measured runs). Record actual deferrals and maximum debt; compare all runs to P4 raw image, plus matched new-runner control. No default promotion.
+
+## P5 result — reject idle IOP service quantum
+
+Reported retail evidence: relaxed-runtime-p5.zip (8/8 completed; archive hash not independently reverified in this continuation). Full-presentation field join remains the control.
+
+| Quantum | Late fields/s | Runtime (s) | Mean kernel invocations (millions) |
+| --- | ---: | ---: | ---: |
+| 1 | 42.89 | 27.95 | 36.379 |
+| 8 | 42.12 | 29.15 | 22.378 |
+| 32 | 41.93 | 29.12 | 18.624 |
+| 64 | 42.01 | 29.13 | 17.859 |
+
+All deferred arms cleared outstanding debt but advanced additional guest fields and changed terminal raw framebuffer hashes. Quantum 64 reduced kernel invocations by approximately 50.9% without improving throughput. Reject all three deferred arms; retain quantum 1. No further work on this particular deferral policy without new evidence. The guarded implementation is retained temporarily to reproduce the negative result, not as an accepted optimisation or default.
+
+## P6 — native VU1 and critical-path attribution
+
+The P3 native program at entry PC 0x730, library index 52, attempted 204,568,298 pairs and accounted for 5.795 s of 9.975 s compiled worker execution (~58.1%). The accepted P6e.4f inventory already uses Zen 2-specific compilation. Before selecting a transformation, authenticate the exact retained program IR/object and inventory receipt, inspect disassembly and review prior CLZ, alignment-shift, Booth and register experiments. Do not repeat rejected candidates. Worker and runner times overlap; improvement in worker CPU time alone does not establish improvement in guest field throughput. Keep full presentation and field fences, quantum 1, and separate throughput from instrumented critical-path attribution. Require unchanged unrelated objects, isolated experimental artifacts, matched controls and retail functional evidence. Target 59.94 fields/s (71.93 headroom); P5 control 42.89 fields/s needs ~39.8% improvement to reach nominal.
