@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import shutil
+import statistics
 import subprocess
 import zipfile
 
@@ -60,6 +61,7 @@ def audit(path, manifest, clang):
         expected = {(name, policy, round_) for name in captures for policy in POLICIES for round_ in (1, 2, 3)}
         seen = set()
         totals = {}
+        groups = {}
         for row in receipt["rows"]:
             key = (row["capture"], row["policy"], row["round"])
             require(key in expected and key not in seen, "unexpected or duplicate P19 measurement")
@@ -81,10 +83,22 @@ def audit(path, manifest, clang):
                 require(all(row[k] for k in ("state_match", "data_match", "path_match")), "P19 exact mismatch")
             group = (captured["index"], row["policy"], row["round"])
             totals[group] = totals.get(group, 0) + row["elapsed_ns"]
+            groups.setdefault(f'{captured["index"]}/{row["policy"]}', []).append(row)
         require(seen == expected and sum(r["pairs"] for r in receipt["rows"]) == 1286959104,
                 "P19 incomplete matrix")
         require(set(receipt["libraries"]) == {f"{index}/{policy}" for index in COUNTS for policy in POLICIES},
                 "P19 library inventory differs")
+        require(set(receipt["summary"]) == set(groups), "P19 aggregate inventory differs")
+        for key, rows in groups.items():
+            aggregate = receipt["summary"][key]
+            require(aggregate == {"captures": len({r["capture"] for r in rows}),
+                                  "measurements": len(rows),
+                                  "pairs": sum(r["pairs"] for r in rows),
+                                  "elapsed_ns": sum(r["elapsed_ns"] for r in rows),
+                                  "median_ns_per_pair": statistics.median(r["elapsed_ns"] / r["pairs"] for r in rows),
+                                  **{f"{field}_mismatches": sum(not r[f"{field}_match"] for r in rows)
+                                     for field in ("state", "data", "path", "issue")}},
+                    "P19 aggregate receipt differs")
         ir = {}
         for key, evidence in receipt["libraries"].items():
             name = key.replace("/", "-")
@@ -120,6 +134,7 @@ def prepare(native, inventory, native_prior, compiler, profdata, out, capture_ar
         return {line.split()[-1] for line in lines.splitlines()
                 if line.split() and line.split()[-1].startswith("ee_vu1_")}
 
+    reproduction = {}
     for index in COUNTS:
         source = native / f"ir/program_{index}.ll"
         obj = native / f"program_{index}.obj"
@@ -132,7 +147,7 @@ def prepare(native, inventory, native_prior, compiler, profdata, out, capture_ar
         require(exports(obj) == {f"{symbol}_{index}" for symbol in SYMBOLS}, "static ABI differs")
         rebuilt = audit_dir / f"control-{index}.obj"
         outline.logged([clang, *flags, "-c", source, "-o", rebuilt], audit_dir / f"control-{index}.log")
-        outline.coff_reproduction(obj.read_bytes(), rebuilt.read_bytes(), outline.digest(obj))
+        reproduction[index] = outline.coff_reproduction(obj.read_bytes(), rebuilt.read_bytes(), outline.digest(obj))
 
     candidates, evidence = {}, {}
     for arm, selection in ((EXACT, EXACT_POLICIES), (APPROX, APPROX_POLICIES)):
@@ -164,12 +179,13 @@ def prepare(native, inventory, native_prior, compiler, profdata, out, capture_ar
         evidence[arm] = {"policies": selection, "inventory_sha256": actual}
     require(inventory_hashes(native) == inventory, "P20 original inventory changed")
     return candidates, {"p19_sha256": P19_SHA, "p14_sha256": P14_CAPTURE_SHA,
-                        "flags": flags, "candidates": evidence, "profiled": False}
+                        "flags": flags, "candidates": evidence, "profiled": False,
+                        "control_reproduction": reproduction}
 
 
 def matrix(eligible):
     names = ["field-join", *eligible]
-    require(set(eligible) <= {EXACT, APPROX} and len(names) == len(set(names)), "invalid P20 arms")
+    require(set(eligible) == {EXACT, APPROX} and len(names) == len(set(names)), "invalid P20 arms")
     for repeat in range(len(names)):
         for arm in names[repeat:] + names[:repeat]:
             yield "vu1-final-retail", repeat + 1, arm, True, 0, clock_flags("field-join", True)
