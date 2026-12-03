@@ -17,6 +17,7 @@ import host_target_experiment as target
 import host_opt_experiment as host_opt
 import native_mul_experiment as native_mul
 import vu1_final_retail as final_vu1
+import ee_transfer_replay as ee_feedback
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -258,7 +259,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
@@ -270,6 +271,7 @@ def main():
     parser.add_argument("--p11-prior", type=Path, help="authenticated P11 archive for vu1-native-mul")
     parser.add_argument("--p12-prior", type=Path, help="authenticated P12 archive for vu1-native-add")
     parser.add_argument("--p13-prior", type=Path, help="authenticated P13 archive for vu1-native-wide")
+    parser.add_argument("--p20-prior", type=Path, help="authenticated P20 final retail archive")
     parser.add_argument("--p19-prior", type=Path, help="authenticated P19 isolated VU1 archive")
     parser.add_argument("--p14-capture", type=Path, help="authenticated P14 VU1 corpus")
     parser.add_argument("--preflight-only", action="store_true",
@@ -296,6 +298,7 @@ def main():
         p14 = args.suite == "vu1-native-wide"
         capture = args.suite == "vu1-state-capture"
         p20 = args.suite == "vu1-final-retail"
+        p21 = args.suite == "ee-transfer-feedback"
         p12 = args.suite == "vu1-native-mul" or p13 or p14 or p20
         native_coverage = final_vu1.coverage if p20 else native_mul.coverage
         p6 = args.suite == "vu1-outline" or p12
@@ -349,6 +352,16 @@ def main():
                     host.without_runner(p11_data["authentication"]) == host.without_runner(accepted["authentication"]) and
                     p11_data["library_sha256"] == accepted["library_sha256"]["pgo"], "P11 workload differs")
             prior_image = p11_ref["raw_sha256"]
+        if p21:
+            require(args.host_pgo == "off" and args.p20_prior is not None,
+                    "P21 requires authenticated P20 and --host-pgo off")
+            p20_data, p20_ref = ee_feedback.read_prior(args.p20_prior)
+            require(p20_data["inputs"] == accepted["inputs"] and
+                    host.without_runner(p20_data["authentication"]) ==
+                    host.without_runner(accepted["authentication"]) and
+                    p20_data["library_sha256"] == accepted["library_sha256"]["pgo"],
+                    "P20 workload differs")
+            summary["p20_prior_sha256"] = ee_feedback.P20_SHA
         if p20:
             require(args.p19_prior is not None and args.p14_capture is not None and
                     replay.digest(args.p19_prior) == final_vu1.P19_SHA and
@@ -435,11 +448,23 @@ def main():
             require({"compiler": replay.digest(compiler), "profdata": replay.digest(profdata)} ==
                     tool_identity, "P8 compiler differs from accepted native toolchain")
             summary["tool_sha256"] = tool_identity
-        if p12 or capture:
+        if p12 or capture or p21:
             config = host_opt.config(config, "field-join")
+        if p21:
+            require(inventory == p20_data["native_inventory"] and
+                    summary["environment"] == p20_data["environment"],
+                    "P21 retained inventory or environment differs")
         if args.preflight_only:
             print("Preflight passed; no host build or execution requested", flush=True)
             return 0
+
+        if p21:
+            exact_dir, exact_hashes = ee_feedback.restore(
+                args.p20_prior, p20_data, native, inventory, args.out)
+            candidates["control"] = exact_dir, exact_hashes
+            summary["p21_exact_inventory"] = exact_hashes
+            config = [item for item in config if not item.startswith("-DEE_VU1_AOT_STATIC_MANIFEST=")]
+            config.append("-DEE_VU1_AOT_STATIC_MANIFEST=" + str(exact_dir / "vu1-objects.cmake"))
 
         if p6:
             require(args.host_pgo == "fresh", "VU1 outline requires matched host PGO")
@@ -538,6 +563,53 @@ def main():
             label = "control"
         auth = authenticate(runner, label)
         summary["authentication"] = auth
+        if p21:
+            with zipfile.ZipFile(args.p20_prior) as previous:
+                prior_state = normalize(json.loads(previous.read(p20_ref["folder"] + "/report.json")))
+            prior_state.pop("vu1_worker")
+            prior_state.pop("m2_gs_presentation")
+            summary["ee_transfer_runs"] = []
+            control_folder = args.out / "feedback-control"
+            print("P21 control: exact P20 inventory, observer disabled", flush=True)
+            control, state = execute(args, runner, libraries, plan_path, auth,
+                                     env, control_folder, False, 0)
+            control.update(arm="control", folder=control_folder.name,
+                           target_program=final_vu1.coverage(control_folder))
+            control["comparison_to_p20"] = compare(control, state, p20_ref, prior_state)
+            summary["ee_transfer_runs"].append(control)
+            require(all(control["comparison_to_p20"][key] for key in
+                        ("guest_report_match", "trace_match", "raw_image_match", "activation_match")) and
+                    control["comparison_to_p20"]["fields_delta"] == 0 and
+                    control["comparison_to_p20"]["instruction_attempts_delta"] == 0 and
+                    control["display_sha256"] == p20_ref["display_sha256"],
+                    "P21 observer-off control differs from P20 exact reference")
+            require(authenticate(runner, label) == auth, "P21 control inputs changed")
+            folder = args.out / "feedback-sampled"
+            feedback_path = args.out / "ee-transfer-feedback.csv"
+            flags = dict(env, PS2_EE_TRANSFER_FEEDBACK=str(feedback_path),
+                         PS2_EE_TRANSFER_FEEDBACK_WINDOW=f"{ee_feedback.FIRST},{ee_feedback.LAST}",
+                         PS2_EE_TRANSFER_FEEDBACK_STRIDE=str(ee_feedback.STRIDE))
+            print("P21 sampled transfer feedback (diagnostic, not throughput)", flush=True)
+            row, observed = execute(args, runner, libraries, plan_path, auth, flags,
+                                    folder, False, 0)
+            row.update(arm="sampled", folder=folder.name,
+                       target_program=final_vu1.coverage(folder))
+            row["comparison"] = compare(row, observed, control, state)
+            summary["ee_transfer_runs"].append(row)
+            summary["ee_transfer_feedback"] = ee_feedback.parse_feedback(feedback_path)
+            summary["ee_transfer_feedback"]["libraries"] = {
+                "1": summary["library_sha256"][optimized.ARMS[0]],
+                "2": summary["library_sha256"][optimized.ARMS[1]]}
+            summary["ee_transfer_feedback"]["capture_exact"] = (
+                all(row["comparison"][key] for key in
+                    ("guest_report_match", "trace_match", "raw_image_match", "activation_match")) and
+                row["comparison"]["fields_delta"] == 0 and
+                row["comparison"]["instruction_attempts_delta"] == 0 and
+                row["display_sha256"] == control["display_sha256"])
+            require(authenticate(runner, label) == auth, "P21 capture inputs changed")
+            print("P21 transfer observations:", summary["ee_transfer_feedback"]["classified"],
+                  "exact capture:", summary["ee_transfer_feedback"]["capture_exact"], flush=True)
+            return 0
         if capture:
             from vu1_isolated_replay import capture_manifest
             capture_dir = args.out / "vu1-states"
@@ -819,7 +891,7 @@ def main():
                                 # Keep every targeted candidate IR/object, even after a stopped build.
                                 for index in native_mul.WIDE_INDICES:
                                     retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
-                            if args.suite == "vu1-final-retail":
+                            if args.suite in ("vu1-final-retail", "ee-transfer-feedback"):
                                 for index in final_vu1.COUNTS:
                                     retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
                             if relative.parts[1:] not in retained:
