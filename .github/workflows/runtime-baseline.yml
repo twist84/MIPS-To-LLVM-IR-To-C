@@ -1,0 +1,41 @@
+name: PS2 runtime baseline evidence
+
+on:
+  pull_request:
+    paths:
+      - 'tools_r5900/audit_runtime_baseline.py'
+      - 'tools_r5900/replay_relaxed_runtime.py'
+      - 'tests_r5900/tools/test_relaxed_runtime.py'
+      - 'tests_r5900/tools/test_runtime_baseline.py'
+      - '.github/workflows/runtime-baseline.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools_r5900/audit_runtime_baseline.py'
+      - 'tools_r5900/replay_relaxed_runtime.py'
+      - 'tests_r5900/tools/test_relaxed_runtime.py'
+      - 'tests_r5900/tools/test_runtime_baseline.py'
+      - '.github/workflows/runtime-baseline.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -W error tests_r5900/tools/test_runtime_baseline.py
+      - run: python -m pip install llvmlite==0.50.0
+      - run: python -W error tests_r5900/tools/test_relaxed_runtime.py

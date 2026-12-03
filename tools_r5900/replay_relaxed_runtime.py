@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Isolated post-patch host PGO rebuild and matched relaxed-runtime experiments."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import sys
+import time
+import zipfile
+
+import launch_ps2_data_patch as launch
+import launch_ps2_optimized_patch as optimized
+import replay_ps2_patch_optimization as replay
+import replay_ps2_patch_host_pgo as host
+from replay_ee_dedup_experiment import late_execution_window
+from replay_ee_graphics_profile import normalize
+from replay_ps2_patch_guest_pgo import NATIVE_PRIOR_SHA
+from run_gameplay_throughput import recording_script
+from vu1_clz_experiment import inventory_hashes
+from vu1_register_pilot import host_configuration, save_runner
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def matrix():
+    """Separate headless scheduler, unlimited presentation and locked pacing."""
+    deterministic = {}
+    field_join = {"PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN": "0",
+                  "PS2_VIF1_DETERMINISTIC_BATCH": "0"}
+    unrestricted = dict(field_join, PS2_VU1_JOIN_AT_FIELD="0")
+    groups = [
+        ("scheduler", False, 0, [
+            ("deterministic", deterministic),
+            ("field-join", field_join),
+            ("unrestricted", unrestricted),
+            ("stride32", dict(unrestricted, PS2_VU1_BACKGROUND_POLL_STRIDE="32")),
+            ("backoff32", dict(unrestricted, PS2_VU1_BACKGROUND_POLL_BACKOFF="32")),
+        ]),
+        ("presentation", True, 0, [
+            ("full", deterministic),
+            ("interval2", {"PS2_GS_PRESENT_INTERVAL": "2"}),
+            ("interval3", {"PS2_GS_PRESENT_INTERVAL": "3"}),
+        ]),
+        ("locked", True, 100, [
+            ("full", deterministic),
+            ("adaptive", {"PS2_GS_ADAPTIVE_PRESENT": "1"}),
+        ]),
+    ]
+    for group, window, speed, arms in groups:
+        for repeat, order in enumerate((arms, list(reversed(arms))), 1):
+            for name, flags in order:
+                yield group, repeat, name, window, speed, flags
+
+
+def candidate_inventory(native_archive, native_dir):
+    require(replay.digest(native_archive) == NATIVE_PRIOR_SHA,
+            "native VU1 prior identity differs")
+    with zipfile.ZipFile(native_archive) as archive:
+        require(archive.testzip() is None, "native VU1 archive CRC failure")
+        receipt = json.loads(archive.read("host-pgo-replay.json"))
+        require(receipt["schema"] == "ps2-patched-native-vu1-v1" and
+                receipt["error"] is None and receipt["observed_equivalence"] is True,
+                "native VU1 evidence not accepted")
+    folder = native_dir / "native-vu1-inventory"
+    inventory = inventory_hashes(folder)
+    require(inventory == receipt["candidate_inventory_sha256"],
+            "retained native VU1 object inventory differs")
+    return folder, inventory
+
+
+def execute(args, runner, libraries, plan, auth, env, folder, window, speed):
+    folder.mkdir()
+    command = launch.command_for(runner, args.pair, plan, args.disc_folder,
+                                 window, args.max_dispatches, combined=True)
+    command[2] = str(libraries[0])
+    index = next(i for i, item in enumerate(command) if item.startswith("--patch-vsync-library="))
+    command[index] = "--patch-vsync-library=" + str(libraries[1])
+    command[command.index("--speed-percent=0")] = f"--speed-percent={speed}"
+    command += ["--ee-clock=reference-compat", "--trace",
+                f"--report={folder / 'report.json'}",
+                f"--gs-webgpu-snapshot={folder / 'gs-webgpu.ppm'}"]
+    start = time.monotonic()
+    with (folder / "stdout.log").open("wb") as out, (folder / "stderr.log").open("wb") as err:
+        completed = subprocess.run(command, env=replay.policy_env(env, host.POLICY),
+                                   stdout=out, stderr=err, timeout=args.timeout_seconds, check=False)
+    elapsed = time.monotonic() - start
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    stdout = (folder / "stdout.log").read_text(encoding="utf-8", errors="replace")
+    stderr = (folder / "stderr.log").read_text(encoding="utf-8", errors="replace")
+    require(completed.returncode == 4 and report["snapshot_kind"] == "stopped" and
+            report["dispatches"] == args.max_dispatches, "terminal dispatch budget not reached")
+    fields = report["gs_fields_started"]
+    worker, aot = report["vu1_worker"], report["vu1_aot"]
+    require(fields > 0 and report["guest_instruction_attempts"] > 0 and
+            worker["enabled"] and worker["collected_jobs"] > 0 and not worker["host_failures"] and
+            not worker["rejected_jobs"] and aot["native_pairs"] > 0 and not aot["interpreter_fallbacks"] and
+            not report["m2_vif1_producer"]["vu_start_rejections"] and
+            not report["timing_observer_failed"] and not report["m2_iop_guest_fault"] and
+            "GS async worker failed" not in stderr, "guest or native worker error")
+    lines = stdout.splitlines()
+    code = [line.split(" at ", 1)[1] for line in lines if line.startswith("EE patch VSync: activated at ")]
+    data = [line.split(" at ", 1)[1] for line in lines if line.startswith("EE data patch VSync: activated at ")]
+    require(len(code) == 1 and code == data and
+            f"EE patch VSync summary: active=1 fields={fields} words={auth['executable_words']}" in lines and
+            f"EE data patch VSync summary: fields={fields} writes={auth['writes']}" in lines,
+            "combined patch activation or servicing failed")
+    require("GS native WebGPU raster readback:" in stdout, "raw GPU snapshot unavailable")
+    presentation = report["m2_gs_presentation"]
+    if window:
+        require(presentation["window_present_succeeded"] > 0, "window never presented")
+    interval = env.get("PS2_GS_PRESENT_INTERVAL", "1")
+    adaptive = env.get("PS2_GS_ADAPTIVE_PRESENT", "0")
+    backoff = env.get("PS2_VU1_BACKGROUND_POLL_BACKOFF", "1")
+    if interval != "1" or adaptive != "0":
+        require(f"GS host presentation policy: interval={interval} adaptive={adaptive}" in lines,
+                "requested presentation policy not observed")
+    if backoff != "1":
+        require(f"VU1 background poll backoff limit: {backoff}" in lines,
+                "requested backoff not observed")
+    late = late_execution_window(folder / "stderr.log", args.max_dispatches, 35000000,
+                                 require_presents=window)
+    state = normalize(report)
+    # Keep raw reports and all diagnostics. Compare guest architecture
+    # separately from explicitly varied host observation counters.
+    state.pop("vu1_worker")
+    state.pop("m2_gs_presentation")
+    return {
+        "command": command, "returncode": completed.returncode,
+        "wall_seconds": elapsed, "fields": fields,
+        "instruction_attempts": report["guest_instruction_attempts"],
+        "late": late, "worker": worker, "presentation": presentation,
+        "activation": code[0], "raw_sha256": replay.digest(folder / "gs-webgpu.ppm"),
+        "display_sha256": replay.digest(folder / "gs-webgpu-display.ppm"),
+        "report_sha256": replay.digest(folder / "report.json"),
+        "trace": replay.trace_identity(folder / "stdout.log"),
+    }, state
+
+
+def compare(row, state, control, control_state):
+    return {"guest_report_match": state == control_state,
+            "trace_match": row["trace"] == control["trace"],
+            "raw_image_match": row["raw_sha256"] == control["raw_sha256"],
+            "fields_delta": row["fields"] - control["fields"],
+            "instruction_attempts_delta": row["instruction_attempts"] - control["instruction_attempts"],
+            "activation_match": row["activation"] == control["activation"]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("elf", type=Path)
+    for key in ("pair", "pair-patch-dir", "generation", "data-patch-dir", "disc-folder",
+                "memcard", "recording", "evidence", "native-prior", "native-dir", "guest-dir", "out"):
+        parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--build-dir", type=Path, default=Path("build"))
+    parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--timeout-seconds", type=int, default=900)
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all"), default="all")
+    parser.add_argument("--host-pgo", choices=("fresh", "off"), default="fresh")
+    args = parser.parse_args()
+    args.max_dispatches = 40000000
+    summary = {"schema": "ps2-relaxed-runtime-matrix-v1", "runs": [], "error": None,
+               "performance_accepted": False, "functional_review_required": True}
+    created = False
+    try:
+        for key, value in vars(args).items():
+            if isinstance(value, Path):
+                setattr(args, key, value.resolve(strict=key != "out"))
+        require(1 <= args.jobs <= 32 and args.timeout_seconds > 0, "invalid limits")
+        require(not Path(str(args.out) + ".zip").exists(), "use a fresh output path")
+        require(not any(args.out.is_relative_to(path) or path.is_relative_to(args.out)
+                        for path in (args.build_dir, args.pair, args.generation, args.native_dir,
+                                     args.guest_dir, args.disc_folder)), "output overlaps retained inputs")
+        args.out.mkdir(parents=True, exist_ok=False)
+        created = True
+        accepted = optimized.accepted_receipt(args.evidence)
+        root = Path(__file__).resolve().parents[1]
+        source = host.git_identity(root)
+        fixed = {key: replay.digest(getattr(args, key)) for key in ("memcard", "recording")}
+        require(fixed == accepted["inputs"] and args.memcard.stat().st_size == 8650752 and
+                args.disc_folder.is_dir(), "recording, card or disc path differs")
+        libraries = tuple(optimized.verify_file(
+            args.guest_dir / ("guest-pgo-" + arm) / "use" / "game-translated.dll",
+            accepted["library_sha256"]["pgo"][arm]) for arm in optimized.ARMS)
+        native, inventory = candidate_inventory(args.native_prior, args.native_dir)
+        pad = recording_script(args.recording.read_text(encoding="utf-8", errors="replace"))
+        rtc = int(accepted["environment"]["PS2_RTC_FIXED_UTC"])
+        env = replay.replay_environment(args.memcard, pad, rtc)
+        require(host.comparable_environment(env) == accepted["environment"], "accepted runtime environment differs")
+        env.update(PS2_GS_PRESENT_INTERVAL="1", PS2_GS_ADAPTIVE_PRESENT="0",
+                   PS2_VU1_BACKGROUND_POLL_BACKOFF="1")
+        config, static = host_configuration(root, args.build_dir, args.out / "host-build")
+        require(not any(re.search(r"-f(?:lto|profile-instr)|/LTCG|/GL(?:\s|$)", item)
+                        for item in config if item.startswith(("-DCMAKE_C", "-DCMAKE_EXE_LINKER_FLAGS",
+                                                               "-DCMAKE_SHARED_LINKER_FLAGS"))),
+                "global IPO/PGO flags would contaminate isolated host build")
+        config += ["-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
+                   "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF",
+                   "-DEE_HOST_RUNTIME_IPO=ON",
+                   "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(native / "vu1-objects.cmake")]
+        compiler = Path(next(item.split("=", 1)[1] for item in config
+                             if item.startswith("-DCMAKE_CXX_COMPILER="))).resolve(strict=True)
+        profdata = compiler.with_name("llvm-profdata.exe" if os.name == "nt" else "llvm-profdata")
+        summary.update(source=source, inputs=fixed, native_inventory=inventory,
+                       library_sha256=accepted["library_sha256"]["pgo"],
+                       host_pgo=args.host_pgo, host_ipo=True, environment=host.comparable_environment(env),
+                       build_commands={}, runners={}, disc_contents_hashed=False)
+        plan_path = args.out / "data-vsync.txt"
+        groups = accepted["authentication"]["groups"]
+
+        def logged(command, name):
+            with (args.out / (name + ".log")).open("wb") as output:
+                subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=True)
+
+        def build(label, mode, profile=None):
+            command = [*config, "-DEE_HOST_RUNTIME_PGO=" + mode,
+                       "-DEE_HOST_RUNTIME_PGO_DATA=" + (str(profile) if profile else "")]
+            compile_command = ["cmake", "--build", str(args.out / "host-build"), "--config",
+                               "Release", "--target", "ee_game_runner", "--parallel",
+                               str(args.jobs), "--verbose"]
+            summary["build_commands"][label] = [command, compile_command]
+            logged(command, label + "-configure")
+            logged(compile_command, label + "-build")
+            runner = save_runner(args.out / "host-build", args.out / ("runner-" + label))
+            summary["runners"][label] = {"sha256": replay.digest(runner),
+                                         "dependencies": host.dependencies(runner)}
+            return runner
+
+        def authenticate(runner, label):
+            require(host.git_identity(root) == source and inventory_hashes(native) == inventory and
+                    {key: replay.digest(getattr(args, key)) for key in fixed} == fixed and
+                    [replay.digest(path) for path in libraries] ==
+                    [summary["library_sha256"][arm] for arm in optimized.ARMS] and
+                    replay.digest(runner) == summary["runners"][label]["sha256"] and
+                    host.dependencies(runner) == summary["runners"][label]["dependencies"],
+                    "experiment input identity changed")
+            plan, auth = launch.authenticate(args.elf, args.pair, args.pair_patch_dir,
+                                             args.generation, args.data_patch_dir, groups, runner, True)
+            require(host.without_runner(auth) == host.without_runner(accepted["authentication"]),
+                    "patch pair or data selection differs from accepted evidence")
+            if plan_path.exists():
+                require(plan_path.read_bytes() == plan, "plan changed")
+            else:
+                plan_path.write_bytes(plan)
+            return auth
+
+        if args.host_pgo == "fresh":
+            training = build("training", "GENERATE")
+            auth = authenticate(training, "training")
+            raw = args.out / "host.profraw"
+            profile = args.out / "host.profdata"
+            print("Training new host profile on accepted deterministic replay", flush=True)
+            row, _ = execute(args, training, libraries, plan_path, auth,
+                             dict(env, LLVM_PROFILE_FILE=str(raw)), args.out / "training", False, 0)
+            summary["training"] = row
+            require(authenticate(training, "training") == auth and raw.is_file(), "training evidence differs")
+            logged([str(profdata), "merge", "-o", str(profile), str(raw)], "profdata")
+            summary["profile_sha256"] = replay.digest(profile)
+            runner = build("use", "USE", profile)
+            label = "use"
+        else:
+            runner = build("control", "OFF")
+            label = "control"
+        auth = authenticate(runner, label)
+        summary["authentication"] = auth
+        controls = {}
+        for group, repeat, name, window, speed, flags in matrix():
+            if args.suite not in ("all", group):
+                continue
+            folder = args.out / f"{group}-{repeat}-{name}"
+            print("Relaxed runtime:", folder.name, flush=True)
+            row, state = execute(args, runner, libraries, plan_path, auth, dict(env, **flags),
+                                 folder, window, speed)
+            row.update(group=group, repeat=repeat, arm=name, flags=flags,
+                       folder=folder.name, speed_percent=speed)
+            if group not in controls:
+                controls[group] = (row, state)
+            control, control_state = controls[group]
+            row["comparison"] = compare(row, state, control, control_state)
+            summary["runs"].append(row)
+            require(authenticate(runner, label) == auth, "authentication changed after execution")
+            # Continue after evidence differences; they are the experiment.
+            # Hard runtime failures stop the matrix rather than claim speed.
+        summary["means"] = {
+            group + "/" + name: {
+                "guest_fields_per_second": statistics.mean(r["late"]["guest_fields_per_second"] for r in rows),
+                "wall_seconds": statistics.mean(r["wall_seconds"] for r in rows),
+                "successful_presents": [r["presentation"]["window_present_succeeded"] for r in rows],
+            }
+            for group, name in sorted({(r["group"], r["arm"]) for r in summary["runs"]})
+            if (rows := [r for r in summary["runs"] if r["group"] == group and r["arm"] == name])
+        }
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, StopIteration,
+            subprocess.SubprocessError, zipfile.BadZipFile) as error:
+        summary["error"] = str(error)
+        print("Relaxed runtime matrix stopped:", error, file=sys.stderr)
+    finally:
+        if created:
+            receipt = args.out / "relaxed-runtime.json"
+            receipt.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+            with zipfile.ZipFile(str(args.out) + ".zip", "x", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
+                for path in sorted(args.out.rglob("*")):
+                    if path.is_file() and not path.is_relative_to(args.out / "host-build"):
+                        archive.write(path, path.relative_to(args.out))
+            print("Replay archive:", str(args.out) + ".zip", flush=True)
+    return 1 if summary["error"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

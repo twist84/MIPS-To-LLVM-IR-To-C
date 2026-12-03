@@ -1,0 +1,86 @@
+# Relaxed runtime timing: P2 baseline evidence
+
+Keep the completed aspect-ratio work independent of this phase. Do not
+alter guest IR, clocks, DMA, VU or GS rendering until the baseline is
+established.
+
+## Observational evidence
+
+`audit_runtime_baseline.py` reads existing retail ZIPs without altering
+them. It checks CRCs, unique entries, terminal timing/report agreement,
+monotonic progress records, presentation counters and raw PPM dimensions.
+It reports the whole-run and sampled 35M–39.5M dispatch window rates,
+compile wait, guest instruction attempts, presentation calls and VU1
+worker counters. Missing capture data or a short workload is not zero
+FPS. The report does not equate fields, draw calls and unique frames.
+
+Example:
+```
+python tools_r5900/audit_runtime_baseline.py path/to/runtime.zip
+```
+
+## Matched performance gate
+
+Use the existing authenticated patch PGO artifacts and replay infrastructure
+rather than the live GUI logs as the benchmark. Preserve the ELF, disc,
+patch groups and activation plan, memory card, fixed RTC, PAD recording,
+native VU1 inventory, DLL hashes, toolchain and host configuration.
+Rebuild and authenticate host artifacts for the merged source revision;
+do not reuse a source-bound receipt as if it authenticated a new binary.
+Keep instrumented attribution separate from repeated unlimited throughput
+measurements. Record wall time, actual instruction attempts, guest field
+progression, raw PPM identity, presentation counts, worker waits and
+audio health independently. Reuse the existing A/A/B methodology.
+
+For relaxed timing, use explicit functional checks in addition to
+deterministic mode hashes. A guest clock jump or discarded presentation
+must not count as an improvement in executed gameplay throughput.
+Unique-frame and actual GS-rendered-frame rates and frame-time percentiles
+need dedicated counters; do not infer them from guest fields or draw totals.
+
+## First independent runtime candidates
+
+- `PS2_VU1_BACKGROUND_POLL_BACKOFF=1..64`: 1 disables. Only
+  unrestricted async VU1 with fixed stride 1 is supported. Backoff
+  doubles after unsuccessful opportunistic polls up to the configured
+  limit. Explicit waits, interrupt masks and active PATH3 bypass the
+  throttle; attribution mode bypasses it as well. This may provide no
+  gain when interrupt masks are continuously active.
+- `PS2_GS_PRESENT_INTERVAL=1..4`: 1 preserves existing presentation.
+  Larger intervals skip only host composition/presentation, not guest
+  draws. Force a present on source geometry/mode, surface or aspect
+  changes, discontinuities and failed previous presentations.
+- `PS2_GS_ADAPTIVE_PRESENT=0/1`: 0 disables. Requires a window, fixed
+  interval 1 and locked speed. A host deadline miss of at least 16 ms
+  permits at most one consecutive intentional skip. No EE clock or
+  instruction changes. Both presentation experiments reject GS capture
+  mode. Skipped fields retain committed GS draw submission and are
+  counted separately from actual present attempts.
+- Interlaced presentation can lose temporal history when fields are
+  omitted; visual quality is not yet accepted. The raw GS snapshot is
+  still captured at the terminal dispatch boundary.
+
+Do not change default policies before functional and performance validation.
+
+## Matched replay matrix
+
+`replay_relaxed_runtime.py` authenticates the retained P6e.4h patch
+receipt, guest PGO DLLs, the P6e.4f native VU1 inventory, card and controller
+recording. It configures a new isolated host build on the current checkout,
+trains fresh host PGO (or accepts an explicitly unprofiled host ablation),
+and records two counterbalanced repeats per arm.
+
+The scheduler suite uses headless unlimited runs: deterministic observation
+join, relaxed publication with field fences, unrestricted publication,
+fixed background stride 32, and bounded backoff 32. The presentation
+suite uses unlimited windowed runs: every field, every second field, every
+third field. The locked suite compares ordinary 100% pacing with adaptive
+presentation. Do not compare locked and unlimited rates as equivalent.
+Each run retains raw reports, traces, original and display PPMs, and
+actual field, instruction, worker and presentation counts. Differences
+are evidence, not automatic acceptance. A failed native execution or
+patch activation stops the matrix and produces a diagnostic archive.
+
+No guest PGO retraining or source IR regeneration is performed. Host
+PGO is freshly trained because the old host profile is source-bound.
+The evidence ZIP excludes the isolated CMake build tree.
