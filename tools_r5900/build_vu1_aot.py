@@ -442,9 +442,23 @@ def main():
                         help="rebuild exactly the captures represented in the baseline library directory; requires fresh output")
     parser.add_argument("--profile-mul-corrections", action="store_true",
                         help="instrument vector FMAC multiply and exact-correction counts in this separate diagnostic inventory")
+    parser.add_argument("--native-mul", action="store_true",
+                        help="experimental vector host multiplication; fresh explicit individual library output only")
+    parser.add_argument("--shortcut-profile", action="store_true",
+                        help="instrument actual host multiply/fallback calls (diagnostic only)")
     parser.add_argument("--package-set", action="store_true",
                         help="build matched individual, static and combined configurations")
     args = parser.parse_args()
+    if args.shortcut_profile and not args.native_mul:
+        parser.error("--shortcut-profile requires --native-mul")
+    if args.native_mul:
+        if (args.out is None or args.capture is None or args.out.exists() or args.out.is_symlink() or
+                args.static_only or args.package_set or args.match_inventory or args.match_static_receipt or
+                args.profile_mul_corrections or args.llvm_to_c or args.register_pilots or args.scalar_readiness):
+            parser.error("--native-mul requires explicit capture and fresh individual library output")
+        output, capture = args.out.resolve(), args.capture.resolve()
+        if output == capture or capture in output.parents or output in capture.parents:
+            parser.error("shortcut output must be separate from capture directory")
     if args.cfg_admission and args.match_static_receipt is None:
         parser.error("--cfg-admission requires --match-static-receipt")
     if args.register_pilots and args.match_static_receipt is None:
@@ -564,7 +578,14 @@ def main():
     if profile_marker.exists() and profile_marker.read_text(encoding="utf-8").strip() != profile_mode:
         parser.error("VU1 profile mode changed; use a separate output directory")
     profile_marker.write_text(profile_mode + "\n", encoding="utf-8")
-    print(f"VU1 AOT target: {args.march}", flush=True)
+    shortcut_marker = out / "vu1-shortcut-mode.txt"
+    shortcut_mode = ("native-mul-profiled" if args.shortcut_profile else "native-mul") if args.native_mul else "exact"
+    if shortcut_marker.exists() and shortcut_marker.read_text(encoding="utf-8").strip() != shortcut_mode:
+        parser.error("VU1 shortcut mode changed; use a separate output directory")
+    shortcut_marker.write_text(shortcut_mode + "\n", encoding="utf-8")
+    if args.native_mul:
+        (out / "ir").mkdir()
+    print(f"VU1 AOT target: {args.march}; arithmetic: {shortcut_mode}", flush=True)
 
     def build_one(capture):
         start = int(capture.stem.split("-", 1)[0], 16)
@@ -579,6 +600,11 @@ def main():
             if args.profile_mul_corrections:
                 ir.write_text(instrument_mul_corrections(ir.read_text(encoding="utf-8")),
                               encoding="utf-8")
+            if args.native_mul:
+                from vu1_shortcut import transform
+                ir.write_text(transform(ir.read_text(encoding="utf-8"), args.shortcut_profile),
+                              encoding="utf-8")
+                shutil.copyfile(ir, out / "ir" / (capture.stem + ".ll"))
             library = Path(directory) / ("program" + suffix)
             build_library(clang, ir, library, args.opt, args.march)
             library.replace(out / (capture.stem + suffix))
@@ -588,6 +614,17 @@ def main():
         results = list(pool.map(build_one, captures))
     print(f"VU1 AOT: {sum(results)}/{len(results)} captures compiled; "
           f"{len(results) - sum(results)} interpreter-only")
+    if args.native_mul:
+        (out / "vu1-shortcut-receipt.json").write_text(json.dumps({
+            "policy": shortcut_mode, "compiler": subprocess.check_output([clang, "--version"], text=True),
+            "compiler_sha256": digest(Path(clang)), "march": args.march, "opt": args.opt,
+            "recompiler_sha256": digest(recomp),
+            "programs": [{"capture": capture.name, "capture_sha256": digest(capture),
+                          "ir_sha256": digest(out / "ir" / (capture.stem + ".ll")),
+                          "library_sha256": digest(out / (capture.stem + suffix))}
+                         for capture, ok in zip(captures, results) if ok],
+            "interpreter_only": [capture.name for capture, ok in zip(captures, results) if not ok],
+        }, indent=2) + "\n", encoding="utf-8")
     if args.match_inventory is not None and not all(results):
         missing = [capture.name for capture, ok in zip(captures, results) if not ok]
         parser.error(f"baseline captures no longer compile: {missing}")

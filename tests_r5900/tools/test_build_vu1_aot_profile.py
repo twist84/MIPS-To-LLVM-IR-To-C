@@ -24,6 +24,24 @@ normalize:
   ret { <4 x i32>, <4 x i1>, <4 x i1> } zeroinitializer
 }
 """
+    import sys
+    sys.path.insert(0, str(ROOT / "tools_r5900"))
+    from vu1_shortcut import transform
+    native = transform(source)
+    profiled = transform(source, True)
+    assert "fmul <4 x float>" in native
+    assert "atomicrmw" not in native
+    assert "@vu_mul4_exact(" in native
+    assert source.replace("@vu_mul4(", "@vu_mul4_exact(", 1) in native
+    assert profiled.count("atomicrmw add") == 3
+    assert "@ee_vu1_shortcut_profile(" in profiled
+    for invalid in ("define void @missing() { ret void }\n", native, source + source):
+        try:
+            transform(invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid shortcut IR accepted")
     instrumented = MODULE.instrument_mul_corrections(source)
     required = (
         "@vu_mul_profile_counts = internal global [3 x i64]",

@@ -129,6 +129,8 @@ class AutotestsHarness(unittest.TestCase):
         self.assertIn("--prebuilt-manifest build/autotest-tools.json", workflow)
         self.assertNotIn("--report-only", workflow)
         self.assertIn("--require-pass", workflow)
+        self.assertIn("--require-native-mul", workflow)
+        self.assertIn("policy: [reference, native-mul]", workflow)
         self.assertNotIn("autotests_full", workflow)
         groups = json.loads(re.search(r"fromJSON\('([^']+)'\)", workflow).group(1))
         tests = json.loads(at.MANIFEST.read_text())["tests"]
@@ -150,7 +152,7 @@ class AutotestsHarness(unittest.TestCase):
                 at.verify_prebuilt_tools(path, "rev", dict(hashes, ee_recomp="changed"))
 
     def test_full_summary_requires_complete_consistent_coverage(self):
-        from ci.summarize_ps2autotests import all_pass, combine, markdown
+        from ci.summarize_ps2autotests import all_pass, combine, markdown, native_mul_covered
         manifest = {"revision": "ref", "tests": [{"name": "a"}, {"name": "b"}]}
         base = {"runtime_revision": "head", "reference_revision": "ref",
                 "native_tool_sha256": {"ee_recomp": "a", "ee_game_runner": "b"},
@@ -162,8 +164,20 @@ class AutotestsHarness(unittest.TestCase):
         self.assertEqual(combined["counts"]["DIFF"], 1)
         self.assertIn("1/2 exact transcripts", markdown(combined))
         self.assertFalse(all_pass(combined))
+        self.assertFalse(native_mul_covered(combined))
         self.assertTrue(all_pass(combine([a, dict(b, results=[{"name": "b", "status": "PASS"}])], manifest)))
         self.assertEqual([r["name"] for r in combined["results"]], ["a", "b"])
+        candidate = dict(base, vu1_policy="native-mul", vu1_recomp_sha256="v",
+                         results=[{"name": "a", "status": "PASS", "vu1_policy": "native-mul",
+                                   "vu1_coverage": {"native_pairs": 20, "vector_mul_calls": 3,
+                                                    "host_mul_calls": 2, "exact_fallback_calls": 1}}])
+        other = dict(candidate, results=[{"name": "b", "status": "PASS", "vu1_policy": "native-mul",
+                                         "vu1_coverage": {}}])
+        self.assertTrue(native_mul_covered(combine([candidate, other], manifest)))
+        self.assertFalse(native_mul_covered(combine([
+            dict(candidate, results=[dict(candidate["results"][0], vu1_coverage={})]), other], manifest)))
+        with self.assertRaises(ValueError):
+            combine([candidate, b], manifest)
         with self.assertRaisesRegex(ValueError, "missing original tests"):
             combine([a], manifest)
         with self.assertRaisesRegex(ValueError, "duplicate"):

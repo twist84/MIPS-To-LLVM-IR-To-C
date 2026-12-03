@@ -206,6 +206,84 @@ def failure_stage(log, status, backend_started, has_report):
     return "execution" if backend_started or has_report else "preparation"
 
 
+def run_vu1_policy(command, out, report, expected, args, result):
+    """Capture on the unchanged path, then replay with an isolated native inventory."""
+    policy = getattr(args, "vu1_policy", "reference")
+    if policy == "reference":
+        with (out / "run.log").open("wb") as log:
+            return subprocess.run(command, cwd=ROOT, stdout=log,
+                                  stderr=subprocess.STDOUT, check=False)
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("PS2_VU1_AOT")}
+    capture = out / "vu1-capture"
+    capture.mkdir()
+    with (out / "run.log").open("wb") as log:
+        completed = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                   env=dict(env, PS2_VU1_AOT_CAPTURE=str(capture)), check=False)
+    result["vu1_policy"] = policy
+    baseline, _, _ = judge(expected.read_bytes(), extract_guest((out / "run.log").read_bytes()))
+    result["vu1_capture_status"] = baseline
+    if baseline != "PASS":
+        raise ValueError("capture/reference transcript did not pass: " + baseline)
+    if not report.is_file():
+        raise ValueError("missing capture runner report")
+    capture_report = json.loads(report.read_text(encoding="utf-8"))
+    aot = capture_report.get("vu1_aot", {})
+    if aot.get("capture_errors", 0):
+        raise ValueError("VU1 capture reported errors")
+    captures = sorted(capture.glob("*.bin"))
+    if any(path.stat().st_size != 16384 for path in captures):
+        raise ValueError("invalid VU1 capture size")
+    coverage = {"captures": len(captures), "compiled": 0, "native_pairs": 0,
+                "vector_mul_calls": 0, "host_mul_calls": 0, "exact_fallback_calls": 0}
+    result["vu1_coverage"] = coverage
+    if not captures:
+        # No native VU1 opportunity in this original test; keep its genuine
+        # reference result. The full policy gate requires nonzero execution.
+        return completed
+    native = out / "vu1-native"
+    build = [sys.executable, str(ROOT / "tools_r5900/build_vu1_aot.py"),
+             "--build-dir", str(args.build_dir), "--capture", str(capture),
+             "--out", str(native), "--jobs", "1"]
+    if policy == "native-mul":
+        build += ["--native-mul", "--shortcut-profile"]
+    with (out / "vu1-build.log").open("wb") as log:
+        subprocess.run(build, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
+    suffix = ".dll" if os.name == "nt" else ".so"
+    libraries = sorted(native.glob("*" + suffix))
+    coverage["compiled"] = len(libraries)
+    if not libraries:
+        return completed
+    # Preserve the actual capture transcript and report, and prevent stale
+    # final reports from being mistaken for a successful candidate execution.
+    (out / "run.log").rename(out / "capture-run.log")
+    report.rename(out / "capture-runner.json")
+    with (out / "run.log").open("wb") as log:
+        completed = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                   env=dict(env, PS2_VU1_AOT=str(native)), check=False)
+    if not report.is_file():
+        raise ValueError("missing native VU1 candidate runner report")
+    native_report = json.loads(report.read_text(encoding="utf-8")).get("vu1_aot", {})
+    if not native_report.get("enabled") or native_report.get("programs") != len(libraries):
+        raise ValueError("native VU1 inventory did not load completely")
+    coverage["native_pairs"] = native_report["native_pairs"]
+    profiles = native_report["program_profiles"]
+    if sum(row["native_pairs"] for row in profiles) != coverage["native_pairs"]:
+        raise ValueError("native VU1 pair accounting differs")
+    if policy == "native-mul":
+        for row in profiles:
+            profile = row["vu_shortcut_profile"]
+            keys = ("vector_mul_calls", "host_mul_calls", "exact_fallback_calls")
+            if (any(type(profile[key]) is not int or profile[key] < 0 for key in keys) or
+                    profile["vector_mul_calls"] != profile["host_mul_calls"] + profile["exact_fallback_calls"]):
+                raise ValueError("native VU1 shortcut accounting differs")
+            for key in keys:
+                coverage[key] += profile[key]
+        # A profile may count attempted work that rolled back; the aggregate
+        # also requires committed native pairs before considering admission.
+    return completed
+
+
 def run_case(case, args, manifest, run_dir, reference):
     name = case["name"]
     out = run_dir / name
@@ -240,9 +318,7 @@ def run_case(case, args, manifest, run_dir, reference):
         if args.trace:
             command.append("--trace")
         result["command"] = command
-        with (out / "run.log").open("wb") as log:
-            completed = subprocess.run(command, cwd=ROOT, stdout=log,
-                                       stderr=subprocess.STDOUT, check=False)
+        completed = run_vu1_policy(command, out, report, expected, args, result)
         result["runner_exit_code"] = completed.returncode
         if report.is_file():
             report_data = json.loads(report.read_text(encoding="utf-8"))
@@ -298,6 +374,8 @@ def main():
                         help="LLVM compilation workers per test (default: 2)")
     parser.add_argument("--timeout-seconds", type=int, default=60,
                         help="guest replay timeout, excluding compilation")
+    parser.add_argument("--vu1-policy", choices=("reference", "exact-aot", "native-mul"), default="reference",
+                        help="capture and replay original tests through the selected native VU1 arithmetic path")
     parser.add_argument("--trace", action="store_true", help="enable detailed runner diagnostics")
     parser.add_argument("--report-only", action="store_true",
                         help="collect baseline outcomes without gating on nonmatching tests")
@@ -306,6 +384,8 @@ def main():
             or not 1 <= args.jobs <= 32 or not 1 <= args.emit_jobs <= 32):
         parser.error("invalid execution budget; --jobs and --emit-jobs must be in [1, 32]")
     args.backend = "c23" if args.llvm_to_c is not None else "native"
+    if args.vu1_policy != "reference" and args.backend != "native":
+        parser.error("native VU1 policy validation requires the native EE backend")
     if args.backend == "c23":
         if sys.platform not in ("linux", "win32") or not args.clang or args.emit_opt > 3:
             parser.error("C23 requires Linux or Windows x64, --clang and O0..O3")
@@ -368,6 +448,16 @@ def execute_suite(args, manifest, cases):
     for name in ("ee_recomp", "ee_game_runner"):
         executable = native_executable(args.build_dir, name, args.config)
         tool_hashes[name] = hashlib.sha256(executable.read_bytes()).hexdigest()
+    if args.vu1_policy != "reference":
+        if args.prebuilt_manifest is None:
+            subprocess.run(["cmake", "--build", str(args.build_dir), "--config", args.config,
+                            "--target", "vu1_recomp"], cwd=ROOT, check=True)
+        vu1_recomp = native_executable(args.build_dir, "vu1_recomp", args.config)
+        vu1_hash = hashlib.sha256(vu1_recomp.read_bytes()).hexdigest()
+        if args.prebuilt_manifest is not None:
+            pinned = json.loads(args.prebuilt_manifest.read_text(encoding="utf-8"))
+            if pinned.get("vu1_recomp_sha256") != vu1_hash:
+                raise ValueError("prebuilt VU1 recompiler hash differs")
     if args.prebuilt_manifest is not None:
         verify_prebuilt_tools(args.prebuilt_manifest, revision, tool_hashes)
         (run_dir / "native-build.log").write_text(
@@ -390,6 +480,8 @@ def execute_suite(args, manifest, cases):
     counts = {status: sum(r["status"] == status for r in results)
               for status in ("PASS", "DIFF", "INCOMPLETE", "NO_OUTPUT", "ERROR")}
     summary = {"runtime_revision": revision, "native_tool_sha256": tool_hashes,
+               "vu1_policy": args.vu1_policy,
+               "vu1_recomp_sha256": vu1_hash if args.vu1_policy != "reference" else None,
                "backend": args.backend, "backend_identity": backend_identity,
                "reference_revision": manifest["revision"],
                "suite_total": len(manifest["tests"]), "selected": len(cases),

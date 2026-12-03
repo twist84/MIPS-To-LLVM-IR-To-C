@@ -50,7 +50,7 @@ jobs:
         run: cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build only required targets
-        run: cmake --build build --parallel 2 --target ee_recomp ee_game_runner
+        run: cmake --build build --parallel 2 --target ee_recomp ee_game_runner vu1_recomp
 
       - name: Diagnose direct EFU arithmetic (observational)
         shell: bash
@@ -78,6 +78,7 @@ jobs:
           manifest = {
               "runtime_revision": subprocess.check_output(
                   ["git", "rev-parse", "HEAD"], text=True).strip(),
+              "vu1_recomp_sha256": hashlib.sha256((build / "vu1_recomp").read_bytes()).hexdigest(),
               "native_tool_sha256": {
                   name: hashlib.sha256((build / name).read_bytes()).hexdigest()
                   for name in tools
@@ -87,7 +88,7 @@ jobs:
               json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           PY
           tar -czf "$RUNNER_TEMP/ee-autotest-tools.tar.gz" \
-            build/ee_recomp build/ee_game_runner build/autotest-tools.json
+            build/ee_recomp build/ee_game_runner build/vu1_recomp build/autotest-tools.json
 
       - name: Upload autotest tools
         uses: actions/upload-artifact@v7.0.2
@@ -99,14 +100,15 @@ jobs:
           retention-days: 1
 
   autotests:
-    name: "Original ps2autotests (${{ matrix.group }})"
+    name: "Original ps2autotests (${{ matrix.policy }} / ${{ matrix.shard.group }})"
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON('[{"group":"ee","patterns":"cpu/ee/* cpu/ee_cop0/*"},{"group":"fpu","patterns":"cpu/ee_fpu/*"},{"group":"simd","patterns":"cpu/ee_simd/*"},{"group":"dma","patterns":"dma/*"},{"group":"kernel","patterns":"kernel/* gs/* memory/*"},{"group":"vu","patterns":"cpu/vu0_macro/* vu/*"}]') }}
+        policy: [reference, native-mul]
+        shard: ${{ fromJSON('[{"group":"ee","patterns":"cpu/ee/* cpu/ee_cop0/*"},{"group":"fpu","patterns":"cpu/ee_fpu/*"},{"group":"simd","patterns":"cpu/ee_simd/*"},{"group":"dma","patterns":"dma/*"},{"group":"kernel","patterns":"kernel/* gs/* memory/*"},{"group":"vu","patterns":"cpu/vu0_macro/* vu/*"}]') }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -144,32 +146,37 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: build/autotests-reference
-          key: native-autotest-references-v1-${{ hashFiles('tools_r5900/ps2autotests_manifest.json') }}-${{ matrix.group }}
+          key: native-autotest-references-v1-${{ hashFiles('tools_r5900/ps2autotests_manifest.json') }}-${{ matrix.shard.group }}
           restore-keys: |
             native-autotest-references-v1-${{ hashFiles('tools_r5900/ps2autotests_manifest.json') }}-
       - name: Compare original console transcripts
         run: |
           read -r -a patterns <<< "$AUTOTEST_PATTERNS"
           .venv/bin/python tools_r5900/run_ps2autotests.py "${patterns[@]}" \
-            --jobs 2 --emit-jobs 1 --build-dir build \
+            --jobs 2 --emit-jobs 1 --build-dir build --vu1-policy "$VU1_POLICY" \
             --prebuilt-manifest build/autotest-tools.json
         env:
-          AUTOTEST_PATTERNS: ${{ matrix.patterns }}
+          AUTOTEST_PATTERNS: ${{ matrix.shard.patterns }}
+          VU1_POLICY: ${{ matrix.policy }}
 
       - name: Upload transcripts and stop reports
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ps2autotests-${{ matrix.group }}
+          name: ps2autotests-${{ matrix.policy }}-${{ matrix.shard.group }}
           path: build/autotests/runs/
           if-no-files-found: warn
           retention-days: 7
 
   summary:
-    name: All 55 original transcripts
+    name: All 55 original transcripts (${{ matrix.policy }})
     needs: [build, autotests]
     if: always()
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        policy: [reference, native-mul]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -178,12 +185,16 @@ jobs:
       - name: Download shard reports
         uses: actions/download-artifact@v8.0.2
         with:
-          pattern: ps2autotests-*
+          pattern: ps2autotests-${{ matrix.policy }}-*
           path: reports
 
       - name: Aggregate exact transcript outcomes
         run: |
-          python3 tools_r5900/ci/summarize_ps2autotests.py reports --output combined --require-pass
+          flags=(--require-pass)
+          if test "$VU1_POLICY" = native-mul; then flags+=(--require-native-mul); fi
+          python3 tools_r5900/ci/summarize_ps2autotests.py reports --output combined "${flags[@]}"
+        env:
+          VU1_POLICY: ${{ matrix.policy }}
       - name: Publish exact transcript summary
         if: always()
         run: |
@@ -195,7 +206,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ps2autotests-summary
+          name: ps2autotests-summary-${{ matrix.policy }}
           path: combined/
           if-no-files-found: warn
           retention-days: 7
