@@ -308,6 +308,24 @@ class RelaxedMatrixTest(unittest.TestCase):
             self.assertEqual({r[2] for r in combined if r[1] == repeat},
                              {"field-join", shortcut.ARM, shortcut.ADD_ARM})
 
+    def test_p14_wide_mul_matrix_and_caller_detection(self):
+        import native_mul_experiment as shortcut
+        from unittest.mock import patch
+        rows = list(shortcut.matrix([shortcut.ARM, shortcut.WIDE_ARM], wide=True))
+        self.assertEqual(len(rows), 12)
+        self.assertTrue(all(row[0] == "vu1-native-wide" and row[3] and row[4] == 0 for row in rows))
+        for repeat in range(1, 5):
+            self.assertEqual({row[2] for row in rows if row[1] == repeat},
+                             {"field-join", shortcut.ARM, shortcut.WIDE_ARM})
+        with self.assertRaises(ValueError):
+            list(shortcut.matrix([shortcut.ADD_ARM], wide=True))
+        with patch.object(shortcut, "transform", return_value="rewritten") as transform:
+            self.assertIsNone(shortcut.wide_ir("define @vu_mul4("))
+            transform.assert_not_called()
+            source = "define @vu_mul4(\ncall @vu_mul4("
+            self.assertEqual(shortcut.wide_ir(source), "rewritten")
+            transform.assert_called_once_with(source)
+
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
                    "fields": 60, "instruction_attempts": 100, "activation": "x"}
