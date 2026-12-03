@@ -13,6 +13,7 @@ import zipfile
 
 import vu1_fmac_outline as outline
 import spu2_phase_experiment as phase
+import host_target_experiment as target
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -254,11 +255,12 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase"), default="all")
-    parser.add_argument("--host-pgo", choices=("fresh", "off"), default="fresh")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target"), default="all")
+    parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
     parser.add_argument("--p6-prior", type=Path, help="authenticated P6a repair archive for spu2-phase")
+    parser.add_argument("--p7-prior", type=Path, help="authenticated P7 archive for host-target")
     parser.add_argument("--preflight-only", action="store_true",
                         help="authenticate all retained inputs without building or executing")
     args = parser.parse_args()
@@ -282,6 +284,15 @@ def main():
         p6 = args.suite == "vu1-outline"
         candidates = {}
         p7 = args.suite == "spu2-phase"
+        p8 = args.suite == "host-target"
+        require((args.host_pgo == "retained") == p8, "retained host PGO is exclusive to P8")
+        if p8:
+            require(args.p7_prior is not None, "P8 requires the authenticated P7 archive")
+            p7_data, p7_ref, prior_image, retained_profile = target.read_prior(args.p7_prior)
+            require(p7_data["inputs"] == accepted["inputs"] and
+                    host.without_runner(p7_data["authentication"]) == host.without_runner(accepted["authentication"]) and
+                    p7_data["library_sha256"] == accepted["library_sha256"]["pgo"], "P7 retained workload differs")
+            summary["p7_prior_sha256"] = target.P7_SHA
         if p7:
             require(args.p6_prior is not None and args.host_pgo == "fresh", "P7 requires P6a archive and fresh PGO")
             p6_data, p6_ref, prior_image = phase.read_prior(args.p6_prior)
@@ -320,6 +331,9 @@ def main():
             require(p5["native_inventory"] == inventory, "P5 native inventory differs")
         if p7:
             require(p6_data["native_inventory"] == inventory, "P6a native inventory differs")
+        if p8:
+            require(p7_data["native_inventory"] == inventory, "P7 native inventory differs")
+            summary["source_changes_from_p7"] = target.verify_source(root, source, p7_data)
         pad = recording_script(args.recording.read_text(encoding="utf-8", errors="replace"))
         rtc = int(accepted["environment"]["PS2_RTC_FIXED_UTC"])
         env = replay.replay_environment(args.memcard, pad, rtc)
@@ -358,6 +372,13 @@ def main():
                        library_sha256=accepted["library_sha256"]["pgo"],
                        host_pgo=args.host_pgo, host_ipo=True, environment=host.comparable_environment(env),
                        build_commands={}, runners={}, disc_contents_hashed=False)
+        if p8:
+            target.verify_config(config, p7_data)
+            with zipfile.ZipFile(args.native_prior) as archive:
+                tool_identity = json.loads(archive.read("host-pgo-replay.json"))["tool_sha256"]
+            require({"compiler": replay.digest(compiler), "profdata": replay.digest(profdata)} ==
+                    tool_identity, "P8 compiler differs from accepted native toolchain")
+            summary["tool_sha256"] = tool_identity
         if args.preflight_only:
             print("Preflight passed; no host build or execution requested", flush=True)
             return 0
@@ -371,8 +392,9 @@ def main():
             with (args.out / (name + ".log")).open("wb") as output:
                 subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=True)
 
-        def build(label, mode, profile=None, manifest=None):
-            command = [*config, "-DEE_HOST_RUNTIME_PGO=" + mode,
+        def build(label, mode, profile=None, manifest=None, target_arm=None):
+            base_config = target.build_config(config, target_arm) if target_arm is not None else config
+            command = [*base_config, "-DEE_HOST_RUNTIME_PGO=" + mode,
                        "-DEE_HOST_RUNTIME_PGO_DATA=" + (str(profile) if profile else "")]
             if manifest is not None:
                 command = [item for item in command if not item.startswith("-DEE_VU1_AOT_STATIC_MANIFEST=")]
@@ -383,6 +405,9 @@ def main():
             summary["build_commands"][label] = [command, compile_command]
             logged(command, label + "-configure")
             logged(compile_command, label + "-build")
+            if target_arm is not None:
+                summary.setdefault("host_target_compile_evidence", {})[target_arm] = target.build_evidence(
+                    (args.out / (label + "-build.log")).read_text(encoding="utf-8", errors="replace"), target_arm)
             runner = save_runner(args.out / "host-build", args.out / ("runner-" + label))
             summary["runners"][label] = {"sha256": replay.digest(runner),
                                          "dependencies": host.dependencies(runner)}
@@ -410,7 +435,20 @@ def main():
                 plan_path.write_bytes(plan)
             return auth
 
-        if args.host_pgo == "fresh":
+        if p8:
+            from vu1_clz_experiment import zen2_target_evidence
+            probe = args.out / "host-native-target.log"
+            with probe.open("wb") as output:
+                subprocess.run([str(compiler), "-march=native", "-###", "-x", "c++", "-c", "-"],
+                               stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, check=True)
+            summary["host_native_target"] = zen2_target_evidence(probe.read_text(encoding="utf-8"))
+            profile = args.out / "host.profdata"
+            profile.write_bytes(retained_profile)
+            summary["profile_sha256"] = replay.digest(profile)
+            require(summary["profile_sha256"] == p7_data["profile_sha256"], "retained P7 profile differs")
+            runner = build("use", "USE", profile, target_arm="field-join")
+            label = "use"
+        elif args.host_pgo == "fresh":
             training = build("training", "GENERATE")
             auth = authenticate(training, "training")
             raw = args.out / "host.profraw"
@@ -476,6 +514,45 @@ def main():
                     eligible.append(arm)
             require(bool(eligible), "all P6 native candidates failed deterministic gate")
             summary["eligible_arms"] = eligible
+        if p8:
+            require(summary["runners"][label]["dependencies"] == p7_data["runners"]["use"]["dependencies"],
+                    "P8 control dependencies differ from P7")
+            for arm in target.ARMS:
+                if arm != "field-join":
+                    binary = build(arm, "USE", profile, target_arm=arm)
+                    require(summary["runners"][arm]["dependencies"] == summary["runners"][label]["dependencies"] and
+                            replay.digest(profile) == summary["profile_sha256"], "P8 dependency or profile changed")
+                    runners[arm] = (binary, arm)
+            require(len({summary["runners"][tag]["sha256"] for _, tag in runners.values()}) == len(runners),
+                    "P8 runner identities are not distinct")
+            summary["deterministic_runs"] = []
+            reference = None
+            for arm, (binary, tag) in runners.items():
+                current = authenticate(binary, tag)
+                folder = args.out / ("deterministic-" + arm)
+                print("P8 deterministic gate:", arm, flush=True)
+                flags = phase.flags("field-join", False)
+                row, state = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
+                                     folder, False, 0, late_end=39500000)
+                row.update(arm=arm, folder=folder.name, flags=flags, runner_sha256=current["runner_sha256"],
+                           clock_coverage=phase.coverage(
+                               (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), "field-join"))
+                if reference is None:
+                    require(all(row[k] == p7_ref[k] for k in (
+                        "trace", "raw_sha256", "display_sha256", "fields", "instruction_attempts", "activation")),
+                        "P8 deterministic control differs from P7")
+                    reference = row, state
+                c = compare(row, state, *reference)
+                row["comparison"] = c
+                row["exact"] = (c["guest_report_match"] and c["trace_match"] and c["raw_image_match"] and
+                                c["fields_delta"] == 0 and c["instruction_attempts_delta"] == 0 and
+                                c["activation_match"] and row["display_sha256"] == reference[0]["display_sha256"])
+                summary["deterministic_runs"].append(row)
+                require(authenticate(binary, tag) == current, "P8 deterministic inputs changed")
+                if arm != "field-join" and row["exact"]:
+                    eligible.append(arm)
+            require(bool(eligible), "all P8 candidates failed deterministic gate")
+            summary["eligible_arms"] = eligible
         if p7:
             summary["deterministic_runs"] = []
             reference = None
@@ -504,17 +581,17 @@ def main():
                     eligible.append(arm)
             require(bool(eligible), "all P7 candidates failed deterministic gate")
             summary["eligible_arms"] = eligible
-        cases = (phase.matrix(eligible) if p7 else outline.matrix(eligible) if p6 else
+        cases = (target.matrix(eligible) if p8 else phase.matrix(eligible) if p7 else outline.matrix(eligible) if p6 else
                  p5_matrix() if args.suite == "iop-quantum" else matrix())
         for group, repeat, name, window, speed, flags in cases:
             if args.suite not in ("all", group):
                 continue
             folder = args.out / f"{group}-{repeat}-{name}"
             print("Relaxed runtime:", folder.name, flush=True)
-            active_runner, active_label = runners[name] if p6 else (runner, label)
-            active_auth = authenticate(active_runner, active_label) if p6 else auth
+            active_runner, active_label = runners[name] if p6 or p8 else (runner, label)
+            active_auth = authenticate(active_runner, active_label) if p6 or p8 else auth
             row, state = execute(args, active_runner, libraries, plan_path, active_auth, dict(env, **flags),
-                                 folder, window, speed, late_end=39500000 if p6 or p7 else None)
+                                 folder, window, speed, late_end=39500000 if p6 or p7 or p8 else None)
             if p6:
                 row.update(runner_sha256=active_auth["runner_sha256"], p5_raw_image_match=row["raw_sha256"] == prior_image)
                 require(row["presentation"]["window_present_succeeded"] == row["fields"] and
@@ -526,6 +603,13 @@ def main():
                                (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), name))
                 require(row["presentation"]["window_present_succeeded"] == row["fields"] and
                         row["presentation"]["skipped_window_fields"] == 0, "P7 requires full presentation")
+            if p8:
+                row.update(runner_sha256=active_auth["runner_sha256"],
+                           p7_raw_image_match=row["raw_sha256"] == prior_image,
+                           clock_coverage=phase.coverage(
+                               (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), "field-join"))
+                require(row["presentation"]["window_present_succeeded"] == row["fields"] and
+                        row["presentation"]["skipped_window_fields"] == 0, "P8 requires full presentation")
             row.update(group=group, repeat=repeat, arm=name, flags=flags,
                        folder=folder.name, speed_percent=speed)
             if group not in controls:
@@ -543,7 +627,7 @@ def main():
             require(authenticate(active_runner, active_label) == active_auth, "authentication changed after execution")
             # Continue after evidence differences; they are the experiment.
             # Hard runtime failures stop the matrix rather than claim speed.
-        if p6 or p7:
+        if p6 or p7 or p8:
             # Profile separately; do not include attribution runs in throughput means.
             summary["attribution_runs"] = []
             for arm in ["field-join", *eligible]:
@@ -556,13 +640,18 @@ def main():
                              PS2_VU1_WORKER_PROFILE_WINDOW="35000000,39500000")
                 if p7:
                     flags.update(phase.flags(arm, True), PS2_PROFILE_IOP_KERNEL="1")
-                print("P7 attribution:" if p7 else "P6 attribution:", arm, flush=True)
+                if p8:
+                    flags.update(phase.flags("field-join", True), PS2_PROFILE_IOP_KERNEL="1")
+                print("P8 attribution:" if p8 else "P7 attribution:" if p7 else "P6 attribution:", arm, flush=True)
                 row, _ = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
                                  folder, True, 0, late_end=39500000)
                 row.update(arm=arm, folder=folder.name, runner_sha256=current["runner_sha256"])
                 if p7:
                     row["clock_coverage"] = phase.coverage(
                         (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), arm)
+                if p8:
+                    row["clock_coverage"] = phase.coverage(
+                        (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), "field-join")
                 summary["attribution_runs"].append(row)
                 require(authenticate(binary, tag) == current, "attribution inputs changed")
             require(replay.digest(profile) == summary["profile_sha256"], "host profile changed")

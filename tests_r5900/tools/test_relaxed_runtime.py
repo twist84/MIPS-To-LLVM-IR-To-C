@@ -185,6 +185,35 @@ class RelaxedMatrixTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(phase.matrix(["field-join"]))
 
+    def test_p8_host_target_config_and_matrix(self):
+        import host_target_experiment as target
+        generic = ["cmake", "-B", "new", "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG",
+                   "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG"]
+        self.assertEqual(target.build_config(generic, "field-join"), generic)
+        for arm, flag in (("host-tune", "-mtune=znver2"), ("host-zen2", "-march=znver2")):
+            result = target.build_config(generic, arm)
+            self.assertEqual(result[3], generic[3] + " " + flag)
+            self.assertEqual(result[:3] + result[4:], generic[:3] + generic[4:])
+        with self.assertRaises(ValueError):
+            target.build_config(generic + ["-DCMAKE_CXX_FLAGS=-march=native"], "host-zen2")
+        prior = {"build_commands": {"use": [["cmake", "-B", "old", *generic[3:],
+                     "-DEE_HOST_RUNTIME_PGO=USE", "-DEE_HOST_RUNTIME_PGO_DATA=profile"]]}}
+        target.verify_config(generic, prior)
+        with self.assertRaises(ValueError):
+            target.verify_config(generic + ["-DOTHER=ON"], prior)
+        rows = list(target.matrix(["host-tune", "host-zen2"]))
+        self.assertEqual(len(rows), 6)
+        self.assertEqual([r[2] for r in rows[:3]], list(reversed([r[2] for r in rows[3:]])))
+        self.assertTrue(all(r[5] == rows[0][5] for r in rows))
+        log = "\n".join("clang++ -O3 -flto=thin -fprofile-instr-use=p "
+                        "-Werror=profile-instr-out-of-date -march=znver2 -c " + name
+                        for name in ("ee_game_runner_main.cpp", "iop_kernel.cpp"))
+        self.assertEqual(len(target.build_evidence(log, "host-zen2")), 2)
+        with self.assertRaises(ValueError):
+            target.build_evidence(log, "host-tune")
+        with self.assertRaises(ValueError):
+            target.build_evidence(log.splitlines()[0], "host-zen2")
+
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
                    "fields": 60, "instruction_attempts": 100, "activation": "x"}
