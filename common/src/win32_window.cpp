@@ -4,6 +4,7 @@
 #include <raylib.h>
 #undef CloseWindow
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -27,6 +28,108 @@
 
 namespace mips
 {
+namespace
+{
+constexpr wchar_t k_aspect_property[] = L"MipsWindowPresentationAspect";
+
+s_framebuffer_size fit_aspect(const s_win32_window_aspect& aspect, int width, int height)
+{
+    return aspect.m_fit != nullptr ?
+        aspect.m_fit(width, height, aspect.m_width, aspect.m_height) :
+        s_framebuffer_size{width, height};
+}
+
+s_framebuffer_size nonclient_size(HWND window_handle)
+{
+    RECT outer{}, client{};
+    if (!GetWindowRect(window_handle, &outer) || !GetClientRect(window_handle, &client))
+    {
+        return {0, 0};
+    }
+    return {static_cast<int>((outer.right - outer.left) - (client.right - client.left)),
+        static_cast<int>((outer.bottom - outer.top) - (client.bottom - client.top))};
+}
+
+bool standalone_windowed(HWND window_handle)
+{
+    return !IsZoomed(window_handle) && !IsIconic(window_handle) &&
+        !IsWindowFullscreen() && !IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+}
+
+void resize_standalone(HWND window_handle, const s_win32_window_aspect& aspect)
+{
+    if (aspect.m_fit == nullptr || !standalone_windowed(window_handle))
+    {
+        return;
+    }
+    RECT client{};
+    if (!GetClientRect(window_handle, &client) || client.bottom <= client.top)
+    {
+        return;
+    }
+    const auto border = nonclient_size(window_handle);
+    int max_width = std::numeric_limits<int>::max() - std::max(0, border.m_width);
+    int max_height = static_cast<int>(client.bottom - client.top);
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (GetMonitorInfoW(MonitorFromWindow(window_handle, MONITOR_DEFAULTTONEAREST), &monitor))
+    {
+        max_width = std::max(1, static_cast<int>(monitor.rcWork.right - monitor.rcWork.left) - border.m_width);
+        max_height = std::min(max_height, std::max(1,
+            static_cast<int>(monitor.rcWork.bottom - monitor.rcWork.top) - border.m_height));
+    }
+    const auto size = fit_aspect(aspect, max_width, max_height);
+    if (size.m_width != client.right - client.left || size.m_height != client.bottom - client.top)
+    {
+        SetWindowPos(window_handle, nullptr, 0, 0, size.m_width + border.m_width,
+            size.m_height + border.m_height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+LRESULT CALLBACK aspect_window_proc(HWND window_handle, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    auto* aspect = static_cast<s_win32_window_aspect*>(GetPropW(window_handle, k_aspect_property));
+    if (aspect == nullptr || aspect->m_previous_proc == 0)
+    {
+        return DefWindowProcW(window_handle, message, wparam, lparam);
+    }
+    const auto previous = reinterpret_cast<WNDPROC>(aspect->m_previous_proc);
+    if (message == WM_SIZING && aspect->m_fit != nullptr && standalone_windowed(window_handle))
+    {
+        auto* rect = reinterpret_cast<RECT*>(lparam);
+        const auto border = nonclient_size(window_handle);
+        const int width = std::max(1, static_cast<int>(rect->right - rect->left) - border.m_width);
+        const int height = std::max(1, static_cast<int>(rect->bottom - rect->top) - border.m_height);
+        const int limit = std::numeric_limits<int>::max() / 2;
+        const auto size = wparam == WMSZ_LEFT || wparam == WMSZ_RIGHT ?
+            fit_aspect(*aspect, width, limit) :
+            wparam == WMSZ_TOP || wparam == WMSZ_BOTTOM ?
+                fit_aspect(*aspect, limit, height) :
+                fit_aspect(*aspect, width, height);
+        const int outer_width = size.m_width + border.m_width;
+        const int outer_height = size.m_height + border.m_height;
+        if (wparam == WMSZ_LEFT || wparam == WMSZ_TOPLEFT || wparam == WMSZ_BOTTOMLEFT)
+        {
+            rect->left = rect->right - outer_width;
+        }
+        else
+        {
+            rect->right = rect->left + outer_width;
+        }
+        if (wparam == WMSZ_TOP || wparam == WMSZ_TOPLEFT || wparam == WMSZ_TOPRIGHT)
+        {
+            rect->top = rect->bottom - outer_height;
+        }
+        else
+        {
+            rect->bottom = rect->top + outer_height;
+        }
+        return TRUE;
+    }
+    return CallWindowProcW(previous, window_handle, message, wparam, lparam);
+}
+}
+
 c_win32_window::~c_win32_window()
 {
     close();
@@ -125,6 +228,33 @@ bool c_win32_window::open(int initial_width, int initial_height,
     }
 
     m_window_handle = hwnd;
+    if (parent_handle != nullptr)
+    {
+        if (!sync_embedded_size())
+        {
+            close();
+            return false;
+        }
+    }
+    else if (m_aspect.m_fit != nullptr)
+    {
+        auto* window_handle = static_cast<HWND>(m_window_handle);
+        if (!SetPropW(window_handle, k_aspect_property, &m_aspect))
+        {
+            close();
+            return false;
+        }
+        SetLastError(ERROR_SUCCESS);
+        m_aspect.m_previous_proc = SetWindowLongPtrW(window_handle, GWLP_WNDPROC,
+            reinterpret_cast<LONG_PTR>(&aspect_window_proc));
+        if (m_aspect.m_previous_proc == 0)
+        {
+            RemovePropW(window_handle, k_aspect_property);
+            close();
+            return false;
+        }
+        resize_standalone(window_handle, m_aspect);
+    }
     return true;
 }
 
@@ -132,6 +262,13 @@ void c_win32_window::close()
 {
     if (m_window_handle != nullptr)
     {
+        if (m_aspect.m_previous_proc != 0)
+        {
+            auto* window_handle = static_cast<HWND>(m_window_handle);
+            SetWindowLongPtrW(window_handle, GWLP_WNDPROC, m_aspect.m_previous_proc);
+            RemovePropW(window_handle, k_aspect_property);
+            m_aspect.m_previous_proc = 0;
+        }
         mips_raylib_close_window();
         m_window_handle = nullptr;
         m_parent_window_handle = nullptr;
@@ -155,16 +292,47 @@ bool c_win32_window::sync_embedded_size()
         {
             const int width = parent_rect.right - parent_rect.left;
             const int height = parent_rect.bottom - parent_rect.top;
-            if (width > 0 && height > 0 &&
-                (width != child_rect.right - child_rect.left ||
-                 height != child_rect.bottom - child_rect.top))
+            if (width > 0 && height > 0)
             {
-                SetWindowPos(child_handle, nullptr, 0, 0, width, height,
-                    SWP_NOZORDER | SWP_NOACTIVATE);
+                const auto size = fit_aspect(m_aspect, width, height);
+                const int x = (width - size.m_width) / 2;
+                const int y = (height - size.m_height) / 2;
+                POINT origin{};
+                if (!ClientToScreen(child_handle, &origin) ||
+                    !ScreenToClient(parent_handle, &origin))
+                {
+                    return false;
+                }
+                if (size.m_width != child_rect.right - child_rect.left ||
+                    size.m_height != child_rect.bottom - child_rect.top ||
+                    origin.x != x || origin.y != y)
+                {
+                    if (!SetWindowPos(child_handle, nullptr, x, y,
+                        size.m_width, size.m_height, SWP_NOZORDER | SWP_NOACTIVATE))
+                    {
+                        return false;
+                    }
+                }
             }
         }
     }
     return true;
+}
+
+void c_win32_window::set_display_aspect(int width, int height, t_window_aspect_fit fit)
+{
+    if (width <= 0 || height <= 0 || fit == nullptr ||
+        (m_aspect.m_width == width && m_aspect.m_height == height && m_aspect.m_fit == fit))
+    {
+        return;
+    }
+    m_aspect.m_width = width;
+    m_aspect.m_height = height;
+    m_aspect.m_fit = fit;
+    if (m_window_handle != nullptr && !embedded())
+    {
+        resize_standalone(static_cast<HWND>(m_window_handle), m_aspect);
+    }
 }
 
 void c_win32_window::poll_events()
@@ -173,6 +341,7 @@ void c_win32_window::poll_events()
     if (!embedded() && IsKeyPressed(KEY_F11))
     {
         ToggleBorderlessWindowed();
+        resize_standalone(static_cast<HWND>(m_window_handle), m_aspect);
     }
 }
 

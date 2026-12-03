@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace mips
 {
 struct s_win32_window_surface
@@ -16,6 +18,17 @@ struct s_framebuffer_size
     int m_height;
 };
 
+// The caller supplies the same fitting calculation used by its renderer.
+using t_window_aspect_fit = s_framebuffer_size (*)(int, int, int, int);
+
+struct s_win32_window_aspect
+{
+    int m_width = 0;
+    int m_height = 0;
+    t_window_aspect_fit m_fit = nullptr;
+    std::intptr_t m_previous_proc = 0;
+};
+
 class c_win32_window final
 {
 public:
@@ -27,6 +40,7 @@ public:
     bool open(int width, int height, const char* title, const char* parent_handle);
     void close();
     bool sync_embedded_size();
+    void set_display_aspect(int width, int height, t_window_aspect_fit fit);
     void poll_events();
     bool should_close() const;
     bool embedded() const { return m_parent_window_handle != nullptr; }
@@ -34,6 +48,7 @@ public:
     s_framebuffer_size framebuffer_size() const;
 
 private:
+    s_win32_window_aspect m_aspect{};
     void* m_parent_window_handle = nullptr;
     void* m_window_handle = nullptr;
 };
