@@ -14,6 +14,61 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_feedback_receipt(self):
+        import ee_transfer_replay as feedback
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "feedback.csv"
+            header = "ee_transfer_feedback_v1,1,5,1,1,5,5,2,1,2,0,0,1,1,1\n"
+            columns = ",".join(feedback.HEADER) + "\n"
+            row = "00001000,1,00001000,00001000,03e00008,00002000,2,00002000,2,31,255,0,3,1,2\n"
+            path.write_text(header + columns + row, encoding="ascii")
+            result = feedback.parse_feedback(path, 1, 5, 1)
+            self.assertEqual(result["classified"], 2)
+            self.assertEqual(result["known_source_owner"], 2)
+            self.assertEqual(result["known_target_owner"], 2)
+            self.assertEqual(result["top_transfers"][0]["opcode"], 0x03e00008)
+            for invalid in (header + columns + row + row,
+                            header.replace(",5,2,1,2,", ",5,3,1,2,") + columns + row,
+                            header + columns + row.replace(",31,255,", ",32,255,"),
+                            header + columns + row.replace(",2,00002000,", ",0,00002000,")):
+                path.write_text(invalid, encoding="ascii")
+                with self.assertRaises(ValueError):
+                    feedback.parse_feedback(path, 1, 5, 1)
+
+    def test_ee_feedback_inventory_restoration(self):
+        import ee_transfer_replay as feedback
+        import zipfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = root / "base"
+            (base / "ir").mkdir(parents=True)
+            names = [name for i in feedback.INDICES
+                     for name in (f"program_{i}.obj", f"ir/program_{i}.ll")]
+            for name in names:
+                (base / name).write_bytes(name.encode())
+            (base / "vu1-objects.cmake").write_bytes(b"manifest")
+            inventory = feedback.hashes(base)
+            expected = dict(inventory)
+            archive_path = root / "p20.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                for name in names:
+                    data = (base / name).read_bytes()
+                    if "program_44." not in name:
+                        data += b"candidate"
+                    expected[name] = hashlib.sha256(data).hexdigest()
+                    archive.writestr("inventory-" + feedback.EXACT + "/" + name, data)
+            receipt = {"native_inventory": inventory, "native_shortcut": {
+                "candidates": {feedback.EXACT: {"inventory_sha256": expected}}}}
+            out = root / "out"
+            out.mkdir()
+            folder, actual = feedback.restore(archive_path, receipt, base, inventory, out)
+            self.assertEqual(actual, expected)
+            self.assertEqual(feedback.hashes(folder), expected)
+            self.assertEqual(feedback.hashes(base), inventory)
+            (base / "vu1-objects.cmake").write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "base native inventory"):
+                feedback.restore(archive_path, receipt, base, inventory, out)
+
     def test_order_and_isolation(self):
         rows = list(matrix())
         self.assertEqual(len(rows), 20)
