@@ -9,7 +9,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from replay_relaxed_runtime import compare, matrix, validate_retained_pair, runtime_pair
+from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, runtime_pair,
+                                    p5_matrix, iop_quantum_evidence)
 
 
 class RelaxedMatrixTest(unittest.TestCase):
@@ -88,6 +89,25 @@ class RelaxedMatrixTest(unittest.TestCase):
                 receipt.write_text(json.dumps(record) + "\n", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "receipt differs"):
                     validate_retained_pair(pair, root / "elf", root, accepted)
+
+    def test_p5_matrix(self):
+        rows = list(p5_matrix())
+        self.assertEqual(len(rows), 8)
+        first = [row[2:] for row in rows if row[1] == 1]
+        second = [row[2:] for row in rows if row[1] == 2]
+        self.assertEqual(first, list(reversed(second)))
+        self.assertEqual([flags.get("PS2_IOP_IDLE_SERVICE_QUANTUM", "1")
+                          for _, _, _, flags in first], ["1", "8", "32", "64"])
+        self.assertTrue(all(window and speed == 0 and
+                            flags["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"] == "0"
+                            for _, window, speed, flags in first))
+        log = ("IOP idle service quantum: 8\n"
+               "IOP idle quantum totals: deferred=50 max_deferred_debt=7 terminal_debt=0\n")
+        self.assertEqual(iop_quantum_evidence(log, 8)["deferred"], 50)
+        with self.assertRaises(ValueError):
+            iop_quantum_evidence(log.replace("terminal_debt=0", "terminal_debt=1"), 8)
+        with self.assertRaises(ValueError):
+            iop_quantum_evidence(log.replace("max_deferred_debt=7", "max_deferred_debt=8"), 8)
 
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",

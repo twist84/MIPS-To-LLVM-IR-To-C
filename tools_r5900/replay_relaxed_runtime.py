@@ -59,6 +59,49 @@ def matrix():
                 yield group, repeat, name, window, speed, flags
 
 
+P4_SHA = "238019a8891e8b9d2a1f954e6357725ac0a1688084bd89bee622cb7f9d6d1790"
+
+
+def p5_matrix():
+    field = {"PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN": "0",
+             "PS2_VIF1_DETERMINISTIC_BATCH": "0"}
+    arms = [("field-join", field)]
+    arms.extend(("quantum" + str(q), dict(field, PS2_IOP_IDLE_SERVICE_QUANTUM=str(q)))
+                for q in (8, 32, 64))
+    for repeat, order in enumerate((arms, list(reversed(arms))), 1):
+        for name, flags in order:
+            yield "iop-quantum", repeat, name, True, 0, flags
+
+
+def iop_quantum_evidence(stdout, quantum):
+    lines = stdout.splitlines()
+    require(f"IOP idle service quantum: {quantum}" in lines, "IOP quantum not configured")
+    matches = re.findall(r"(?m)^IOP idle quantum totals: deferred=(\d+) "
+                         r"max_deferred_debt=(\d+) terminal_debt=(\d+)\r?$", stdout)
+    require(len(matches) == 1, "missing IOP quantum totals")
+    deferred, maximum, debt = map(int, matches[0])
+    require(maximum < quantum and debt == 0 and ((deferred == 0) == (maximum == 0)),
+            "IOP deferred debt accounting mismatch")
+    return {"deferred": deferred, "max_deferred_debt": maximum, "terminal_debt": debt}
+
+
+def read_p4(path):
+    require(replay.digest(path) == P4_SHA, "P4 archive identity differs")
+    with zipfile.ZipFile(path) as archive:
+        require(archive.testzip() is None, "P4 archive CRC failure")
+        receipt = json.loads(archive.read("relaxed-p4.json"))
+        require(receipt["schema"] == "ps2-relaxed-runtime-p4-v1" and
+                receipt["error"] is None and len(receipt["runs"]) == 15,
+                "P4 matrix incomplete")
+        rows = [row for row in receipt["runs"] if row["suite"] == "throughput" and
+                row["arm"] == "field-join"]
+        require(len(rows) == 2 and all(row["fields"] == 2508 and
+                host.sha_bytes(archive.read(row["folder"] + "/gs-webgpu.ppm")) ==
+                row["raw_sha256"] for row in rows) and rows[0]["raw_sha256"] == rows[1]["raw_sha256"],
+                "P4 control evidence differs")
+    return receipt, rows[0]["raw_sha256"]
+
+
 def validate_retained_pair(pair, elf, patches, accepted):
     """Read-only experiment admission: the accepted archive pins the old pair.
 
@@ -209,8 +252,9 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off"), default="fresh")
+    parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--preflight-only", action="store_true",
                         help="authenticate all retained inputs without building or executing")
     args = parser.parse_args()
@@ -230,6 +274,17 @@ def main():
         args.out.mkdir(parents=True, exist_ok=False)
         created = True
         accepted = optimized.accepted_receipt(args.evidence)
+        prior_image = None
+        if args.suite == "iop-quantum":
+            require(args.p4_prior is not None, "IOP quantum suite requires --p4-prior")
+            p4, prior_image = read_p4(args.p4_prior)
+            require(p4["inputs"] == accepted["inputs"] and
+                    host.without_runner(p4["authentication"]) ==
+                    host.without_runner(accepted["authentication"]) and
+                    p4["library_sha256"] == accepted["library_sha256"]["pgo"],
+                    "P4 retained workload differs")
+            summary["p4_prior_sha256"] = P4_SHA
+            summary["p4_control_raw_sha256"] = prior_image
         root = Path(__file__).resolve().parents[1]
         source = host.git_identity(root)
         fixed = {key: replay.digest(getattr(args, key)) for key in ("memcard", "recording")}
@@ -338,7 +393,8 @@ def main():
         auth = authenticate(runner, label)
         summary["authentication"] = auth
         controls = {}
-        for group, repeat, name, window, speed, flags in matrix():
+        cases = p5_matrix() if args.suite == "iop-quantum" else matrix()
+        for group, repeat, name, window, speed, flags in cases:
             if args.suite not in ("all", group):
                 continue
             folder = args.out / f"{group}-{repeat}-{name}"
@@ -351,6 +407,13 @@ def main():
                 controls[group] = (row, state)
             control, control_state = controls[group]
             row["comparison"] = compare(row, state, control, control_state)
+            if args.suite == "iop-quantum":
+                row["p4_raw_image_match"] = row["raw_sha256"] == prior_image
+                quantum = int(flags.get("PS2_IOP_IDLE_SERVICE_QUANTUM", "1"))
+                if quantum > 1:
+                    row["iop_quantum"] = iop_quantum_evidence(
+                        (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"),
+                        quantum)
             summary["runs"].append(row)
             require(authenticate(runner, label) == auth, "authentication changed after execution")
             # Continue after evidence differences; they are the experiment.
