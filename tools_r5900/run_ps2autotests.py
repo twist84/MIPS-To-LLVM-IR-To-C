@@ -235,7 +235,8 @@ def run_vu1_policy(command, out, report, expected, args, result):
     if any(path.stat().st_size != 16384 for path in captures):
         raise ValueError("invalid VU1 capture size")
     coverage = {"captures": len(captures), "compiled": 0, "native_pairs": 0,
-                "vector_mul_calls": 0, "host_mul_calls": 0, "exact_fallback_calls": 0}
+                "vector_mul_calls": 0, "host_mul_calls": 0, "exact_fallback_calls": 0,
+                "vector_add_calls": 0, "host_add_calls": 0, "exact_add_fallback_calls": 0}
     result["vu1_coverage"] = coverage
     if not captures:
         # No native VU1 opportunity in this original test; keep its genuine
@@ -245,8 +246,10 @@ def run_vu1_policy(command, out, report, expected, args, result):
     build = [sys.executable, str(ROOT / "tools_r5900/build_vu1_aot.py"),
              "--build-dir", str(args.build_dir), "--capture", str(capture),
              "--out", str(native), "--jobs", "1"]
-    if policy == "native-mul":
+    if policy in ("native-mul", "native-mul-add"):
         build += ["--native-mul", "--shortcut-profile"]
+        if policy == "native-mul-add":
+            build.append("--native-add")
     with (out / "vu1-build.log").open("wb") as log:
         subprocess.run(build, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
     suffix = ".dll" if os.name == "nt" else ".so"
@@ -270,7 +273,7 @@ def run_vu1_policy(command, out, report, expected, args, result):
     profiles = native_report["program_profiles"]
     if sum(row["native_pairs"] for row in profiles) != coverage["native_pairs"]:
         raise ValueError("native VU1 pair accounting differs")
-    if policy == "native-mul":
+    if policy in ("native-mul", "native-mul-add"):
         for row in profiles:
             profile = row["vu_shortcut_profile"]
             keys = ("vector_mul_calls", "host_mul_calls", "exact_fallback_calls")
@@ -279,6 +282,14 @@ def run_vu1_policy(command, out, report, expected, args, result):
                 raise ValueError("native VU1 shortcut accounting differs")
             for key in keys:
                 coverage[key] += profile[key]
+            if policy == "native-mul-add":
+                profile = row["vu_add_shortcut_profile"]
+                keys = ("vector_add_calls", "host_add_calls", "exact_add_fallback_calls")
+                if (any(type(profile[key]) is not int or profile[key] < 0 for key in keys) or
+                        profile[keys[0]] != profile[keys[1]] + profile[keys[2]]):
+                    raise ValueError("native VU1 add shortcut accounting differs")
+                for key in keys:
+                    coverage[key] += profile[key]
         # A profile may count attempted work that rolled back; the aggregate
         # also requires committed native pairs before considering admission.
     return completed
@@ -374,7 +385,7 @@ def main():
                         help="LLVM compilation workers per test (default: 2)")
     parser.add_argument("--timeout-seconds", type=int, default=60,
                         help="guest replay timeout, excluding compilation")
-    parser.add_argument("--vu1-policy", choices=("reference", "exact-aot", "native-mul"), default="reference",
+    parser.add_argument("--vu1-policy", choices=("reference", "exact-aot", "native-mul", "native-mul-add"), default="reference",
                         help="capture and replay original tests through the selected native VU1 arithmetic path")
     parser.add_argument("--trace", action="store_true", help="enable detailed runner diagnostics")
     parser.add_argument("--report-only", action="store_true",

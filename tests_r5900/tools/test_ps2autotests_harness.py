@@ -127,10 +127,11 @@ class AutotestsHarness(unittest.TestCase):
         self.assertNotIn("ee-ctest-build", workflow)
         self.assertIn("--target ee_recomp ee_game_runner", workflow)
         self.assertIn("--prebuilt-manifest build/autotest-tools.json", workflow)
-        self.assertNotIn("--report-only", workflow)
+        transcript_step = workflow.split("- name: Compare original console transcripts", 1)[1].split("- name: Upload transcripts", 1)[0]
+        self.assertNotIn("--report-only", transcript_step)
         self.assertIn("--require-pass", workflow)
         self.assertIn("--require-native-mul", workflow)
-        self.assertIn("policy: [reference, native-mul]", workflow)
+        self.assertIn("policy: [reference, native-mul, native-mul-add]", workflow)
         self.assertNotIn("autotests_full", workflow)
         groups = json.loads(re.search(r"fromJSON\('([^']+)'\)", workflow).group(1))
         tests = json.loads(at.MANIFEST.read_text())["tests"]
@@ -152,7 +153,7 @@ class AutotestsHarness(unittest.TestCase):
                 at.verify_prebuilt_tools(path, "rev", dict(hashes, ee_recomp="changed"))
 
     def test_full_summary_requires_complete_consistent_coverage(self):
-        from ci.summarize_ps2autotests import all_pass, combine, directed_mul_covered, markdown, native_mul_covered
+        from ci.summarize_ps2autotests import all_pass, combine, directed_add_covered, directed_mul_covered, markdown, native_mul_covered
         manifest = {"revision": "ref", "tests": [{"name": "a"}, {"name": "b"}]}
         base = {"runtime_revision": "head", "reference_revision": "ref",
                 "native_tool_sha256": {"ee_recomp": "a", "ee_game_runner": "b"},
@@ -181,6 +182,11 @@ class AutotestsHarness(unittest.TestCase):
         self.assertTrue(directed_mul_covered(candidate_summary, proof))
         self.assertFalse(directed_mul_covered(candidate_summary, dict(proof, host_mul_calls=0)))
         self.assertFalse(directed_mul_covered(candidate_summary, dict(proof, runtime_revision="old")))
+        combined_policy = dict(candidate_summary, vu1_policy="native-mul-add")
+        both = dict(proof, policy="native-mul-add", add={"native_pairs": 6, "native_runs": 2, "vector_add_calls": 4,
+                                                       "host_add_calls": 2, "exact_add_fallback_calls": 2})
+        self.assertTrue(directed_add_covered(combined_policy, both))
+        self.assertFalse(directed_add_covered(combined_policy, dict(both, add={})))
         self.assertFalse(native_mul_covered(combine([
             dict(candidate, results=[dict(candidate["results"][0], vu1_coverage={})]), other], manifest)))
         with self.assertRaises(ValueError):

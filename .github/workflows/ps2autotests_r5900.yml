@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        policy: [reference, native-mul]
+        policy: [reference, native-mul, native-mul-add]
         shard: ${{ fromJSON('[{"group":"ee","patterns":"cpu/ee/* cpu/ee_cop0/*"},{"group":"fpu","patterns":"cpu/ee_fpu/*"},{"group":"simd","patterns":"cpu/ee_simd/*"},{"group":"dma","patterns":"dma/*"},{"group":"kernel","patterns":"kernel/* gs/* memory/*"},{"group":"vu","patterns":"cpu/vu0_macro/* vu/*"}]') }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -170,10 +170,14 @@ jobs:
           retention-days: 7
 
   shortcut_probe:
-    name: Directed native VU1 shortcut coverage
+    name: Directed native VU1 shortcut coverage (${{ matrix.policy }})
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        policy: [native-mul, native-mul-add]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -185,11 +189,11 @@ jobs:
       - name: Restore revision-pinned fixture
         run: tar -xzf ee-autotest-tools.tar.gz
       - name: Execute both native multiply branches
-        run: python3 tools_r5900/ci/check_vu1_shortcut.py --build-dir build --manifest build/autotest-tools.json --out shortcut-proof
+        run: python3 tools_r5900/ci/check_vu1_shortcut.py --build-dir build --manifest build/autotest-tools.json --out shortcut-proof --policy "${{ matrix.policy }}"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: vu1-shortcut-proof
+          name: vu1-shortcut-proof-${{ matrix.policy }}
           path: shortcut-proof/
           if-no-files-found: warn
           retention-days: 7
@@ -202,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        policy: [reference, native-mul]
+        policy: [reference, native-mul, native-mul-add]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -215,15 +219,15 @@ jobs:
           path: reports
 
       - uses: actions/download-artifact@v8.0.2
-        if: matrix.policy == 'native-mul'
+        if: matrix.policy != 'reference'
         with:
-          name: vu1-shortcut-proof
+          name: vu1-shortcut-proof-${{ matrix.policy }}
           path: shortcut-proof
 
       - name: Aggregate exact transcript outcomes
         run: |
           flags=(--require-pass)
-          if test "$VU1_POLICY" = native-mul; then flags+=(--require-native-mul --shortcut-proof shortcut-proof/proof.json); fi
+          if test "$VU1_POLICY" != reference; then flags+=(--require-native-mul --shortcut-proof shortcut-proof/proof.json); fi
           python3 tools_r5900/ci/summarize_ps2autotests.py reports --output combined "${flags[@]}"
         env:
           VU1_POLICY: ${{ matrix.policy }}

@@ -444,11 +444,15 @@ def main():
                         help="instrument vector FMAC multiply and exact-correction counts in this separate diagnostic inventory")
     parser.add_argument("--native-mul", action="store_true",
                         help="experimental vector host multiplication; fresh explicit individual library output only")
+    parser.add_argument("--native-add", action="store_true",
+                        help="also use native SIMD ADD/SUB; requires --native-mul")
     parser.add_argument("--shortcut-profile", action="store_true",
                         help="instrument actual host multiply/fallback calls (diagnostic only)")
     parser.add_argument("--package-set", action="store_true",
                         help="build matched individual, static and combined configurations")
     args = parser.parse_args()
+    if args.native_add and not args.native_mul:
+        parser.error("--native-add requires --native-mul")
     if args.shortcut_profile and not args.native_mul:
         parser.error("--shortcut-profile requires --native-mul")
     if args.native_mul:
@@ -579,7 +583,9 @@ def main():
         parser.error("VU1 profile mode changed; use a separate output directory")
     profile_marker.write_text(profile_mode + "\n", encoding="utf-8")
     shortcut_marker = out / "vu1-shortcut-mode.txt"
-    shortcut_mode = ("native-mul-profiled" if args.shortcut_profile else "native-mul") if args.native_mul else "exact"
+    shortcut_mode = "native-mul-add" if args.native_add else "native-mul" if args.native_mul else "exact"
+    if args.shortcut_profile:
+        shortcut_mode += "-profiled"
     if shortcut_marker.exists() and shortcut_marker.read_text(encoding="utf-8").strip() != shortcut_mode:
         parser.error("VU1 shortcut mode changed; use a separate output directory")
     shortcut_marker.write_text(shortcut_mode + "\n", encoding="utf-8")
@@ -602,8 +608,11 @@ def main():
                               encoding="utf-8")
             if args.native_mul:
                 from vu1_shortcut import transform
-                ir.write_text(transform(ir.read_text(encoding="utf-8"), args.shortcut_profile),
-                              encoding="utf-8")
+                source = transform(ir.read_text(encoding="utf-8"), args.shortcut_profile)
+                if args.native_add:
+                    from vu1_native_add import transform as add
+                    source = add(source, args.shortcut_profile)
+                ir.write_text(source, encoding="utf-8")
                 shutil.copyfile(ir, out / "ir" / (capture.stem + ".ll"))
             library = Path(directory) / ("program" + suffix)
             build_library(clang, ir, library, args.opt, args.march)

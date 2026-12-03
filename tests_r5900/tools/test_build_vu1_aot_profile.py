@@ -42,6 +42,24 @@ normalize:
             pass
         else:
             raise AssertionError("invalid shortcut IR accepted")
+    from vu1_native_add import SIGNATURE as ADD_SIGNATURE, transform as add
+    add_source = ADD_SIGNATURE + """entry:
+  %leading = call <4 x i32> @vu_clz26_4(<4 x i32> zeroinitializer)
+  %underflow = icmp eq <4 x i32> %leading, zeroinitializer
+  ret { <4 x i32>, <4 x i1>, <4 x i1> } zeroinitializer
+}
+"""
+    combined = add(native + add_source)
+    assert "fmul <4 x float>" in combined and "fadd <4 x float>" in combined
+    assert add_source.replace("@vu_add4(", "@vu_add4_exact(", 1) in combined
+    assert "atomicrmw" not in combined
+    assert "@ee_vu1_add_shortcut_profile(" in add(profiled + add_source, True)
+    try:
+        add(combined)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("duplicate native add transformation accepted")
     instrumented = MODULE.instrument_mul_corrections(source)
     required = (
         "@vu_mul_profile_counts = internal global [3 x i64]",
