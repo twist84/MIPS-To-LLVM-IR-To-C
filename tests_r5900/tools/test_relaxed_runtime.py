@@ -14,6 +14,35 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_entry_timing_receipt(self):
+        import replay_ee_entry_timing as timing
+        case = {"entry": 0x00178de8, "owner": 0x00178de8, "events": 5}
+        header = ",".join(timing.offline.COLUMNS)
+        values = [case["entry"], case["owner"], 5, 0] + [1] * 9
+        prefix = header + "\n" + ",".join(map(str, values)) + "\n"
+        prefix += ",".join(timing.TIMING_COLUMNS) + "\n"
+        data = (prefix + "0,100,20\n1,200,20\n2,300,30\n").encode("ascii")
+        row = timing.parse_measurement(data, case, 3)
+        self.assertTrue(row["all_repetitions_exact"])
+        self.assertEqual(row["resolve_invoke_ns_median"], 200)
+        self.assertEqual(row["empty_clock_ns_median"], 20)
+        for bad in (data.replace(b"1,200,20", b"0,200,20"),
+                    data.replace(b"1,200,20", b"1,-200,20"),
+                    data.replace(b"2,300,30\n", b"")):
+            with self.assertRaises(ValueError):
+                timing.parse_measurement(bad, case, 3)
+
+    def test_ee_entry_timing_rotation(self):
+        import replay_ee_entry_timing as timing
+        cases = [{"entry": i} for i in range(8)]
+        matrix = list(timing.matrix(cases, 3))
+        self.assertEqual(len(matrix), 72)
+        for case in cases:
+            order = [[arm for r, arm, c in matrix if r == repeat and c == case]
+                     for repeat in range(1, 4)]
+            self.assertEqual({row[0] for row in order}, set(timing.ARMS))
+            self.assertTrue(all(set(row) == set(timing.ARMS) for row in order))
+
     def test_ee_independent_entries(self):
         import ee_independent_entries as entries
         source = """%ee_cpu_state = type { i32, i32, i32, i32, i32, i32, i32 }
