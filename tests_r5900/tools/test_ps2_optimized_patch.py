@@ -9,6 +9,14 @@ import launch_ps2_optimized_patch as pilot
 
 
 class OptimizedPilotTests(unittest.TestCase):
+    def test_exact_checkout_pin_alias(self):
+        self.assertEqual(pilot.ACCEPTED_PIN, "873ccfaeb3a96440d48313cf1280835475084760")
+        self.assertEqual(pilot.ACCEPTED_CHECKOUT_PINS, frozenset((
+            "873ccfaeb3a96440d48313cf1280835475084760",
+            "dd3c350fbfc01dcd765d938a61973be9295d8b33",
+        )))
+        self.assertNotIn("0" * 40, pilot.ACCEPTED_CHECKOUT_PINS)
+
     def test_unaccepted_archive(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "evidence.zip"

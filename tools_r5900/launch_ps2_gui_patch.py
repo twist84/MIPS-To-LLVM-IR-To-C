@@ -167,7 +167,7 @@ def run(args):
         guest_dir = experiments / "patch-guest-pgo-p6e4g"
         accepted = optimized.accepted_receipt(evidence)
         source = optimized.host.git_identity(Path(__file__).resolve().parents[1])
-        require(source["r5900"] == optimized.ACCEPTED_PIN, "optimized runner source pin differs")
+        require(source["r5900"] in optimized.ACCEPTED_CHECKOUT_PINS, "optimized runner source pin differs")
         optimized.verify_file(card, accepted["inputs"]["memcard"])
         runner, libraries = optimized.retained_paths(native_dir, guest_dir, accepted)
         expected = accepted["authentication"]

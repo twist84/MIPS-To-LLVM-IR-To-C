@@ -18,6 +18,9 @@ import replay_ps2_patch_optimization as replay
 
 ACCEPTED_SHA = "9a65b0c7e48c93470bfcc9688208a8db482e0c2069800513589378083b8c966c"
 ACCEPTED_PIN = "873ccfaeb3a96440d48313cf1280835475084760"
+# R5900 #9 squash merge; both commits have identical source tree 5a8e4370172d7c5e957c6c0612296d58c48f4737.
+# Keep the historical receipt pin exact; admit only these two checkout identities.
+ACCEPTED_CHECKOUT_PINS = frozenset((ACCEPTED_PIN, "dd3c350fbfc01dcd765d938a61973be9295d8b33"))
 ARMS = ("original", "projected")
 
 
@@ -102,7 +105,7 @@ def main():
         accepted = accepted_receipt(args.evidence)
         root = Path(__file__).resolve().parents[1]
         source = host.git_identity(root)
-        require(source["r5900"] == ACCEPTED_PIN, "optimized runner source pin differs")
+        require(source["r5900"] in ACCEPTED_CHECKOUT_PINS, "optimized runner source pin differs")
         card_digest = accepted["inputs"]["memcard"]
         require(args.memcard.stat().st_size == 8650752, "raw 8 MiB PS2 memory card required")
         verify_file(args.memcard, card_digest)
