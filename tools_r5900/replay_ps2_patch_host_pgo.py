@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -21,6 +22,8 @@ PRIOR_SHA = "c89b78fe44584c961f0d46c9b4404c1cf0dacc3ef7c1ca1c71f9d86f7680f5ef"
 POLICY = (1, 0, 0, 1, 0)
 ORDER = ("control", "thinlto", "pgo", "pgo", "thinlto", "control")
 IDLE_COUNTS = [1741293, 11200285691, 0]
+HOST_PRIOR_SHA = "8b8c15798a55c006a892eece2150abd2649d3a5d9d9d81e112d9f38f0b27632d"
+NATIVE_ORDER = ("control", "native", "native", "control")
 
 
 def require(condition, message):
@@ -85,6 +88,76 @@ def read_prior(path):
                 reference = evidence
             require(replay.compare(reference, evidence)["equivalent"], "prior architectural parity failed")
     return summary, reference
+
+
+def read_host_prior(path, prior, reference):
+    """Revalidate the exact host ablation before reusing its training profile."""
+    require(replay.digest(path) == HOST_PRIOR_SHA, "P6e.4e archive identity mismatch")
+    with zipfile.ZipFile(path) as archive:
+        require(archive.testzip() is None, "P6e.4e archive CRC failure")
+        summary = json.loads(archive.read("host-pgo-replay.json"))
+        require(summary["schema"] == "ps2-patched-host-pgo-v1" and summary["error"] is None and
+                summary["prior_sha256"] == PRIOR_SHA and summary["observed_equivalence"] is True and
+                summary["inputs"] == prior["inputs"] and
+                summary["policy"] == dict(zip(replay.FLAGS, POLICY)) and
+                summary["environment"] == comparable_environment(prior["environment"]) and
+                summary["runner_dependencies"] == prior["runner_dependencies"],
+                "P6e.4e receipt differs")
+        auth = prior["authentication"]
+        require(sha_bytes(archive.read("data-vsync.txt")) == auth["plan_sha256"], "host prior plan differs")
+        require([r["arm"] for r in summary["runs"]] == list(ORDER), "host prior matrix differs")
+        rows = [summary["training"], *summary["runs"]]
+        for index, row in enumerate(rows):
+            expected_name = "training" if index == 0 else f"{index:02d}-{row['arm']}"
+            require(row["name"] == expected_name and row["training"] is (index == 0) and
+                    row["policy"] == summary["policy"] and row["error"] is None and row["returncode"] == 4 and
+                    row["runner_sha256"] == summary["runners"][row["arm"]]["sha256"],
+                    "host prior execution identity differs")
+            prefix = expected_name + "/"
+            raw = archive.read(prefix + "report.json")
+            report = json.loads(raw)
+            stdout = archive.read(prefix + "stdout.log")
+            trace = trace_bytes(stdout)
+            image = sha_bytes(archive.read(prefix + "gs-webgpu.ppm"))
+            patch = replay.patch_evidence(stdout.decode("utf-8", errors="replace"), report, auth, POLICY)
+            require(sha_bytes(raw) == row["report_sha256"] and trace == row["trace"] and
+                    image == row["image_sha256"] and patch == row["patch"] and
+                    report["snapshot_kind"] == "stopped" and report["dispatches"] == 40000000,
+                    "host prior raw evidence differs")
+            stderr = archive.read(prefix + "stderr.log")
+            idle = re.findall(rb"EE idle skip: slices=(\d+) charged_instructions=(\d+) mispredictions=(\d+)", stderr)
+            require(len(idle) == 1 and list(map(int, idle[0])) == row["idle_skip"] == IDLE_COUNTS,
+                    "host prior idle evidence differs")
+            evidence = {"report": normalize(report), "trace": trace, "image": image, "patch": patch}
+            require(replay.compare(reference, evidence)["equivalent"], "host prior architectural gate failed")
+        for label, ipo, mode in (("control", False, "OFF"), ("thinlto", True, "OFF"),
+                                 ("generate", True, "GENERATE"), ("pgo", True, "USE")):
+            log = archive.read(label + "-build.log")
+            require((b"-flto=thin" in log) == ipo and
+                    (b"-fprofile-instr-generate" in log) == (mode == "GENERATE") and
+                    (b"-fprofile-instr-use=" in log) == (mode == "USE"), "host prior build flags differ")
+        require(summarize(summary["runs"]) == summary["comparison"], "host prior comparison differs")
+        require(set(summary["profile_sha256"]) == {"training.profraw", "training.profdata"},
+                "host prior profile inventory differs")
+        for name, digest in summary["profile_sha256"].items():
+            require(sha_bytes(archive.read(name)) == digest, "host prior profile differs")
+        profile = archive.read("training.profdata")
+    return summary, profile
+
+
+def summarize_native(rows):
+    require([r["arm"] for r in rows] == list(NATIVE_ORDER) and
+            all(r["comparison"]["equivalent"] for r in rows), "incomplete native comparison")
+    result = {}
+    for key, lower in (("wall_seconds", True), ("late_fields_per_second", False)):
+        values = {arm: [r[key] for r in rows if r["arm"] == arm] for arm in ("control", "native")}
+        require(all(x > 0 for pair in values.values() for x in pair), "invalid native timing")
+        means = {arm: statistics.mean(pair) for arm, pair in values.items()}
+        noise = {arm: abs(pair[0] - pair[1]) / means[arm] for arm, pair in values.items()}
+        gain = means["control"] / means["native"] - 1 if lower else means["native"] / means["control"] - 1
+        result[key] = {"values": values, "means": means, "repeat_variation": noise, "gain": gain,
+                       "above_repeat_variation": gain > max(noise.values())}
+    return result
 
 
 def late_rate(path):
@@ -153,6 +226,8 @@ def main():
     for name in ("pair", "pair-patch-dir", "generation", "data-patch-dir", "disc-folder",
                  "memcard", "recording", "prior", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--native-prior", type=Path,
+                        help="Accepted P6e.4e archive; isolate native VU1 targeting with its host profile")
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--group", action="append", required=True)
     parser.add_argument("--rtc", type=int, required=True)
@@ -174,6 +249,11 @@ def main():
         args.out.mkdir(parents=True, exist_ok=False)
         created = True
         prior, reference = read_prior(args.prior)
+        host_prior, retained_profile = (None, None)
+        if args.native_prior:
+            args.native_prior = args.native_prior.resolve(strict=True)
+            host_prior, retained_profile = read_host_prior(args.native_prior, prior, reference)
+            summary.update(schema="ps2-patched-native-vu1-v1", host_prior_sha256=HOST_PRIOR_SHA)
         require(args.memcard.stat().st_size == 8650752 and args.disc_folder.is_dir(), "invalid replay inputs")
         fixed = {key: replay.digest(getattr(args, key)) for key in ("memcard", "recording")}
         require(fixed == prior["inputs"], "recording or memory card differs from P6e.4d")
@@ -208,6 +288,8 @@ def main():
                        disc_contents_hashed=False)
         plan_path = args.out / "data-vsync.txt"
         plan = None
+        candidate_dir = None
+        candidate_inventory = None
 
         def logged(command, name):
             path = args.out / (name + ".log")
@@ -215,9 +297,12 @@ def main():
             with path.open("wb") as stream:
                 subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True)
 
-        def build(label, ipo, mode, profile=None):
+        def build(label, ipo, mode, profile=None, manifest=None):
             command = [*config, "-DEE_HOST_RUNTIME_IPO=" + ("ON" if ipo else "OFF"),
                        "-DEE_HOST_RUNTIME_PGO=" + mode, "-DEE_HOST_RUNTIME_PGO_DATA=" + (str(profile) if profile else "")]
+            if manifest is not None:
+                command = [item for item in command if not item.startswith("-DEE_VU1_AOT_STATIC_MANIFEST=")]
+                command.append("-DEE_VU1_AOT_STATIC_MANIFEST=" + str(manifest))
             compile_command = ["cmake", "--build", str(isolated), "--config", "Release",
                                "--target", "ee_game_runner", "--parallel", str(args.jobs), "--verbose"]
             summary["build_commands"][label] = [command, compile_command]
@@ -238,6 +323,9 @@ def main():
                     "source, static VU1 or workload changed")
             require(dependencies(runner) == prior["runner_dependencies"] and
                     replay.digest(runner) == summary["runners"][label]["sha256"], "runner identity changed")
+            if candidate_dir is not None:
+                from vu1_clz_experiment import inventory_hashes
+                require(inventory_hashes(candidate_dir) == candidate_inventory, "native VU1 inventory changed")
             auth_args = (args.elf, args.pair, args.pair_patch_dir, args.generation,
                          args.data_patch_dir, args.group, runner, True)
             current_plan, auth = launch.authenticate(*auth_args)
@@ -273,30 +361,84 @@ def main():
             require(check_inputs(runner, label) == (plan, auth), "authenticated execution inputs changed")
             return row
 
-        control = build("control", False, "OFF")
-        thin = build("thinlto", True, "OFF")
-        instrumented = build("generate", True, "GENERATE")
-        raw, merged = args.out / "training.profraw", args.out / "training.profdata"
-        execute("generate", "training", instrumented, True, raw)
-        require(raw.is_file() and raw.stat().st_size > 0, "host profile missing")
-        archive_files.append(raw)
-        logged([str(profdata), "merge", "-o", str(merged), str(raw)], "profile-merge")
-        archive_files.append(merged)
-        logged([str(profdata), "show", "--counts", str(merged)], "profile-counts")
-        counts = (args.out / "profile-counts.log").read_bytes()
-        for pattern in (rb"Total functions:\s*([0-9]+)", rb"Maximum function count:\s*([0-9]+)"):
-            match = re.search(pattern, counts)
-            require(match and int(match[1]) > 0, "empty profile evidence")
-        summary["profile_sha256"] = {p.name: replay.digest(p) for p in (raw, merged)}
-        pgo = build("pgo", True, "USE", merged)
-        require(len({row["sha256"] for row in summary["runners"].values()}) == 4, "host binaries not distinct")
-        runners = {"control": control, "thinlto": thin, "pgo": pgo}
-        for index, label in enumerate(ORDER, 1):
-            execute(label, f"{index:02d}-{label}", runners[label])
-        require(summary["profile_sha256"] == {p.name: replay.digest(p) for p in (raw, merged)},
-                "profile changed during comparison")
+        if host_prior is not None:
+            from vu1_clz_experiment import native_target_inventory, inventory_hashes
+            require(source["r5900"] == host_prior["source"]["r5900"] and
+                    inventory == host_prior["static_inventory"] and
+                    versions == host_prior["tool_versions"] and
+                    summary["tool_sha256"] == host_prior["tool_sha256"],
+                    "source, static inventory or toolchain differs from accepted host experiment")
+            static_data = vu1_receipt(static)
+            flags = static_data["compiler_flags"]
+            require(flags == ["-O3", "-Wno-override-module"],
+                    "native targeting requires the generic O3 LLVM VU1 inventory; current flags: " + repr(flags))
+            require(not static_data.get("register_pilots") and not static_data.get("interpreter_only"),
+                    "native targeting requires LLVM-only VU1 programs")
+            clang = compiler.with_name("clang.exe" if os.name == "nt" else "clang")
+            require(subprocess.check_output([str(clang), "--version"], text=True) == static_data["compiler"],
+                    "VU1 compiler differs from original inventory")
+            # Only copy authenticated files. The candidate is experimental,
+            # not a published static inventory; never rewrite the original receipt.
+            candidate_dir = args.out / "native-vu1-inventory"
+            for name in inventory:
+                target = candidate_dir / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(static.parent / name, target)
+            require(inventory_hashes(candidate_dir) == inventory, "copied VU1 inventory differs")
+            candidate_inventory, detail = native_target_inventory(
+                clang, flags, static.parent, inventory, candidate_dir, args, env, archive_files)
+            summary["native_target_inventory"] = detail
+            summary["candidate_inventory_sha256"] = candidate_inventory
+            profile = args.out / "training.profdata"
+            profile.write_bytes(retained_profile)
+            archive_files.append(profile)
+            profile_hash = replay.digest(profile)
+            require(profile_hash == host_prior["profile_sha256"]["training.profdata"],
+                    "retained training profile differs")
+            summary["profile_sha256"] = {profile.name: profile_hash}
+            control = build("control", True, "USE", profile)
+            def host_objects():
+                return {p.relative_to(isolated).as_posix(): replay.digest(p)
+                        for p in isolated.rglob("*.obj") if p.is_file()}
+            host_before = host_objects()
+            require(bool(host_before), "missing host object evidence")
+            native = build("native", True, "USE", profile, candidate_dir / "vu1-objects.cmake")
+            require(host_objects() == host_before, "native relink changed host objects")
+            require(replay.digest(control) != replay.digest(native), "native runner unchanged")
+            summary["host_object_sha256"] = host_before
+            runners = {"control": control, "native": native}
+            for index, label in enumerate(NATIVE_ORDER, 1):
+                execute(label, f"{index:02d}-{label}", runners[label])
+            require(replay.digest(profile) == profile_hash and
+                    replay.digest(args.native_prior) == HOST_PRIOR_SHA and
+                    host_objects() == host_before, "native experiment inputs changed")
+            summary["comparison"] = summarize_native(summary["runs"])
+        else:
+            control = build("control", False, "OFF")
+            thin = build("thinlto", True, "OFF")
+            instrumented = build("generate", True, "GENERATE")
+            raw, merged = args.out / "training.profraw", args.out / "training.profdata"
+            execute("generate", "training", instrumented, True, raw)
+            require(raw.is_file() and raw.stat().st_size > 0, "host profile missing")
+            archive_files.append(raw)
+            logged([str(profdata), "merge", "-o", str(merged), str(raw)], "profile-merge")
+            archive_files.append(merged)
+            logged([str(profdata), "show", "--counts", str(merged)], "profile-counts")
+            counts = (args.out / "profile-counts.log").read_bytes()
+            for pattern in (rb"Total functions:\s*([0-9]+)", rb"Maximum function count:\s*([0-9]+)"):
+                match = re.search(pattern, counts)
+                require(match and int(match[1]) > 0, "empty profile evidence")
+            summary["profile_sha256"] = {p.name: replay.digest(p) for p in (raw, merged)}
+            pgo = build("pgo", True, "USE", merged)
+            require(len({row["sha256"] for row in summary["runners"].values()}) == 4, "host binaries not distinct")
+            runners = {"control": control, "thinlto": thin, "pgo": pgo}
+            for index, label in enumerate(ORDER, 1):
+                execute(label, f"{index:02d}-{label}", runners[label])
+            require(summary["profile_sha256"] == {p.name: replay.digest(p) for p in (raw, merged)},
+                    "profile changed during comparison")
+            require(replay.digest(args.prior) == PRIOR_SHA, "prior archive changed")
+            summary["comparison"] = summarize(summary["runs"])
         require(replay.digest(args.prior) == PRIOR_SHA, "prior archive changed")
-        summary["comparison"] = summarize(summary["runs"])
         summary["observed_equivalence"] = True
         # Retain the two-repeat evidence; no universal production speed claim.
         summary["performance_accepted"] = False

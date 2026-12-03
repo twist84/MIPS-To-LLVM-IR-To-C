@@ -35,6 +35,25 @@ class HostReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             host.summarize(rows[1:])
 
+    def test_native_comparison(self):
+        rows = [{"arm": arm, "wall_seconds": 40 if arm == "control" else 32,
+                 "late_fields_per_second": 20 if arm == "control" else 25,
+                 "comparison": {"equivalent": True}} for arm in host.NATIVE_ORDER]
+        result = host.summarize_native(rows)
+        self.assertAlmostEqual(result["wall_seconds"]["gain"], 0.25)
+        self.assertAlmostEqual(result["late_fields_per_second"]["gain"], 0.25)
+        self.assertTrue(result["wall_seconds"]["above_repeat_variation"])
+        with self.assertRaises(ValueError):
+            host.summarize_native(rows[1:])
+        rows[1]["comparison"]["equivalent"] = False
+        with self.assertRaises(ValueError):
+            host.summarize_native(rows)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "wrong.zip"
+            path.write_bytes(b"wrong")
+            with self.assertRaises(ValueError):
+                host.read_host_prior(path, {}, {})
+
     def test_late_interval(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "stderr.log"
