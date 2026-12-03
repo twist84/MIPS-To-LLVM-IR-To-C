@@ -103,8 +103,7 @@ def select_modules(generation, receipt):
                               block_pcs=[link.parse_u32(pc, "entry") for pc in fn["block_pcs"]]))
     owners = {}
     for entry, owner in targets.TARGETS:
-        chosen = next((fn for fn in functions if entry == fn["vaddr"] or
-                       entry in fn["block_pcs"]), None)
+        chosen = next((fn for fn in functions if entry in fn["block_pcs"]), None)
         require(chosen is not None and chosen["vaddr"] == owner,
                 f"first owner changed for {entry:08x}")
         owners[owner] = chosen
