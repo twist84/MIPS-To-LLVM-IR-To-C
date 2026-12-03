@@ -110,6 +110,23 @@ def main():
             assert "VU1 AOT directory:" in replay.stderr, replay.stderr
             assert "fnv1a64=" in replay.stderr, replay.stderr
             verify_program_profiles(replay.stdout)
+            records = list((out / "replay-fixture").glob("*.vur"))
+            assert len(records) == 1
+            record = records[0]
+            code = record.read_bytes()[40:40 + 16384]
+            matched = [path for path in capture.glob("*.bin") if path.read_bytes() == code]
+            assert len(matched) == 1
+            library = out / (matched[0].stem + (".dll" if os.name == "nt" else ".so"))
+            assert library.is_file()
+            for mode in ("interpreter", str(library)):
+                execution = subprocess.run([str(fixture), "replay-state", str(record), mode, "32"],
+                                           check=True, capture_output=True, text=True)
+                result = json.loads(execution.stdout.strip().splitlines()[-1])
+                assert result["repetitions"] == 32 and result["pairs"] == 96
+                assert result["elapsed_ns"] > 0 and result["fallbacks"] == 0
+                assert all(result[key] for key in ("state_match", "data_match", "path_match", "issue_match"))
+                assert result["native_runs"] == (0 if mode == "interpreter" else 33)
+                assert result["kick_match"] is (None if mode == "interpreter" else True)
             other = "native" if march == "generic" else "generic"
             refused = subprocess.run(command[:-1] + [other],
                                      capture_output=True, text=True)

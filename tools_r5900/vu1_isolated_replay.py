@@ -30,6 +30,7 @@ STATE = 600
 MAX_PATH = 16 * 1024 * 1024
 MAX_RECORD = 2 * MAX_PATH + 3 * MEMORY + 2 * STATE + 400000 + 256
 POLICIES = ("interpreter", "accurate", "native-mul", "native-mul-add")
+P14_CAPTURE_SHA = "a56085950c08abf7295914808191f37f7a7b7d783bc8a865c0ffe1fce170ca9f"
 
 
 def require(condition, message):
@@ -199,7 +200,8 @@ def load_corpus(archive_path, expected_sha, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capture-archive", type=Path, required=True)
-    parser.add_argument("--expected-sha256", required=True)
+    parser.add_argument("--expected-sha256", default=P14_CAPTURE_SHA,
+                        help="expected capture archive digest; defaults to authenticated P14 corpus")
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--clang", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -211,6 +213,8 @@ def main():
     args.out = args.out.resolve()
     args.fixture = args.fixture.resolve(strict=True)
     args.clang = args.clang.resolve(strict=True)
+    archive_path = Path(str(args.out) + ".zip")
+    require(not archive_path.exists(), "use a fresh replay archive path")
     args.out.mkdir(parents=True, exist_ok=False)
     report = {"archive_sha256": args.expected_sha256, "fixture_sha256": digest(args.fixture),
               "clang_sha256": digest(args.clang), "march": args.march, "rows": [], "error": None}
@@ -227,8 +231,10 @@ def main():
             ir = args.out / f"{index}-{policy}.ll"
             ir.write_text(dynamic_ir(source, index, policy, windows), encoding="utf-8")
             library = ir.with_suffix(".dll" if windows else ".so")
-            flags = ["-shared", "-O3", "-Wno-override-module", "-march=" + args.march]
-            if not windows:
+            flags = ["-shared", "-fuse-ld=lld", "-O3", "-Wno-override-module", "-march=" + args.march]
+            if windows:
+                flags.append("-Wl,/noentry")
+            else:
                 flags.append("-fPIC")
             command = [str(args.clang), *flags, str(ir), "-o", str(library)]
             with ir.with_suffix(".log").open("wb") as log:
@@ -249,7 +255,12 @@ def main():
                 label = Path(row["path"]).stem + "-" + policy
                 (args.out / (label + ".stdout.log")).write_text(run.stdout, encoding="utf-8")
                 (args.out / (label + ".stderr.log")).write_text(run.stderr, encoding="utf-8")
-                require(run.returncode == 0, f"isolated replay rejected: {label}")
+                if run.returncode != 0:
+                    if policy == "accurate":
+                        raise ValueError(f"accurate native replay rejected: {label}")
+                    report.setdefault("rejected", []).append({"policy": policy, "capture": row["path"],
+                                                              "returncode": run.returncode, "label": label})
+                    continue
                 result = json.loads(run.stdout.strip().splitlines()[-1])
                 require(result["pc"] == row["pc"] and result["code_fnv1a64"] == row["code_fnv1a64"] and
                         result["ordinal"] == row["ordinal"] and result["repetitions"] == args.repetitions and
@@ -280,6 +291,13 @@ def main():
         print("VU1 isolated replay stopped:", error)
     finally:
         (args.out / "replay-results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        # The input corpus is already independently authenticated and retained.
+        # Include generated policy IR, libraries, execution logs and receipt only.
+        with zipfile.ZipFile(archive_path, "x", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
+            for path in sorted(args.out.iterdir()):
+                if path.is_file():
+                    archive.write(path, path.name)
+        print("Isolated replay archive:", archive_path, flush=True)
     return 1 if report["error"] else 0
 
 
