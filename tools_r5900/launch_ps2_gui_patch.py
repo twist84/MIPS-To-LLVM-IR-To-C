@@ -144,7 +144,7 @@ def command_for(runner, pair, data_plan, disc, executable, libraries=None):
 
 def run(args):
     disc = args.disc_folder.resolve(strict=True)
-    elf = resolve_ps2_boot(disc).resolve(strict=True)
+    elf = resolve_boot_elf(disc).resolve(strict=True)
     directory = args.patch_dir.resolve(strict=True)
     catalogue = inspect_catalogue(elf, directory)
     require(catalogue is not None and catalogue.key == args.catalogue_key,

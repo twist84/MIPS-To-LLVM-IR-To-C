@@ -13,6 +13,59 @@ import prepare_ps2_gui_patch as prep
 
 
 class GuiPatchTests(unittest.TestCase):
+    def test_run_resolves_boot_and_rejects_stale_catalogue(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            disc = root / "disc"
+            disc.mkdir()
+            elf = disc / "SLUS_214.42"
+            elf.write_bytes(b"fixture")
+            (disc / "SYSTEM.CNF").write_text(
+                "BOOT2 = cdrom0:\\SLUS_214.42;1\n", encoding="ascii")
+            args = SimpleNamespace(disc_folder=disc, patch_dir=root, catalogue_key="stale")
+            with patch.object(gui, "inspect_catalogue", return_value=None) as inspect, \
+                    patch.object(gui.subprocess, "run") as execute:
+                with self.assertRaisesRegex(ValueError, "ELF/PNACH changed"):
+                    gui.run(args)
+                inspect.assert_called_once_with(elf, root)
+                execute.assert_not_called()
+
+    def test_authenticated_run_reaches_runner(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            disc = root / "disc"
+            disc.mkdir()
+            elf = disc / "SLUS_214.42"
+            elf.write_bytes(b"fixture")
+            (disc / "SYSTEM.CNF").write_text(
+                "BOOT2 = cdrom0:\\SLUS_214.42;1\n", encoding="ascii")
+            runner = root / "runner.exe"
+            runner.write_bytes(b"runner")
+            catalogue = SimpleNamespace(key="exact", game="fixture")
+            pair = root / "pair"
+            generation = root / "matched"
+            args = SimpleNamespace(disc_folder=disc, patch_dir=root, catalogue_key="exact",
+                                   group=["code", "ram"], memcard=None, mode="authenticated",
+                                   runner=runner, prepare_missing=False)
+            receipt = {"pair": "accepted"}
+
+            def execute(command, *, env, check):
+                self.assertEqual(command[0], str(runner))
+                self.assertIn("--patch-vsync-library=" + str(pair / "projected" / gui.runtime.pub.LIB), command)
+                plan_arg = next(arg for arg in command if arg.startswith("--patch-data-vsync-plan="))
+                self.assertEqual(Path(plan_arg.split("=", 1)[1]).read_bytes(), b"plan")
+                self.assertFalse(check)
+                return SimpleNamespace(returncode=0)
+
+            with patch.object(gui, "GENERATED_DIR", root), \
+                    patch.object(gui, "inspect_catalogue", return_value=catalogue), \
+                    patch.object(gui, "split_selection", return_value=(["code"], ["ram"])), \
+                    patch.object(gui, "select_pair", return_value=(pair, generation, b"plan", receipt)), \
+                    patch.object(gui, "authenticate_selection", return_value=(b"plan", receipt)), \
+                    patch.object(gui.subprocess, "run", side_effect=execute) as launch:
+                self.assertEqual(gui.run(args), 0)
+                launch.assert_called_once()
+
     def test_generation_reuse(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
