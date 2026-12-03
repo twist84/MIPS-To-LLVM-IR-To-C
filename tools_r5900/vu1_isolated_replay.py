@@ -16,6 +16,7 @@ import zipfile
 from vu1_shortcut import transform as native_mul
 from vu1_native_add import transform as native_add
 from vu1_flag_liveness import transform as flag_liveness
+from vu1_flag_read_mask import transform as flag_read_mask
 
 TARGETS = {
     (0x0730, "80e18246ed4922d9"): 52,
@@ -210,10 +211,13 @@ def main():
     parser.add_argument("--jobs", type=int, default=4, help="parallel library compilation; timed invocations remain serial")
     parser.add_argument("--march", default="native")
     parser.add_argument("--flag-liveness", action="store_true", help="compare accurate native with exact dead-history elimination")
+    parser.add_argument("--flag-read-mask", action="store_true", help="compare accurate, liveness and liveness plus mask-based history reads")
     parser.add_argument("--rounds", type=int, default=1, help="repeat matched measurements with rotated order")
     args = parser.parse_args()
     require(1 <= args.jobs <= 32 and 1 <= args.repetitions <= 100000 and 1 <= args.rounds <= 16, "invalid replay limits")
-    policies = ("accurate", "flag-liveness") if args.flag_liveness else POLICIES
+    require(not (args.flag_liveness and args.flag_read_mask), "select one exact experiment")
+    policies = (("accurate", "flag-liveness", "flag-liveness-mask") if args.flag_read_mask else
+                ("accurate", "flag-liveness") if args.flag_liveness else POLICIES)
     args.out = args.out.resolve()
     args.fixture = args.fixture.resolve(strict=True)
     args.clang = args.clang.resolve(strict=True)
@@ -222,7 +226,8 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     report = {"archive_sha256": args.expected_sha256, "fixture_sha256": digest(args.fixture),
               "clang_sha256": digest(args.clang), "march": args.march, "rows": [], "error": None,
-              "policies": policies, "rounds": args.rounds, "flag_liveness": args.flag_liveness}
+              "policies": policies, "rounds": args.rounds, "flag_liveness": args.flag_liveness,
+              "flag_read_mask": args.flag_read_mask}
     try:
         manifest = load_corpus(args.capture_archive, args.expected_sha256, args.out)
         report["capture_source"] = manifest["source"]
@@ -235,9 +240,12 @@ def main():
             source = (args.out / f"replay-inputs/program_{index}.ll").read_text(encoding="utf-8")
             ir = args.out / f"{index}-{policy}.ll"
             flags_evidence = None
-            if policy == "flag-liveness":
+            mask_evidence = None
+            if policy in ("flag-liveness", "flag-liveness-mask"):
                 source, flags_evidence = flag_liveness(source)
-            ir.write_text(dynamic_ir(source, index, "accurate" if policy == "flag-liveness" else policy, windows),
+            if policy == "flag-liveness-mask":
+                source, mask_evidence = flag_read_mask(source)
+            ir.write_text(dynamic_ir(source, index, "accurate" if flags_evidence is not None else policy, windows),
                           encoding="utf-8")
             library = ir.with_suffix(".dll" if windows else ".so")
             flags = ["-shared", "-fuse-ld=lld", "-O3", "-Wno-override-module", "-march=" + args.march]
@@ -249,7 +257,7 @@ def main():
             with ir.with_suffix(".log").open("wb") as log:
                 subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
             return item, library, {"ir_sha256": digest(ir), "library_sha256": digest(library), "command": command,
-                                   "flag_liveness": flags_evidence}
+                                   "flag_liveness": flags_evidence, "flag_read_mask": mask_evidence}
 
         work = [(index, policy) for index in TARGETS.values() for policy in policies if policy != "interpreter"]
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -270,7 +278,7 @@ def main():
                 (args.out / (label + ".stdout.log")).write_text(run.stdout, encoding="utf-8")
                 (args.out / (label + ".stderr.log")).write_text(run.stderr, encoding="utf-8")
                 if run.returncode != 0:
-                    if policy in ("accurate", "flag-liveness"):
+                    if policy in ("accurate", "flag-liveness", "flag-liveness-mask"):
                         raise ValueError(f"accurate native replay rejected: {label}")
                     report.setdefault("rejected", []).append({"policy": policy, "capture": row["path"],
                                                               "returncode": run.returncode, "label": label})
@@ -283,7 +291,7 @@ def main():
                         f"isolated replay provenance differs: {label}")
                 report["rows"].append(dict(result, policy=policy, capture=row["path"], round=round_index + 1,
                                            ns_per_pair=result["elapsed_ns"] / result["pairs"]))
-                if policy in ("accurate", "flag-liveness"):
+                if policy in ("accurate", "flag-liveness", "flag-liveness-mask"):
                     require(all(result[key] for key in ("state_match", "data_match", "path_match", "issue_match", "kick_match")) and
                             result["pairs"] == row["pairs"] * args.repetitions, f"accurate capture replay differs: {label}")
         report["summary"] = {
