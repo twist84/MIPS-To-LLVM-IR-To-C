@@ -326,6 +326,57 @@ class RelaxedMatrixTest(unittest.TestCase):
             self.assertEqual(shortcut.wide_ir(source), "rewritten")
             transform.assert_called_once_with(source)
 
+    def test_p20_static_round_trip_and_export_rejection(self):
+        import vu1_final_retail as final
+        from vu1_isolated_replay import dynamic_ir
+        source = ("define dso_local hidden ptr @ee_vu1_aot_info_52() { ret ptr null }\n"
+                  "define dso_local hidden ptr @ee_vu1_aot_code_52() { ret ptr null }\n"
+                  "define dso_local hidden i32 @ee_vu1_program_52(ptr noalias %vi) { ret i32 0 }\n")
+        isolated = dynamic_ir(source, 52, "accurate", True)
+        self.assertEqual(final.static_ir(isolated, 52), source)
+        self.assertEqual(final.static_ir(isolated.replace("\n", "\r\n"), 52), source)
+        for invalid in (isolated.replace("dllexport", "hidden"),
+                        isolated.replace("@ee_vu1_aot_code(", "@other("),
+                        isolated + isolated,
+                        isolated + "declare i32 @ee_vu1_program(ptr)\n"):
+            with self.assertRaises(ValueError):
+                final.static_ir(invalid, 52)
+
+    def test_p20_balanced_policy_matrix(self):
+        import vu1_final_retail as final
+        self.assertEqual(set(final.EXACT_POLICIES), set(final.APPROX_POLICIES))
+        self.assertEqual(final.EXACT_POLICIES[44], "accurate")
+        self.assertEqual(final.APPROX_POLICIES[46], "flags-local-noalias-arithmetic")
+        self.assertEqual(sum("noalias" in p for p in final.APPROX_POLICIES.values()), 1)
+        rows = list(final.matrix([final.EXACT, final.APPROX]))
+        self.assertEqual(len(rows), 9)
+        names = ["field-join", final.EXACT, final.APPROX]
+        for round_ in range(3):
+            self.assertEqual([row[2] for row in rows if row[1] == round_ + 1],
+                             names[round_:] + names[:round_])
+        self.assertTrue(all(row[0] == "vu1-final-retail" and row[3] and row[4] == 0 and
+                            row[5] == rows[0][5] for row in rows))
+        for invalid in ([], [final.EXACT], [final.EXACT, final.EXACT, final.APPROX], ["unknown"]):
+            with self.assertRaises(ValueError):
+                list(final.matrix(invalid))
+
+    def test_p20_native_coverage_requires_all_exact_code_identities(self):
+        import vu1_final_retail as final
+        profiles = [{"pc": pc, "code_fnv1a64": code, "library_index": index,
+                     "native_pairs": 1, "native_runs": 1}
+                    for (pc, code), index in final.TARGETS.items()]
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            path = folder / "report.json"
+            path.write_text(json.dumps({"vu1_aot": {"program_profiles": profiles}}), encoding="utf-8")
+            self.assertEqual(final.coverage(folder), profiles)
+            for field, value in (("native_pairs", 0), ("native_runs", 0), ("code_fnv1a64", "0" * 16),
+                                 ("library_index", -1)):
+                changed = [dict(profiles[0], **{field: value}), *profiles[1:]]
+                path.write_text(json.dumps({"vu1_aot": {"program_profiles": changed}}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    final.coverage(folder)
+
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
                    "fields": 60, "instruction_attempts": 100, "activation": "x"}
