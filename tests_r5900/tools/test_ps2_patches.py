@@ -1,0 +1,108 @@
+"""PNACH regression tests; no retail ELF required."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from common.ps2_patches import discover_pnach, parse_pnach, select_groups
+
+FIXTURE = ROOT / "tests_r5900/fixtures/patches/DE2DF62D.pnach"
+
+
+class PatchTests(unittest.TestCase):
+    def test_user_fixture(self):
+        data = FIXTURE.read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(),
+                         "98bc53bf2ce40d1eea8f26c0b5e3f3b7b4d2e27ef735ff92cef8e7abd1fe8b86")
+        patch = parse_pnach(data)
+        self.assertEqual([len(g.writes) for g in patch.groups], [4, 11, 13])
+        self.assertEqual(patch.groups[0].metadata["gsaspectratio"], "16:9")
+        self.assertTrue(all(g.metadata["author"] == "Twist." for g in patch.groups))
+        self.assertEqual(select_groups(patch, []), [])
+        wide = select_groups(patch, [patch.groups[0].name])
+        self.assertEqual([(w.address, w.value) for w in wide], [
+            (0x002B1034, 0x3C033F10), (0x002B12D4, 0x3C023F10),
+            (0x0040E360, 0x3C023F10), (0x0040E644, 0x3C023F10)])
+        writes = select_groups(patch, [g.name for g in reversed(patch.groups)])
+        self.assertEqual(len(writes), 28)
+        self.assertTrue(all(w.timing == 1 for w in writes))
+        self.assertEqual(writes[4].address, 0x0019B1F4)
+        self.assertEqual(writes[4].value, 0x0810A900)
+        self.assertEqual(writes[-1].address, 0x0042A450)
+        self.assertEqual(writes[-1].value, 0)
+
+    def test_reject_unsupported(self):
+        for line in (
+                "patch=1,IOP,20000000,extended,00000000",
+                "patch=1,EE,D0000000,extended,00000000",
+                "patch=1,EE,22000000,extended,00000000",
+                "patch=1,EE,20000000,extended,100000000",
+                "patch=3,EE,20000000,extended,00000000",
+                "patch=1,EE,20000000,extended",
+                "unknown=anything"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                parse_pnach(("[test]\n" + line).encode())
+
+    def test_typed_writes_and_disabled_groups(self):
+        patch = parse_pnach(b"[byte]\npatch=1,EE,00000003,extended,00000006\n"
+                            b"[half]\npatch=1,EE,10000004,extended,000000ff\n"
+                            b"[direct]\npatch=1,EE,20000004,word,12345678\n"
+                            b"[unaligned]\npatch=1,EE,20000006,extended,12345678\n"
+                            b"[disabled]\n//patch=1,EE,20000008,extended,12345678\n")
+        self.assertEqual([(w.address, w.width, w.value) for w in
+                          select_groups(patch, ["byte", "half"])], [(3, 1, 6), (4, 2, 255)])
+        self.assertEqual(select_groups(patch, ["direct"])[0].address, 4)
+        self.assertEqual(select_groups(patch, ["unaligned"])[0].address, 6)
+        self.assertEqual(patch.groups[-1].writes, [])
+        for names in (["half", "direct"], ["direct", "unaligned"], ["disabled"]):
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                select_groups(patch, names)
+        for text in ("00000000,extended,00000100", "10000000,extended,00010000",
+                     "01ffffff,word,00000000", "22000000,word,00000000",
+                     "80000000,word,00000000"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse_pnach(("[bad]\npatch=1,EE," + text).encode())
+
+    def test_selection_conflicts(self):
+        patch = parse_pnach(b"[a]\npatch=0,EE,20000004,extended,00000001\n"
+                            b"[b]\npatch=2,EE,20000004,extended,00000002\n")
+        self.assertEqual(select_groups(patch, ["a"])[0].timing, 0)
+        self.assertEqual(select_groups(patch, ["b"])[0].timing, 2)
+        for selection in (["a", "b"], ["unknown"], ["a", "a"]):
+            with self.subTest(selection=selection), self.assertRaises(ValueError):
+                select_groups(patch, selection)
+
+    def test_discovery_and_read_only_cli(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            elf = root / "test.elf"
+            original = bytes.fromhex("2df62dde")  # Little-endian CRC DE2DF62D.
+            elf.write_bytes(original)
+            patches = root / "patches"
+            patches.mkdir()
+            path = patches / "de2df62d.PNACH"
+            data = FIXTURE.read_bytes()
+            path.write_bytes(data)
+            self.assertEqual(discover_pnach(patches, "DE2DF62D"), path)
+            self.assertIsNone(discover_pnach(patches, "00000000"))
+            command = [sys.executable, str(ROOT / "tools_r5900/inspect_ps2_patches.py"),
+                       str(elf), "--patch-dir", str(patches)]
+            report = json.loads(subprocess.check_output(command))
+            self.assertFalse(report["applied"])
+            self.assertEqual(report["writes"], [])
+            report = json.loads(subprocess.check_output(command + [
+                "--group", "Widescreen 16:9 (3D only)"]))
+            self.assertEqual(len(report["writes"]), 4)
+            self.assertEqual(elf.read_bytes(), original)
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(set(root.iterdir()), {elf, patches})
+            self.assertEqual(set(patches.iterdir()), {path})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -678,6 +678,44 @@ def test_direct_commands():
         assert "--live-full-relink" not in tool_arguments(tool, values, "")
 
 
+def test_patched_game_command():
+    from unittest.mock import Mock
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp).resolve()
+        catalogue = SimpleNamespace(key="exact-elf:exact-pnach")
+        instance = SimpleNamespace(
+            mode=c_fake_variable("Full replay"), window=c_fake_variable(True),
+            selected_patch_preview=Mock(return_value={"groups": ["Code group", "RAM group"]}),
+            inspect_current_patches=Mock(return_value=catalogue), patch_catalogue=catalogue,
+            patch_selections={}, disc=c_fake_variable(str(root / "disc")),
+            fields={"patch_directory": c_fake_variable(str(root / "patches"))},
+            patch_launch_mode=c_fake_variable("Authenticated"),
+            patch_prepare_missing=c_fake_variable(True),
+            executable=c_fake_variable(str(root / "runner.exe")),
+            card=c_fake_variable(str(root / "card.ps2")),
+        )
+        command = GUI.Launcher.patched_game_command(instance)
+        assert command[0] == sys.executable
+        assert Path(command[1]).name == "launch_ps2_gui_patch.py"
+        assert "--prepare-missing" in command and "--group=Code group" in command
+        assert "--group=RAM group" in command
+        assert instance.patch_selections[catalogue.key] == ["Code group", "RAM group"]
+        assert command[command.index("--mode") + 1] == "authenticated"
+        instance.patch_launch_mode = c_fake_variable("Optimized (retained)")
+        command = GUI.Launcher.patched_game_command(instance)
+        assert "--prepare-missing" not in command
+        assert command[command.index("--mode") + 1] == "optimized"
+        instance.inspect_current_patches.return_value = SimpleNamespace(key="changed")
+        try:
+            GUI.Launcher.patched_game_command(instance)
+        except ValueError as error:
+            assert "refresh" in str(error)
+        else:
+            raise AssertionError("stale selection accepted")
+    assert "patch_launch_mode" not in GUI.default_settings()
+    assert "patch_prepare_missing" not in GUI.default_settings()
+
+
 def test_batch_route():
     batch = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     assert '--max-expansion-dispatches=%MAX_EXPANSION_DISPATCHES%' in batch
@@ -727,6 +765,7 @@ def main():
     test_launch_close_button()
     test_game_window_environment()
     test_direct_commands()
+    test_patched_game_command()
     test_batch_route()
     print("launcher live cache-miss controls: PASS")
 

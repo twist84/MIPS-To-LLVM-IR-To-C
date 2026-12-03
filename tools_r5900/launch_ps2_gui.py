@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from ps2_direct_options import TOOL_OPTIONS, tool_arguments
+from ps2_patch_catalogue import inspect_catalogue, preview_selection, sanitize_selections
 from r5900_layout import game_directory, game_runtime_dir
 from resolve_ps2_boot import resolve_boot_elf
 
@@ -382,6 +383,8 @@ def default_settings():
         "snapshot": True,
         "speed": "100%",
         "display_aspect": "4:3 (PS2)",
+        "patch_directory": str(ROOT / "runtime" / "patches"),
+        "patch_preview_selections": {},
         "deinterlace": "Automatic",
         "cache_miss_resume": True,
         "precompile_all": True,
@@ -493,6 +496,7 @@ def load_settings(path):
         value = saved.get(key)
         if type(value) is type(default) and key not in ("numeric", "tool_options", "diagnostics"):
             settings[key] = value
+    settings["patch_preview_selections"] = sanitize_selections(saved.get("patch_preview_selections"))
     # Older versions used a nonempty field as the opt-in. Preserve those
     # choices while filling previously blank fields with the new defaults.
     for key in RUNTIME_GATED_FIELDS:
@@ -776,8 +780,15 @@ class Launcher(ttk.Frame):
         settings, warning = load_settings(SETTINGS_PATH)
         self.fields = {
             key: (tk.BooleanVar if isinstance(value, bool) else tk.StringVar)(value=value)
-            for key, value in settings.items() if key not in ("numeric", "arguments", "tool_options", "diagnostics")
+            for key, value in settings.items() if key not in (
+                "numeric", "arguments", "tool_options", "diagnostics", "patch_preview_selections")
         }
+        self.patch_selections = settings["patch_preview_selections"]
+        self.patch_catalogue = None
+        # Saved selections never constitute launch consent.
+        self.patch_launch_mode = tk.StringVar(value="Unpatched")
+        self.patch_prepare_missing = tk.BooleanVar(value=False)
+        self.patch_status = tk.StringVar(value="Refresh to inspect the selected game's PNACH.")
         self.disc = self.fields["disc"]
         self.card = self.fields["card"]
         self.mode = self.fields["mode"]
@@ -824,14 +835,17 @@ class Launcher(ttk.Frame):
         self.limits = ttk.Frame(self.tabs, padding=10)
         self.runtime = ttk.Frame(self.tabs, padding=10)
         self.direct = ttk.Frame(self.tabs, padding=10)
+        self.patches = ttk.Frame(self.tabs, padding=10)
         for tab, title in (
             (self.setup, "Game"), (self.game_view, "Game window"),
             (self.performance, "Performance"),
             (self.limits, "Limits and diagnostics"),
-            (self.runtime, "Runtime"), (self.direct, "Direct command"),
+            (self.runtime, "Runtime"), (self.patches, "Patches"),
+            (self.direct, "Direct command"),
         ):
             tab.columnconfigure(1, weight=1)
             self.tabs.add(tab, text=title)
+        self.create_patch_preview()
         # Other form tabs use a second column, but the game viewport
         # occupies the full width of this tab.
         self.game_view.columnconfigure(1, weight=0)
@@ -1077,6 +1091,119 @@ class Launcher(ttk.Frame):
             if not warning:
                 self.status.set("The native raylib window is available on Windows.")
 
+    def create_patch_preview(self):
+        page = self.patches
+        page.rowconfigure(2, weight=1)
+        ttk.Label(page, text="Select groups independently. Patched launch requires authenticated prepared artifacts. Changes apply only to the next fresh process.",
+                  wraplength=720).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        ttk.Label(page, text="PNACH directory").grid(row=1, column=0, sticky="w")
+        ttk.Entry(page, textvariable=self.fields["patch_directory"]).grid(
+            row=1, column=1, sticky="ew", padx=6)
+
+        def browse():
+            directory = filedialog.askdirectory(parent=self)
+            if directory:
+                self.fields["patch_directory"].set(directory)
+                self.refresh_patch_preview()
+
+        ttk.Button(page, text="Browse", command=browse).grid(row=1, column=2)
+        columns = ("group", "kind", "writes", "author", "aspect", "description")
+        self.patch_tree = ttk.Treeview(page, columns=columns, show="headings", selectmode="extended")
+        for column, title, width in zip(columns,
+                ("Group", "Candidate type", "Writes", "Author", "Aspect", "Description"),
+                (240, 110, 60, 100, 65, 300)):
+            self.patch_tree.heading(column, text=title)
+            self.patch_tree.column(column, width=width, stretch=False)
+        self.patch_tree.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
+        scroll = ttk.Scrollbar(page, orient="vertical", command=self.patch_tree.yview)
+        scroll.grid(row=2, column=2, sticky="ns")
+        horizontal = ttk.Scrollbar(page, orient="horizontal", command=self.patch_tree.xview)
+        horizontal.grid(row=3, column=0, columnspan=2, sticky="ew")
+        self.patch_tree.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
+        self.patch_tree.bind("<<TreeviewSelect>>", self.update_patch_preview)
+        ttk.Button(page, text="Refresh", command=self.refresh_patch_preview).grid(
+            row=4, column=0, sticky="w", pady=6)
+        ttk.Button(page, text="Save selection", command=self.save_patch_preview).grid(
+            row=4, column=1, sticky="w", pady=6)
+        ttk.Label(page, textvariable=self.patch_status, wraplength=720).grid(
+            row=5, column=0, columnspan=3, sticky="w")
+        ttk.Label(page, text="Patch launch mode").grid(row=6, column=0, sticky="w", pady=(6, 0))
+        ttk.Combobox(page, textvariable=self.patch_launch_mode,
+                     values=("Unpatched", "Authenticated", "Optimized (retained)"),
+                     state="readonly").grid(row=6, column=1, sticky="ew", pady=(6, 0))
+        ttk.Label(page, text="Authenticated: existing runner (Direct command executable). "
+                  "Optimized: accepted retained experiment binaries. Both use live input, "
+                  "unlimited speed, disabled audio and discard memory card writes.",
+                  wraplength=720).grid(row=7, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(page, text="Prepare missing executable selections (Authenticated mode only)",
+                        variable=self.patch_prepare_missing).grid(
+            row=8, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+    def inspect_current_patches(self):
+        directory = self.fields["patch_directory"].get().strip()
+        if not directory:
+            raise ValueError("Choose a PNACH directory.")
+        elf = resolve_boot_elf(Path(self.disc.get()).expanduser().resolve())
+        return inspect_catalogue(elf, Path(directory).expanduser().resolve())
+
+    def refresh_patch_preview(self):
+        self.patch_catalogue = None
+        children = self.patch_tree.get_children()
+        if children:
+            self.patch_tree.delete(*children)
+        try:
+            catalogue = self.inspect_current_patches()
+            if catalogue is None:
+                self.patch_status.set("No CRC-matched PNACH found. Patched launch unavailable.")
+                return
+            self.patch_catalogue = catalogue
+            saved = self.patch_selections.get(catalogue.key, [])
+            try:
+                saved = preview_selection(catalogue, saved)["groups"]
+            except ValueError:
+                saved = []
+            for index, row in enumerate(catalogue.groups):
+                meta = row["metadata"]
+                self.patch_tree.insert("", "end", iid=str(index), values=(
+                    row["name"], row["kind"], row["write_count"], meta.get("author", ""),
+                    meta.get("gsaspectratio", ""), meta.get("description", "")))
+                if row["name"] in saved:
+                    self.patch_tree.selection_add(str(index))
+            self.update_patch_preview()
+        except (OSError, ValueError) as error:
+            self.patch_status.set(f"Patch inspection refused: {error}")
+
+    def selected_patch_preview(self):
+        if self.patch_catalogue is None:
+            raise ValueError("Refresh the patch catalogue first.")
+        names = [self.patch_catalogue.groups[int(index)]["name"]
+                 for index in self.patch_tree.selection()]
+        return preview_selection(self.patch_catalogue, names)
+
+    def update_patch_preview(self, _event=None):
+        if self.patch_catalogue is None:
+            return
+        try:
+            selected = self.selected_patch_preview()
+            aspect = selected["aspect"] or "unchanged"
+            self.patch_status.set(
+                f"{self.patch_catalogue.game}: {len(selected['groups'])} selected; "
+                f"aspect preview: {aspect}. Ownership and artifacts are authenticated at patched launch.")
+        except ValueError as error:
+            self.patch_status.set(f"Selection refused: {error}")
+
+    def save_patch_preview(self):
+        try:
+            selected = self.selected_patch_preview()
+            current = self.inspect_current_patches()
+            if current is None or current.key != self.patch_catalogue.key:
+                raise ValueError("ELF or PNACH changed; refresh the catalogue.")
+            self.patch_selections[current.key] = selected["groups"]
+            self.persist_settings()
+            self.patch_status.set("Selection saved for these exact ELF/PNACH bytes. Launch mode is independent.")
+        except (OSError, ValueError) as error:
+            self.patch_status.set(f"Could not save patch preview: {error}")
+
     def create_game_context_menu(self):
         # Bind the radio entries to the exact variables used by the Game tab.
         # Their existing traces publish changes to the running renderer.
@@ -1296,6 +1423,7 @@ class Launcher(ttk.Frame):
 
     def persist_settings(self):
         settings = {key: variable.get() for key, variable in self.fields.items()}
+        settings["patch_preview_selections"] = self.patch_selections
         settings["numeric"] = {
             key: self.numeric[label].get() for label, (key, _, _) in NUMERIC_SETTINGS.items()
         }
@@ -1446,6 +1574,31 @@ class Launcher(ttk.Frame):
                    EE_WEBGPU_DEINTERLACE=DEINTERLACE_MODES[self.fields["deinterlace"].get()])
         return ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", *args]
 
+    def patched_game_command(self):
+        if self.mode.get() not in ("Automatic", "Full replay") or not self.window.get():
+            raise ValueError("Patched launch requires Full replay or Automatic and the game window.")
+        selected = self.selected_patch_preview()
+        current = self.inspect_current_patches()
+        if current is None or current.key != self.patch_catalogue.key:
+            raise ValueError("ELF or PNACH changed; refresh the patch catalogue.")
+        if not selected["groups"]:
+            raise ValueError("Select patch groups or choose Unpatched launch mode.")
+        self.patch_selections[current.key] = selected["groups"]
+        disc = Path(self.disc.get()).expanduser().resolve()
+        directory = Path(self.fields["patch_directory"].get()).expanduser().resolve()
+        command = [sys.executable, str(ROOT / "tools_r5900" / "launch_ps2_gui_patch.py"),
+                   "--disc-folder", str(disc), "--patch-dir", str(directory),
+                   "--catalogue-key", current.key, "--mode",
+                   "optimized" if self.patch_launch_mode.get() == "Optimized (retained)" else "authenticated",
+                   "--runner", str(Path(self.executable.get()).expanduser().resolve())]
+        if self.patch_launch_mode.get() == "Authenticated" and self.patch_prepare_missing.get():
+            command.append("--prepare-missing")
+        for group in selected["groups"]:
+            command.append("--group=" + group)
+        if self.card.get().strip():
+            command += ["--memcard", str(Path(self.card.get()).expanduser().resolve())]
+        return command
+
     def toggle_launch(self):
         if self.process is None:
             self.launch()
@@ -1546,6 +1699,8 @@ class Launcher(ttk.Frame):
                     tool, self.direct_values(tool), self.tool_extra[tool].get("1.0", "end-1c")
                 )
                 command = direct_command(tool, self.executable.get(), arguments, help_only)
+            elif self.patch_launch_mode.get() != "Unpatched":
+                command = self.patched_game_command()
             else:
                 command = self.game_command(env)
             embed_game = (
