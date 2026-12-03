@@ -97,6 +97,12 @@ def full_present(row):
             row["presentation"]["skipped_window_fields"] == 0)
 
 
+def expected_capture_fields(fields):
+    # The runner starts at the first nonzero field (1), then advances
+    # the next capture deadline by the requested interval.
+    return set(range(1, fields + 1, DUMP_INTERVAL))
+
+
 def exact_frames(comparison):
     return (comparison["common"] > 0 and comparison["exact"] == comparison["common"] and
             not comparison["control_only"] and not comparison["candidate_only"])
@@ -205,7 +211,7 @@ def main():
             row["comparison"] = compare(row, state, *controls[suite])
             if dump:
                 captured = frame_evidence(folder)
-                expected = set(range(DUMP_INTERVAL, row["fields"] + 1, DUMP_INTERVAL))
+                expected = expected_capture_fields(row["fields"])
                 require(set(captured) == expected, "P10 field capture coverage differs")
                 row["frames"] = captured
                 if suite not in frames:

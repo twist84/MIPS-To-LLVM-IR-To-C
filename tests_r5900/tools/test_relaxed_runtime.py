@@ -253,6 +253,9 @@ class RelaxedMatrixTest(unittest.TestCase):
             self.assertEqual(dump, 120 if suite.endswith("captures") else 0)
             self.assertEqual("PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN" in flags,
                              suite != "deterministic-captures")
+        self.assertEqual(p10.expected_capture_fields(2508), set(range(1, 2509, 120)))
+        self.assertEqual(len(p10.expected_capture_fields(2508)), 21)
+        self.assertEqual(p10.expected_capture_fields(0), set())
         comparison = {"common": 21, "exact": 21, "control_only": [], "candidate_only": []}
         self.assertTrue(p10.exact_frames(comparison))
         self.assertFalse(p10.exact_frames(dict(comparison, common=0, exact=0)))
