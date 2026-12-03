@@ -16,6 +16,7 @@ import replay_ps2_patch_optimization as replay
 from replay_relaxed_runtime import compare, execute, require, validate_retained_pair
 
 PRIOR_SHA = "162ea4be62c4bea8c6cfbc581cfed8435c2f1b16fa781b4a18bb70eedef8bc49"
+P2_SHA = "a3d28bd4f1e1b2befc0ccd98a25932a3f29a9c300511345731c2f71ff0e99eb0"
 FIELD_JOIN = {"PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN": "0",
               "PS2_VIF1_DETERMINISTIC_BATCH": "0"}
 
@@ -38,14 +39,50 @@ def matrix():
                 yield suite, repeat, name, window, speed, dump, audio, flags
 
 
-def read_prior(path, destination):
-    require(replay.digest(path) == PRIOR_SHA, "P1 archive identity differs")
+def p3_matrix():
+    iop = {"PS2_IOP_COALESCE_IDLE_TURNS": "1", "PS2_IOP_FAST_QUIET_TURNS": "1",
+           "PS2_IOP_REUSE_READY_CACHE": "1", "PS2_SPU2_CLOCK_FAST_PATH": "1"}
+    vif = {"PS2_VIF1_REUSE_STAGED_CODE": "1", "PS2_VIF1_SKIP_UNCHANGED_CODE_COMMIT": "1",
+           "PS2_VIF1_PREPARE_NARROW_UNPACK": "1"}
+    arms = (
+        ("field-join", FIELD_JOIN),
+        ("iop", dict(FIELD_JOIN, **iop)),
+        ("vif", dict(FIELD_JOIN, **vif)),
+        ("shared-l3", dict(FIELD_JOIN, PS2_HOST_CORE_PLACEMENT="shared-l3")),
+        ("combined", dict(FIELD_JOIN, **iop, **vif)),
+    )
+    for repeat, order in enumerate((arms, tuple(reversed(arms))), 1):
+        for name, flags in order:
+            yield "throughput", repeat, name, True, 0, 0, False, flags
+    profile = {"PS2_RUNTIME_PROFILE": "1", "PS2_PROFILE_IOP_SERVICE": "1",
+               "PS2_VU1_WORKER_PROFILE": "1", "PS2_PROFILE_EE_PHASES": "1"}
+    for name, flags in (("deterministic", {}), ("field-join", FIELD_JOIN)):
+        yield "attribution", 1, name, True, 0, 0, False, dict(flags, **profile)
+
+
+def read_prior(path, destination, phase="p2"):
+    require(replay.digest(path) == (P2_SHA if phase == "p3" else PRIOR_SHA),
+            "prior archive identity differs")
     with zipfile.ZipFile(path) as archive:
         require(archive.testzip() is None, "P1 archive CRC failure")
-        receipt = json.loads(archive.read("relaxed-runtime.json"))
-        require(receipt["schema"] == "ps2-relaxed-runtime-matrix-v1" and
-                receipt["error"] is None and receipt["host_pgo"] == "fresh" and
-                len(receipt["runs"]) == 20, "P1 matrix incomplete")
+        if phase == "p3":
+            receipt = json.loads(archive.read("relaxed-window.json"))
+            require(receipt["schema"] == "ps2-relaxed-window-validation-v1" and
+                    receipt["error"] is None and receipt["prior_sha256"] == PRIOR_SHA and
+                    len(receipt["runs"]) == 14, "P2 matrix incomplete")
+            captures = [row for row in receipt["runs"] if row["suite"] == "field-captures"]
+            require(len(captures) == 4 and all(row["fields"] == 2508 and
+                    row["comparison"]["raw_image_match"] and
+                    row["frame_comparison"]["common"] == 21 and
+                    row["frame_comparison"]["exact"] == 21 for row in captures),
+                    "P2 visual evidence differs")
+            receipt["runners"] = {"use": receipt["runner"]}
+            receipt["source"] = receipt["runner_source"]
+        else:
+            receipt = json.loads(archive.read("relaxed-runtime.json"))
+            require(receipt["schema"] == "ps2-relaxed-runtime-matrix-v1" and
+                    receipt["error"] is None and receipt["host_pgo"] == "fresh" and
+                    len(receipt["runs"]) == 20, "P1 matrix incomplete")
         require(receipt["source"]["r5900"] == "c62c5fa5c02d90461c5d0128f4ac5d547326be6b",
                 "P1 runtime source differs")
         hashes = {"ee_game_runner.exe": receipt["runners"]["use"]["sha256"],
@@ -110,9 +147,11 @@ def main():
                  "disc-folder", "memcard", "recording", "guest-dir", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--timeout-seconds", type=int, default=900)
+    parser.add_argument("--phase", choices=("p2", "p3"), default="p2")
     args = parser.parse_args()
     args.max_dispatches = 40000000
-    summary = {"schema": "ps2-relaxed-window-validation-v1", "runs": [], "error": None,
+    summary = {"schema": ("ps2-relaxed-window-validation-v1" if args.phase == "p2" else
+                          "ps2-relaxed-runtime-p3-v1"), "runs": [], "error": None,
                "performance_accepted": False, "functional_review_required": True}
     created = False
     try:
@@ -128,7 +167,7 @@ def main():
                 "output overlaps retained inputs")
         args.out.mkdir(parents=True, exist_ok=False)
         created = True
-        prior, runner = read_prior(args.prior, args.out / "runner-use")
+        prior, runner = read_prior(args.prior, args.out / "runner-use", args.phase)
         root = Path(__file__).resolve().parents[1]
         source = host.git_identity(root)
         require(source["r5900"] == prior["source"]["r5900"],
@@ -164,12 +203,14 @@ def main():
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("PS2_", "EE_WEBGPU_")) and key != "LLVM_PROFILE_FILE"}
         env.update(prior["environment"], PS2_MEMCARD=str(args.memcard))
-        summary.update(source=source, runner_source=prior["source"], prior_sha256=PRIOR_SHA,
+        summary.update(source=source, runner_source=prior["source"],
+                       prior_sha256=P2_SHA if args.phase == "p3" else PRIOR_SHA,
                        authentication=auth, inputs=fixed, library_sha256=prior["library_sha256"],
                        environment=prior["environment"], runner=prior["runners"]["use"],
                        disc_contents_hashed=False)
         controls, frame_controls = {}, {}
-        for suite, repeat, name, window, speed, dump, audio, flags in matrix():
+        cases = p3_matrix() if args.phase == "p3" else matrix()
+        for suite, repeat, name, window, speed, dump, audio, flags in cases:
             folder = args.out / f"{suite}-{repeat}-{name}"
             print("Relaxed window validation:", folder.name, flush=True)
             run_env = dict(env, **flags)
@@ -177,7 +218,11 @@ def main():
             row, state = execute(args, runner, libraries, plan_path, auth, run_env,
                                  folder, window, speed, frame_dump_interval=dump)
             row.update(suite=suite, repeat=repeat, arm=name, folder=folder.name,
-                       flags=flags, speed_percent=speed, diagnostic=bool(dump))
+                       flags=flags, speed_percent=speed, diagnostic=bool(dump) or suite == "attribution")
+            if suite == "attribution":
+                report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+                require(report["runtime_profile"]["enabled"] is True, "missing attribution profile")
+                row["runtime_profile"] = report["runtime_profile"]
             row["audio"] = audio_evidence((folder / "stdout.log").read_text(
                 encoding="utf-8", errors="replace"))
             if suite not in controls:
@@ -199,7 +244,8 @@ def main():
                 "wall_seconds": statistics.mean(r["wall_seconds"] for r in rows),
                 "audio": [r["audio"] for r in rows],
             }
-            for suite, name in sorted({(r["suite"], r["arm"]) for r in summary["runs"]})
+            for suite, name in sorted({(r["suite"], r["arm"]) for r in summary["runs"]
+                                       if r["suite"] != "attribution"})
             if (rows := [r for r in summary["runs"] if r["suite"] == suite and r["arm"] == name])
         }
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError,
@@ -208,7 +254,8 @@ def main():
         print("Relaxed window validation stopped:", error, file=sys.stderr)
     finally:
         if created:
-            (args.out / "relaxed-window.json").write_text(json.dumps(summary, indent=2) + "\n",
+            receipt_name = "relaxed-window.json" if args.phase == "p2" else "relaxed-p3.json"
+            (args.out / receipt_name).write_text(json.dumps(summary, indent=2) + "\n",
                                                         encoding="utf-8")
             with zipfile.ZipFile(str(args.out) + ".zip", "x", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
                 for path in sorted(args.out.rglob("*")):
