@@ -301,6 +301,12 @@ class RelaxedMatrixTest(unittest.TestCase):
                             r[5]["PS2_IOP_IDLE_SERVICE_QUANTUM"] == "1" for r in rows))
         with self.assertRaises(ValueError):
             list(shortcut.matrix(["unknown"]))
+        combined = list(shortcut.matrix([shortcut.ARM, shortcut.ADD_ARM], True))
+        self.assertEqual(len(combined), 12)
+        self.assertTrue(all(r[0] == "vu1-native-add" for r in combined))
+        for repeat in range(1, 5):
+            self.assertEqual({r[2] for r in combined if r[1] == repeat},
+                             {"field-join", shortcut.ARM, shortcut.ADD_ARM})
 
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
