@@ -284,7 +284,7 @@ P20 `--suite vu1-final-retail --host-pgo fresh --p13-prior ... --p14-capture ...
 
 ### P20 validated — final retail VU1 selection
 
-Archive SHA-256 `e577d318425b9c7acbdb1f0f93a021e8ebd16343e743c7dd524c0d7e16a88156`, parent `3d47bc7b1f2f5babf796ba516e620c59b5c0c333`, R5900 `560e0a7cd6209d5289c46daae314f7b46e913bcc`. All 280 unique entries CRC-clean; all 21 evaluation report/raw/display hashes, 63 intermediate capture hashes, four runner/dependency identities, archived candidate IR/object hashes and five COFF control reproductions (only timestamp bytes differ) verified directly. Training report hash verified. All 21 evaluation runs use native execution for all five selected identities with matching native/attempted pair counts. All 15 presented evaluation runs present 2508/2508 fields; deterministic headless runs intentionally do not present. No error. Fresh matched host PGO; no guest DLL change.
+Archive SHA-256 `e577d318425b9c7acbdb1f0f93a021e8ebd16343e743c7dd524c0d7e16a88156`, parent `3d47bc7b1f2f5babf796ba516e620c59b5c0c333`, R5900 `560e0a7cd6209d5289c46daae314f7b46e913bcc`. All 280 unique entries CRC-clean; all 21 evaluation report/raw/display hashes, 63 intermediate capture hashes, four runner/dependency identities, archived candidate IR/object hashes and five COFF control reproductions (only timestamp bytes differ) verified directly. Training report hash verified. All 21 evaluation runs use native execution for all five selected identities with matching native/attempted pair counts. All 18 presented evaluation runs present 2508/2508 fields; deterministic headless runs intentionally do not present. No error. Fresh matched host PGO; no guest DLL change.
 
 | Metric | Field-join control | Final exact | Final approximate |
 |---|---:|---:|---:|
