@@ -4,7 +4,8 @@ import platform
 import re
 import sys
 
-READ_SHA = "69ba537446ff6cec0a8c2a69bd07e06a76df485a2c01617ed5003d21eec34765"
+# Hash the canonical LF helper, after the same normalization as transform().
+READ_SHA = "c0bce3029dc78e7880f3cef12b9d5dea843d727f573bc9eaa18e4d1c32d1ac16"
 READ = """define internal i32 @vu_flag_read(ptr %head, ptr %times, ptr %values,
     i32 %now) alwaysinline {
 entry:
