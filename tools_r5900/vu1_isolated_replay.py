@@ -18,6 +18,7 @@ from vu1_native_add import transform as native_add
 from vu1_flag_liveness import transform as flag_liveness
 from vu1_flag_read_mask import transform as flag_read_mask
 from vu1_flag_local import transform as flag_local
+from vu1_private_noalias import transform as private_noalias
 
 TARGETS = {
     (0x0730, "80e18246ed4922d9"): 52,
@@ -214,14 +215,17 @@ def main():
     parser.add_argument("--flag-liveness", action="store_true", help="compare accurate native with exact dead-history elimination")
     parser.add_argument("--flag-read-mask", action="store_true", help="compare accurate, liveness and liveness plus mask-based history reads")
     parser.add_argument("--flag-combined", action="store_true", help="compare selected flags, flag localization, and arithmetic composition")
+    parser.add_argument("--final-vu1", action="store_true", help="compare localized and private noalias state with and without selected arithmetic")
     parser.add_argument("--rounds", type=int, default=1, help="repeat matched measurements with rotated order")
     args = parser.parse_args()
     require(1 <= args.jobs <= 32 and 1 <= args.repetitions <= 100000 and 1 <= args.rounds <= 16, "invalid replay limits")
-    require(sum((args.flag_liveness, args.flag_read_mask, args.flag_combined)) <= 1, "select one experiment")
-    policies = (("accurate", "flags-selected", "flags-local", "arithmetic-selected", "flags-arithmetic")
+    require(sum((args.flag_liveness, args.flag_read_mask, args.flag_combined, args.final_vu1)) <= 1, "select one experiment")
+    policies = (("accurate", "flags-local", "flags-local-noalias", "flags-arithmetic",
+                 "flags-local-arithmetic", "flags-local-noalias-arithmetic") if args.final_vu1 else
+                ("accurate", "flags-selected", "flags-local", "arithmetic-selected", "flags-arithmetic")
                 if args.flag_combined else ("accurate", "flag-liveness", "flag-liveness-mask") if args.flag_read_mask else
                 ("accurate", "flag-liveness") if args.flag_liveness else POLICIES)
-    exact_policies = ("accurate", "flag-liveness", "flag-liveness-mask", "flags-selected", "flags-local")
+    exact_policies = ("accurate", "flag-liveness", "flag-liveness-mask", "flags-selected", "flags-local", "flags-local-noalias")
     args.out = args.out.resolve()
     args.fixture = args.fixture.resolve(strict=True)
     args.clang = args.clang.resolve(strict=True)
@@ -231,7 +235,8 @@ def main():
     report = {"archive_sha256": args.expected_sha256, "fixture_sha256": digest(args.fixture),
               "clang_sha256": digest(args.clang), "march": args.march, "rows": [], "error": None,
               "policies": policies, "rounds": args.rounds, "flag_liveness": args.flag_liveness,
-              "flag_read_mask": args.flag_read_mask, "flag_combined": args.flag_combined}
+              "flag_read_mask": args.flag_read_mask, "flag_combined": args.flag_combined,
+              "final_vu1": args.final_vu1}
     try:
         manifest = load_corpus(args.capture_archive, args.expected_sha256, args.out)
         report["capture_source"] = manifest["source"]
@@ -246,14 +251,20 @@ def main():
             flags_evidence = None
             mask_evidence = None
             local_evidence = None
-            selected = policy in ("flags-selected", "flags-local", "flags-arithmetic")
+            alias_evidence = None
+            selected = policy in ("flags-selected", "flags-local", "flags-arithmetic", "flags-local-noalias",
+                                  "flags-local-arithmetic", "flags-local-noalias-arithmetic")
             if policy in ("flag-liveness", "flag-liveness-mask") or (selected and index in (52, 49, 46)):
                 source, flags_evidence = flag_liveness(source)
             if policy == "flag-liveness-mask" or (selected and index == 52):
                 source, mask_evidence = flag_read_mask(source)
-            if policy == "flags-local":
-                source, local_evidence = flag_local(source)
-            if policy in ("arithmetic-selected", "flags-arithmetic"):
+            if policy in ("flags-local", "flags-local-noalias", "flags-local-arithmetic", "flags-local-noalias-arithmetic"):
+                # P18 program 44 showed no benefit from flag localization.
+                if not args.final_vu1 or index != 44:
+                    source, local_evidence = flag_local(source)
+            if policy in ("flags-local-noalias", "flags-local-noalias-arithmetic"):
+                source, alias_evidence = private_noalias(source)
+            if policy in ("arithmetic-selected", "flags-arithmetic", "flags-local-arithmetic", "flags-local-noalias-arithmetic"):
                 arithmetic_policy = "native-mul" if index in (28, 44) else "native-mul-add"
             elif policy in exact_policies:
                 arithmetic_policy = "accurate"
@@ -271,7 +282,8 @@ def main():
                 subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
             return item, library, {"ir_sha256": digest(ir), "library_sha256": digest(library), "command": command,
                                    "flag_liveness": flags_evidence, "flag_read_mask": mask_evidence,
-                                   "flag_local": local_evidence, "arithmetic_policy": arithmetic_policy}
+                                   "flag_local": local_evidence, "private_noalias": alias_evidence,
+                                   "arithmetic_policy": arithmetic_policy}
 
         work = [(index, policy) for index in TARGETS.values() for policy in policies if policy != "interpreter"]
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
