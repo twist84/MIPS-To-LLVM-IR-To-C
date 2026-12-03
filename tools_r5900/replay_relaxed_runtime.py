@@ -11,6 +11,7 @@ import sys
 import time
 import zipfile
 
+import vu1_fmac_outline as outline
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -158,7 +159,7 @@ def candidate_inventory(native_archive, native_dir):
     return folder, inventory
 
 
-def execute(args, runner, libraries, plan, auth, env, folder, window, speed, *, frame_dump_interval=0):
+def execute(args, runner, libraries, plan, auth, env, folder, window, speed, *, frame_dump_interval=0, late_end=None):
     folder.mkdir()
     if frame_dump_interval:
         (folder / "frames").mkdir()
@@ -214,7 +215,7 @@ def execute(args, runner, libraries, plan, auth, env, folder, window, speed, *, 
         matches = re.findall(r"(?m)^VU1 background backoff: suppressed=(\d+) bypassed=(\d+)\r?$", stderr)
         require(len(matches) == 1, "missing background backoff counters")
         backoff_counts = dict(zip(("suppressed", "bypassed"), map(int, matches[0])))
-    late = late_execution_window(folder / "stderr.log", args.max_dispatches, 35000000,
+    late = late_execution_window(folder / "stderr.log", late_end or args.max_dispatches, 35000000,
                                  require_presents=window)
     state = normalize(report)
     # Keep raw reports and all diagnostics. Compare guest architecture
@@ -252,9 +253,10 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
+    parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
     parser.add_argument("--preflight-only", action="store_true",
                         help="authenticate all retained inputs without building or executing")
     args = parser.parse_args()
@@ -275,6 +277,16 @@ def main():
         created = True
         accepted = optimized.accepted_receipt(args.evidence)
         prior_image = None
+        p6 = args.suite == "vu1-outline"
+        candidates = {}
+        if p6:
+            require(args.p5_prior is not None, "VU1 outlining requires --p5-prior")
+            p5, prior_image = outline.prior(args.p5_prior)
+            require(p5["inputs"] == accepted["inputs"] and
+                    host.without_runner(p5["authentication"]) == host.without_runner(accepted["authentication"]) and
+                    p5["library_sha256"] == accepted["library_sha256"]["pgo"], "P5 retained workload differs")
+            summary["p5_prior_sha256"] = outline.P5_SHA
+            summary["p5_control_raw_sha256"] = prior_image
         if args.suite == "iop-quantum":
             require(args.p4_prior is not None, "IOP quantum suite requires --p4-prior")
             p4, prior_image = read_p4(args.p4_prior)
@@ -294,6 +306,8 @@ def main():
             args.guest_dir / ("guest-pgo-" + arm) / "use" / "game-translated.dll",
             accepted["library_sha256"]["pgo"][arm]) for arm in optimized.ARMS)
         native, inventory = candidate_inventory(args.native_prior, args.native_dir)
+        if p6:
+            require(p5["native_inventory"] == inventory, "P5 native inventory differs")
         pad = recording_script(args.recording.read_text(encoding="utf-8", errors="replace"))
         rtc = int(accepted["environment"]["PS2_RTC_FIXED_UTC"])
         env = replay.replay_environment(args.memcard, pad, rtc)
@@ -336,13 +350,21 @@ def main():
             print("Preflight passed; no host build or execution requested", flush=True)
             return 0
 
+        if p6:
+            require(args.host_pgo == "fresh", "VU1 outline requires matched host PGO")
+            candidates, summary["native_outline"] = outline.prepare(
+                native, inventory, args.native_prior, compiler, profdata, args.out)
+
         def logged(command, name):
             with (args.out / (name + ".log")).open("wb") as output:
                 subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=True)
 
-        def build(label, mode, profile=None):
+        def build(label, mode, profile=None, manifest=None):
             command = [*config, "-DEE_HOST_RUNTIME_PGO=" + mode,
                        "-DEE_HOST_RUNTIME_PGO_DATA=" + (str(profile) if profile else "")]
+            if manifest is not None:
+                command = [item for item in command if not item.startswith("-DEE_VU1_AOT_STATIC_MANIFEST=")]
+                command.append("-DEE_VU1_AOT_STATIC_MANIFEST=" + str(manifest))
             compile_command = ["cmake", "--build", str(args.out / "host-build"), "--config",
                                "Release", "--target", "ee_game_runner", "--parallel",
                                str(args.jobs), "--verbose"]
@@ -362,6 +384,9 @@ def main():
                     replay.digest(runner) == summary["runners"][label]["sha256"] and
                     host.dependencies(runner) == summary["runners"][label]["dependencies"],
                     "experiment input identity changed")
+            if label in candidates:
+                candidate_dir, candidate_hashes = candidates[label]
+                require(inventory_hashes(candidate_dir) == candidate_hashes, "candidate inventory changed")
             plan, auth = launch.authenticate(args.elf, args.pair, args.pair_patch_dir,
                                              args.generation, args.data_patch_dir, groups, runner, True,
                                              pair_validator=validator)
@@ -393,14 +418,66 @@ def main():
         auth = authenticate(runner, label)
         summary["authentication"] = auth
         controls = {}
-        cases = p5_matrix() if args.suite == "iop-quantum" else matrix()
+        runners = {"field-join": (runner, label)}
+        eligible = []
+        if p6:
+            from vu1_register_pilot import cmake_cache
+            def host_objects():
+                return {p.relative_to(args.out / "host-build").as_posix(): replay.digest(p)
+                        for p in (args.out / "host-build").rglob("*.obj") if p.is_file()}
+            host_before = host_objects()
+            require(bool(host_before), "missing host object evidence")
+            summary["host_object_sha256"] = host_before
+            for arm, (folder, hashes) in candidates.items():
+                manifest = folder / "vu1-objects.cmake"
+                changed = build(arm, "USE", profile, manifest)
+                cache = cmake_cache(args.out / "host-build" / "CMakeCache.txt")
+                require(host_objects() == host_before and replay.digest(profile) == summary["profile_sha256"] and
+                        cache["EE_HOST_RUNTIME_PGO"][1] == "USE" and
+                        Path(cache["EE_HOST_RUNTIME_PGO_DATA"][1]).resolve() == profile and
+                        Path(cache["EE_VU1_AOT_STATIC_MANIFEST"][1]).resolve() == manifest and
+                        summary["runners"][arm]["dependencies"] == summary["runners"][label]["dependencies"] and
+                        summary["runners"][arm]["sha256"] != summary["runners"][label]["sha256"],
+                        "native candidate relink changed host inputs or failed to change executable")
+                runners[arm] = (changed, arm)
+            require(len({summary["runners"][tag]["sha256"] for _, tag in runners.values()}) == len(runners),
+                    "candidate runners are not distinct")
+            summary["deterministic_runs"] = []
+            reference = None
+            for arm, (binary, tag) in runners.items():
+                current = authenticate(binary, tag)
+                folder = args.out / ("deterministic-" + arm)
+                print("P6 deterministic gate:", arm, flush=True)
+                row, state = execute(args, binary, libraries, plan_path, current, env, folder, False, 0,
+                                     late_end=39500000)
+                row.update(arm=arm, folder=folder.name, runner_sha256=current["runner_sha256"])
+                if reference is None:
+                    reference = row, state
+                row["comparison"] = compare(row, state, *reference)
+                c = row["comparison"]
+                row["exact"] = (c["guest_report_match"] and c["trace_match"] and c["raw_image_match"] and
+                                c["fields_delta"] == 0 and c["instruction_attempts_delta"] == 0 and
+                                c["activation_match"] and row["display_sha256"] == reference[0]["display_sha256"])
+                summary["deterministic_runs"].append(row)
+                require(authenticate(binary, tag) == current, "deterministic inputs changed")
+                if arm != "field-join" and row["exact"]:
+                    eligible.append(arm)
+            require(bool(eligible), "all P6 native candidates failed deterministic gate")
+            summary["eligible_arms"] = eligible
+        cases = outline.matrix(eligible) if p6 else p5_matrix() if args.suite == "iop-quantum" else matrix()
         for group, repeat, name, window, speed, flags in cases:
             if args.suite not in ("all", group):
                 continue
             folder = args.out / f"{group}-{repeat}-{name}"
             print("Relaxed runtime:", folder.name, flush=True)
-            row, state = execute(args, runner, libraries, plan_path, auth, dict(env, **flags),
-                                 folder, window, speed)
+            active_runner, active_label = runners[name] if p6 else (runner, label)
+            active_auth = authenticate(active_runner, active_label) if p6 else auth
+            row, state = execute(args, active_runner, libraries, plan_path, active_auth, dict(env, **flags),
+                                 folder, window, speed, late_end=39500000 if p6 else None)
+            if p6:
+                row.update(runner_sha256=active_auth["runner_sha256"], p5_raw_image_match=row["raw_sha256"] == prior_image)
+                require(row["presentation"]["window_present_succeeded"] == row["fields"] and
+                        row["presentation"]["skipped_window_fields"] == 0, "P6 requires full presentation")
             row.update(group=group, repeat=repeat, arm=name, flags=flags,
                        folder=folder.name, speed_percent=speed)
             if group not in controls:
@@ -415,9 +492,27 @@ def main():
                         (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"),
                         quantum)
             summary["runs"].append(row)
-            require(authenticate(runner, label) == auth, "authentication changed after execution")
+            require(authenticate(active_runner, active_label) == active_auth, "authentication changed after execution")
             # Continue after evidence differences; they are the experiment.
             # Hard runtime failures stop the matrix rather than claim speed.
+        if p6:
+            # Profile separately; do not include attribution runs in throughput means.
+            summary["attribution_runs"] = []
+            for arm in ["field-join", *eligible]:
+                binary, tag = runners[arm]
+                current = authenticate(binary, tag)
+                folder = args.out / ("attribution-" + arm)
+                flags = dict(next(outline.matrix([]))[-1], PS2_RUNTIME_PROFILE="1",
+                             PS2_PROFILE_IOP_SERVICE="1", PS2_PROFILE_EE_PHASES="1",
+                             PS2_VU1_WORKER_PROFILE="1", PS2_VU1_NATIVE_OVERLAP_PROFILE="1",
+                             PS2_VU1_WORKER_PROFILE_WINDOW="35000000,39500000")
+                print("P6 attribution:", arm, flush=True)
+                row, _ = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
+                                 folder, True, 0, late_end=39500000)
+                row.update(arm=arm, folder=folder.name, runner_sha256=current["runner_sha256"])
+                summary["attribution_runs"].append(row)
+                require(authenticate(binary, tag) == current, "attribution inputs changed")
+            require(replay.digest(profile) == summary["profile_sha256"], "host profile changed")
         summary["means"] = {
             group + "/" + name: {
                 "guest_fields_per_second": statistics.mean(r["late"]["guest_fields_per_second"] for r in rows),
@@ -438,7 +533,11 @@ def main():
             with zipfile.ZipFile(str(args.out) + ".zip", "x", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
                 for path in sorted(args.out.rglob("*")):
                     if path.is_file() and not path.is_relative_to(args.out / "host-build"):
-                        archive.write(path, path.relative_to(args.out))
+                        relative = path.relative_to(args.out)
+                        if relative.parts[0].startswith("inventory-") and relative.parts[1:] not in (
+                                ("program_52.obj",), ("ir", "program_52.ll")):
+                            continue
+                        archive.write(path, relative)
             print("Replay archive:", str(args.out) + ".zip", flush=True)
     return 1 if summary["error"] else 0
 

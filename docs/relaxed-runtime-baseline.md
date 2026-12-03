@@ -123,7 +123,7 @@ P5 adds opt-in PS2_IOP_IDLE_SERVICE_QUANTUM=1..64 (1 default). A known strictly 
 
 ## P5 result — reject idle IOP service quantum
 
-Reported retail evidence: relaxed-runtime-p5.zip (8/8 completed; archive hash not independently reverified in this continuation). Full-presentation field join remains the control.
+Reported retail evidence: relaxed-runtime-p5.zip (8/8 completed; SHA-256 07ec355f750428a138bf5f00b55102b99ad73e9e984c6be26893b5d9e40c7913; ZIP CRC and all eight raw report, raw and display image hashes independently reverified). Full-presentation field join remains the control.
 
 | Quantum | Late fields/s | Runtime (s) | Mean kernel invocations (millions) |
 | --- | ---: | ---: | ---: |
@@ -137,3 +137,11 @@ All deferred arms cleared outstanding debt but advanced additional guest fields 
 ## P6 — native VU1 and critical-path attribution
 
 The P3 native program at entry PC 0x730, library index 52, attempted 204,568,298 pairs and accounted for 5.795 s of 9.975 s compiled worker execution (~58.1%). The accepted P6e.4f inventory already uses Zen 2-specific compilation. Before selecting a transformation, authenticate the exact retained program IR/object and inventory receipt, inspect disassembly and review prior CLZ, alignment-shift, Booth and register experiments. Do not repeat rejected candidates. Worker and runner times overlap; improvement in worker CPU time alone does not establish improvement in guest field throughput. Keep full presentation and field fences, quantum 1, and separate throughput from instrumented critical-path attribution. Require unchanged unrelated objects, isolated experimental artifacts, matched controls and retail functional evidence. Target 59.94 fields/s (71.93 headroom); P5 control 42.89 fields/s needs ~39.8% improvement to reach nominal.
+
+### P6a — specialised FMAC outlining
+
+The exact accepted program 52 IR SHA-256 is `49410c10243278034cd183524553e608cdb094b5ba5e8d72e67139425d509cc4`; native object is `905c14bda1585b287c2cb914f052dc455c40fa91a5099082afb6ba65e056044b`. P6e.4f archive contains the accepted Zen 2 assembly (9,176-byte stack frame; 4,173 RSP-relative operands; 612 spill/2,960 reload annotations). P44 inventory has different IR and object hashes. P43 alignment shift and P45 Booth signed digit regress late throughput by 1.74% and 2.57%. No repetition of those arithmetic candidates.
+
+The new P6a driver specialises `vu_fmac4` by its literal operation at 74 call sites (ADD 1, SUB 3, MUL 23, MADD 46, MSUB 1), outlines multiply, MAC and all operations separately, and proves that reversing the call rewrites and removing the added definitions restores the original IR. Original helpers and guest ABI remain unchanged. A remote LLVM 17 Windows/Zen2 cross-compile reduced the control object from 137104 bytes to 131673/102790/101795; main function stack operands 4137 to 3803/2587/3099. Native helper differential prototype passed 1,250,000 vectors at each O0 and O3 on remote Linux. Actual LLVM 22 Windows admission requires exact accepted object reproduction, toolchain hashes, target, arithmetic probes and unchanged inventory outside program 52 IR/object. No guest instruction changes or production overwrite.
+
+`replay_relaxed_runtime.py --suite vu1-outline --p5-prior <P5 ZIP>` builds fresh host PGO once and relinks each candidate with the same host objects and profile; requires exact current deterministic replay before candidate throughput. Two reversed full-presentation field-join passes plus separate attribution runs, using 35M–39.5M measurement bounds. Rejected deterministic arms do not enter throughput. P6a is screening; intermediate field capture and locked audio validation for any winner are P6b, and no default promotion or full-speed claim is made. Native candidates and Windows retail results pending.

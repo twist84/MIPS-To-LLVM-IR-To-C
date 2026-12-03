@@ -109,6 +109,34 @@ class RelaxedMatrixTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             iop_quantum_evidence(log.replace("max_deferred_debt=7", "max_deferred_debt=8"), 8)
 
+    def test_p6_outline_reversible_and_isolated(self):
+        import vu1_fmac_outline as outline
+        fixture = ("define internal i32 @vu_fmac4(i32 %op, i32 %a) alwaysinline {\n"
+                   "entry:\n  %result = add i32 %op, %a\n  ret i32 %result\n}\n"
+                   "define i32 @caller() {\nentry:\n" +
+                   "".join(f"  %r{op}_{i} = call i32 @vu_fmac4(i32 {op}, i32 1)\n"
+                           for op, count in outline.OPS.items() for i in range(count)) +
+                   "  ret i32 0\n}\n")
+        for arm, ops in outline.ARMS.items():
+            changed = outline.outline(fixture, ops)
+            for op in outline.OPS:
+                self.assertEqual(changed.count(f"@vu_fmac4_op{op}("),
+                                 outline.OPS[op] + 1 if op in ops else 0)
+            self.assertIn("define internal i32 @vu_fmac4(i32 %op, i32 %a) alwaysinline", changed)
+            self.assertIn("define i32 @caller()", changed)
+        with self.assertRaises(ValueError):
+            outline.outline(fixture.replace("@vu_fmac4(i32 3,", "@vu_fmac4(i32 %dynamic,", 1), (3,))
+        with self.assertRaises(ValueError):
+            outline.transform(fixture.encode(), "outline-all")
+        rows = list(outline.matrix(list(outline.ARMS)))
+        self.assertEqual(len(rows), 8)
+        self.assertEqual([x[2] for x in rows[:4]], list(reversed([x[2] for x in rows[4:]])))
+        self.assertTrue(all(x[3] and x[4] == 0 and x[5]["PS2_IOP_IDLE_SERVICE_QUANTUM"] == "1"
+                            for x in rows))
+        self.assertEqual(outline.assembly_metrics(
+            "ee_vu1_program_52:\n.seh_stackalloc 16\n\tmovq\t(%rsp), %rax # Reload\n# -- End function\n")
+            ["stack_bytes"], 16)
+
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
                    "fields": 60, "instruction_attempts": 100, "activation": "x"}
