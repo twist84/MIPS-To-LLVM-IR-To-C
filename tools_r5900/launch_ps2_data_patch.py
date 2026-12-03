@@ -25,7 +25,7 @@ def authenticate(elf, pair, pair_patches, generation, data_patches, groups, runn
         raise ValueError('no CRC-matched data PNACH')
     raw = source.read_bytes()
     selected = parse_pnach(raw)
-    record = runtime.validate_pair(pair, elf, pair_patches)
+    record = runtime.validate_pair(pair, elf, pair_patches, runtime=True)
     metadata, reference = audit.original_inventory(generation, identity)
     inputs = record['inputs']
     if (inputs['projection']['original_elf'] != identity or

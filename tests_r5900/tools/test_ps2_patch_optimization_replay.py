@@ -14,6 +14,10 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(base["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"], "1")
         arms = dict(replay.ARMS)
         self.assertEqual(arms["control"], arms["control-repeat"])
+        focused = dict(replay.IDLE_CONFIRMATION_ARMS)
+        self.assertEqual(focused["control"], focused["control-repeat"])
+        self.assertEqual(focused["idle"], focused["idle-repeat"])
+        self.assertEqual(focused["idle"], arms["idle"])
         self.assertEqual(replay.policy_env(base, arms["combined"])["PS2_IDLE_SKIP"], "1")
         self.assertNotIn("PS2_IDLE_SKIP", base)
         with tempfile.TemporaryDirectory() as temp:

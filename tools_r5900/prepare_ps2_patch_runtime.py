@@ -64,19 +64,48 @@ def validate_link(directory, inputs, arm):
         raise ValueError(f'{arm} runtime pair link receipt mismatch')
 
 
-def validate_pair(pair, elf, patches):
+def link_identity_matches(recorded, current, *, runtime=False):
+    if recorded == current:
+        return True
+    if not runtime:
+        return False
+    # Runtime admission does not rebuild either library. Keep every
+    # source, script, compiler and linker path/hash, option and target
+    # comparison. Only the already-recorded build environment strings
+    # may differ. Never execute a compiler selected by a receipt.
+    if recorded.keys() != current.keys() or 'toolchain' not in recorded:
+        return False
+    if any(recorded[key] != current[key] for key in recorded if key != 'toolchain'):
+        return False
+    old, new = recorded['toolchain'], current['toolchain']
+    if old.keys() != new.keys() or old.get('schema') != 'ee-link-toolchain-v1':
+        return False
+    if any(old[key] != new[key] for key in old if key != 'environment'):
+        return False
+    before, after = old.get('environment'), new.get('environment')
+    return (isinstance(before, dict) and isinstance(after, dict) and
+            before.keys() == after.keys() and
+            all(isinstance(value, str) for env in (before, after) for value in env.values()))
+
+
+def validate_pair(pair, elf, patches, *, runtime=False):
     pub.digest(pair, 'runtime-pair.json')
     record = ir.read_json(pair / 'runtime-pair.json')
     inputs = record['inputs']
     game, projection = pub.authenticate_projection(elf, patches, pair)
-    preparers = {ir.digest(Path(__file__))}
+    # Exact prior preparer bytes (LF and CRLF) are compatible with the
+    # unchanged plan/publication format. This is not a wildcard.
+    preparers = {ir.digest(Path(__file__)),
+                 '0a373b5251092f61eeae75cc832c3d1d48134c5d730bd4c34530d4b517507ca8',
+                 '1539d36582e68a3367dcb8596fd9506d108bcfbfa6dcd8f7fbcdc8839ae55a1c'}
     if projection.get('schema') == 'ps2-static-patch-projection-v1':
         preparers.add('102bc027d1066e57cc4f0bc6fb2903c66465483aa18d42a3cd18118e9fdef1a2')
     if (record['schema'] != SCHEMA or record['complete'] is not True or
             record['runtime_launch_allowed'] is not False or record['key'] != digest_json(inputs) or
             pair.name != 'runtime-pair-' + record['key'][:24] or inputs['game'] != game or
             inputs['projection'] != projection or inputs['target'] != pub.native_identity(inputs['opt']) or
-            inputs['link'] != pub.link_identity() or inputs['preparer'] not in preparers or
+            not link_identity_matches(inputs['link'], pub.link_identity(), runtime=runtime) or
+            inputs['preparer'] not in preparers or
             record['files'] != {name: pub.digest(pair, name) for name in FILES} or
             record['files']['original.elf'] != projection['original_elf']['sha256'] or
             record['files']['patched.elf'] != projection['projected_elf']['sha256'] or

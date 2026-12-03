@@ -14,6 +14,32 @@ import prepare_ps2_patch_runtime as runtime
 
 
 class RuntimePairTests(unittest.TestCase):
+    def test_runtime_link_identity(self):
+        recorded = {'sources': {'a.h': 'hash'}, 'publisher': 'publisher', 'linker': 'linker',
+                    'toolchain': {'schema': 'ee-link-toolchain-v1',
+                                  'compiler': {'path': 'clang++', 'sha256': 'hash'},
+                                  'linkers': [{'path': 'link', 'sha256': 'hash'}],
+                                  'platform': 'win32', 'data_dispatch': True,
+                                  'environment': {'PATH': 'old', 'LIB': 'old'}}}
+        current = deepcopy(recorded)
+        current['toolchain']['environment']['PATH'] = 'new'
+        self.assertFalse(runtime.link_identity_matches(recorded, current))
+        self.assertTrue(runtime.link_identity_matches(recorded, current, runtime=True))
+        for key in ('sources', 'publisher', 'linker'):
+            bad = deepcopy(current)
+            bad[key] = 'changed'
+            self.assertFalse(runtime.link_identity_matches(recorded, bad, runtime=True))
+        for key in ('compiler', 'linkers', 'platform', 'data_dispatch'):
+            bad = deepcopy(current)
+            bad['toolchain'][key] = 'changed'
+            self.assertFalse(runtime.link_identity_matches(recorded, bad, runtime=True))
+        bad = deepcopy(current)
+        bad['toolchain']['environment']['EXTRA'] = 'changed'
+        self.assertFalse(runtime.link_identity_matches(recorded, bad, runtime=True))
+        bad = deepcopy(current)
+        bad['toolchain']['environment']['PATH'] = None
+        self.assertFalse(runtime.link_identity_matches(recorded, bad, runtime=True))
+
     def test_plan_subset(self):
         row = {'address': '0x00100000', 'old_word': '0x12345678', 'new_word': '0x00000000',
                'timing': 1, 'executable': True, 'status': 'file_backed'}

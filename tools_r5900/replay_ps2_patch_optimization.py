@@ -34,6 +34,12 @@ ARMS = (
     ("combined", (1, 1, 1, 1, 1)),
     ("control-repeat", (1, 0, 0, 0, 0)),
 )
+IDLE_CONFIRMATION_ARMS = (
+    ("control", (1, 0, 0, 0, 0)),
+    ("idle", (1, 0, 0, 1, 0)),
+    ("idle-repeat", (1, 0, 0, 1, 0)),
+    ("control-repeat", (1, 0, 0, 0, 0)),
+)
 FLAGS = ("PS2_EE_DIRECT_DISPATCH", "PS2_EE_SUCCESSOR_LINKS", "PS2_EE_REUSE_EVENT_BUDGET",
          "PS2_IDLE_SKIP", "PS2_PROFILE_HORIZON")
 
@@ -194,6 +200,8 @@ def main():
     parser.add_argument("--rtc", type=int, required=True)
     parser.add_argument("--max-dispatches", type=int, default=40000000)
     parser.add_argument("--timeout-seconds", type=int, default=600)
+    parser.add_argument("--matrix", choices=("screen", "idle-confirmation"), default="screen",
+                        help="Full screening or focused repeated patched idle comparison")
     parser.add_argument("--window", action="store_true", help="Also measure actual window presentation")
     args = parser.parse_args()
     summary = {"schema": "ps2-patched-optimization-replay-v1", "runs": [],
@@ -225,7 +233,7 @@ def main():
         env = replay_environment(args.memcard, pad, args.rtc)
         summary.update(authentication=receipt, inputs=fixed, runner_dependencies=dependencies,
                        environment={k: v for k, v in env.items() if k.startswith(("PS2_", "EE_WEBGPU_"))},
-                       max_dispatches=args.max_dispatches, window=args.window,
+                       max_dispatches=args.max_dispatches, window=args.window, matrix=args.matrix,
                        disc_folder=str(args.disc_folder), disc_contents_hashed=False)
 
         def check_inputs():
@@ -235,7 +243,7 @@ def main():
                 raise ValueError("authenticated replay inputs changed")
 
         reference = None
-        for name, policy in ARMS:
+        for name, policy in (ARMS if args.matrix == "screen" else IDLE_CONFIRMATION_ARMS):
             check_inputs()
             print("Patched optimization replay:", name, flush=True)
             row, evidence = run_arm(args, args.out / name, plan_path, receipt, env, policy)

@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 
-def make_elf(path, increment):
+def make_elf(path, increment, poll=False):
     image = bytearray(0x150)
     image[:7] = b'\x7fELF\x01\x01\x01'
     struct.pack_into('<HHIIIIIHHHHHH', image, 16, 2, 8, 1, 0x100008, 52, 0, 0, 52, 32, 1, 0, 0, 0)
@@ -20,6 +20,11 @@ def make_elf(path, increment):
     words = {8: 0x0c040010, 12: 0, 16: 0x3c080040, 20: 0x3c090010,
              24: 0x2508ffff, 28: 0x1500fffe, 32: 0, 36: 0x0c040010, 40: 0,
              44: 0x02001021, 48: 8, 52: 0x8d230080, 64: 0x26100000 | increment, 68: 0x03e00008, 72: 0}
+    if poll:
+        # LUI t1; LW t0,0x80(t1); BEQ t0,zero,header; NOP.
+        # First delivered VBlank writes the BSS flag via the data plan.
+        words.update({16: 0x3c090010, 20: 0x8d280080, 24: 0x1100fffe,
+                      28: 0, 32: 0})
     for offset, word in words.items():
         struct.pack_into('<I', image, 0x100 + offset, word)
     path.write_bytes(image)
@@ -161,6 +166,39 @@ def main():
         assert recovered.stdout.count('EE data patch VSync: activated') == 1
         assert 'EE patch VSync summary: active=1 fields=2 words=1' in recovered.stdout
         assert 'EE data patch VSync summary: fields=2 writes=3' in recovered.stdout
+        # Positive idle-skip regression: a pure RAM poll exits when the
+        # combined patch writes the flag on the first delivered field.
+        # Compare the actual guest exit reason, not just terminal pixels.
+        poll_libraries = {}
+        for arm, increment in (('original', 1), ('patched', 2)):
+            elf = root / f'poll-{arm}.elf'
+            ir = root / f'poll-{arm}-ir'
+            objects = root / f'poll-{arm}-objects'
+            library = root / ('poll-' + arm + suffix)
+            make_elf(elf, increment, poll=True)
+            run([args.recomp, elf, ir], 0)
+            run([sys.executable, args.tools / 'verify_ir.py', ir / '*.ll', f'--emit-dir={objects}',
+                 '--emit-opt=0', '--jobs=1'], 0)
+            run([sys.executable, args.tools / 'link_native_objects.py', ir / 'ee_functions.json', objects,
+                 library, '--source-root', args.source_root, '--data-dispatch'], 0)
+            poll_libraries[arm] = library
+        poll_original = [args.runner, root / 'poll-original.elf', poll_libraries['original']]
+        poll_patch = [patch[0], f'--patch-vsync-library={poll_libraries["patched"]}', *data_option, '--trace']
+        reference, reference_state = replay('poll-control', poll_original, 3, 1, poll_patch,
+                                            budget=4096, settings=restart_settings)
+        accelerated, accelerated_state = replay(
+            'poll-idle', poll_original, 3, 1, poll_patch, budget=4096,
+            settings=dict(restart_settings, PS2_IDLE_SKIP='1'))
+        for key in ('gpr_lo', 'final_pc', 'dispatches', 'history', 'scheduler_yields',
+                    'guest_instruction_attempts', 'reference_instruction_slots', 'ee_cycles'):
+            assert reference_state[key] == accelerated_state[key], (key, reference_state, accelerated_state)
+        assert accelerated_state['gpr_lo'][3] == 0x12345678
+        traces = lambda result: [line for line in result.stdout.splitlines() if line.startswith('dispatch=')]
+        assert traces(reference) and traces(reference) == traces(accelerated)
+        import re
+        idle_counts = re.search(r'EE idle skip: slices=(\d+) charged_instructions=(\d+) mispredictions=(\d+)',
+                                accelerated.stderr)
+        assert idle_counts and int(idle_counts[1]) > 0 and int(idle_counts[2]) > 0 and int(idle_counts[3]) == 0
     print('EE executable VSync native transition passed')
 
 
