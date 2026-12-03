@@ -14,6 +14,29 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_retail_entry_overlay_coverage(self):
+        import ee_retail_entries as entries
+        from ee_replay_targets import TARGETS
+        marker = "EE independent entries: 8 validated patched entry/owner pairs\n"
+        rows = "".join(f"EE independent entry: pc={pc:08x} owner={owner:08x} invocations=7\n"
+                       for pc, owner in TARGETS)
+        result = entries.coverage(marker + rows, "inline")
+        self.assertEqual(len(result), 8)
+        self.assertEqual(sum(r["invocations"] for r in result.values()), 56)
+        self.assertEqual(entries.coverage("", "retail"), {})
+        for bad in (rows, marker + rows.replace("invocations=7", "invocations=0", 1),
+                    marker + rows + rows.splitlines()[0] + "\n"):
+            with self.assertRaises(ValueError):
+                entries.coverage(bad, "control-O3")
+        with self.assertRaises(ValueError):
+            entries.coverage(marker + rows, "retail")
+        self.assertEqual(entries.flags(Path("overlays"), "retail"), {})
+        self.assertIn("PS2_EE_INDEPENDENT_LIBRARY", entries.flags(Path("overlays"), "inline"))
+        matrix = list(entries.rotated())
+        self.assertEqual(len(matrix), 9)
+        self.assertEqual({arm for round_no, arm in matrix if round_no == 1},
+                         set(entries.ARMS))
+
     def test_ee_entry_timing_receipt(self):
         import replay_ee_entry_timing as timing
         case = {"entry": 0x00178de8, "owner": 0x00178de8, "events": 5}
