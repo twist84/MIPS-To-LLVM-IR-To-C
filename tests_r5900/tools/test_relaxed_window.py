@@ -5,7 +5,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from replay_relaxed_window import audio_evidence, compare_frames, matrix, p3_matrix
+from replay_relaxed_window import (audio_evidence, compare_frames, matrix, p3_matrix, p4_matrix,
+                                   iop_kernel_evidence, verify_p4_markers)
 
 
 class RelaxedWindowTests(unittest.TestCase):
@@ -40,6 +41,41 @@ class RelaxedWindowTests(unittest.TestCase):
         profile = [row for row in rows if row[0] == "attribution"]
         self.assertEqual([row[2] for row in profile], ["deterministic", "field-join"])
         self.assertTrue(all(row[-1]["PS2_RUNTIME_PROFILE"] == "1" for row in profile))
+
+    def test_p4_matrix(self):
+        rows = list(p4_matrix())
+        self.assertEqual(len(rows), 15)
+        first = [row[2:] for row in rows if row[:2] == ("throughput", 1)]
+        second = [row[2:] for row in rows if row[:2] == ("throughput", 2)]
+        self.assertEqual(first, list(reversed(second)))
+        for name, window, speed, dump, audio, flags in first:
+            self.assertEqual((window, speed, dump, audio), (True, 0, 0, False))
+            self.assertEqual(flags["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"], "0")
+            self.assertNotIn("PS2_GS_PRESENT_INTERVAL", flags)
+            self.assertNotIn("PS2_RUNTIME_PROFILE", flags)
+            self.assertNotIn("PS2_VU1_JOIN_AT_FIELD", flags)
+        self.assertEqual(rows[-1][-1]["PS2_PROFILE_IOP_KERNEL"], "1")
+        self.assertEqual(rows[-1][0], "attribution")
+
+    def test_p4_markers_and_iop_kernel_evidence(self):
+        stdout = "VU1 background poll stride: 2\nEE fastmem quad: enabled (128-bit physical RAM)\n"
+        verify_p4_markers(stdout, "", {"PS2_VU1_BACKGROUND_POLL_STRIDE": "2",
+                                       "PS2_EE_FASTMEM_QUAD": "1"})
+        with self.assertRaises(ValueError):
+            verify_p4_markers(stdout, "", {"PS2_VU1_BACKGROUND_POLL_STRIDE": "4"})
+        with self.assertRaises(ValueError):
+            verify_p4_markers(stdout, "", {"PS2_VU1_BACKGROUND_POLL_STRIDE": "2",
+                                           "PS2_EE_FASTMEM_SCALAR": "1"})
+        phases = ("wake_irq", "ready", "idle_deadline", "idle_advance",
+                  "guest_context", "guest_cpu")
+        log = "\n".join(f"IOP kernel profile: kind={kind} phase={phase} "
+                        "sampled_batches=100 calls=90 ns=2500"
+                        for kind in ("no_guest", "guest") for phase in phases)
+        self.assertEqual(len(iop_kernel_evidence(log)), 12)
+        with self.assertRaises(ValueError):
+            iop_kernel_evidence(log + "\n" + log)
+        with self.assertRaises(ValueError):
+            iop_kernel_evidence(log.splitlines()[0])
 
     def test_audio(self):
         log = ("IOP host audio: status=active produced=8 queued=8 consumed=6 dropped=0 "

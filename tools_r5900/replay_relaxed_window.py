@@ -17,6 +17,7 @@ from replay_relaxed_runtime import compare, execute, require, validate_retained_
 
 PRIOR_SHA = "162ea4be62c4bea8c6cfbc581cfed8435c2f1b16fa781b4a18bb70eedef8bc49"
 P2_SHA = "a3d28bd4f1e1b2befc0ccd98a25932a3f29a9c300511345731c2f71ff0e99eb0"
+P3_SHA = "387ffbd741b560ff7e8c6a66122a6fbd06e8af0d190399221501621ce03b5af5"
 FIELD_JOIN = {"PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN": "0",
               "PS2_VIF1_DETERMINISTIC_BATCH": "0"}
 
@@ -60,12 +61,87 @@ def p3_matrix():
         yield "attribution", 1, name, True, 0, 0, False, dict(flags, **profile)
 
 
+def p4_matrix():
+    arms = (
+        ("field-join", FIELD_JOIN),
+        ("poll-stride2", dict(FIELD_JOIN, PS2_VU1_BACKGROUND_POLL_STRIDE="2")),
+        ("poll-stride4", dict(FIELD_JOIN, PS2_VU1_BACKGROUND_POLL_STRIDE="4")),
+        ("fastmem-quad", dict(FIELD_JOIN, PS2_EE_FASTMEM_QUAD="1")),
+        ("fastmem-all", dict(FIELD_JOIN, PS2_EE_FASTMEM_WORD="1",
+                            PS2_EE_FASTMEM_SCALAR="1", PS2_EE_FASTMEM_QUAD="1")),
+        ("lean-reporting", dict(FIELD_JOIN, PS2_REPORT_SNAPSHOT_MS="60000",
+                               PS2_REPORT_CLOCK_STRIDE="4096")),
+        ("idle-lookup", dict(FIELD_JOIN, PS2_EE_SKIP_INELIGIBLE_IDLE_LOOKUP="1")),
+    )
+    for repeat, order in enumerate((arms, tuple(reversed(arms))), 1):
+        for name, flags in order:
+            yield "throughput", repeat, name, True, 0, 0, False, flags
+    yield "attribution", 1, "field-join", True, 0, 0, False, dict(
+        FIELD_JOIN, PS2_RUNTIME_PROFILE="1", PS2_PROFILE_IOP_SERVICE="1",
+        PS2_PROFILE_IOP_KERNEL="1", PS2_PROFILE_EE_PHASES="1",
+        PS2_VU1_WORKER_PROFILE="1")
+
+
+def iop_kernel_evidence(stderr):
+    rows = {}
+    for kind, phase, batches, calls, ns in re.findall(
+            r"(?m)^IOP kernel profile: kind=(no_guest|guest) phase=(\w+) "
+            r"sampled_batches=(\d+) calls=(\d+) ns=(\d+)\r?$", stderr):
+        key = kind + "/" + phase
+        require(key not in rows, "duplicate IOP kernel attribution phase")
+        rows[key] = {"sampled_batches": int(batches), "calls": int(calls),
+                     "ns": int(ns)}
+    phases = ("wake_irq", "ready", "idle_deadline", "idle_advance",
+              "guest_context", "guest_cpu")
+    require(set(rows) == {kind + "/" + phase for kind in ("no_guest", "guest")
+                          for phase in phases}, "incomplete IOP kernel attribution")
+    for kind in ("no_guest", "guest"):
+        require(len({rows[kind + "/" + phase]["sampled_batches"]
+                     for phase in phases}) == 1, "inconsistent IOP sample counts")
+    return rows
+
+
+def verify_p4_markers(stdout, stderr, flags):
+    lines = stdout.splitlines()
+    stride = flags.get("PS2_VU1_BACKGROUND_POLL_STRIDE", "1")
+    require("VU1 background poll stride: " + stride in lines, "poll stride differs")
+    for key, prefix in (
+            ("PS2_EE_FASTMEM_WORD", "EE fastmem word: enabled"),
+            ("PS2_EE_FASTMEM_SCALAR", "EE fastmem scalar: enabled"),
+            ("PS2_EE_FASTMEM_QUAD", "EE fastmem quad: enabled")):
+        if flags.get(key) == "1":
+            require(any(line.startswith(prefix) for line in lines),
+                    "requested fastmem path not configured: " + key)
+    if flags.get("PS2_REPORT_SNAPSHOT_MS"):
+        require("EE report snapshots: every 60000 ms (native dispatch slice unchanged)"
+                in stderr.splitlines() and "EE report clock stride: 4096" in lines,
+                "reporting cadence differs")
+
+
 def read_prior(path, destination, phase="p2"):
-    require(replay.digest(path) == (P2_SHA if phase == "p3" else PRIOR_SHA),
+    require(replay.digest(path) == {"p2": PRIOR_SHA, "p3": P2_SHA, "p4": P3_SHA}[phase],
             "prior archive identity differs")
     with zipfile.ZipFile(path) as archive:
         require(archive.testzip() is None, "P1 archive CRC failure")
-        if phase == "p3":
+        if phase == "p4":
+            receipt = json.loads(archive.read("relaxed-p3.json"))
+            require(receipt["schema"] == "ps2-relaxed-runtime-p3-v1" and
+                    receipt["error"] is None and receipt["prior_sha256"] == P2_SHA and
+                    len(receipt["runs"]) == 12, "P3 matrix incomplete")
+            controls = [row for row in receipt["runs"]
+                        if row["suite"] == "throughput" and row["arm"] == "field-join"]
+            require(len(controls) == 2 and all(row["fields"] == 2508 and
+                    row["comparison"]["raw_image_match"] for row in controls),
+                    "P3 field-join control differs")
+            for row in receipt["runs"]:
+                folder = row["folder"]
+                require(host.sha_bytes(archive.read(folder + "/report.json")) == row["report_sha256"] and
+                        host.sha_bytes(archive.read(folder + "/gs-webgpu.ppm")) == row["raw_sha256"] and
+                        host.sha_bytes(archive.read(folder + "/gs-webgpu-display.ppm")) ==
+                        row["display_sha256"], "P3 archived report or image differs")
+            receipt["runners"] = {"use": receipt["runner"]}
+            receipt["source"] = receipt["runner_source"]
+        elif phase == "p3":
             receipt = json.loads(archive.read("relaxed-window.json"))
             require(receipt["schema"] == "ps2-relaxed-window-validation-v1" and
                     receipt["error"] is None and receipt["prior_sha256"] == PRIOR_SHA and
@@ -147,11 +223,12 @@ def main():
                  "disc-folder", "memcard", "recording", "guest-dir", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--phase", choices=("p2", "p3"), default="p2")
+    parser.add_argument("--phase", choices=("p2", "p3", "p4"), default="p2")
     args = parser.parse_args()
     args.max_dispatches = 40000000
-    summary = {"schema": ("ps2-relaxed-window-validation-v1" if args.phase == "p2" else
-                          "ps2-relaxed-runtime-p3-v1"), "runs": [], "error": None,
+    schemas = {"p2": "ps2-relaxed-window-validation-v1", "p3": "ps2-relaxed-runtime-p3-v1",
+               "p4": "ps2-relaxed-runtime-p4-v1"}
+    summary = {"schema": schemas[args.phase], "runs": [], "error": None,
                "performance_accepted": False, "functional_review_required": True}
     created = False
     try:
@@ -204,12 +281,12 @@ def main():
                if not key.startswith(("PS2_", "EE_WEBGPU_")) and key != "LLVM_PROFILE_FILE"}
         env.update(prior["environment"], PS2_MEMCARD=str(args.memcard))
         summary.update(source=source, runner_source=prior["source"],
-                       prior_sha256=P2_SHA if args.phase == "p3" else PRIOR_SHA,
+                       prior_sha256={"p2": PRIOR_SHA, "p3": P2_SHA, "p4": P3_SHA}[args.phase],
                        authentication=auth, inputs=fixed, library_sha256=prior["library_sha256"],
                        environment=prior["environment"], runner=prior["runners"]["use"],
                        disc_contents_hashed=False)
         controls, frame_controls = {}, {}
-        cases = p3_matrix() if args.phase == "p3" else matrix()
+        cases = {"p2": matrix, "p3": p3_matrix, "p4": p4_matrix}[args.phase]()
         for suite, repeat, name, window, speed, dump, audio, flags in cases:
             folder = args.out / f"{suite}-{repeat}-{name}"
             print("Relaxed window validation:", folder.name, flush=True)
@@ -223,8 +300,14 @@ def main():
                 report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
                 require(report["runtime_profile"]["enabled"] is True, "missing attribution profile")
                 row["runtime_profile"] = report["runtime_profile"]
-            row["audio"] = audio_evidence((folder / "stdout.log").read_text(
-                encoding="utf-8", errors="replace"))
+                if args.phase == "p4":
+                    row["iop_kernel"] = iop_kernel_evidence((folder / "stderr.log").read_text(
+                        encoding="utf-8", errors="replace"))
+            stdout = (folder / "stdout.log").read_text(encoding="utf-8", errors="replace")
+            if args.phase == "p4":
+                verify_p4_markers(stdout, (folder / "stderr.log").read_text(
+                    encoding="utf-8", errors="replace"), flags)
+            row["audio"] = audio_evidence(stdout)
             if suite not in controls:
                 controls[suite] = (row, state)
             control, control_state = controls[suite]
@@ -254,7 +337,8 @@ def main():
         print("Relaxed window validation stopped:", error, file=sys.stderr)
     finally:
         if created:
-            receipt_name = "relaxed-window.json" if args.phase == "p2" else "relaxed-p3.json"
+            receipt_name = {"p2": "relaxed-window.json", "p3": "relaxed-p3.json",
+                            "p4": "relaxed-p4.json"}[args.phase]
             (args.out / receipt_name).write_text(json.dumps(summary, indent=2) + "\n",
                                                         encoding="utf-8")
             with zipfile.ZipFile(str(args.out) + ".zip", "x", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
