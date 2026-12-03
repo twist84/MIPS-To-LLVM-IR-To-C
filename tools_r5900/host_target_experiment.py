@@ -17,6 +17,7 @@ RELEASE = "-DCMAKE_CXX_FLAGS_RELEASE="
 ALLOWED_CHANGES = {
     "tools_r5900/replay_relaxed_runtime.py", "tools_r5900/host_target_experiment.py",
     "tests_r5900/tools/test_relaxed_runtime.py", "docs/relaxed-runtime-baseline.md",
+    "tools_r5900/host_opt_experiment.py", "tools_r5900/replay_relaxed_host_validation.py",
 }
 
 

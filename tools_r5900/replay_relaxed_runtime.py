@@ -14,6 +14,7 @@ import zipfile
 import vu1_fmac_outline as outline
 import spu2_phase_experiment as phase
 import host_target_experiment as target
+import host_opt_experiment as host_opt
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -255,13 +256,15 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
     parser.add_argument("--p6-prior", type=Path, help="authenticated P6a repair archive for spu2-phase")
     parser.add_argument("--p7-prior", type=Path, help="authenticated P7 archive for host-target")
     parser.add_argument("--p8-prior", type=Path, help="authenticated P8 archive for host-fp")
+    parser.add_argument("--p9-prior", type=Path, help="P9 profile and build evidence for host-opt")
+    parser.add_argument("--p10-prior", type=Path, help="P10 exact runner confirmation for host-opt")
     parser.add_argument("--preflight-only", action="store_true",
                         help="authenticate all retained inputs without building or executing")
     args = parser.parse_args()
@@ -286,10 +289,17 @@ def main():
         candidates = {}
         p7 = args.suite == "spu2-phase"
         p9 = args.suite == "host-fp"
-        p8 = args.suite == "host-target" or p9
+        p11 = args.suite == "host-opt"
+        p8 = args.suite == "host-target" or p9 or p11
         require((args.host_pgo == "retained") == p8, "retained host PGO is exclusive to host target experiments")
         if p8:
-            if p9:
+            if p11:
+                require(args.p9_prior is not None and args.p10_prior is not None, "P11 requires P9 and P10 archives")
+                p7_data, p7_ref, prior_image, retained_profile = host_opt.read_prior(
+                    args.p9_prior, args.p10_prior, args.out / "runner-use")
+                summary["p10_prior_sha256"] = host_opt.P10_SHA
+                summary["p9_prior_sha256"] = replay.digest(args.p9_prior)
+            elif p9:
                 require(args.p8_prior is not None, "P9 requires the authenticated P8 archive")
                 p7_data, p7_ref, prior_image, retained_profile = target.read_p8(args.p8_prior)
                 summary["p8_prior_sha256"] = target.P8_SHA
@@ -400,7 +410,7 @@ def main():
                 subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=True)
 
         def build(label, mode, profile=None, manifest=None, target_arm=None):
-            base_config = target.build_config(config, target_arm, p9) if target_arm is not None else config
+            base_config = (host_opt.config(config, target_arm) if p11 else target.build_config(config, target_arm, p9)) if target_arm is not None else config
             command = [*base_config, "-DEE_HOST_RUNTIME_PGO=" + mode,
                        "-DEE_HOST_RUNTIME_PGO_DATA=" + (str(profile) if profile else "")]
             if manifest is not None:
@@ -413,8 +423,9 @@ def main():
             logged(command, label + "-configure")
             logged(compile_command, label + "-build")
             if target_arm is not None:
-                summary.setdefault("host_target_compile_evidence", {})[target_arm] = target.build_evidence(
-                    (args.out / (label + "-build.log")).read_text(encoding="utf-8", errors="replace"), target_arm, p9)
+                log = (args.out / (label + "-build.log")).read_text(encoding="utf-8", errors="replace")
+                summary.setdefault("host_target_compile_evidence", {})[target_arm] = (
+                    host_opt.compile_evidence(log, target_arm) if p11 else target.build_evidence(log, target_arm, p9))
             runner = save_runner(args.out / "host-build", args.out / ("runner-" + label))
             summary["runners"][label] = {"sha256": replay.digest(runner),
                                          "dependencies": host.dependencies(runner)}
@@ -453,7 +464,13 @@ def main():
             profile.write_bytes(retained_profile)
             summary["profile_sha256"] = replay.digest(profile)
             require(summary["profile_sha256"] == p7_data["profile_sha256"], "retained P7 profile differs")
-            runner = build("use", "USE", profile, target_arm="field-join")
+            if p11:
+                runner = args.out / "runner-use" / "ee_game_runner.exe"
+                summary["runners"]["use"] = p7_data["runners"]["zen2-no-fma"]
+                summary["retained_control_build"] = p7_data["build_commands"]["zen2-no-fma"]
+                summary["host_target_compile_evidence"] = {"field-join": p7_data["host_target_compile_evidence"]["zen2-no-fma"]}
+            else:
+                runner = build("use", "USE", profile, target_arm="field-join")
             label = "use"
         elif args.host_pgo == "fresh":
             training = build("training", "GENERATE")
@@ -524,7 +541,7 @@ def main():
         if p8:
             require(summary["runners"][label]["dependencies"] == p7_data["runners"]["use"]["dependencies"],
                     "P8 control dependencies differ from P7")
-            for arm in (target.P9_ARMS if p9 else target.ARMS):
+            for arm in (host_opt.ARMS if p11 else target.P9_ARMS if p9 else target.ARMS):
                 if arm != "field-join":
                     binary = build(arm, "USE", profile, target_arm=arm)
                     require(summary["runners"][arm]["dependencies"] == summary["runners"][label]["dependencies"] and
@@ -537,7 +554,7 @@ def main():
             for arm, (binary, tag) in runners.items():
                 current = authenticate(binary, tag)
                 folder = args.out / ("deterministic-" + arm)
-                print("P9 deterministic gate:" if p9 else "P8 deterministic gate:", arm, flush=True)
+                print("P11 deterministic gate:" if p11 else "P9 deterministic gate:" if p9 else "P8 deterministic gate:", arm, flush=True)
                 flags = phase.flags("field-join", False)
                 row, state = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
                                      folder, False, 0, late_end=39500000)
@@ -562,7 +579,7 @@ def main():
                                                           row["display_sha256"] == previous["display_sha256"])
                 if arm != "field-join" and row["exact"] and not (p9 and arm == "host-zen2"):
                     eligible.append(arm)
-            require(bool(eligible) or p9, "all P8 candidates failed deterministic gate")
+            require(bool(eligible) or p9 or p11, "all host candidates failed deterministic gate")
             summary["eligible_arms"] = eligible
         if p7:
             summary["deterministic_runs"] = []
@@ -592,7 +609,7 @@ def main():
                     eligible.append(arm)
             require(bool(eligible), "all P7 candidates failed deterministic gate")
             summary["eligible_arms"] = eligible
-        cases = (target.matrix(eligible, p9) if p8 else phase.matrix(eligible) if p7 else outline.matrix(eligible) if p6 else
+        cases = (host_opt.matrix(eligible) if p11 else target.matrix(eligible, p9) if p8 else phase.matrix(eligible) if p7 else outline.matrix(eligible) if p6 else
                  p5_matrix() if args.suite == "iop-quantum" else matrix())
         for group, repeat, name, window, speed, flags in cases:
             if args.suite not in ("all", group):
@@ -653,7 +670,7 @@ def main():
                     flags.update(phase.flags(arm, True), PS2_PROFILE_IOP_KERNEL="1")
                 if p8:
                     flags.update(phase.flags("field-join", True), PS2_PROFILE_IOP_KERNEL="1")
-                print("P9 attribution:" if p9 else "P8 attribution:" if p8 else "P7 attribution:" if p7 else "P6 attribution:", arm, flush=True)
+                print("P11 attribution:" if p11 else "P9 attribution:" if p9 else "P8 attribution:" if p8 else "P7 attribution:" if p7 else "P6 attribution:", arm, flush=True)
                 row, _ = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
                                  folder, True, 0, late_end=39500000)
                 row.update(arm=arm, folder=folder.name, runner_sha256=current["runner_sha256"])

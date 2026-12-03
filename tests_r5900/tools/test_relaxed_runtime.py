@@ -273,6 +273,25 @@ class RelaxedMatrixTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             p10.throughput_summary(samples[:-1])
 
+    def test_p11_host_opt_isolation(self):
+        import host_opt_experiment as opt
+        base = ["cmake", "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG", "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG"]
+        for arm, flag in opt.ARMS.items():
+            self.assertEqual(opt.config(base, arm), [base[0],
+                "-DCMAKE_CXX_FLAGS_RELEASE=" + flag + " -DNDEBUG -march=znver2 -mno-fma", base[2]])
+            log = "\n".join("clang++ " + flag + " -march=znver2 -mno-fma -flto=thin "
+                            "-fprofile-instr-use=p -Werror=profile-instr-out-of-date -c " + name
+                            for name in ("ee_game_runner_main.cpp", "iop_kernel.cpp"))
+            self.assertEqual(len(opt.compile_evidence(log, arm)), 2)
+            with self.assertRaises(ValueError):
+                opt.compile_evidence(log.replace(" -c ", " -O0 -c "), arm)
+            with self.assertRaises(ValueError):
+                opt.compile_evidence(log.replace("-mno-fma", "-mfma"), arm)
+        rows = list(opt.matrix(["host-o2", "host-os"]))
+        self.assertEqual(len(rows), 6)
+        self.assertEqual([r[2] for r in rows[:3]], list(reversed([r[2] for r in rows[3:]])))
+        self.assertTrue(all(r[5] == rows[0][5] and r[3] and r[4] == 0 for r in rows))
+
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
                    "fields": 60, "instruction_attempts": 100, "activation": "x"}

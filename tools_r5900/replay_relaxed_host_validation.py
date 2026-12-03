@@ -76,9 +76,9 @@ def read_prior(path, destination):
         for tag, receipt in prior["runners"].items():
             target.build_evidence(archive.read(tag + "-build.log").decode("utf-8", errors="replace"),
                                   "field-join" if tag == "use" else tag, True)
-            selected = tag in ARMS.values()
-            folder = destination / ("runner-" + tag)
+            selected = destination is not None and tag in ARMS.values()
             if selected:
+                folder = destination / ("runner-" + tag)
                 folder.mkdir()
             hashes = {"ee_game_runner.exe": receipt["sha256"], **receipt["dependencies"]}
             for name, expected in hashes.items():
