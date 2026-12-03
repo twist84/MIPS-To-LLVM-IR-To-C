@@ -785,6 +785,8 @@ class Launcher(ttk.Frame):
         }
         self.patch_selections = settings["patch_preview_selections"]
         self.patch_catalogue = None
+        # Saved selections never constitute launch consent.
+        self.patch_launch_mode = tk.StringVar(value="Unpatched")
         self.patch_status = tk.StringVar(value="Refresh to inspect the selected game's PNACH.")
         self.disc = self.fields["disc"]
         self.card = self.fields["card"]
@@ -837,7 +839,7 @@ class Launcher(ttk.Frame):
             (self.setup, "Game"), (self.game_view, "Game window"),
             (self.performance, "Performance"),
             (self.limits, "Limits and diagnostics"),
-            (self.runtime, "Runtime"), (self.patches, "Patches (preview)"),
+            (self.runtime, "Runtime"), (self.patches, "Patches"),
             (self.direct, "Direct command"),
         ):
             tab.columnconfigure(1, weight=1)
@@ -1091,7 +1093,7 @@ class Launcher(ttk.Frame):
     def create_patch_preview(self):
         page = self.patches
         page.rowconfigure(2, weight=1)
-        ttk.Label(page, text="Read-only patch selection preview. Launch remains unpatched.",
+        ttk.Label(page, text="Select groups independently. Patched launch requires authenticated prepared artifacts. Changes apply only to the next fresh process.",
                   wraplength=720).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
         ttk.Label(page, text="PNACH directory").grid(row=1, column=0, sticky="w")
         ttk.Entry(page, textvariable=self.fields["patch_directory"]).grid(
@@ -1120,10 +1122,18 @@ class Launcher(ttk.Frame):
         self.patch_tree.bind("<<TreeviewSelect>>", self.update_patch_preview)
         ttk.Button(page, text="Refresh", command=self.refresh_patch_preview).grid(
             row=4, column=0, sticky="w", pady=6)
-        ttk.Button(page, text="Save preview selection", command=self.save_patch_preview).grid(
+        ttk.Button(page, text="Save selection", command=self.save_patch_preview).grid(
             row=4, column=1, sticky="w", pady=6)
         ttk.Label(page, textvariable=self.patch_status, wraplength=720).grid(
             row=5, column=0, columnspan=3, sticky="w")
+        ttk.Label(page, text="Patch launch mode").grid(row=6, column=0, sticky="w", pady=(6, 0))
+        ttk.Combobox(page, textvariable=self.patch_launch_mode,
+                     values=("Unpatched", "Authenticated", "Optimized (retained)"),
+                     state="readonly").grid(row=6, column=1, sticky="ew", pady=(6, 0))
+        ttk.Label(page, text="Authenticated: existing runner (Direct command executable). "
+                  "Optimized: accepted retained experiment binaries. Both use live input, "
+                  "unlimited speed, disabled audio and discard memory card writes.",
+                  wraplength=720).grid(row=7, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
     def inspect_current_patches(self):
         directory = self.fields["patch_directory"].get().strip()
@@ -1140,7 +1150,7 @@ class Launcher(ttk.Frame):
         try:
             catalogue = self.inspect_current_patches()
             if catalogue is None:
-                self.patch_status.set("No CRC-matched PNACH found. Launch remains unpatched.")
+                self.patch_status.set("No CRC-matched PNACH found. Patched launch unavailable.")
                 return
             self.patch_catalogue = catalogue
             saved = self.patch_selections.get(catalogue.key, [])
@@ -1174,7 +1184,7 @@ class Launcher(ttk.Frame):
             aspect = selected["aspect"] or "unchanged"
             self.patch_status.set(
                 f"{self.patch_catalogue.game}: {len(selected['groups'])} selected; "
-                f"aspect preview: {aspect}. Ownership/authentication pending. Launch remains unpatched.")
+                f"aspect preview: {aspect}. Ownership and artifacts are authenticated at patched launch.")
         except ValueError as error:
             self.patch_status.set(f"Selection refused: {error}")
 
@@ -1186,7 +1196,7 @@ class Launcher(ttk.Frame):
                 raise ValueError("ELF or PNACH changed; refresh the catalogue.")
             self.patch_selections[current.key] = selected["groups"]
             self.persist_settings()
-            self.patch_status.set("Preview selection saved for these exact ELF/PNACH bytes. Launch remains unpatched.")
+            self.patch_status.set("Selection saved for these exact ELF/PNACH bytes. Launch mode is independent.")
         except (OSError, ValueError) as error:
             self.patch_status.set(f"Could not save patch preview: {error}")
 
@@ -1560,6 +1570,29 @@ class Launcher(ttk.Frame):
                    EE_WEBGPU_DEINTERLACE=DEINTERLACE_MODES[self.fields["deinterlace"].get()])
         return ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", *args]
 
+    def patched_game_command(self):
+        if self.mode.get() not in ("Automatic", "Full replay") or not self.window.get():
+            raise ValueError("Patched launch requires Full replay or Automatic and the game window.")
+        selected = self.selected_patch_preview()
+        current = self.inspect_current_patches()
+        if current is None or current.key != self.patch_catalogue.key:
+            raise ValueError("ELF or PNACH changed; refresh the patch catalogue.")
+        if not selected["groups"]:
+            raise ValueError("Select patch groups or choose Unpatched launch mode.")
+        self.patch_selections[current.key] = selected["groups"]
+        disc = Path(self.disc.get()).expanduser().resolve()
+        directory = Path(self.fields["patch_directory"].get()).expanduser().resolve()
+        command = [sys.executable, str(ROOT / "tools_r5900" / "launch_ps2_gui_patch.py"),
+                   "--disc-folder", str(disc), "--patch-dir", str(directory),
+                   "--catalogue-key", current.key, "--mode",
+                   "optimized" if self.patch_launch_mode.get() == "Optimized (retained)" else "authenticated",
+                   "--runner", str(Path(self.executable.get()).expanduser().resolve())]
+        for group in selected["groups"]:
+            command += ["--group", group]
+        if self.card.get().strip():
+            command += ["--memcard", str(Path(self.card.get()).expanduser().resolve())]
+        return command
+
     def toggle_launch(self):
         if self.process is None:
             self.launch()
@@ -1660,6 +1693,8 @@ class Launcher(ttk.Frame):
                     tool, self.direct_values(tool), self.tool_extra[tool].get("1.0", "end-1c")
                 )
                 command = direct_command(tool, self.executable.get(), arguments, help_only)
+            elif self.patch_launch_mode.get() != "Unpatched":
+                command = self.patched_game_command()
             else:
                 command = self.game_command(env)
             embed_game = (

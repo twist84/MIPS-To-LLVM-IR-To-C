@@ -19,6 +19,9 @@ on:
       - 'tools_r5900/replay_ps2_patch_guest_pgo.py'
       - 'tools_r5900/replay_ps2_patch_pipeline.py'
       - 'tools_r5900/launch_ps2_optimized_patch.py'
+      - 'tools_r5900/launch_ps2_gui.py'
+      - 'tools_r5900/launch_ps2_gui_patch.py'
+      - 'tests_r5900/tools/test_ps2_gui_patch.py'
       - 'tests_r5900/tools/test_ps2_optimized_patch.py'
       - 'tests_r5900/tools/test_ps2_patch_pipeline.py'
       - 'tools_r5900/ee_ir_pgo.py'
@@ -66,6 +69,9 @@ on:
       - 'tools_r5900/replay_ps2_patch_guest_pgo.py'
       - 'tools_r5900/replay_ps2_patch_pipeline.py'
       - 'tools_r5900/launch_ps2_optimized_patch.py'
+      - 'tools_r5900/launch_ps2_gui.py'
+      - 'tools_r5900/launch_ps2_gui_patch.py'
+      - 'tests_r5900/tools/test_ps2_gui_patch.py'
       - 'tests_r5900/tools/test_ps2_optimized_patch.py'
       - 'tests_r5900/tools/test_ps2_patch_pipeline.py'
       - 'tools_r5900/ee_ir_pgo.py'
@@ -130,6 +136,7 @@ jobs:
       - run: python -W error tests_r5900/tools/test_ps2_patch_guest_pgo.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_pipeline.py
       - run: python -W error tests_r5900/tools/test_ps2_optimized_patch.py
+      - run: python -W error tests_r5900/tools/test_ps2_gui_patch.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_matched.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_publication.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_runtime_pair.py
