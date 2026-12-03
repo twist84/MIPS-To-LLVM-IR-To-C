@@ -214,6 +214,27 @@ class RelaxedMatrixTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             target.build_evidence(log.splitlines()[0], "host-zen2")
 
+    def test_p9_host_fp_isolation(self):
+        import host_target_experiment as target
+        generic = ["cmake", "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG"]
+        for arm, flag in target.P9_ARMS.items():
+            expected = generic[1] + (" " + flag if flag else "")
+            self.assertEqual(target.build_config(generic, arm, True), [generic[0], expected])
+            log = "\n".join("clang++ -O3 -flto=thin -fprofile-instr-use=p "
+                            "-Werror=profile-instr-out-of-date " + flag + " -c " + name
+                            for name in ("ee_game_runner_main.cpp", "iop_kernel.cpp"))
+            self.assertEqual(len(target.build_evidence(log, arm, True)), 2)
+            with self.assertRaises(ValueError):
+                target.build_evidence(log.replace(" -c ", " -ffast-math -c "), arm, True)
+        with self.assertRaises(ValueError):
+            target.build_config(generic + ["-DCMAKE_CXX_FLAGS=-ffp-contract=fast"], "zen2-no-contract", True)
+        rows = list(target.matrix(["zen2-no-contract", "zen2-no-fma"], True))
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all(r[0] == "host-fp" for r in rows))
+        self.assertEqual([r[2] for r in rows[:3]], list(reversed([r[2] for r in rows[3:]])))
+        with self.assertRaises(ValueError):
+            list(target.matrix(["host-zen2"], True))
+
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
                    "fields": 60, "instruction_attempts": 100, "activation": "x"}
