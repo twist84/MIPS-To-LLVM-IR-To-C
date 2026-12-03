@@ -140,6 +140,25 @@ class AutotestsHarness(unittest.TestCase):
         self.assertEqual(len(names), 55)
         self.assertEqual(set(names), {case["name"] for case in tests})
 
+    def test_ci_shard_artifact_patterns_isolate_policies(self):
+        import fnmatch
+        import re
+        workflow = (at.ROOT / ".github/workflows/ps2autotests_r5900.yml").read_text()
+        upload = re.search(r"^\s+name: (ps2autotests-.*matrix\.shard\.group.*)$",
+                           workflow, re.MULTILINE).group(1)
+        download = re.search(r"^\s+pattern: (ps2autotests-.*)$",
+                             workflow, re.MULTILINE).group(1)
+        policies = ("reference", "native-mul", "native-mul-add")
+        groups = ("ee", "fpu", "simd", "dma", "kernel", "vu")
+        artifacts = {policy: [upload.replace("${{ matrix.policy }}", policy)
+                              .replace("${{ matrix.shard.group }}", group)
+                              for group in groups] for policy in policies}
+        for policy in policies:
+            pattern = download.replace("${{ matrix.policy }}", policy)
+            self.assertEqual(set(fnmatch.filter(
+                [name for names in artifacts.values() for name in names], pattern)),
+                set(artifacts[policy]))
+
     def test_prebuilt_tools_require_matching_revision_and_hashes(self):
         hashes = {"ee_recomp": "a", "ee_game_runner": "b"}
         with tempfile.TemporaryDirectory() as directory:
