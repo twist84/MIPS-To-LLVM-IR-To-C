@@ -158,6 +158,33 @@ class RelaxedMatrixTest(unittest.TestCase):
             "ee_vu1_program_52:\n.seh_stackalloc 16\n\tmovq\t(%rsp), %rax # Reload\n# -- End function\n")
             ["stack_bytes"], 16)
 
+    def test_p7_phase_matrix_and_coverage(self):
+        import spu2_phase_experiment as phase
+        arms = ["spu2-block-clock", "spu2-phase-clock"]
+        rows = list(phase.matrix(arms))
+        self.assertEqual(len(rows), 6)
+        self.assertEqual([r[2] for r in rows[:3]], list(reversed([r[2] for r in rows[3:]])))
+        for _, _, arm, window, speed, flags in rows:
+            self.assertTrue(window)
+            self.assertEqual(speed, 0)
+            self.assertEqual(flags["PS2_IOP_IDLE_SERVICE_QUANTUM"], "1")
+            self.assertEqual(flags["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"], "0")
+            self.assertEqual(flags["PS2_SPU2_PHASE_CLOCK"], str(int(arm == arms[1])))
+            self.assertEqual(flags["PS2_SPU2_CLOCK_FAST_PATH"], str(int(arm == arms[0])))
+            self.assertNotIn("PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN", phase.flags(arm, False))
+        base = "IOP SPU2 clock fast path: enabled=0 advances=0\n"
+        self.assertEqual(phase.coverage(base, "field-join")["phase_advances"], 0)
+        self.assertEqual(phase.coverage(base + "IOP SPU2 phase clock: enabled=1 advances=123\n",
+                                       arms[1])["phase_advances"], 123)
+        self.assertEqual(phase.coverage("IOP SPU2 clock fast path: enabled=1 advances=12\n",
+                                       arms[0])["block_advances"], 12)
+        with self.assertRaises(ValueError):
+            phase.coverage(base, arms[1])
+        with self.assertRaises(ValueError):
+            phase.coverage(base + "IOP SPU2 phase clock: enabled=1 advances=0\n", arms[1])
+        with self.assertRaises(ValueError):
+            list(phase.matrix(["field-join"]))
+
     def test_differences_are_evidence(self):
         control = {"trace": {"samples": 1}, "raw_sha256": "a",
                    "fields": 60, "instruction_attempts": 100, "activation": "x"}

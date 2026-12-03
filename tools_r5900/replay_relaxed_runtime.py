@@ -12,6 +12,7 @@ import time
 import zipfile
 
 import vu1_fmac_outline as outline
+import spu2_phase_experiment as phase
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -253,10 +254,11 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
+    parser.add_argument("--p6-prior", type=Path, help="authenticated P6a repair archive for spu2-phase")
     parser.add_argument("--preflight-only", action="store_true",
                         help="authenticate all retained inputs without building or executing")
     args = parser.parse_args()
@@ -279,6 +281,14 @@ def main():
         prior_image = None
         p6 = args.suite == "vu1-outline"
         candidates = {}
+        p7 = args.suite == "spu2-phase"
+        if p7:
+            require(args.p6_prior is not None and args.host_pgo == "fresh", "P7 requires P6a archive and fresh PGO")
+            p6_data, p6_ref, prior_image = phase.read_prior(args.p6_prior)
+            require(p6_data["inputs"] == accepted["inputs"] and
+                    host.without_runner(p6_data["authentication"]) == host.without_runner(accepted["authentication"]) and
+                    p6_data["library_sha256"] == accepted["library_sha256"]["pgo"], "P6a retained workload differs")
+            summary["p6_prior_sha256"] = phase.P6_SHA
         if p6:
             require(args.p5_prior is not None, "VU1 outlining requires --p5-prior")
             p5, prior_image = outline.prior(args.p5_prior)
@@ -308,6 +318,8 @@ def main():
         native, inventory = candidate_inventory(args.native_prior, args.native_dir)
         if p6:
             require(p5["native_inventory"] == inventory, "P5 native inventory differs")
+        if p7:
+            require(p6_data["native_inventory"] == inventory, "P6a native inventory differs")
         pad = recording_script(args.recording.read_text(encoding="utf-8", errors="replace"))
         rtc = int(accepted["environment"]["PS2_RTC_FIXED_UTC"])
         env = replay.replay_environment(args.memcard, pad, rtc)
@@ -464,7 +476,36 @@ def main():
                     eligible.append(arm)
             require(bool(eligible), "all P6 native candidates failed deterministic gate")
             summary["eligible_arms"] = eligible
-        cases = outline.matrix(eligible) if p6 else p5_matrix() if args.suite == "iop-quantum" else matrix()
+        if p7:
+            summary["deterministic_runs"] = []
+            reference = None
+            for arm in phase.ARMS:
+                folder = args.out / ("deterministic-" + arm)
+                print("P7 deterministic gate:", arm, flush=True)
+                flags = phase.flags(arm, False)
+                row, state = execute(args, runner, libraries, plan_path, auth, dict(env, **flags),
+                                     folder, False, 0, late_end=39500000)
+                row.update(arm=arm, folder=folder.name, flags=flags, runner_sha256=auth["runner_sha256"])
+                row["clock_coverage"] = phase.coverage(
+                    (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), arm)
+                if reference is None:
+                    require(all(row[k] == p6_ref[k] for k in (
+                        "trace", "raw_sha256", "display_sha256", "fields", "instruction_attempts", "activation")),
+                        "P7 deterministic control differs from P6a")
+                    reference = row, state
+                c = compare(row, state, *reference)
+                row["comparison"] = c
+                row["exact"] = (c["guest_report_match"] and c["trace_match"] and c["raw_image_match"] and
+                                c["fields_delta"] == 0 and c["instruction_attempts_delta"] == 0 and
+                                c["activation_match"] and row["display_sha256"] == reference[0]["display_sha256"])
+                summary["deterministic_runs"].append(row)
+                require(authenticate(runner, label) == auth, "P7 deterministic inputs changed")
+                if arm != "field-join" and row["exact"]:
+                    eligible.append(arm)
+            require(bool(eligible), "all P7 candidates failed deterministic gate")
+            summary["eligible_arms"] = eligible
+        cases = (phase.matrix(eligible) if p7 else outline.matrix(eligible) if p6 else
+                 p5_matrix() if args.suite == "iop-quantum" else matrix())
         for group, repeat, name, window, speed, flags in cases:
             if args.suite not in ("all", group):
                 continue
@@ -473,11 +514,18 @@ def main():
             active_runner, active_label = runners[name] if p6 else (runner, label)
             active_auth = authenticate(active_runner, active_label) if p6 else auth
             row, state = execute(args, active_runner, libraries, plan_path, active_auth, dict(env, **flags),
-                                 folder, window, speed, late_end=39500000 if p6 else None)
+                                 folder, window, speed, late_end=39500000 if p6 or p7 else None)
             if p6:
                 row.update(runner_sha256=active_auth["runner_sha256"], p5_raw_image_match=row["raw_sha256"] == prior_image)
                 require(row["presentation"]["window_present_succeeded"] == row["fields"] and
                         row["presentation"]["skipped_window_fields"] == 0, "P6 requires full presentation")
+            if p7:
+                row.update(runner_sha256=active_auth["runner_sha256"],
+                           p6_raw_image_match=row["raw_sha256"] == prior_image,
+                           clock_coverage=phase.coverage(
+                               (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), name))
+                require(row["presentation"]["window_present_succeeded"] == row["fields"] and
+                        row["presentation"]["skipped_window_fields"] == 0, "P7 requires full presentation")
             row.update(group=group, repeat=repeat, arm=name, flags=flags,
                        folder=folder.name, speed_percent=speed)
             if group not in controls:
@@ -495,21 +543,26 @@ def main():
             require(authenticate(active_runner, active_label) == active_auth, "authentication changed after execution")
             # Continue after evidence differences; they are the experiment.
             # Hard runtime failures stop the matrix rather than claim speed.
-        if p6:
+        if p6 or p7:
             # Profile separately; do not include attribution runs in throughput means.
             summary["attribution_runs"] = []
             for arm in ["field-join", *eligible]:
-                binary, tag = runners[arm]
+                binary, tag = (runner, label) if p7 else runners[arm]
                 current = authenticate(binary, tag)
                 folder = args.out / ("attribution-" + arm)
                 flags = dict(next(outline.matrix([]))[-1], PS2_RUNTIME_PROFILE="1",
                              PS2_PROFILE_IOP_SERVICE="1", PS2_PROFILE_EE_PHASES="1",
                              PS2_VU1_WORKER_PROFILE="1", PS2_VU1_NATIVE_OVERLAP_PROFILE="1",
                              PS2_VU1_WORKER_PROFILE_WINDOW="35000000,39500000")
-                print("P6 attribution:", arm, flush=True)
+                if p7:
+                    flags.update(phase.flags(arm, True), PS2_PROFILE_IOP_KERNEL="1")
+                print("P7 attribution:" if p7 else "P6 attribution:", arm, flush=True)
                 row, _ = execute(args, binary, libraries, plan_path, current, dict(env, **flags),
                                  folder, True, 0, late_end=39500000)
                 row.update(arm=arm, folder=folder.name, runner_sha256=current["runner_sha256"])
+                if p7:
+                    row["clock_coverage"] = phase.coverage(
+                        (folder / "stdout.log").read_text(encoding="utf-8", errors="replace"), arm)
                 summary["attribution_runs"].append(row)
                 require(authenticate(binary, tag) == current, "attribution inputs changed")
             require(replay.digest(profile) == summary["profile_sha256"], "host profile changed")
