@@ -14,6 +14,54 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_isolated_target_selection(self):
+        import ee_replay_targets as targets
+        rows = []
+        for entry, owner in targets.TARGETS:
+            rows.append({"entry": entry, "source_owner": owner, "source_library": 2,
+                         "destination": entry, "target_owner": owner, "target_library": 2,
+                         "type": 2, "rs": 31, "count": 3})
+        chosen = targets.select(rows)
+        self.assertEqual(len(chosen["targets"]), 8)
+        self.assertFalse(chosen["chaining_allowed"])
+        self.assertEqual(chosen["internal_destination_samples"], 15)
+        with self.assertRaisesRegex(ValueError, "lacks bidirectional evidence"):
+            targets.select(rows[:-1])
+
+    def test_ee_isolated_snapshot_delta(self):
+        import ee_replay_targets as targets
+        import struct
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            entry, owner = targets.TARGETS[0]
+            destination = 0x001bd58c
+            for name, pc in (("cpu-before.bin", entry), ("cpu-after.bin", destination)):
+                data = bytearray(1472)
+                struct.pack_into("<I", data, 548, pc)
+                (folder / name).write_bytes(data)
+            for phase in ("before", "after"):
+                (folder / f"vu0-{phase}.bin").write_bytes(bytes(8800))
+                (folder / f"tlb-{phase}.bin").write_bytes(bytes(960))
+                (folder / f"scratch-{phase}.bin").write_bytes(bytes(16384))
+                runtime = [0] * len(targets.RUNTIME_FIELDS)
+                runtime[2] = 100 + (phase == "after")
+                (folder / f"runtime-{phase}.bin").write_bytes(
+                    struct.pack(f"<{len(runtime)}Q", *runtime))
+            with (folder / "ram-before.bin").open("wb") as out:
+                out.truncate(targets.RAM_SIZE)
+            changed = bytes([7]) * targets.PAGE_SIZE
+            delta = struct.pack("<I", 2) + changed
+            (folder / "ram-after-delta.bin").write_bytes(delta)
+            (folder / "trace.csv").write_text(
+                f"attempt,slot,pc,opcode,kind,service\n101,1,{entry},0,0,0\n",
+                encoding="ascii")
+            row = {"entry": entry, "owner": owner, "pc": destination, "events": 1}
+            result = targets.validate_case(folder, row)
+            self.assertEqual(result["changed_ram_pages"], 1)
+            (folder / "ram-after-delta.bin").write_bytes(delta + delta)
+            with self.assertRaisesRegex(ValueError, "duplicated or out of range"):
+                targets.validate_case(folder, row)
+
     def test_ee_feedback_receipt(self):
         import ee_transfer_replay as feedback
         with tempfile.TemporaryDirectory() as temp:
