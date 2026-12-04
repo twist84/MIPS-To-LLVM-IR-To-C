@@ -451,6 +451,31 @@ class PatchJitTest(unittest.TestCase):
                     main()
                 self.assertEqual(result.exception.code, 1)
 
+    def test_reversible_toggle_certificate(self):
+        from prepare_ee_patch_jit import certify_toggle_fields
+        receipt = {"writes": [{"old_word": "0x26100001", "new_word": "0x26100002"}]}
+        records = [{"entry": 0x1000, "original_owner": 0x1000, "new_blocks": []}]
+        certify_toggle_fields([2, 3], receipt, records)
+        for fields in ([1], [3, 2], [2, 2], [0x100000000]):
+            with self.assertRaisesRegex(ValueError, "toggle fields"):
+                certify_toggle_fields(fields, receipt, records)
+        with self.assertRaisesRegex(ValueError, "immediate-only"):
+            certify_toggle_fields([2], {"writes": [{"old_word": "0x08000400",
+                                                   "new_word": "0x08000401"}]}, records)
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            certify_toggle_fields([2], receipt, [dict(records[0], new_blocks=[0x1004])])
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            certify_toggle_fields([2], receipt, [dict(records[0], original_pair={})])
+        self.assertIn("--patch-jit-toggle-field=2",
+                      patch_jit_command("runner", "original", "library", Path("stage"),
+                                        "disc", 128, toggle_fields=[2]))
+        for args in (["--toggle-field", "2"], ["--toggle-field", "2", "--execute", "--allow-injected"],
+                     ["--toggle-field", "2", "--execute", "--data-group", "ram"]):
+            with patch.object(sys, "argv", ["prepare", "game.elf", "--group", "test", *args]):
+                with self.assertRaises(SystemExit) as result:
+                    main()
+                self.assertEqual(result.exception.code, 1)
+
     def test_explicit_launch_gate_and_command(self):
         for options in (["--execute"], ["--bridge", "bridge"], ["--window"],
                         ["--max-dispatches", "3"]):

@@ -180,6 +180,7 @@ def verify_patch_jit(build, bridge):
     verify_patch_jit_idle(build, bridge)
     verify_combined_patch_jit_data(build, bridge)
     verify_patch_jit_discovery(build, bridge)
+    verify_patch_jit_toggle(build, bridge)
 
 
 def verify_injected_patch_jit(build, bridge):
@@ -631,3 +632,78 @@ def verify_patch_jit_discovery(build, bridge):
         assert not differences, differences
         assert control.stdout.count("EE patch VSync: activated") == 1
     print("PASS: ordinary original-only JIT discoveries across patch VBlank, AOT parity and journal isolation")
+
+
+def verify_patch_jit_toggle(build, bridge):
+    """Restore original code on field two, then reactivate on field three."""
+    from prepare_ee_patch_jit import certify_toggle_fields
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PS2_", "SDBZ_", "EE_WEBGPU_"))}
+    env.update(PS2_IDLE_SKIP="0", PS2_PROFILE_HORIZON="0", PS2_HOST_AUDIO="0",
+               PS2_EE_DIRECT_DISPATCH="1", PS2_EE_SUCCESSOR_LINKS="1",
+               PS2_RTC_FIXED_UTC="1167609600")
+    recomp = run_game.native_executable(build, "ee_recomp", "Release")
+    runner = run_game.native_executable(build, "ee_game_runner", "Release")
+    for long_loop, fields, expected in ((False, [2], 2), (True, [2, 3], 3)):
+        with TemporaryDirectory(prefix="ee-native-patch-toggle-") as temporary:
+            root = Path(temporary).resolve()
+
+            def run(command, expected=0, settings=env):
+                result = subprocess.run([str(x) for x in command], env=settings,
+                                        capture_output=True, text=True, timeout=120)
+                assert result.returncode == expected, (command, result.returncode,
+                                                        result.stdout, result.stderr)
+                return result
+
+            original = root / "original.elf"
+            make_elf(original, 1)
+            if long_loop:
+                image = bytearray(original.read_bytes())
+                struct.pack_into("<I", image, 0x110, 0x3c080080)
+                original.write_bytes(image)
+            receipt, projected = projection_report(
+                original.read_bytes(), parse_pnach(b"[code]\npatch=1,EE,20100040,extended,26100002\n"),
+                ["code"], normalize=True, project=True)
+            patched = root / "patched.elf"
+            patched.write_bytes(projected)
+            libraries = {}
+            for arm, elf in (("original", original), ("patched", patched)):
+                ir, objects = root / (arm + "-ir"), root / (arm + "-objects")
+                library = root / (arm + (".dll" if sys.platform == "win32" else ".so"))
+                run([recomp, elf, ir])
+                run([sys.executable, ROOT / "tools_r5900/verify_ir.py", ir / "*.ll",
+                     f"--emit-dir={objects}", "--emit-opt=0", "--jobs=1"])
+                run([sys.executable, ROOT / "tools_r5900/link_native_objects.py",
+                     ir / "ee_functions.json", objects, library,
+                     "--source-root", ROOT / "r5900", "--data-dispatch"])
+                libraries[arm] = library
+            metadata = json.loads((root / "original-ir/ee_functions.json").read_text(encoding="utf-8"))
+            stage = root / "stage"
+            records = stage_replacements(stage, projected, receipt, metadata, recomp, run)
+            certify_toggle_fields(fields, receipt, records)
+            base = [runner, original, libraries["original"], "--hle-startup", "--kseg-ram",
+                    "--sif-poll-limit=2048", "--loop-budget=1000000", "--loop-yield-resumes=16",
+                    "--memcard-discard-writes", "--trace", "--max-dispatches=2048"]
+            plan = [f"--patch-vsync-plan={stage / 'vsync.txt'}"]
+            control = base + (plan + [f"--patch-vsync-library={libraries['patched']}"] if long_loop else [])
+            aot_report = root / "aot.json"
+            a = run(control + [f"--report={aot_report}"], 3)
+            jit = base + plan + [f"--patch-vsync-jit={stage}"]
+            settings = dict(env, PS2_EE_JIT_LIBRARY=str(bridge))
+            jit_report = root / "jit.json"
+            b = run(jit + [f"--patch-jit-toggle-field={field}" for field in fields] +
+                    [f"--report={jit_report}"], 3, settings)
+            a_state, b_state = architectural_report(aot_report), architectural_report(jit_report)
+            assert a_state["gpr_lo"][16] == b_state["gpr_lo"][16] == expected, (a_state, b_state)
+            differences = list(report_differences(a_state, b_state))
+            assert not differences, differences
+            assert [line for line in a.stdout.splitlines() if line.startswith("dispatch=")] == [
+                line for line in b.stdout.splitlines() if line.startswith("dispatch=")]
+            assert "EE patch JIT toggle: field=1 active=1" in b.stdout
+            assert "EE patch JIT toggle: field=2 active=0" in b.stdout
+            if long_loop:
+                assert "EE patch JIT toggle: field=3 active=1" in b.stdout
+            assert f"EE patch JIT toggle summary: completed={len(fields)} requested={len(fields)}" in b.stdout
+            invalid = run(jit + ["--patch-jit-toggle-field=2", "--patch-jit-toggle-field=2"], 2, settings)
+            assert "invalid or unordered patch JIT toggle field" in invalid.stderr
+    print("PASS: reversible immediate-only patch JIT disable/reactivate at VBlank, AOT parity and schedule refusal")
