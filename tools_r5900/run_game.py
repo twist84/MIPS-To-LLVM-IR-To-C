@@ -1567,6 +1567,8 @@ def main(argv=None):
     )
     parser.add_argument("--replay-after-expand", action="store_true",
                         help="Use legacy reboot/replay after each new IR function")
+    parser.add_argument("--jit-progress-file", type=Path,
+                        help="Session-local display receipt for admitted JIT module counts")
     parser.add_argument("--jit-discovery-journal", type=Path,
                         help="Opt-in pre-launch AOT promotion of validated immutable EE discoveries")
     parser.add_argument("--live-full-relink", action="store_true",
@@ -2098,9 +2100,16 @@ def main(argv=None):
             jit_pending = {}
             jit_owned = set()
             if jit_library:
-                from ee_live_jit import stage_miss, collect_admissions
+                from ee_live_jit import stage_miss, collect_admissions, publish_progress
+                jit_aot_count = shared_ir.read_json(metadata_path)["function_count"]
+                jit_admitted_count = 0
+                publish_progress(args.jit_progress_file, jit_aot_count, jit_admitted_count)
                 def poll_jit():
-                    collect_admissions(jit_pending, jit_owned, journal, read_live_request)
+                    nonlocal jit_admitted_count
+                    admitted = collect_admissions(jit_pending, jit_owned, journal, read_live_request)
+                    if admitted:
+                        jit_admitted_count += admitted
+                        publish_progress(args.jit_progress_file, jit_aot_count, jit_admitted_count)
             else:
                 poll_jit = None
             with tempfile.TemporaryDirectory(

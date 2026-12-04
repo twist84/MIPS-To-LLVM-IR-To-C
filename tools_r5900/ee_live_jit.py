@@ -5,6 +5,8 @@ lifted into session-local staging, never into the permanent AOT inventory.
 """
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 import shutil
 
@@ -61,6 +63,7 @@ def stage_miss(folder, pc, recomp, elf, metadata_path, covered, journal, run, mo
 
 
 def collect_admissions(pending, owned, journal, read_ack):
+    admitted = 0
     for sequence, record in list(pending.items()):
         accepted = record["plan"].parent / "accepted.txt"
         if not accepted.is_file():
@@ -73,4 +76,30 @@ def collect_admissions(pending, owned, journal, read_ack):
         journal.record(record["entry"], record["words"], record["ir_sha256"])
         owned.update(record["blocks"])
         del pending[sequence]
+        admitted += 1
         print(f"EE JIT: persisted admitted entry 0x{record['entry']:08x}", flush=True)
+    return admitted
+
+
+def publish_progress(path, aot, admitted):
+    """Publish display-only counts; never change the authoritative AOT map."""
+    if path is None:
+        return
+    path = Path(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="ascii",
+                                         dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump({"aot": aot, "jit": admitted}, stream)
+        os.replace(temporary, path)
+        temporary = None
+    except OSError as exc:
+        # A busy progress reader must not interrupt guest execution.
+        print(f"EE JIT progress unavailable: {exc}", flush=True)
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass

@@ -69,14 +69,16 @@ def main():
         before = hashes(work)
         assert before
         live_report, live_log = folder / "live.json", folder / "live.log"
+        progress = folder / "jit-progress.json"
         code, text = run(candidate + ["--no-recompile", "--auto-expand=1", "--auto-expand-table=0",
-            "--jit-discovery-journal", journal, "--report", live_report],
+            "--jit-discovery-journal", journal, "--jit-progress-file", progress, "--report", live_report],
             dict(env, PS2_EE_JIT_LIBRARY=str(bridge)), live_log)
         assert code == expected_code and live_report.is_file(), text
         assert "EE JIT: resumed guest pc=0x00100030 (no replay)" in text, text
         assert "EE JIT: persisted admitted entry 0x00100030" in text, text
         assert text.count("EE ELF entry") == 1 and text.count("EE trace-entry:") == 1, text
         assert read(metadata)["function_count"] == 1 and hashes(work) == before, text
+        assert read(progress) == {"aot": 1, "jit": 1}
         assert [row["entry"] for row in read(journal)["entries"]] == [0x00100030]
         original_journal = journal.read_bytes()
         promote_report, promote_log = folder / "promoted.json", folder / "promoted.log"

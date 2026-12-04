@@ -94,3 +94,7 @@ Windows SDK relocation: LLVM's imported PDB target may reference an absolute VS 
 ## First Windows retail admission results
 
 At parent 57305103 the neutral retail session admitted and resumed four missing entries (003f9170, 003ff910, 003ff900, 00378cd8) without replay; all four were acknowledged and persisted. The fifth (00379998, 357 supported instructions, 71 blocks) failed ORC materialization because Windows x64 backend-generated __chkstk was not bound. The permanent cache receipt retained 15,805 IR modules. Bind the real toolchain stack probe as a backend-only absolute symbol; keep process-wide symbol lookup disabled and prohibit direct IR imports of it. Add O0/O1 32 KiB frame materialization/invocation regression. No changes to guest lowering, stack-probing policy or journal identity. Windows regression and repeat retail launch remain required.
+
+### Live inventory progress
+
+The boot wrapper passes a unique temporary display receipt to the live driver. Only acknowledged, persisted JIT modules increment the count. The terminal/GUI reports combined LLVM IR inventory and separate AOT/JIT counts; the denominator is at least the combined count. After promotion, the next session starts with a new receipt and counts the promoted modules only as AOT. This is compilation progress, not a measurement of complete game code coverage. No permanent cache marker is rewritten for session-local code.

@@ -273,6 +273,24 @@ def test_ll_counter():
         precise.refresh()
         assert "LLVM IR [2/8] 25.0%" in fractional.getvalue()
 
+        # Live JIT counts admitted modules, not staged IR files or journal
+        # entries already promoted to the permanent cache.
+        marker.write_text("2\n", encoding="ascii")
+        jit_log = io.StringIO()
+        live = SESSION.c_ll_file_progress(temp, stream=jit_log, gui=True)
+        live.m_jit_progress = Path(temp) / "jit-progress.json"
+        live.refresh()
+        assert jit_log.getvalue().endswith("LLVM IR [2/2] 100.0% (AOT 2, JIT 0)\n")
+        live.m_jit_progress.write_text(json.dumps({"aot": 2, "jit": 1}))
+        live.refresh()
+        assert jit_log.getvalue().endswith("LLVM IR [3/3] 100.0% (AOT 2, JIT 1)\n")
+        live.refresh()
+        assert jit_log.getvalue().count("JIT 1") == 1
+        # AOT promotion invalidates a receipt from the old base inventory.
+        (ir_dir / "third.ll").write_text("define void @third() {}\n")
+        live.refresh()
+        assert jit_log.getvalue().endswith("LLVM IR [3/3] 100.0% (AOT 3, JIT 0)\n")
+
 
 def test_windows_launcher_preserves_guest_cache():
     launcher = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")

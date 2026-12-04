@@ -218,6 +218,7 @@ class c_ll_file_progress:
         self.m_last = None
         self.m_visible = False
         self.m_line_width = 0
+        self.m_jit_progress = None
 
     def refresh(self):
         if not self.m_enabled:
@@ -242,12 +243,23 @@ class c_ll_file_progress:
 
         # New runtime-discovered entries can extend the original static
         # discovery total. Never display impossible progress (N > total).
+        aot = current
+        jit = 0
+        if self.m_jit_progress is not None:
+            receipt = read_report(self.m_jit_progress)
+            if (isinstance(receipt, dict) and type(receipt.get("aot")) is int and
+                    receipt["aot"] == aot and type(receipt.get("jit")) is int and
+                    0 <= receipt["jit"] <= 4096):
+                jit = receipt["jit"]
+        current = aot + jit
         total = max(total, current)
-        status = (current, total)
+        status = (current, total, aot, jit, self.m_jit_progress is not None)
         if status == self.m_last:
             return
         percentage = current * 100.0 / total
         line = f"LLVM IR [{current}/{total}] {percentage:.1f}%"
+        if self.m_jit_progress is not None:
+            line += f" (AOT {aot}, JIT {jit})"
         if self.m_gui:
             self.m_stream.write(line + "\n")
         else:
@@ -737,9 +749,21 @@ def main(argv=None):
         final_command.append("--gs-webgpu-window")
     report.unlink(missing_ok=True)
     report.with_name(report.name + ".pc-profile.csv").unlink(missing_ok=True)
-    code, final_output, elapsed = run_session(
-        final_command, boot_log, **progress_kwargs
-    )
+    if progress is not None and os.environ.get("PS2_EE_JIT_LIBRARY"):
+        # A unique receipt per boot avoids reading stale entries from an
+        # interrupted session. The driver publishes only acknowledged JITs.
+        with tempfile.TemporaryDirectory(prefix="ee-jit-progress-") as temporary:
+            progress.m_jit_progress = Path(temporary) / "progress.json"
+            try:
+                code, final_output, elapsed = run_session(
+                    [*final_command, "--jit-progress-file", progress.m_jit_progress],
+                    boot_log, **progress_kwargs)
+            finally:
+                progress.m_jit_progress = None
+    else:
+        code, final_output, elapsed = run_session(
+            final_command, boot_log, **progress_kwargs
+        )
     preserve_discovery(final_output)
     if code == 130:
         print(
