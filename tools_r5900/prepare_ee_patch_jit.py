@@ -641,6 +641,8 @@ def main():
                         help="Opt-in bounded J trampolines and JAL tail wrappers")
     parser.add_argument("--allow-jump-tables", action="store_true",
                         help="Opt-in paired original/projected bounded JR case supplements")
+    parser.add_argument("--cache-native", action="store_true",
+                        help="Opt-in persistent relocatable ORC object cache; requires --cache-stage and --execute")
     parser.add_argument("--cache-stage", action="store_true",
                         help="Reuse a content-addressed private IR/plan generation")
     parser.add_argument("--audit-groups", action="store_true",
@@ -655,6 +657,8 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
+        if args.cache_native and not (args.cache_stage and args.execute):
+            raise ValueError("--cache-native requires --cache-stage and --execute")
         if args.audit_groups and (args.execute or args.allow_injected or args.allow_jump_tables or args.cache_stage):
             raise ValueError("--audit-groups cannot execute or allow injected code")
         if not args.group and not args.audit_groups:
@@ -720,6 +724,7 @@ def main():
                 library, native = authenticate_native(elf, work, recomp, runner, bridge)
                 env = baseline_environment(card, dict(os.environ))
                 env["PS2_EE_JIT_LIBRARY"] = str(bridge)
+                env.pop("PS2_EE_ORC_OBJECT_CACHE", None)
             with tempfile.TemporaryDirectory(prefix="ee-patch-jit-preflight-") as temporary:
                 def run(command):
                     subprocess.run([str(arg) for arg in command], check=True,
@@ -762,6 +767,15 @@ def main():
                         raise ValueError("patch stage cache inputs changed")
                     if not cache_hit:
                         publish_stage_cache(cache, stage, cache_inputs, records)
+                native_cache = None
+                if args.cache_native:
+                    native_cache = (RUNTIME_DIR / game / "patch-jit-native" /
+                                    json_digest({"schema": "ee-orc-object-v1",
+                                                 "stage": cache.name, "native": native}))
+                    native_cache.mkdir(parents=True, exist_ok=True)
+                    if native_cache.resolve(strict=True) != native_cache:
+                        raise ValueError("redirected native object cache")
+                    env["PS2_EE_ORC_OBJECT_CACHE"] = str(native_cache)
                 print(json.dumps({"schema": "ee-patch-jit-preflight-v1", "projection": receipt,
                                   "recompiler_sha256": recomp_hash, "ir_sources": sources,
                                   "aot_modules": len(hashes), "replacement_count": len(records),
@@ -772,6 +786,7 @@ def main():
                                   "preparation_seconds": preparation_seconds,
                                   "stage_cache": {"enabled": args.cache_stage, "hit": cache_hit,
                                                   "path": str(cache) if cache else None},
+                                  "native_object_cache": str(native_cache) if native_cache else None,
                                   "native": native, "runtime_executed": False,
                                   "runtime_launch_allowed": args.execute}, indent=2), flush=True)
                 if args.execute:

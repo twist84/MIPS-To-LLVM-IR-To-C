@@ -412,6 +412,20 @@ extern "C" uintptr_t ee_orc_compile(
     return value;
 }
 
+extern "C" int ee_orc_cache_counts(const s_ee_orc_session* session,
+    size_t* hits, size_t* misses, size_t* writes)
+{
+    if (session == nullptr || !session->m_object_cache ||
+        hits == nullptr || misses == nullptr || writes == nullptr)
+    {
+        return 0;
+    }
+    *hits = session->m_object_cache->m_hits;
+    *misses = session->m_object_cache->m_misses;
+    *writes = session->m_object_cache->m_writes;
+    return 1;
+}
+
 extern "C" void ee_orc_destroy(s_ee_orc_session* session)
 {
     if (session != nullptr && session->m_object_cache)

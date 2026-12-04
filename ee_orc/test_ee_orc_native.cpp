@@ -1,6 +1,9 @@
 #include "ee_orc_native.h"
 
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <cstring>
 #include <string>
 
@@ -10,6 +13,13 @@ uint32_t probe(void* cpu, void*)
 {
     auto* value = static_cast<uint32_t*>(cpu);
     *value += 3;
+    return *value;
+}
+
+uint32_t alternate_probe(void* cpu, void*)
+{
+    auto* value = static_cast<uint32_t*>(cpu);
+    *value += 7;
     return *value;
 }
 
@@ -114,13 +124,103 @@ define i32 @guest_direct_stack_probe(ptr %cpu, ptr %rt) {
 }
 }
 
+namespace
+{
+bool verify_object_cache()
+{
+    const char* ir = R"IR(
+declare i32 @ee_test_probe(ptr, ptr)
+define i32 @guest_cached(ptr %cpu, ptr %rt) {
+  %result = call i32 @ee_test_probe(ptr %cpu, ptr %rt)
+  ret i32 %result
+}
+)IR";
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = std::filesystem::canonical(std::filesystem::temp_directory_path()) /
+        ("ee-orc-object-test-" + std::to_string(stamp));
+    if (!std::filesystem::create_directory(root))
+    {
+        return false;
+    }
+    struct s_cleanup
+    {
+        std::filesystem::path m_root;
+        ~s_cleanup()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(m_root, ec);
+        }
+    } cleanup{root};
+    const auto directory = root.string();
+    auto arm = [&](unsigned opt, uintptr_t helper, uint32_t increment, const char* text,
+                   size_t expected_hits, size_t expected_misses, size_t expected_writes)
+    {
+        char error[1024]{};
+        const s_ee_orc_import imported{"ee_test_probe", helper};
+        auto* session = ee_orc_create_cached(opt, &imported, 1, directory.c_str(),
+                                             error, sizeof(error));
+        if (!check(session != nullptr, "cached session create", error))
+        {
+            return false;
+        }
+        const auto address = ee_orc_compile(session, 0x1000, "guest_cached", text,
+                                            std::strlen(text), error, sizeof(error));
+        bool ok = check(address != 0, "cached compile", error);
+        if (address)
+        {
+            const auto entry = reinterpret_cast<uint32_t (*)(void*, void*)>(address);
+            uint32_t value = 4;
+            ok &= check(entry(&value, nullptr) == 4 + increment && value == 4 + increment,
+                        "cached relocation and helper binding", error);
+        }
+        size_t hits = 0, misses = 0, writes = 0;
+        ok &= check(ee_orc_cache_counts(session, &hits, &misses, &writes) &&
+                    hits == expected_hits && misses == expected_misses &&
+                    writes == expected_writes, "object cache counts", error);
+        ee_orc_destroy(session);
+        return ok;
+    };
+    const auto first = reinterpret_cast<uintptr_t>(&probe);
+    const auto second = reinterpret_cast<uintptr_t>(&alternate_probe);
+    bool ok = arm(0, first, 3, ir, 0, 1, 1);
+    ok &= arm(0, second, 7, ir, 1, 0, 0);
+    std::filesystem::path original;
+    for (const auto& file : std::filesystem::directory_iterator(root))
+    {
+        if (file.path().extension() == ".obj")
+        {
+            original = file.path();
+        }
+    }
+    ok &= check(!original.empty(), "object file published", "");
+    if (!original.empty())
+    {
+        // A corrupted object must not be linked or silently overwritten.
+        std::ofstream output(original, std::ios::binary | std::ios::trunc);
+        output << "corrupt";
+        output.close();
+        ok &= arm(0, second, 7, ir, 0, 1, 0);
+        ok &= check(std::filesystem::file_size(original) == 7, "corrupt entry preserved", "");
+    }
+    ok &= arm(1, first, 3, ir, 0, 1, 1);
+    const std::string changed = std::string(ir) + "\n";
+    ok &= arm(0, first, 3, changed.c_str(), 0, 1, 1);
+    return ok;
+}
+}
+
 int main()
 {
     const bool o0 = run(0);
     const bool o1 = run(1);
-    if (o0 && o1)
+    const bool objects = verify_object_cache();
+    if (o0 && o1 && objects)
     {
         std::puts("Native ORC: 256 callback and 256 large-stack invocations plus admission checks passed");
     }
-    return o0 && o1 ? 0 : 1;
+    if (objects)
+    {
+        std::puts("Native ORC: persistent object reuse, helper rebinding, target/IR separation and corruption refusal passed");
+    }
+    return o0 && o1 && objects ? 0 : 1;
 }

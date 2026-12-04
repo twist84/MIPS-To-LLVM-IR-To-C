@@ -36,6 +36,8 @@ EE_ORC_API s_ee_orc_session* ee_orc_create_cached(
 EE_ORC_API uintptr_t ee_orc_compile(
     s_ee_orc_session* session, uint32_t pc, const char* symbol,
     const char* ir, size_t ir_size, char* error, size_t error_size);
+EE_ORC_API int ee_orc_cache_counts(const s_ee_orc_session* session,
+    size_t* hits, size_t* misses, size_t* writes);
 EE_ORC_API void ee_orc_destroy(s_ee_orc_session* session);
 
 #ifdef __cplusplus
