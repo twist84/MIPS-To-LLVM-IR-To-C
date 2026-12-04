@@ -2,9 +2,9 @@
 
 gametitle=USA (NTSC-U) [SLUS-21442] (CRC DE2DF62D)
 
-[Widescreen 16:9 (3D only)]
+[Widescreen 16:9]
 author=Twist.
-description=Renders the 3D scene with a 16:9 aspect ratio. No UI/2D code is touched
+description=Corrects the 3D camera, HUD, menus and fullscreen overlays for 16:9; preserves 4:3 FMV proportions with black pillarboxes.
 gsaspectratio=16:9
 
 // The 3D camera stores its inverse aspect ratio as 0.75 (3/4), loaded with
@@ -25,17 +25,15 @@ patch=1,EE,2040E360,extended,3C023F10
 patch=1,EE,2040E644,extended,3C023F10
 
 // -------------------------------------------------------------------------
-// UI compensation (optional). Enable BOTH of the next two sections together.
+// UI compensation (sprites and text).
 // The UI is authored in a 512x448 space (centre x=256). Every 2D x is squeezed
 // by 0.75 about the centre so the UI keeps its 4:3 proportions on a 16:9 image.
 // There is deliberately NO edge exemption: nothing gets stretched, so HUD plates,
-// faces and menu art keep their shape. Menus end up pillarboxed (4:3), and
-// full-screen fades/dim overlays only cover the centre 4:3 area.
+// faces and menu art keep their shape. Menus end up pillarboxed (4:3).
+// The fullscreen overlay correction below restores coverage across the frame.
 // -------------------------------------------------------------------------
 
-[UI squeeze - sprites (512-wide UI)]
-author=Twist.
-description=Squeezes every 2D sprite x by 0.75 about x=256 (x' = 0.75x + 64). No edge exemption: nothing is stretched; menus are pillarboxed to 4:3
+// Sprite squeeze (512-wide UI).
 
 // hook: func_0019B1F4 (2D vertex emitter) entry; the displaced 'addiu $v1,$zero,1' is re-executed in the cave.
 // 0810A900  j 0x0042A400   -  jump to sprite squeeze cave
@@ -63,9 +61,7 @@ patch=1,EE,2042A41C,extended,46036300
 patch=1,EE,2042A420,extended,08066C7F
 patch=1,EE,2042A424,extended,00000000
 
-[UI text squeeze (use together with the sprite squeeze)]
-author=Twist.
-description=Squeezes menu/HUD text: glyph width x0.75 and x' = 0.75x + 64 (512-wide UI space)
+// Text squeeze.
 
 // font draw-string method calls:
 //   font-size setter(font, w, h) -> redirected to a stub that sets w = 3w>>2
@@ -102,11 +98,8 @@ patch=1,EE,2042A448,extended,24A50040
 patch=1,EE,2042A44C,extended,08044A50
 patch=1,EE,2042A450,extended,00000000
 
-[UI widescreen - fullscreen overlays]
-author=Twist.
-description=Compensates for UI squeeze on fullscreen fade overlays.
-
-// Enable with the widescreen and UI squeeze groups. Expand the fade geometry
+// Fullscreen overlays.
+// Expand the fade geometry
 // from x=0, width=512 to x=-86, width=684 before the sprite squeeze.
 // The squeeze maps the edges to -0.5 and 512.5; vertical geometry is unchanged.
 
@@ -128,6 +121,13 @@ patch=1,EE,2042A458,extended,3C0443AB
 patch=1,EE,2042A45C,extended,3C08C2AC
 patch=1,EE,2042A460,extended,080B0596
 patch=1,EE,2042A464,extended,00000000
+
+// FMV pillarbox: inset the common movie destination rectangle by 64
+// guest pixels on either side. Preserve vertical coordinates and UVs.
+// 0x00114018: move $s4,$a0 -> addiu $s4,$a0,64
+patch=1,EE,20114018,extended,24940040
+// 0x00114028: move $s2,$a2 -> addiu $s2,$a2,-64
+patch=1,EE,20114028,extended,24D2FFC0
 
 [Native progressive 480p]
 author=Twist.

@@ -1,6 +1,6 @@
 # PS2 patch support — P1/P2/P3
 
-The fixture under tests_r5900/fixtures/patches is based on the maintainer-supplied DE2DF62D PNACH. The three original widescreen/UI groups are unchanged. The former No Interlacing group at 0x00104FD0 has been removed from the maintained fixture and superseded by Native progressive 480p. Historical P6 results below refer to older patch files. The optional UI widescreen - fullscreen overlays group compensates for sprite squeeze on the game's fade geometry. Enable it alongside the existing widescreen and sprite/text squeeze groups, not on its own: x=-86 and width=684 before the 0.75x squeeze produce x=-0.5 and width=513 in the 512-wide UI space. The seven writes use a separate cave at 0x0042A454–0x0042A464. The maintainer confirmed the correction works in retail gameplay; independent per-transition trace and broader stage coverage have not been established. The fixture is not automatically installed or enabled. Only this retail revision is an initial regression target.
+The maintained DE2DF62D PNACH fixture now contains two independent groups: Widescreen 16:9 (37 timing-1 writes) and Native progressive 480p (9 timing-0 writes). Widescreen combines the original camera, sprite and text corrections, fullscreen fade geometry (x=-86, width=684 before the sprite squeeze), and two movie destination rectangle writes at 0x00114018 and 0x00114028. The latter inset the 512-wide movie by 64 pixels on both sides without changing vertical geometry or texture coordinates; the maintainer confirmed the opening movie displays with black pillarboxes. All existing camera, UI, overlay and progressive write values are unchanged. The former No Interlacing group is superseded by progressive mode and remains absent. Historical P6 results below refer to older patch files. The fixture is not automatically installed or enabled. Only this retail revision is the initial regression target.
 
 P1 is read-only. It discovers CRC-named PNACH files from runtime/patches, lists named groups and metadata and decodes selected EE extended type-2 writes. The timing field (0, 1 or 2) is retained, not executed. Unsupported directives, CPU targets, extended codes, unaligned/out-of-range writes and conflicting selected writes are refused. The original ELF and generated cache are never modified.
 
@@ -10,7 +10,7 @@ Windows CMD, from the repository root:
 if not exist runtime\patches mkdir runtime\patches
 copy /-Y tests_r5900\fixtures\patches\DE2DF62D.pnach runtime\patches\DE2DF62D.pnach
 py -3.12 tools_r5900\inspect_ps2_patches.py PS2_GAME\SLUS_214.42
-py -3.12 tools_r5900\inspect_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9 (3D only)"
+py -3.12 tools_r5900\inspect_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9"
 py -3.12 -W error tests_r5900\tools\test_ps2_patches.py
 ```
 
@@ -23,13 +23,13 @@ P2 implements static ELF-backed inspection and explicit offline projection. P3 w
 Inspect mappings without writing anything:
 
 ```bat
-py -3.12 tools_r5900\project_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9 (3D only)"
+py -3.12 tools_r5900\project_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9"
 ```
 
 Create an isolated offline copy in a fresh directory:
 
 ```bat
-py -3.12 tools_r5900\project_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9 (3D only)" --static-projection --out runtime\SLUS_214.42_DE2DF62D\experiments\patch-p2-widescreen
+py -3.12 tools_r5900\project_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9" --static-projection --out runtime\SLUS_214.42_DE2DF62D\experiments\patch-p2-widescreen
 ```
 
 Each row identifies file-backed mapping status, original and replacement words, ELF file offset, executable flag and original timing. Non-file-backed, unmapped, ambiguous and aliased writes or ELF-header modifications are refused. The output includes patched.elf and projection.json; it is not a launchable production cache. No original files are replaced. Do not upload or commit patched.elf (retail content). Return projection.json only.
@@ -294,4 +294,4 @@ patch=0,EE,201055D0,extended,240403FF
 
 The previous timing-1 selector-read experiment did not activate progressive output in retail testing. The sparse patch supervisor now accepts timing-0 executable words, generates a timed V3 plan for mixed selections, and certifies that boot owners preserve dispatch ownership and do not contain changed VSync words. The runner validates original ELF/RAM and admits all owners before applying boot words and exposing their replacement targets at dispatch zero. Other executable and RAM writes remain VBlank-driven. Boot groups are restart-required; V1/V2 plans retain their previous behaviour. Whole-selection executable toggles and legacy paired-library launches refuse boot plans. This is a bounded executable-only boot pilot, not general boot-time data or injected-code support.
 
-Select Native progressive 480p in Hybrid JIT or Sparse AOT, alongside the existing widescreen/UI/overlay groups. Launch from a fresh session. Require the dispatch-zero activation line, guest CRT mode 80 (0x50), and non-interlaced scanout; then verify boot, menus, gameplay, pause/fades, FMV and speed. The 480p compatibility clock retains 60000/1001 cadence, not hardware-calibrated horizontal timing. Retail training-stage visual qualification passed at 1x with texture upscale off and at the maintainer-reported 4x with Scale2x enabled. The latter launcher log confirmed nine timing-0 writes, dispatch-zero boot activation, both CRT requests in mode 80, non-interlaced/full-height scanout, 3119 GS field advances, zero GPU submission failures and process exit 0. Full stage/FMV coverage, physical PS2 compatibility and performance qualification remain outstanding. The maintained fixture has five groups and 44 writes; the legacy No Interlacing group is absent. For older external PNACH files, the GUI still deselects incompatible progressive/No Interlacing groups and refuses stale conflicting selections during preview/launch. Native owner admission remains unchanged.
+Select Native progressive 480p in Hybrid JIT or Sparse AOT, alongside Widescreen 16:9 if desired. Launch from a fresh session. Require the dispatch-zero activation line, guest CRT mode 80 (0x50), and non-interlaced scanout; then verify boot, menus, gameplay, pause/fades, FMV and speed. The 480p compatibility clock retains 60000/1001 cadence, not hardware-calibrated horizontal timing. Retail training-stage visual qualification passed at 1x with texture upscale off and at the maintainer-reported 4x with Scale2x enabled. The latter launcher log confirmed nine timing-0 writes, dispatch-zero boot activation, both CRT requests in mode 80, non-interlaced/full-height scanout, 3119 GS field advances, zero GPU submission failures and process exit 0. Full stage/FMV coverage, physical PS2 compatibility and performance qualification remain outstanding. The maintained fixture has two groups and 46 writes; the legacy No Interlacing group is absent. For older external PNACH files, the GUI still deselects incompatible progressive/No Interlacing groups and refuses stale conflicting selections during preview/launch. Native owner admission remains unchanged.

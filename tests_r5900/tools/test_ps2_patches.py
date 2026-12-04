@@ -18,18 +18,19 @@ class PatchTests(unittest.TestCase):
     def test_user_fixture(self):
         data = FIXTURE.read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(),
-                         "c71a96ae046c0bdd1506b66db22b16542040feb04df5574dd3fc837524b2251f")
+                         "a7087e9c2773e911e99937117b60b151418f07706cc3d220cf808aad29463894")
         patch = parse_pnach(data)
-        self.assertEqual([len(g.writes) for g in patch.groups], [4, 11, 13, 7, 9])
+        self.assertEqual([len(g.writes) for g in patch.groups], [37, 9])
         self.assertEqual(patch.groups[0].metadata["gsaspectratio"], "16:9")
         self.assertTrue(all(g.metadata["author"] == "Twist." for g in patch.groups))
         self.assertEqual(select_groups(patch, []), [])
+        self.assertEqual([g.name for g in patch.groups], ["Widescreen 16:9", "Native progressive 480p"])
         wide = select_groups(patch, [patch.groups[0].name])
-        self.assertEqual([(w.address, w.value) for w in wide], [
+        self.assertEqual([(w.address, w.value) for w in wide[:4]], [
             (0x002B1034, 0x3C033F10), (0x002B12D4, 0x3C023F10),
             (0x0040E360, 0x3C023F10), (0x0040E644, 0x3C023F10)])
         writes = select_groups(patch, [g.name for g in reversed(patch.groups[:-1])])
-        self.assertEqual(len(writes), 35)
+        self.assertEqual(len(writes), 37)
         self.assertTrue(all(w.timing == 1 for w in writes))
         self.assertEqual(writes[4].address, 0x0019B1F4)
         self.assertEqual(writes[4].value, 0x0810A900)
@@ -37,7 +38,7 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(writes[27].value, 0)
         self.assertEqual(writes[28].address, 0x002C1650)
         self.assertEqual(writes[28].value, 0x0810A915)
-        overlays = select_groups(patch, ["UI widescreen - fullscreen overlays"])
+        overlays = wide[28:35]
         self.assertEqual([(w.address, w.width, w.value) for w in overlays], [
             (0x002C1650, 4, 0x0810A915),
             (0x002C1670, 4, 0xAE880010),
@@ -46,6 +47,9 @@ class PatchTests(unittest.TestCase):
             (0x0042A45C, 4, 0x3C08C2AC),
             (0x0042A460, 4, 0x080B0596),
             (0x0042A464, 4, 0)])
+        self.assertEqual([(w.address, w.width, w.value, w.timing) for w in wide[35:]], [
+            (0x00114018, 4, 0x24940040, 1),
+            (0x00114028, 4, 0x24D2FFC0, 1)])
         self.assertNotIn("No Interlacing", [g.name for g in patch.groups])
         with self.assertRaises(ValueError):
             select_groups(patch, ["No Interlacing"])
@@ -61,7 +65,7 @@ class PatchTests(unittest.TestCase):
             (0x001058D8, 4, 0x24030001, 0),
             (0x001055D0, 4, 0x240403FF, 0)])
         combined = select_groups(patch, [g.name for g in patch.groups])
-        self.assertEqual(len(combined), 44)
+        self.assertEqual(len(combined), 46)
         self.assertEqual(sum(w.timing == 0 for w in combined), 9)
         self.assertFalse(any(w.address == 0x00104FD0 for w in combined))
         self.assertFalse(any(0x00104C68 <= w.address < 0x00104C70 for w in writes))
@@ -126,8 +130,8 @@ class PatchTests(unittest.TestCase):
             self.assertFalse(report["applied"])
             self.assertEqual(report["writes"], [])
             report = json.loads(subprocess.check_output(command + [
-                "--group", "Widescreen 16:9 (3D only)"]))
-            self.assertEqual(len(report["writes"]), 4)
+                "--group", "Widescreen 16:9"]))
+            self.assertEqual(len(report["writes"]), 37)
             self.assertEqual(elf.read_bytes(), original)
             self.assertEqual(path.read_bytes(), data)
             self.assertEqual(set(root.iterdir()), {elf, patches})
