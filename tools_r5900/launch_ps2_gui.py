@@ -845,6 +845,92 @@ def write_display_aspect(path, selection):
     write_presentation_setting(path, DISPLAY_ASPECTS[selection])
 
 
+class c_borderless_fullscreen:
+    """Keep Tk's Win32 wrapper and all embedded child HWNDs intact."""
+    def __init__(self, window):
+        self.window = window
+        self.saved = None
+
+    def set(self, enabled):
+        if os.name != "nt":
+            self.window.attributes("-fullscreen", enabled)
+            return
+        import ctypes
+        from ctypes import wintypes
+
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+        class WindowPlacement(ctypes.Structure):
+            _fields_ = [("length", wintypes.UINT), ("flags", wintypes.UINT),
+                        ("showCmd", wintypes.UINT), ("ptMinPosition", wintypes.POINT),
+                        ("ptMaxPosition", wintypes.POINT), ("rcNormalPosition", wintypes.RECT)]
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+        def api(name, result, *args):
+            fn = getattr(user32, name)
+            fn.restype = result
+            fn.argtypes = args
+            return fn
+
+        ancestor = api("GetAncestor", wintypes.HWND, wintypes.HWND, wintypes.UINT)
+        get_style = api("GetWindowLongW", wintypes.LONG, wintypes.HWND, ctypes.c_int)
+        set_style = api("SetWindowLongW", wintypes.LONG, wintypes.HWND, ctypes.c_int, wintypes.LONG)
+        monitor_from = api("MonitorFromWindow", wintypes.HANDLE, wintypes.HWND, wintypes.DWORD)
+        monitor_info = api("GetMonitorInfoW", wintypes.BOOL, wintypes.HANDLE,
+                           ctypes.POINTER(MonitorInfo))
+        get_placement = api("GetWindowPlacement", wintypes.BOOL, wintypes.HWND,
+                            ctypes.POINTER(WindowPlacement))
+        set_placement = api("SetWindowPlacement", wintypes.BOOL, wintypes.HWND,
+                            ctypes.POINTER(WindowPlacement))
+        set_pos = api("SetWindowPos", wintypes.BOOL, wintypes.HWND, wintypes.HWND,
+                      ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT)
+
+        def change_style(handle, style):
+            ctypes.set_last_error(0)
+            if not set_style(handle, -16, style) and ctypes.get_last_error():
+                raise ctypes.WinError(ctypes.get_last_error())
+
+        # SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW
+        flags = 0x0004 | 0x0010 | 0x0020 | 0x0040
+        if enabled:
+            if self.saved is not None:
+                return
+            handle = ancestor(self.window.winfo_id(), 2)
+            info = MonitorInfo()
+            info.cbSize = ctypes.sizeof(info)
+            placement = WindowPlacement()
+            placement.length = ctypes.sizeof(placement)
+            if (not handle or not get_placement(handle, ctypes.byref(placement)) or
+                    not monitor_info(monitor_from(handle, 2), ctypes.byref(info))):
+                raise OSError("Could not read fullscreen monitor or window placement")
+            style = get_style(handle, -16)
+            self.saved = (handle, style, placement)
+            try:
+                # Remove frame decorations; retain visibility and all other
+                # style bits. Never use wm fullscreen/withdraw/overrideredirect.
+                change_style(handle, style & ~0x00cf0000)
+                rect = info.rcMonitor
+                if not set_pos(handle, None, rect.left, rect.top,
+                               rect.right - rect.left, rect.bottom - rect.top, flags):
+                    raise ctypes.WinError(ctypes.get_last_error())
+            except OSError:
+                self.set(False)
+                raise
+        elif self.saved is not None:
+            handle, style, placement = self.saved
+            change_style(handle, style)
+            # Restore prior normal/maximized placement and refresh the
+            # non-client frame without replacing or hiding the window.
+            if not set_placement(handle, ctypes.byref(placement)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if not set_pos(handle, None, 0, 0, 0, 0, flags | 0x0001 | 0x0002):
+                raise ctypes.WinError(ctypes.get_last_error())
+            self.saved = None
+
+
 def fullscreen_key_reader(window, virtual_key=0x7A):
     """Read a key only while the launcher or native child owns foreground focus."""
     if os.name != "nt":
@@ -1012,6 +1098,7 @@ class Launcher(ttk.Frame):
         self.log = None
         self.embedded_running = False
         self.fullscreen_active = False
+        self.fullscreen_window = c_borderless_fullscreen(window)
         self.fullscreen_pending = False
         self.compile_paused = False
         self.output_line_tail = ""
@@ -1675,18 +1762,21 @@ class Launcher(ttk.Frame):
     def set_fullscreen(self, enabled):
         if self.fullscreen_active == enabled:
             return
-        window = self.winfo_toplevel()
-        # The viewport is a sibling of the notebook, not its native child.
-        # Keep the notebook and all controls mapped underneath the viewport.
-        # Reconfigure placement directly instead of unmapping/regridding.
+        # Change the existing native wrapper, not Tk's fullscreen state.
+        # Apply the native transition before moving the viewport so failure
+        # leaves the old windowed layout usable.
+        try:
+            self.fullscreen_window.set(enabled)
+        except OSError as error:
+            self.status.set(f"Fullscreen transition failed: {error}")
+            return
         self.configure(padding=0 if enabled else 18)
         self.game_host.place_configure(in_=self if enabled else self.game_viewport,
                                        x=0, y=0, relwidth=1, relheight=1)
         self.game_host.tkraise()
-        window.attributes("-fullscreen", enabled)
         self.fullscreen_active = enabled
         self.update_fullscreen_button()
-        # The HWND is unchanged; the runner follows the new parent size.
+        # The embedded HWND is unchanged; the runner follows its parent size.
 
     def show_tool(self, *_):
         for tool, form in self.tool_forms.items():

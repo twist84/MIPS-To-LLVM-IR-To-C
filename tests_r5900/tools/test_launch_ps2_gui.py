@@ -542,6 +542,7 @@ def test_fullscreen_controls():
     # Entering/exiting keeps the native viewport intact and restores layout.
     instance.fullscreen_active = False
     instance.winfo_toplevel = Mock()
+    instance.fullscreen_window = Mock()
     instance.configure = Mock()
     instance.rowconfigure = Mock()
     instance.update_fullscreen_button = Mock()
@@ -549,14 +550,16 @@ def test_fullscreen_controls():
         setattr(instance, key, Mock())
     GUI.Launcher.set_fullscreen(instance, True)
     assert instance.fullscreen_active
-    instance.winfo_toplevel.return_value.attributes.assert_called_with("-fullscreen", True)
+    instance.fullscreen_window.set.assert_called_with(True)
+    instance.winfo_toplevel.return_value.attributes.assert_not_called()
     instance.tabs.grid_remove.assert_not_called()
     instance.game_host.place_configure.assert_called_with(
         in_=instance, x=0, y=0, relwidth=1, relheight=1)
     instance.output.grid_remove.assert_not_called()
     GUI.Launcher.set_fullscreen(instance, False)
     assert not instance.fullscreen_active
-    instance.winfo_toplevel.return_value.attributes.assert_called_with("-fullscreen", False)
+    instance.fullscreen_window.set.assert_called_with(False)
+    instance.winfo_toplevel.return_value.attributes.assert_not_called()
     instance.tabs.grid.assert_not_called()
     instance.output.grid.assert_not_called()
     instance.game_host.place_configure.assert_called_with(
@@ -565,6 +568,14 @@ def test_fullscreen_controls():
     instance.game_host.place_forget.assert_not_called()
     assert instance.game_host.tkraise.call_count == 2
     instance.game_host.destroy.assert_not_called()
+
+    # A failed native transition must not hide/move the existing viewport.
+    instance.game_host.place_configure.reset_mock()
+    instance.fullscreen_window.set.side_effect = OSError("native failure")
+    GUI.Launcher.set_fullscreen(instance, True)
+    assert not instance.fullscreen_active
+    instance.game_host.place_configure.assert_not_called()
+    instance.status.set.assert_called_with("Fullscreen transition failed: native failure")
 
 
 def test_launch_close_button():
