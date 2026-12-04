@@ -39,6 +39,9 @@ if(MIPS_BUILD_R5900)
         add_test(NAME windows_llvm_sdk_extraction
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_windows_llvm_sdk_extraction.py")
+        add_test(NAME ee_patch_jit_preflight
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_patch_jit.py")
         add_test(NAME ee_jit_discovery_journal
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_jit_discovery.py")

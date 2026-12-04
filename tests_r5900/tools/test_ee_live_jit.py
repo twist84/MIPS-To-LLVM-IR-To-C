@@ -62,6 +62,25 @@ def run_case(build, bridge, idle_skip):
         expected_code, expected_text = run(control + ["--extra-functions=0x00100030",
             "--report", control_report], env, control_log)
         assert control_report.is_file(), expected_text
+        # Re-lift a patched callee's delay slot from a distinct projected
+        # ELF without touching the full AOT control or the discovery journal.
+        from prepare_ee_patch_jit import stage_replacements
+        from project_ps2_patches import projection_report
+        from common.ps2_patches import parse_pnach
+        import run_game
+        receipt, projected = projection_report(
+            elf.read_bytes(), parse_pnach(b"[test]\npatch=1,EE,20100034,extended,24020007\n"),
+            ["test"], normalize=True, project=True)
+        control_work = folder / "control"
+        control_before = hashes(control_work)
+        records = stage_replacements(folder / "patch-stage", projected, receipt,
+            read(control_work / "ir/ee_functions.json"),
+            run_game.native_executable(build, "ee_recomp", "Release"),
+            lambda command: subprocess.run([str(arg) for arg in command],
+                check=True, capture_output=True, timeout=60))
+        assert [record["entry"] for record in records] == [0x00100030], records
+        assert [0x00100034, 0x24020007] in [list(pair) for pair in records[0]["words"]]
+        assert hashes(control_work) == control_before
         code, text = run(candidate + ["--link-only"], env, folder / "build.log")
         assert code == 0 and read(metadata)["function_count"] == 1, text
         before = hashes(work)
