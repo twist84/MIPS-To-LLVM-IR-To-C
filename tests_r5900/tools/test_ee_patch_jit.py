@@ -92,6 +92,34 @@ class PatchJitTest(unittest.TestCase):
                 main()
             self.assertEqual(result.exception.code, 1)
 
+    def test_bounded_cfg_probe_candidates(self):
+        from common.elf_patch_projection import load_segments
+        from prepare_ee_patch_jit import owner_inventory
+        from probe_ee_patch_jit import candidate_entries, direct_target, describe_lift
+        from test_ee_patch_vsync import make_elf
+        with TemporaryDirectory() as temporary:
+            elf = Path(temporary) / "fixture.elf"
+            make_elf(elf, 1)
+            data = elf.read_bytes()
+        metadata = {"function_count": 1, "functions": [
+            function(0x100008, [0x100008, 0x10000c], [0x100008])]}
+        inventory = owner_inventory(metadata)
+        candidates = candidate_entries(data, load_segments(data)[0], 0x100044, inventory[2])
+        self.assertEqual(candidates[0]["entry"], 0x100040)
+        self.assertEqual(candidates[0]["jal_sources"], [0x100008])
+        self.assertEqual(candidates[1]["entry"], 0x100010)
+        self.assertTrue(candidates[1]["gap_start_heuristic"])
+        self.assertEqual(direct_target(0x19b1f4, 0x0810a900), 0x42a400)
+        self.assertEqual(direct_target(0x42a420, 0x08066c7f), 0x19b1fc)
+        self.assertIsNone(direct_target(0x100040, 0x26100001))
+        record = {"words": [(0x100008, 1), (0x100010, 0)], "blocks": [0x100008, 0x100010],
+                  "ir_sha256": "test"}
+        report = describe_lift(record, 0x100008, {0x100010}, inventory)
+        self.assertEqual(report["lost_words"], ["0x0010000C"])
+        self.assertEqual(report["added_blocks"], ["0x00100010"])
+        self.assertEqual(report["covered_changed_words"], ["0x00100010"])
+        self.assertEqual(report["unowned_instruction_count"], 1)
+
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
             stage = Path(temporary)
