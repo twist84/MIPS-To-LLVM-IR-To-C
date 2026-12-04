@@ -787,6 +787,9 @@ def main():
                         help="Opt-in persistent relocatable ORC object cache; requires --cache-stage and --execute")
     parser.add_argument("--cache-stage", action="store_true",
                         help="Reuse a content-addressed private IR/plan generation")
+    parser.add_argument("--build-overlay", action="store_true",
+                        help="Build-only sparse native AOT libraries from certified staged IR")
+    parser.add_argument("--overlay-opt", type=int, choices=range(4), default=0)
     parser.add_argument("--audit-groups", action="store_true",
                         help="Read-only exact group names and AOT instruction ownership")
     parser.add_argument("--build-dir", type=Path, default=WORKSPACE_DIR / "build")
@@ -807,6 +810,11 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
+        if args.build_overlay and (not args.cache_stage or args.execute or args.audit_groups or
+                                   args.data_group):
+            raise ValueError("--build-overlay requires --cache-stage and executable-only non-executing preflight")
+        if args.overlay_opt != 0 and not args.build_overlay:
+            raise ValueError("--overlay-opt requires --build-overlay")
         if args.toggle_field and (not args.execute or args.data_group or args.discover_misses or
                                   args.allow_injected):
             raise ValueError("--toggle-field requires isolated executable-only same-CFG execution")
@@ -943,6 +951,27 @@ def main():
                         raise ValueError("patch stage cache inputs changed")
                     if not cache_hit:
                         publish_stage_cache(cache, stage, cache_inputs, records)
+                overlay = None
+                if args.build_overlay:
+                    from ee_patch_aot_overlay import build_sparse_overlay
+
+                    def validate_overlay():
+                        current, current_hashes, _ = production_inventory(
+                            elf, game, sources, recomp_hash, addresses)
+                        if (current != metadata or current_hashes != hashes or
+                                elf.read_bytes() != data or patch_path.read_bytes() != raw_patch or
+                                discover_pnach(args.patch_dir, original["crc"]) != patch_path or
+                                shared_ir.digest(recomp) != recomp_hash or
+                                run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources or
+                                stage_identity(stage, records) != files or
+                                stage_cache_identity(receipt, current, current_hashes, sources,
+                                                     recomp_hash, allow_injected=args.allow_injected,
+                                                     allow_jump_tables=args.allow_jump_tables) != cache_inputs):
+                            raise ValueError("sparse overlay source inputs changed")
+
+                    overlay = build_sparse_overlay(
+                        stage, records, RUNTIME_DIR / game / "patch-aot-overlays",
+                        cache_inputs, files, args.overlay_opt, validate_overlay)
                 native_cache = None
                 if args.cache_native:
                     native_cache = (RUNTIME_DIR / game / "patch-jit-native" /
@@ -963,6 +992,7 @@ def main():
                                   "stage_cache": {"enabled": args.cache_stage, "hit": cache_hit,
                                                   "path": str(cache) if cache else None},
                                   "native_object_cache": str(native_cache) if native_cache else None,
+                                  "sparse_aot_overlay": overlay,
                                   "data_groups": args.data_group,
                                   "data_plan_sha256": hashlib.sha256(data_plan).hexdigest() if data_plan else None,
                                   "ordinary_discovery_budget": args.discover_misses,

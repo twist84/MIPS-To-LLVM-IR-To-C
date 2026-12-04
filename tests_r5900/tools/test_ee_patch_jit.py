@@ -28,6 +28,35 @@ class PatchJitTest(unittest.TestCase):
                                    "new_word": "0x2", "timing": 1,
                                    "status": "file_backed", "executable": True}]}
 
+    def test_sparse_overlay_partition(self):
+        from ee_patch_aot_overlay import overlay_inventory
+        first = {"entry": 0x1000, "words": [(0x1000, 1)], "blocks": [0x1000],
+                 "ir_sha256": "a" * 64}
+        paired = {"entry": 0x2000, "words": [(0x2000, 2)], "blocks": [0x2000],
+                  "ir_sha256": "b" * 64,
+                  "original_pair": {"words": [(0x2000, 1)], "blocks": [0x2000],
+                                    "ir_sha256": "c" * 64}}
+        arms = overlay_inventory([first, paired])
+        self.assertEqual([r["entry"] for r in arms["projected"]], [0x1000, 0x2000])
+        self.assertEqual([r["entry"] for r in arms["original"]], [0x2000])
+        self.assertEqual(arms["original"][0]["source"], "original-00002000/module.ll")
+        self.assertEqual(arms["projected"][1]["source"], "owner-00002000/module.ll")
+        for records in ([first, first], [paired, first],
+                        [first, dict(paired, blocks=[0x1000, 0x2000],
+                                     words=[(0x1000, 1), (0x2000, 2)],
+                                     original_pair=None)],
+                        [first, dict(paired, original_pair=dict(paired["original_pair"], blocks=[]))]):
+            with self.assertRaises(ValueError):
+                overlay_inventory(records)
+        for args in (["--build-overlay"],
+                     ["--build-overlay", "--cache-stage", "--execute"],
+                     ["--build-overlay", "--cache-stage", "--data-group", "ram"],
+                     ["--overlay-opt", "2"]):
+            with patch.object(sys, "argv", ["prepare", "game.elf", "--group", "test", *args]):
+                with self.assertRaises(SystemExit) as result:
+                    main()
+                self.assertEqual(result.exception.code, 1)
+
     def test_internal_instruction_selects_owner(self):
         result = replacement_owners(self.meta, self.receipt)
         self.assertEqual([entry[0]["vaddr"] for entry in result], ["0x1000"])
