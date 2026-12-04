@@ -819,6 +819,32 @@ def test_hybrid_gui_options():
                 raise AssertionError("incompatible unpatched JIT mode accepted")
 
 
+def test_patch_catalogue_appearance_and_wheel():
+    from unittest.mock import Mock
+
+    assert GUI.patch_stripe_colour((65535,) * 3, (0,) * 3) == "#ededed"
+    assert GUI.patch_stripe_colour((0,) * 3, (65535,) * 3) == "#121212"
+    canvas, widget = Mock(), Mock()
+    GUI.bind_patch_wheel(widget, canvas)
+    callbacks = {call.args[0]: call.args[1] for call in widget.bind.call_args_list}
+    assert set(callbacks) == {"<MouseWheel>", "<Button-4>", "<Button-5>"}
+    for sequence, num, delta, state, steps, horizontal in (
+        ("<MouseWheel>", 0, 120, 0, -3, False),
+        ("<MouseWheel>", 0, -240, 0, 6, False),
+        ("<MouseWheel>", 0, 30, 0, -3, False),
+        ("<Button-4>", 4, 0, 0, -3, False),
+        ("<Button-5>", 5, 0, 0, 3, False),
+        ("<MouseWheel>", 0, -120, 1, 3, True),
+    ):
+        canvas.reset_mock()
+        event = SimpleNamespace(num=num, delta=delta, state=state)
+        assert callbacks[sequence](event) == "break"
+        expected = canvas.xview_scroll if horizontal else canvas.yview_scroll
+        other = canvas.yview_scroll if horizontal else canvas.xview_scroll
+        expected.assert_called_once_with(steps, "units")
+        other.assert_not_called()
+
+
 def test_gui_scale():
     from unittest.mock import Mock
 
@@ -899,6 +925,7 @@ def main():
     test_patched_game_command()
     test_hybrid_gui_options()
     test_gui_scale()
+    test_patch_catalogue_appearance_and_wheel()
     test_batch_route()
     print("launcher live cache-miss controls: PASS")
 
