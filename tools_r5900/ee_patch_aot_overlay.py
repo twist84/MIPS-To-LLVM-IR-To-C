@@ -82,6 +82,11 @@ def build_identity(stage_inputs, stage_files, arms, opt):
             "llvm_version": ".".join(map(str, llvm.llvm_version_info)),
             "llvmlite_version": llvmlite.__version__, "target": llvm.get_default_triple(),
             "link_toolchain": link_toolchain_identity(data_dispatch=True),
+            # Native overlay tooling is independent from the IR stage key.
+            "tooling": {name: digest(TOOLS / name) for name in (
+                "ee_patch_aot_overlay.py", "verify_ir.py", "link_native_objects.py",
+                "patch_cache_store.py", "recovery_metrics.py", "shared_ee_ir.py",
+                "r5900_layout.py", "ee_hot_layout.py", "native_alu_certificate.py")},
             "sources": {path.relative_to(SOURCE).as_posix(): digest(path) for path in sources}}
 
 
