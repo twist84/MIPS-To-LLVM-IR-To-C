@@ -14,6 +14,12 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_p31_archive_identity(self):
+        import ee_replay_targets as targets
+        self.assertEqual(targets.P31_SHA,
+                         "d172baa5182e104e64b21d480013ee536655bced9193feb6e6e6d7c154ca11d3")
+        self.assertEqual(len(bytes.fromhex(targets.P31_SHA)), 32)
+
     def test_committed_event_yield_snapshot_guard(self):
         import ee_replay_targets as targets
         before = dict.fromkeys(targets.RUNTIME_FIELDS, 0)
@@ -310,7 +316,8 @@ extern "C" EE_GAME_EXPORT std::uint32_t ee_game_resolve_owner(
             (folder / "trace.csv").write_text(
                 f"attempt,slot,pc,opcode,kind,service\n101,1,{entry},0,0,0\n",
                 encoding="ascii")
-            row = {"entry": entry, "owner": owner, "pc": destination, "events": 1}
+            row = {"entry": entry, "owner": owner, "pc": destination, "events": 1,
+                   "reason": 0}
             result = targets.validate_case(folder, row)
             self.assertEqual(result["changed_ram_pages"], 1)
             (folder / "ram-after-delta.bin").write_bytes(delta + delta)
