@@ -106,6 +106,28 @@ class PatchJitTest(unittest.TestCase):
         other["insn_count"] += 1
         self.assertEqual(len(replacement_owners(self.meta, self.receipt)), 2)
 
+    def test_boot_owner_phases_and_restart(self):
+        from prepare_ee_patch_jit import certify_boot_owners, certify_toggle_fields, live_group_plan
+        boot = dict(self.receipt["writes"][0], timing=0, old_word="0x26100001",
+                    new_word="0x26100002")
+        sync = dict(boot, timing=1, address="0x2004")
+        receipt = {"writes": [boot, sync]}
+        self.assertEqual(len(replacement_owners(self.meta, receipt)), 2)
+        a = {"entry": 0x1000, "original_owner": 0x1000, "new_blocks": [],
+             "words": [(0x1004, 0)]}
+        b = {"entry": 0x2000, "original_owner": 0x2000, "new_blocks": [],
+             "words": [(0x2004, 0)]}
+        certify_boot_owners(receipt, [a, b])
+        with self.assertRaisesRegex(ValueError, "share a compiled owner"):
+            certify_boot_owners(receipt, [dict(a, words=a["words"] + b["words"])])
+        with self.assertRaisesRegex(ValueError, "unchanged dispatch"):
+            certify_boot_owners(receipt, [dict(a, new_blocks=[0x1008]), b])
+        with self.assertRaisesRegex(ValueError, "restart"):
+            certify_toggle_fields([2], receipt, [a, b])
+        _, status = live_group_plan({"boot": [boot], "sync": [sync]}, {}, receipt, [a, b])
+        self.assertEqual([group["bit"] for group in status["groups"]], [0, 1])
+        self.assertEqual(status["groups"][0]["reason"], "Boot patch requires restart")
+
     def test_shared_dispatch_refused(self):
         other = self.meta["functions"][1]
         other["owned_instruction_pcs"].append("0x1000")
@@ -115,7 +137,7 @@ class PatchJitTest(unittest.TestCase):
             replacement_owners(self.meta, self.receipt)
 
     def test_unowned_or_unsupported_refused(self):
-        for update in ({"address": "0x3000"}, {"timing": 0},
+        for update in ({"address": "0x3000"}, {"timing": 2},
                        {"executable": False}, {"new_word": "0x1"}):
             receipt = copy.deepcopy(self.receipt)
             receipt["writes"][0].update(update)

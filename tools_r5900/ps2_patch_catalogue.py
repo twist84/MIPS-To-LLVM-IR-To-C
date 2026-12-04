@@ -36,17 +36,21 @@ def classify_group(data, segments, patch, group):
         writes = select_groups(patch, [group.name])
         kinds = set()
         for write in writes:
-            if write.timing != 1:
+            if write.timing not in (0, 1):
                 return "review"
             start, end = write.address, write.address + write.width
             matches = [s for s in segments if start < s.address + s.memsz and end > s.address]
             if not matches:
+                if write.timing == 0:
+                    return "review"
                 kinds.add("ram")
             elif len(matches) == 1:
                 s = matches[0]
                 if not s.address <= start or end > s.address + s.memsz:
                     return "review"
                 if start >= s.address + s.filesz:
+                    if write.timing == 0:
+                        return "review"
                     kinds.add("ram")
                 elif end <= s.address + s.filesz and s.flags & 1:
                     normalize_executable_writes(data, [write])
