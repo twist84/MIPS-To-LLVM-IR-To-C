@@ -290,6 +290,54 @@ class PatchJitTest(unittest.TestCase):
             certify_case_pair(a, dict(b, words=[(0x1000, 9), (0x3000, 0x26100002)]),
                               0x1000, {0x1000, 0x3000}, rows, inventory)
 
+    def test_content_addressed_stage_roundtrip_and_refusal(self):
+        from prepare_ee_patch_jit import (json_digest, publish_stage_cache,
+                                          restore_stage_cache, stage_cache_identity)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            stage = root / "stage"
+            stage.mkdir()
+            files = {"inventory.txt": b"EE_PATCH_JIT_V3\n1\n4096 0 1 4096 1\n",
+                     "vsync.txt": b"vsync", "owner-00001000/plan.txt": b"new plan",
+                     "owner-00001000/module.ll": b"new IR",
+                     "original-00001000/plan.txt": b"old plan",
+                     "original-00001000/module.ll": b"old IR"}
+            for name, data in files.items():
+                path = stage / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            (stage / "projected.elf").write_bytes(b"must not persist")
+            (stage / "owner-00001000/accepted.txt").write_text("4096", encoding="ascii")
+            digest = lambda name: hashlib.sha256(files[name]).hexdigest()
+            records = [{"entry": 0x1000, "plan_sha256": digest("owner-00001000/plan.txt"),
+                        "ir_sha256": digest("owner-00001000/module.ll"),
+                        "original_pair": {"plan_sha256": digest("original-00001000/plan.txt"),
+                                          "ir_sha256": digest("original-00001000/module.ll")}}]
+            inputs = stage_cache_identity(self.receipt, self.meta, {}, {}, "recomp",
+                                          allow_injected=True, allow_jump_tables=True)
+            other = stage_cache_identity(self.receipt, self.meta, {}, {}, "recomp",
+                                         allow_injected=True, allow_jump_tables=False)
+            self.assertNotEqual(json_digest(inputs), json_digest(other))
+            cache = root / "cache" / json_digest(inputs)
+            self.assertIsNone(restore_stage_cache(cache, root / "absent", inputs))
+            publish_stage_cache(cache, stage, inputs, records)
+            self.assertEqual({p.relative_to(cache).as_posix() for p in cache.rglob("*") if p.is_file()},
+                             set(files) | {"manifest.json"})
+            restored = root / "restored"
+            self.assertEqual(restore_stage_cache(cache, restored, inputs), records)
+            self.assertEqual({p.relative_to(restored).as_posix(): p.read_bytes()
+                              for p in restored.rglob("*") if p.is_file()}, files)
+            with self.assertRaisesRegex(ValueError, "identity differs"):
+                restore_stage_cache(cache, root / "wrong", other)
+            with self.assertRaisesRegex(ValueError, "publication collision"):
+                publish_stage_cache(cache, stage, inputs, records)
+            (restored / "original-00001000/module.ll").write_bytes(b"private mutation")
+            self.assertEqual((cache / "original-00001000/module.ll").read_bytes(),
+                             files["original-00001000/module.ll"])
+            (cache / "original-00001000/module.ll").write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "staged patch owner changed"):
+                restore_stage_cache(cache, root / "corrupt", inputs)
+
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
             stage = Path(temporary)
