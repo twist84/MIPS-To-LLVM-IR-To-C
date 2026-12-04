@@ -20,6 +20,7 @@ import vu1_final_retail as final_vu1
 import ee_transfer_replay as ee_feedback
 import ee_replay_targets as ee_targets
 import ee_retail_entries as ee_retail
+import ee_late_profile as ee_late
 import launch_ps2_data_patch as launch
 import launch_ps2_optimized_patch as optimized
 import prepare_ps2_patch_runtime as runtime_pair
@@ -261,7 +262,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries", "ee-late-profile"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
@@ -305,7 +306,8 @@ def main():
         p20 = args.suite == "vu1-final-retail"
         p22 = args.suite == "ee-isolated-replay"
         p26 = args.suite == "ee-retail-entries"
-        p21 = args.suite == "ee-transfer-feedback" or p22 or p26
+        p28 = args.suite == "ee-late-profile"
+        p21 = args.suite == "ee-transfer-feedback" or p22 or p26 or p28
         p12 = args.suite == "vu1-native-mul" or p13 or p14 or p20
         native_coverage = final_vu1.coverage if p20 else native_mul.coverage
         p6 = args.suite == "vu1-outline" or p12
@@ -314,7 +316,7 @@ def main():
         p9 = args.suite == "host-fp"
         p11 = args.suite == "host-opt"
         p8 = args.suite == "host-target" or p9 or p11
-        require((args.host_pgo == "retained") == p8, "retained host PGO is exclusive to host target experiments")
+        require((args.host_pgo == "retained") == (p8 or p28), "retained host PGO requires a supported retained-runner or target experiment")
         if p8:
             if p11:
                 require(args.p9_prior is not None and args.p10_prior is not None, "P11 requires P9 and P10 archives")
@@ -360,8 +362,8 @@ def main():
                     p11_data["library_sha256"] == accepted["library_sha256"]["pgo"], "P11 workload differs")
             prior_image = p11_ref["raw_sha256"]
         if p21:
-            require(args.host_pgo == "off" and args.p20_prior is not None,
-                    "P21 requires authenticated P20 and --host-pgo off")
+            require(args.host_pgo == ("retained" if p28 else "off") and args.p20_prior is not None,
+                    "P21/P28 requires P20 and the appropriate host PGO mode")
             p20_data, p20_ref = ee_feedback.read_prior(args.p20_prior)
             require(p20_data["inputs"] == accepted["inputs"] and
                     host.without_runner(p20_data["authentication"]) ==
@@ -444,6 +446,83 @@ def main():
         plan_path = args.out / "data-vsync.txt"
         plan_path.write_bytes(plan)
         print("Retained P6e.4h guest pair and patch plan authenticated", flush=True)
+        if p28:
+            require(inventory == p20_data["native_inventory"] and
+                    host.comparable_environment(env) == p20_data["environment"],
+                    "P28 retained inventory or environment differs")
+            summary.update(source=source, inputs=fixed, native_inventory=inventory,
+                           library_sha256=accepted["library_sha256"]["pgo"],
+                           host_pgo="retained", host_ipo=p20_data["host_ipo"],
+                           environment=host.comparable_environment(env), build_commands={},
+                           disc_contents_hashed=False, diagnostic_only=True,
+                           decision_p27_sha256=ee_late.P27_SHA,
+                           retained_runner_source=p20_data["source"])
+            if args.preflight_only:
+                print("P28 retained workload preflight passed", flush=True)
+                return 0
+            runner, identity = ee_late.restore_runner(args.p20_prior, p20_data, args.out)
+            summary["runners"] = {"retained-exact": identity}
+            summary["exact_inventory"] = p20_data["native_shortcut"]["candidates"][final_vu1.EXACT]["inventory_sha256"]
+            summary["profile_sha256"] = p20_data["profile_sha256"]
+
+            def authenticate_profile():
+                ee_late.verify_runner(runner, identity)
+                require(host.git_identity(root) == source and inventory_hashes(native) == inventory and
+                        {key: replay.digest(getattr(args, key)) for key in fixed} == fixed and
+                        [replay.digest(path) for path in libraries] ==
+                        [summary["library_sha256"][arm] for arm in optimized.ARMS] and
+                        replay.digest(args.p20_prior) == ee_feedback.P20_SHA,
+                        "P28 retained input identity changed")
+                current_plan, current = launch.authenticate(
+                    args.elf, args.pair, args.pair_patch_dir, args.generation,
+                    args.data_patch_dir, groups, runner, True, pair_validator=validator)
+                require(current_plan == plan and plan_path.read_bytes() == plan and
+                        host.without_runner(current) == host.without_runner(accepted["authentication"]),
+                        "P28 patch plan or pair changed")
+                return current
+
+            auth = authenticate_profile()
+            summary["authentication"] = auth
+            with zipfile.ZipFile(args.p20_prior) as previous:
+                reference_state = normalize(json.loads(previous.read(p20_ref["folder"] + "/report.json")))
+            reference_state.pop("vu1_worker")
+            reference_state.pop("m2_gs_presentation")
+            metadata_path = args.pair / "projected" / "ee_functions.json"
+            require(replay.digest(metadata_path) == auth["projected_metadata_sha256"],
+                    "P28 projected owner metadata differs")
+            owners = ee_late.owner_index(json.loads(metadata_path.read_text(encoding="utf-8")))
+            summary["late_profile_runs"] = []
+            profiles = []
+            for arm in ("control", "profile-1", "profile-2"):
+                folder = args.out / arm
+                flags = {} if arm == "control" else {
+                    "PS2_PROFILE_PCS": "1", "PS2_PROFILE_PCS_FIRST": str(ee_late.FIRST),
+                    "PS2_PROFILE_PCS_LAST": str(ee_late.LAST)}
+                print("P28 late EE owner attribution:", arm, flush=True)
+                row, observed = execute(args, runner, libraries, plan_path, auth,
+                                        dict(env, **flags), folder, False, 0)
+                row.update(arm=arm, folder=folder.name, flags=flags,
+                           target_program=final_vu1.coverage(folder),
+                           comparison_to_p20=compare(row, observed, p20_ref, reference_state))
+                summary["late_profile_runs"].append(row)
+                comparison = row["comparison_to_p20"]
+                row["exact"] = (all(comparison[key] for key in
+                    ("guest_report_match", "trace_match", "raw_image_match", "activation_match")) and
+                    comparison["fields_delta"] == comparison["instruction_attempts_delta"] == 0 and
+                    row["display_sha256"] == p20_ref["display_sha256"])
+                require(row["exact"] and authenticate_profile() == auth,
+                        "P28 profile execution or input identity differs")
+                if flags:
+                    stdout = (folder / "stdout.log").read_text(encoding="utf-8", errors="replace")
+                    require(f"EE PC profile window: first={ee_late.FIRST} last={ee_late.LAST} (native entry ordinal)" in stdout,
+                            "P28 requested profile window not observed")
+                    profile = ee_late.parse_profile(folder / "report.json.pc-profile.csv",
+                        (folder / "stderr.log").read_text(encoding="utf-8", errors="replace"), owners)
+                    row["profile"] = profile
+                    profiles.append(profile)
+            summary["ranked_late_owners"] = ee_late.aggregate(profiles)
+            print("P28 three exact runs, two complete late PC profiles", flush=True)
+            return 0
         config, static = host_configuration(root, args.build_dir, args.out / "host-build")
         require(not any(re.search(r"-f(?:lto|profile-instr)|/LTCG|/GL(?:\s|$)", item)
                         for item in config if item.startswith(("-DCMAKE_C", "-DCMAKE_EXE_LINKER_FLAGS",
