@@ -161,10 +161,10 @@ def verify_patch_jit(build, bridge):
                 "--group", "test", "--build-dir", str(build), "--execute",
                 "--bridge", str(bridge), "--disc-folder", str(root),
                 "--max-dispatches", "2048"]
-        with patch.object(sys, "argv", argv), patch.dict(os.environ, env, clear=True), \\
-                patch("prepare_ee_patch_jit.canonical_ee", return_value=work), \\
-                patch("audit_ps2_patch_gameplay.GENERATED_DIR", generated), \\
-                patch("subprocess.run", side_effect=observe):
+        with (patch.object(sys, "argv", argv), patch.dict(os.environ, env, clear=True),
+              patch("prepare_ee_patch_jit.canonical_ee", return_value=work),
+              patch("audit_ps2_patch_gameplay.GENERATED_DIR", generated),
+              patch("subprocess.run", side_effect=observe)):
             assert patch_main() == 3
         assert len(launches) == 1 and startup_report.is_file()
         startup_state = architectural_report(startup_report)
