@@ -145,6 +145,8 @@ def verified_bounds(metadata_path, functions, manifest):
     The linker separately validates all object sizes/digests and symbol
     ownership. Unavailable or relocated/mismatching IR yields no certificate.
     """
+    import patch_cache_store
+    storage = patch_cache_store.View(metadata_path.parent)
     by_input = {Path(item["input"]).name: item for item in manifest["objects"]}
     owner_counts = Counter(fn["vaddr"] for fn in functions)
     result = []
@@ -155,9 +157,11 @@ def verified_bounds(metadata_path, functions, manifest):
         item = by_input.get(Path(fn["ir_path"]).name)
         if not item or not item.get("ir_sha256"):
             continue
-        for path in (Path(item["input"]),
-                     metadata_path.parent / Path(item["input"]).name,
-                     Path(fn["ir_path"])):
+        paths = ((storage.resolve(Path(item["input"]).name, item["ir_sha256"]),)
+                 if storage.modules is not None else
+                 (Path(item["input"]), metadata_path.parent / Path(item["input"]).name,
+                  Path(fn["ir_path"])))
+        for path in paths:
             try:
                 data = path.read_bytes()
                 if hashlib.sha256(data).hexdigest() != item["ir_sha256"]:

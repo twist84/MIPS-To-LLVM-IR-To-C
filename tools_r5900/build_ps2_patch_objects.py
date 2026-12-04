@@ -17,6 +17,7 @@ from r5900_layout import GENERATED_DIR, RUNTIME_DIR
 from audit_ps2_patch_gameplay import coverage_delta, production_inventory
 import run_game
 import shared_ee_ir as shared_ir
+import patch_cache_store as module_store
 
 
 def select_reusable(manifest, snapshot, candidate, objects, identity):
@@ -45,15 +46,17 @@ def select_reusable(manifest, snapshot, candidate, objects, identity):
     if ({name: row["ir_sha256"] for name, row in by_name.items()} != snapshot or
             sum(row["size_bytes"] for row in rows) != manifest["object_bytes"]):
         raise ValueError("object manifest differs from translation receipt")
+    storage = module_store.View(objects)
+    storage.validate({row['object']: row['sha256'] for row in rows})
     reusable, misses = {}, {}
     for name, digest in sorted(candidate.items()):
         row = by_name.get(name)
         if row is None or row["ir_sha256"] != digest:
             misses[name] = "missing" if row is None else "ir_changed"
             continue
-        path = objects / row["object"]
+        path = storage.resolve(row["object"], row["sha256"])
         if (path.is_symlink() or not path.is_file() or
-                path.resolve().parent != objects or
+                (storage.modules is None and path.resolve().parent != objects) or
                 path.stat().st_size != row["size_bytes"] or
                 shared_ir.digest(path) != row["sha256"]):
             misses[name] = "object_invalid"

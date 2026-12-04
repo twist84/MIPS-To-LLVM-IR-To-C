@@ -144,8 +144,11 @@ class MatchedGuestPgo(guest.GuestPgo):
         source_dir = self.root / "ir"
         source_dir.mkdir()
         import llvmlite.binding as llvm
+        import patch_cache_store
+        storage = patch_cache_store.View(self.metadata_path.parent)
+        storage.validate(hashes)
         for index, (name, digest) in enumerate(sorted(hashes.items()), 1):
-            path = self.metadata_path.parent / name
+            path = storage.resolve(name, digest)
             raw = path.read_bytes()
             require(host.sha_bytes(raw) == digest, "IR changed during staging: " + name)
             with llvm.create_context() as context, llvm.parse_assembly(

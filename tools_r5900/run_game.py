@@ -141,6 +141,9 @@ def hash_ir_modules(ir_dir, functions, *, require_owned_directory=False):
     if not isinstance(functions, list) or not functions:
         raise ValueError("cached translation has no functions")
     ir_dir = resolve_host_path(ir_dir, strict=True)
+    import patch_cache_store
+    if patch_cache_store.present(ir_dir / patch_cache_store.INDEX):
+        return patch_cache_store.hash_ir(ir_dir, functions)
     with os.scandir(ir_dir) as scan:
         entries = {entry.name: entry for entry in scan
                    if entry.name.endswith(".ll")}
