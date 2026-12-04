@@ -409,6 +409,44 @@ def verify_paired_jump_table_jit(build, bridge):
         assert "EE patch JIT toggle: field=2 active=0" in b.stdout
         assert "EE patch JIT toggle summary: completed=1 requested=1" in b.stdout
         print("PASS: reversible paired jump-table dispatch after VBlank deactivation")
+        # Build both sparse arms from the certified private generation.
+        # No guest execution from either new library is permitted yet.
+        from ee_patch_aot_overlay import build_sparse_overlay
+        from prepare_ee_patch_jit import stage_identity
+        stage_files = stage_identity(stage, records)
+        stage_inputs = {"fixture": receipt, "base_metadata": metadata}
+        overlay_root = root / "overlays"
+        original_hashes = {path: hashlib.sha256(path.read_bytes()).hexdigest()
+                           for path in (original, libraries["base"],
+                                        root / "base-ir/ee_functions.json")}
+
+        def validate_overlay():
+            assert stage_identity(stage, records) == stage_files
+            assert all(hashlib.sha256(path.read_bytes()).hexdigest() == value
+                       for path, value in original_hashes.items())
+
+        cold = build_sparse_overlay(stage, records, overlay_root, stage_inputs,
+                                    stage_files, 0, validate_overlay)
+        warm = build_sparse_overlay(stage, records, overlay_root, stage_inputs,
+                                    stage_files, 0, validate_overlay)
+        assert not cold["hit"] and warm["hit"]
+        assert cold["path"] == warm["path"] and cold["libraries"] == warm["libraries"]
+        assert cold["projected_owners"] == cold["original_paired_owners"] == 2
+        generation = Path(cold["path"])
+        assert len(list(generation.iterdir())) == 3
+        library = generation / next(iter(cold["libraries"]))
+        raw_library = library.read_bytes()
+        library.write_bytes(raw_library + b"corrupt")
+        try:
+            build_sparse_overlay(stage, records, overlay_root, stage_inputs,
+                                 stage_files, 0, validate_overlay)
+        except ValueError as error:
+            assert "library hash differs" in str(error), error
+        else:
+            raise AssertionError("corrupt sparse overlay accepted")
+        assert library.read_bytes() == raw_library + b"corrupt"
+        validate_overlay()
+        print("PASS: sparse native AOT overlay build, paired partitions, warm reuse and corruption refusal")
         # Tampering with the preactivation arm must refuse before guest entry.
         for ack in stage.glob("*/accepted.txt"):
             ack.unlink()
