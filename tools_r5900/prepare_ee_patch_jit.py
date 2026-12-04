@@ -753,7 +753,7 @@ def certify_toggle_fields(fields, receipt, records):
 
 
 def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=False,
-                      data_plan=None, toggle_fields=()):
+                      data_plan=None, toggle_fields=(), data_toggle_fields=()):
     if not 1 <= max_dispatches <= 0xffffffff:
         raise ValueError("invalid dispatch limit")
     command = [str(runner), str(elf), str(library),
@@ -766,6 +766,7 @@ def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=
     if data_plan is not None:
         command.append(f"--patch-data-vsync-plan={data_plan}")
     command.extend(f"--patch-jit-toggle-field={field}" for field in toggle_fields)
+    command.extend(f"--patch-data-toggle-field={field}" for field in data_toggle_fields)
     if window:
         command.append("--gs-webgpu-window")
     return command
@@ -799,6 +800,8 @@ def main():
                         help="Opt-in idle skip for unaffected permanent AOT owners")
     parser.add_argument("--toggle-field", type=int, action="append", default=[],
                         help="Experimental reversible immediate patch toggle at VBlank N >= 2")
+    parser.add_argument("--data-toggle-field", type=int, action="append", default=[],
+                        help="Stop/resume future RAM writes at VBlank N >= 2 (no RAM rollback)")
     parser.add_argument("--discover-misses", type=int, default=0,
                         help="Opt-in bounded ordinary original-ELF JIT discoveries (1..128)")
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
@@ -808,6 +811,10 @@ def main():
                                   args.allow_injected):
             raise ValueError("--toggle-field requires isolated executable-only same-CFG execution")
         certify_toggle_fields(args.toggle_field, {"writes": []}, [])
+        if args.data_toggle_field and (not args.execute or not args.data_group or
+                                       args.toggle_field or args.discover_misses):
+            raise ValueError("--data-toggle-field requires RAM groups, fixed executable generation and no discovery")
+        certify_toggle_fields(args.data_toggle_field, {"writes": []}, [])
         if not 0 <= args.discover_misses <= 128 or (args.discover_misses and not args.execute):
             raise ValueError("--discover-misses requires explicit execution and a budget of 1..128")
         if args.cache_native and not (args.cache_stage and args.execute):
@@ -960,13 +967,14 @@ def main():
                                   "data_plan_sha256": hashlib.sha256(data_plan).hexdigest() if data_plan else None,
                                   "ordinary_discovery_budget": args.discover_misses,
                                   "toggle_fields": args.toggle_field,
+                                  "data_toggle_fields": args.data_toggle_field,
                                   "idle_skip_requested": args.idle_skip,
                                   "native": native, "runtime_executed": False,
                                   "runtime_launch_allowed": args.execute}, indent=2), flush=True)
                 if args.execute:
                     command = patch_jit_command(runner, elf, library, stage, disc,
                                                 args.max_dispatches, args.window, data_path,
-                                                args.toggle_field)
+                                                args.toggle_field, args.data_toggle_field)
                     if data_path is not None and data_path.read_bytes() != data_plan:
                         raise ValueError("private RAM plan changed before launch")
                     if args.discover_misses:

@@ -451,6 +451,29 @@ class PatchJitTest(unittest.TestCase):
                     main()
                 self.assertEqual(result.exception.code, 1)
 
+    def test_ram_toggle_schedule(self):
+        from prepare_ee_patch_jit import certify_toggle_fields
+        certify_toggle_fields([2, 3], {"writes": []}, [])
+        command = patch_jit_command("runner", "original", "library", Path("stage"),
+                                    "disc", 128, data_plan=Path("data.txt"),
+                                    data_toggle_fields=[2, 3])
+        self.assertIn("--patch-data-toggle-field=2", command)
+        self.assertIn("--patch-data-toggle-field=3", command)
+        self.assertFalse(any(arg.startswith("--patch-jit-toggle-field=") for arg in command))
+        for args in (["--data-toggle-field", "2"],
+                     ["--data-toggle-field", "2", "--execute"],
+                     ["--data-toggle-field", "2", "--execute", "--data-group", "ram",
+                      "--discover-misses", "1"],
+                     ["--data-toggle-field", "2", "--execute", "--data-group", "ram",
+                      "--toggle-field", "2"],
+                     ["--data-toggle-field", "1", "--execute", "--data-group", "ram"],
+                     ["--data-toggle-field", "3", "--data-toggle-field", "2",
+                      "--execute", "--data-group", "ram"]):
+            with patch.object(sys, "argv", ["prepare", "game.elf", "--group", "test", *args]):
+                with self.assertRaises(SystemExit) as result:
+                    main()
+                self.assertEqual(result.exception.code, 1)
+
     def test_reversible_toggle_certificate(self):
         from prepare_ee_patch_jit import certify_toggle_fields
         receipt = {"writes": [{"old_word": "0x26100001", "new_word": "0x26100002"}]}

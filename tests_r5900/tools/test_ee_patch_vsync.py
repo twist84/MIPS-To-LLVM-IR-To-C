@@ -114,6 +114,58 @@ def main():
             assert result.stdout.count('EE data patch VSync: activated') == 1, result.stdout
             assert 'EE patch VSync summary: active=1 fields=2 words=1' in result.stdout
             assert 'EE data patch VSync summary: fields=2 writes=3' in result.stdout
+        # A data-only schedule stops future writes without restoring RAM.
+        # Wait for the first field to release a BSS flag, then make a legitimate
+        # guest store and run long enough to cross two more fields.
+        toggle_elf = root / 'ram-toggle.elf'
+        make_elf(toggle_elf, 1)
+        image = bytearray(toggle_elf.read_bytes())
+        image[0x100:0x150] = bytes(0x50)
+        for offset, word in {
+            8: 0x3c090010, 12: 0x8d280080, 16: 0x1100fffe, 20: 0,
+            24: 0x3c0a3456, 28: 0x354a789a, 32: 0xad2a0080,
+            36: 0x3c080040, 40: 0x2508ffff, 44: 0x1500fffe, 48: 0,
+            52: 8, 56: 0x8d230080,
+        }.items():
+            struct.pack_into('<I', image, 0x100 + offset, word)
+        toggle_elf.write_bytes(image)
+        toggle_ir, toggle_objects = root / 'ram-toggle-ir', root / 'ram-toggle-objects'
+        toggle_library = root / ('ram-toggle' + suffix)
+        run([args.recomp, toggle_elf, toggle_ir], 0)
+        run([sys.executable, args.tools / 'verify_ir.py', toggle_ir / '*.ll',
+             f'--emit-dir={toggle_objects}', '--emit-opt=0', '--jobs=1'], 0)
+        run([sys.executable, args.tools / 'link_native_objects.py',
+             toggle_ir / 'ee_functions.json', toggle_objects, toggle_library,
+             '--source-root', args.source_root, '--data-dispatch'], 0)
+        toggle_base = [args.runner, toggle_elf, toggle_library, *options,
+                       *data_option, '--max-dispatches=4096']
+        for fields, expected, active in (([2], 0x3456789a, 0),
+                                         ([2, 3], 0x12345678, 1)):
+            report = root / f'ram-toggle-{active}.json'
+            result = run(toggle_base + [f'--patch-data-toggle-field={field}' for field in fields]
+                         + [f'--report={report}'], 3)
+            observed = json.loads(report.read_text(encoding='utf-8'))
+            assert observed['final_pc'] == 0 and observed['gs_fields_started'] >= 3, observed
+            assert observed['gpr_lo'][3] == expected, observed
+            assert 'EE data patch toggle: field=2 active=0' in result.stdout, result.stdout
+            assert ('EE data patch toggle: field=3 active=1' in result.stdout) == bool(active)
+            assert (f'EE data patch toggle summary: completed={len(fields)} requested={len(fields)}'
+                    in result.stdout), result.stdout
+            writes = 1 if not active else observed['gs_fields_started'] - 1
+            assert f'EE data patch VSync summary: fields={writes} writes=3' in result.stdout, result.stdout
+        # Fixed executable generation continues applying during a RAM pause.
+        result, observed = replay('combined-ram-paused', original, 3, 2,
+                                  patch + data_option + ['--patch-data-toggle-field=2'])
+        assert observed['gpr_lo'][3] == 0x12345678, observed
+        assert 'EE patch VSync summary: active=1 fields=2 words=1' in result.stdout
+        assert 'EE data patch VSync summary: fields=1 writes=3' in result.stdout
+        for invalid in (['--patch-data-toggle-field=1'],
+                        ['--patch-data-toggle-field=2', '--patch-data-toggle-field=2'],
+                        ['--patch-data-toggle-field=3', '--patch-data-toggle-field=2'],
+                        ['--patch-data-toggle-field=2', '--patch-jit-toggle-field=3']):
+            run(toggle_base + invalid, 2)
+        run(original + options + ['--patch-data-toggle-field=2'], 2)
+        print('PASS: RAM VBlank pause/resume preserves guest stores and fixed executable activation')
         # Each invocation is a new process; a prior active session must not
         # change the ELF/library or the next session's initial RAM and counters.
         restart_settings = dict(env, PS2_EE_DIRECT_DISPATCH='1',
