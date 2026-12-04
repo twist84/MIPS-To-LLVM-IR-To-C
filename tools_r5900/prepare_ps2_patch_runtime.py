@@ -69,6 +69,17 @@ def link_identity_matches(recorded, current, *, runtime=False):
         return True
     if not runtime:
         return False
+    # This exact predecessor differs only in the way link inputs are
+    # located. Runtime does not relink historical, hash-verified libraries.
+    if ("module_store" not in recorded and "module_store" in current and
+            recorded.get("linker") in {
+                "2c8f00776e80ac72e2179acf83358eba737165496c12861e07d38930994cf430",
+                "db84dc188e645ec89df318fe132f6f7626782ca06f5ddd2eacb2ede3823070d8"} and
+            recorded.get("publisher") in {
+                "994488e8b36bebf79bda967e1469041a9438c5aeeec8bab59f5195d5bad6edd8",
+                "33b0e423f0663bda371ed43ec23b5327f7fd1f62cbd845c638aa213b425d0768"}):
+        recorded = dict(recorded, linker=current["linker"], publisher=current["publisher"],
+                        module_store=current["module_store"])
     # Runtime admission does not rebuild either library. Keep every
     # source, script, compiler and linker path/hash, option and target
     # comparison. Only the already-recorded build environment strings
@@ -96,6 +107,8 @@ def validate_pair(pair, elf, patches, *, runtime=False):
     # Exact prior preparer bytes (LF and CRLF) are compatible with the
     # unchanged plan/publication format. This is not a wildcard.
     preparers = {ir.digest(Path(__file__)),
+                 '2af8309bd64e25ad5268eec9268065e4b3a5699f42cc976e61a2dbfe64f7980f',
+                 '4494834a5f2a5a4dd150e576492863138e3c5506d78e1f4c4a7bab30d26c92c9',
                  '0a373b5251092f61eeae75cc832c3d1d48134c5d730bd4c34530d4b517507ca8',
                  '1539d36582e68a3367dcb8596fd9506d108bcfbfa6dcd8f7fbcdc8839ae55a1c'}
     if projection.get('schema') == 'ps2-static-patch-projection-v1':

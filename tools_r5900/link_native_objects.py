@@ -26,6 +26,7 @@ _tools_path = str(Path(__file__).resolve().parent)
 if _tools_path not in sys.path:
     sys.path.insert(0, _tools_path)
 import shared_ee_ir as shared_ir
+import patch_cache_store as module_store
 import recovery_metrics as metrics
 
 
@@ -589,6 +590,20 @@ def load_inputs(metadata_path, object_dir, backend="llvm", source_root=None):
             raise ValueError(f"duplicate object manifest input: {input_name}")
         object_by_input[input_name] = item
 
+    storage = module_store.View(object_dir) if backend == "llvm" else None
+    if storage is not None and storage.modules is not None:
+        if (metadata_path.parent != object_dir.parent / "ir" or
+                len({item["object"] for item in objects}) != len(objects) or
+                object_manifest.get("object_count") != len(objects) or
+                object_manifest.get("input_module_count") != len(objects)):
+            raise ValueError("invalid shared object inventory")
+        storage.validate({item["object"]: item["sha256"] for item in objects})
+        ir_storage = module_store.View(metadata_path.parent)
+        if ir_storage.modules is not None:
+            expected_ir = {name: item["ir_sha256"] for name, item in object_by_input.items()}
+            if module_store.hash_ir(metadata_path.parent, functions) != expected_ir:
+                raise ValueError("shared IR/object identity mismatch")
+
     linked_objects = []
     validated_functions = []
     seen_symbols = set()
@@ -620,7 +635,8 @@ def load_inputs(metadata_path, object_dir, backend="llvm", source_root=None):
             if (file_digest(ir) != item.get("ir_sha256") or
                     file_digest(source) != item.get("c_sha256")):
                 raise ValueError(f"C23 IR or generated C digest mismatch: {ir_name}")
-        object_path = object_dir / item["object"]
+        object_path = (storage.resolve(item["object"], item["sha256"])
+                       if storage is not None else object_dir / item["object"])
         if not object_path.is_file():
             raise ValueError(f"object file missing: {object_path}")
         resolved.append((function, symbol, item, object_path))

@@ -200,3 +200,53 @@ New launch_ps2_optimized_patch.py offers an explicit interactive window pilot; d
 ## P7b — explicit authenticated GUI launch
 
 The Patches tab retains independent group selection and per-ELF/PNACH persistence. Session-only launch mode defaults to Unpatched; saved groups alone never activate patches. Authenticated mode selects a matching prepared pair and revalidates native artifacts, ownership and RAM spans. Executable-only, RAM-only and combined selections are supported; mixed/review groups are refused. RAM-only can reuse the original arm of a compatible pair without activating its executable groups. Optimized (retained) requires the exact accepted P6e.4h configuration, source pin, retained P6e.4f/g binaries and validated memory card. No silent fallback. Explicit session-only Prepare missing executable selections permits the existing projection, matched-generation, publication and pair-preparation tools to run only when no compatible prepared pair exists. Reuse a fully authenticated existing matched generation first, otherwise reuse a compatible original control inventory where possible. New preparation requires a built ee_recomp and the authenticated canonical coverage metadata/translation receipt. Stale/tampered pairs and incomplete generation destinations are refused rather than overwritten. RAM-only without any authenticated original arm remains guarded; optimized mode never compiles replacements. Direct command and unpatched boot paths remain unchanged. Patch selection changes affect the next fresh process only. The child helper retains a temporary data plan through the runner lifetime and rechecks authentication immediately before launch. Existing GUI HWND, host presentation controls, process-tree close and logging paths are reused. Patched modes use a window, live input, unlimited speed, disabled audio and discard-writes; ordinary runtime overrides are not inherited. Baseline selects the runner configured in Direct command; optimized uses the accepted retained runner. Windows validation pending. P6e.4i authenticated interactive launch ran until an uncovered dispatch at 0x00230D10 during Videl gameplay; discovery correction remains separate. No new discovery or presentation sizing changes here.
+
+## Shared patch module cache
+
+New complete matched generations retain the same logical function metadata,
+IR hashes and native object manifests. Each arm's `ir/shared-modules.json`
+and `objects/shared-modules.json` records the content digest for every
+logical module and binds the index to its existing metadata/manifest hash.
+Unique bytes live at
+`generated/patches/<game>/.shared-modules/{ir,objects}/<hash-prefix>/<hash>.{ll,o}`.
+There are no hardlinks, symlinks, or runtime overlay DLLs. The native linker
+resolves these explicit references in logical function order and still
+verifies the actual object size and SHA-256. Ordinary full inventories and
+the C23 backend remain supported. A missing or corrupted shared blob is an
+error, not a reason to link stale objects.
+
+The patched native emission stages only changed/added IR; unchanged
+objects resolve directly from the original or an authenticated retained
+control. Removed modules do not enter the effective manifest. Complete
+IR discovery and gameplay coverage comparisons are still performed against
+both ELFs before deduplicating IR. This avoids assuming that every patch
+only affects its immediate instruction owner. Sampled/incomplete pilots
+retain their old behavior. Store blobs are immutable; compile in fresh
+directories, not in the store.
+
+Existing complete matched generations can be compacted without changing
+metadata, object manifest or comparison receipt bytes. From the repository
+root, preview then apply:
+
+```bat
+python scripts\cleanup_project.py --patch-only --compact-patches
+python scripts\cleanup_project.py --patch-only --compact-patches --apply
+```
+
+Use `--game <cache-directory>` for another game. Stop all builds, launchers,
+linkers and replays before applying. For older tools that directly access
+generation files, restore ordinary copies first:
+
+```bat
+python scripts\cleanup_project.py --patch-only --materialize-patches --apply
+```
+
+Materialization preserves the shared store and requires free disk space.
+Do not archive a sparse generation alone: it depends on the game's shared
+store. The cleanup script refuses to retire such a generation before
+materialization. The existing SDBZ experiment cleanup preset also retains
+original ZIPs and creates verified supplemental archives. Use
+`--compact-patches` instead of retiring matched generations. No automatic
+shared-store garbage collection is performed; never manually remove blobs
+while any generation references them. Existing linked runtime pairs and
+PGO use libraries remain independent of the shared store.

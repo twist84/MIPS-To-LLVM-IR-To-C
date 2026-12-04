@@ -10,13 +10,14 @@ import tempfile
 
 from build_ps2_patch_objects import select_reusable
 from compare_ps2_patch_ir import authenticate_projection
-from refresh_ps2_patch_ir import digest_json, native_identity, tooling_identity, check_delta
+from refresh_ps2_patch_ir import digest_json, native_identity, tooling_identity, check_delta, storage_tooling
 from audit_ps2_patch_gameplay import coverage_delta
 from refresh_ps2_patch_ir import coverage_reference
 from r5900_layout import GENERATED_DIR, RUNTIME_DIR
 import link_native_objects as linker
 import run_game
 import shared_ee_ir as ir
+import patch_cache_store as module_store
 
 LIB = 'game-translated.dll' if sys.platform == 'win32' else 'game-translated.so'
 FILES = ('patched.elf', 'projection.json', 'ee_functions.json', LIB, LIB + '.link.json')
@@ -38,7 +39,8 @@ def validate_generation(elf, patches, projection, generation, recomp, coverage, 
             report['runtime_executed'] is not False or report['key'] != digest_json(inputs) or
             inputs['projection'] != patch or inputs['native'] is not True or inputs['sample'] is not None or
             native['complete'] is not True or native['sample_unchanged'] is not None or
-            inputs['recompiler'] != ir.digest(recomp) or inputs['tooling'] != tooling_identity(True) or
+            inputs['recompiler'] != ir.digest(recomp) or
+            storage_tooling(inputs['tooling'], tooling_identity(True)) != tooling_identity(True) or
             inputs['sources'] != run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) or
             inputs['coverage_metadata'] != ir.digest(coverage) or inputs['coverage_receipt'] != ir.digest(receipt) or
             inputs['native_target'] != native_identity(inputs['opt']) or native['target'] != inputs['native_target'] or
@@ -70,7 +72,7 @@ def link_identity():
     files = sorted(p for directory in ('src/runtime', 'src/ee', 'include') for p in (root / directory).rglob('*')
                    if p.is_file() and p.suffix in ('.h', '.hpp', '.inl', '.cpp'))
     return {'toolchain': linker.link_toolchain_identity(data_dispatch=True), 'linker': ir.digest(Path(linker.__file__)),
-            'publisher': ir.digest(Path(__file__)), 'sources': {p.relative_to(root).as_posix(): ir.digest(p) for p in files}}
+            'publisher': ir.digest(Path(__file__)), 'module_store': ir.digest(Path(module_store.__file__)), 'sources': {p.relative_to(root).as_posix(): ir.digest(p) for p in files}}
 
 
 def validate_bundle(bundle, elf, patches):

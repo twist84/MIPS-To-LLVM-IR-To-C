@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import tempfile
+import shutil
 
 import audit_ps2_patch_gameplay
 import build_ps2_patch_objects
@@ -20,6 +22,7 @@ from r5900_layout import GENERATED_DIR, RUNTIME_DIR
 from seed_ps2_patch_gameplay import extend_inventory, missing_entries
 import run_game
 import shared_ee_ir as shared_ir
+import patch_cache_store as module_store
 
 
 def digest_json(value):
@@ -149,7 +152,7 @@ def native_identity(opt):
 def tooling_identity(native):
     modules = [sys.modules[__name__], run_game, shared_ir, audit_ps2_patch_gameplay,
                build_ps2_patch_objects, compare_ps2_patch_ir, seed_ps2_patch_gameplay,
-               project_ps2_patches]
+               project_ps2_patches, module_store]
     if native:
         import verify_ir
         modules.append(verify_ir)
@@ -165,6 +168,30 @@ def tooling_identity(native):
 LEGACY_CONTROL_TOOL = "0d76aa98a7c5842b3104455032494e8bfaa08756412eb480cf55e0bdfb21fa1c"
 
 
+# Storage-only predecessors: accept their original receipts only if every
+# other tool, source and compiler identity still matches exactly.
+STORAGE_PREDECESSORS = {
+    "refresh_ps2_patch_ir.py": {
+        "26a2f1fdcfcbebd39c8c9d4198f1c9f73ca49aff01766f38dec729752cdedac4",
+        "193c103f257ac43af59ef9d367d59e837b05631ee1a5dcac77186f30371a53c8"},
+    "run_game.py": {
+        "31ee5f617ff7b93ba846994a3d05eebd9cb7c0d6bc5217b4dddbf4e49146b251",
+        "4a8e95bb0ff92a58ff3c5aa9317f2251d944e07af23c0d1b26fc87ff07786d41"},
+    "build_ps2_patch_objects.py": {
+        "7feb4289801d150b2b066da9fbe99340b55b6ff1fed275559b33b8bca5a24de2",
+        "c14759a49ea443b0b13da75a1c246429a430502b8469dee81243850bb739adf6"},
+}
+
+
+def storage_tooling(saved, current):
+    result = dict(saved)
+    if "patch_cache_store.py" not in result and all(
+            result.get(name) in values for name, values in STORAGE_PREDECESSORS.items()):
+        for name in (*STORAGE_PREDECESSORS, "patch_cache_store.py"):
+            result[name] = current[name]
+    return result
+
+
 def control_receipt(source, inputs):
     """Authenticate a prior full matched control, independent of selected patches."""
     marker = source / "matched-comparison.json"
@@ -172,7 +199,7 @@ def control_receipt(source, inputs):
         raise ValueError("redirected control receipt")
     record = shared_ir.read_json(marker)
     saved, native = record["inputs"], record["native"]
-    tooling = dict(saved["tooling"])
+    tooling = storage_tooling(saved["tooling"], inputs["tooling"])
     if tooling.get("refresh_ps2_patch_ir.py") in (LEGACY_CONTROL_TOOL,
                                                     "ea102bd96239b98b958738db18e79586e0aba419eb8a0477a1786bee0858b2e7",
                                                     "0fd8084d8057feccd5c86f1ee58774d8f64e549d37d7d7172c65c789adb85d6b"):
@@ -225,8 +252,9 @@ def copy_control_objects(rows, source, target, ir_dir, identity):
     import verify_ir
     target.mkdir()
     seeds = []
+    view = module_store.View(source)
     for name, row in sorted(rows.items()):
-        data = (source / row["object"]).read_bytes()
+        data = view.resolve(row["object"], row["sha256"]).read_bytes()
         if len(data) != row["size_bytes"] or hashlib.sha256(data).hexdigest() != row["sha256"]:
             raise ValueError("control object changed during reuse")
         with (target / row["object"]).open("xb") as stream:
@@ -239,7 +267,28 @@ def copy_control_objects(rows, source, target, ir_dir, identity):
     return manifest
 
 
-def emit_native(out, hashes, opt, jobs, sample, *, prior=None, inputs=None):
+def shared_objects(rows, target, ir_dir, identity):
+    """Publish only the manifest and references, never copy unchanged objects."""
+    import verify_ir
+    target.mkdir()
+    game = module_store.scope(target)
+    records = []
+    references = {}
+    for name, (row, path) in sorted(rows.items()):
+        if path.stat().st_size != row["size_bytes"]:
+            raise ValueError("shared object size mismatch")
+        module_store.store_blob(game, "objects", row["sha256"], path)
+        records.append(dict(row, input=verify_ir.relative_input(ir_dir / name, target)))
+        references[row["object"]] = row["sha256"]
+    manifest = {**identity, "path_format": "manifest-relative-v1", "complete": True,
+                "object_count": len(records), "input_module_count": len(records),
+                "object_bytes": sum(row["size_bytes"] for row in records), "objects": records}
+    shared_ir.write_json(target / "objects.json", manifest)
+    module_store.write_index(target, references)
+    return manifest
+
+
+def emit_native(out, hashes, opt, jobs, sample, *, prior=None, inputs=None, sparse=False):
     """Fresh control objects; seed only hash-identical compatible candidates."""
     import verify_ir
     target = native_identity(opt)
@@ -269,21 +318,61 @@ def emit_native(out, hashes, opt, jobs, sample, *, prior=None, inputs=None):
         timings[arm] = time.monotonic() - start
         return shared_ir.read_json(directory / "objects.json")
 
+    sparse = sparse and sample is None
+
+    def share_rows(rows, source):
+        view = module_store.View(source)
+        return {name: (row, view.resolve(row["object"], row["sha256"]))
+                for name, row in rows.items()}
+
     if prior is None:
         manifest = emit("original", control, False)
+        if sparse:
+            module_store.compact(control, {r["object"]: r["sha256"] for r in manifest["objects"]},
+                                 sizes={r["object"]: r["size_bytes"] for r in manifest["objects"]},
+                                 apply=True)
     else:
         if sample is not None or inputs is None:
             raise ValueError("persistent control requires a full native generation")
         start = time.monotonic()
         source_manifest, source_rows = load_control(prior, inputs, snapshots["original"])
-        manifest = copy_control_objects(source_rows, prior / "original" / "objects", control,
-                                        out / "original" / "ir", target)
+        if sparse:
+            manifest = shared_objects(share_rows(source_rows, prior / "original" / "objects"),
+                                      control, out / "original" / "ir", target)
+        else:
+            manifest = copy_control_objects(source_rows, prior / "original" / "objects", control,
+                                            out / "original" / "ir", target)
         timings["original"] = 0.0
         timings["control_validation_and_copy"] = time.monotonic() - start
     reusable, misses = select_reusable(manifest, snapshots["original"],
                                        snapshots["projected"], control, target)
-    copy_control_objects(reusable, control, candidate, out / "projected" / "ir", target)
-    final = emit("projected", candidate, True)
+    if sparse:
+        start = time.monotonic()
+        projected_ir = out / "projected" / "ir"
+        effective = share_rows(reusable, control)
+        # Stage only changed/new IR in a fresh compiler directory. The
+        # ordinary emitter never writes into a shared object inventory.
+        with tempfile.TemporaryDirectory(prefix=".native-delta-", dir=out) as temporary:
+            stage = Path(temporary)
+            if misses:
+                for name in sorted(misses):
+                    shutil.copyfile(projected_ir / name, stage / name)
+                emitted = stage / "objects"
+                with (out / "native-projected.log").open("xb") as log:
+                    subprocess.run([sys.executable, str(emitter), str(stage / "*.ll"),
+                                    f"--emit-dir={emitted}", f"--emit-opt={opt}", f"--jobs={jobs}"],
+                                   stdout=log, stderr=subprocess.STDOUT, check=True)
+                pending = {name: snapshots["projected"][name] for name in misses}
+                delta_manifest = shared_ir.read_json(emitted / "objects.json")
+                delta_rows, remaining = select_reusable(delta_manifest, pending, pending, emitted, target)
+                if remaining or set(delta_rows) != set(misses):
+                    raise ValueError("sparse delta emission incomplete")
+                effective.update(share_rows(delta_rows, emitted))
+            final = shared_objects(effective, candidate, projected_ir, target)
+        timings["projected"] = time.monotonic() - start
+    else:
+        copy_control_objects(reusable, control, candidate, out / "projected" / "ir", target)
+        final = emit("projected", candidate, True)
     rows, remaining = select_reusable(final, snapshots["projected"],
                                       snapshots["projected"], candidate, target)
     control_rows, control_misses = select_reusable(manifest, snapshots["original"],
@@ -404,7 +493,8 @@ def main():
         if result["uncovered"] or result["unchanged_affected"] or result["unattributed_changes"] or result["lost_blocks"]:
             raise ValueError("patch delta requires ownership or coverage investigation")
         if args.native:
-            report["native"] = emit_native(out, hashes, args.opt, args.jobs, args.sample_unchanged, prior=prior, inputs=inputs)
+            report["native"] = emit_native(out, hashes, args.opt, args.jobs, args.sample_unchanged,
+                                           prior=prior, inputs=inputs, sparse=True)
             if report["native"]["target"] != inputs["native_target"]:
                 raise ValueError("native target changed")
         for arm, meta in metadata.items():
@@ -420,6 +510,11 @@ def main():
                 tooling_identity(args.native) != inputs["tooling"] or
                 (args.native and native_identity(args.opt) != inputs["native_target"])):
             raise ValueError("matched comparison inputs changed")
+        # IR generation still performs full independent discovery/coverage
+        # validation. Retain only unique verified module bytes afterward.
+        if args.sample_unchanged is None:
+            for arm in ("original", "projected"):
+                module_store.compact(out / arm / "ir", hashes[arm], apply=True)
         report["complete"] = True
         return 0
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, ImportError, subprocess.SubprocessError) as error:
