@@ -274,7 +274,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries", "ee-late-profile", "ee-nested-profile", "ee-late-isolated-replay"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries", "ee-late-profile", "ee-nested-profile", "ee-late-isolated-replay", "ee-event-yield-replay"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
@@ -288,6 +288,7 @@ def main():
     parser.add_argument("--p13-prior", type=Path, help="authenticated P13 archive for vu1-native-wide")
     for stage in ("p22", "p24", "p25"):
         parser.add_argument("--" + stage + "-prior", type=Path, help="authenticated " + stage.upper() + " archive")
+    parser.add_argument("--p31-prior", type=Path, help="authenticated P31 late isolated capture archive")
     parser.add_argument("--p30-prior", type=Path, help="authenticated P30 hot-owner source archive")
     parser.add_argument("--p28-prior", type=Path, help="authenticated P28 late PC profile archive")
     parser.add_argument("--p21-prior", type=Path, help="authenticated P21 exact transfer archive")
@@ -318,7 +319,8 @@ def main():
         p14 = args.suite == "vu1-native-wide"
         capture = args.suite == "vu1-state-capture"
         p20 = args.suite == "vu1-final-retail"
-        p31 = args.suite == "ee-late-isolated-replay"
+        p32 = args.suite == "ee-event-yield-replay"
+        p31 = args.suite == "ee-late-isolated-replay" or p32
         p22 = args.suite == "ee-isolated-replay"
         p26 = args.suite == "ee-retail-entries"
         p29 = args.suite == "ee-nested-profile"
@@ -396,6 +398,10 @@ def main():
                 require(args.p30_prior is not None, "P31 requires authenticated P30 archive")
                 summary["p30_prior_sha256"] = ee_targets.P30_SHA
                 summary["ee_replay_targets"] = ee_targets.late_targets(args.p30_prior, p20_data)
+                if p32:
+                    require(args.p31_prior is not None, "P32 requires authenticated P31 archive")
+                    previous_cases = ee_targets.read_p31(args.p31_prior, p20_data)
+                    summary["p31_prior_sha256"] = ee_targets.P31_SHA
             if p26:
                 require(all(p is not None for p in (args.p22_prior, args.p24_prior, args.p25_prior)),
                         "P26 requires authenticated P22/P24/P25 archives")
@@ -823,7 +829,7 @@ def main():
                 folder = args.out / "isolated-replay"
                 flags = dict(env, PS2_EE_ISOLATED_REPLAY=str(corpus_path))
                 if p31:
-                    flags["PS2_EE_ISOLATED_REPLAY_LATE"] = "1"
+                    flags["PS2_EE_ISOLATED_REPLAY_LATE"] = "2" if p32 else "1"
                 print("P31 late combat isolated replay (diagnostic)" if p31 else
                       "P22 isolated native entry replay and state corpus (diagnostic)", flush=True)
                 row, observed = execute(args, runner, libraries, plan_path, auth, flags,
@@ -833,12 +839,19 @@ def main():
                 row["comparison"] = compare(row, observed, control, state)
                 summary["ee_transfer_runs"].append(row)
                 summary["ee_isolated_replay"] = ee_targets.corpus(
-                    corpus_path, summary["library_sha256"][optimized.ARMS[1]], late=p31)
+                    corpus_path, summary["library_sha256"][optimized.ARMS[1]], late=p31,
+                    event_yield=p32)
                 if p31:
                     stdout = (folder / "stdout.log").read_text(encoding="utf-8", errors="replace")
                     require("EE isolated replay late window: first=35000000 last=39500000 capacity=32768" in stdout and
                             replay.digest(args.p30_prior) == ee_targets.P30_SHA,
                             "P31 late window or source archive identity differs")
+                    if p32:
+                        require("EE isolated replay event-yield boundaries: enabled" in stdout and
+                                replay.digest(args.p31_prior) == ee_targets.P31_SHA,
+                                "P32 event-yield mode or P31 identity differs")
+                        summary["p31_invocations_match"] = ee_targets.check_event_corpus(
+                            previous_cases, summary["ee_isolated_replay"])
                 exact = (all(row["comparison"][key] for key in
                              ("guest_report_match", "trace_match", "raw_image_match", "activation_match")) and
                          row["comparison"]["fields_delta"] == 0 and
@@ -847,7 +860,30 @@ def main():
                 summary["ee_isolated_replay"]["capture_exact"] = exact
                 require(exact, "P22 live guest state changed during isolated replay")
                 require(authenticate(runner, label) == auth, "P22 capture inputs changed")
-                print("P22 exact isolated cases:", summary["ee_isolated_replay"]["exact"],
+                if p32:
+                    # Qualify the serialised states in a separate process
+                    # using the unchanged retail PGO guest library.
+                    import shutil
+                    from replay_ee_offline import run_fixture
+                    command = ["cmake", "--build", str(args.out / "host-build"), "--config",
+                               "Release", "--target", "ee_offline_replay", "--parallel", str(args.jobs)]
+                    summary["offline_fixture_build"] = command
+                    logged(command, "offline-fixture-build")
+                    fixture = args.out / "ee_offline_replay.exe"
+                    shutil.copy2(args.out / "host-build" / fixture.name, fixture)
+                    summary["fixture_sha256"] = replay.digest(fixture)
+                    summary["offline_rows"] = []
+                    for case in summary["ee_isolated_replay"]["captures"]:
+                        name = f"entry-{case['entry']:08x}"
+                        result = run_fixture(fixture, libraries[1], corpus_path / name,
+                                             case, args.out / ("offline-" + name))
+                        summary["offline_rows"].append(result)
+                    require(len(summary["offline_rows"]) == 8 and
+                            replay.digest(fixture) == summary["fixture_sha256"] and
+                            authenticate(runner, label) == auth and
+                            replay.digest(args.p31_prior) == ee_targets.P31_SHA,
+                            "P32 offline replay or retained inputs differ")
+                print("Exact isolated cases:", summary["ee_isolated_replay"]["exact"],
                       "callback-dependent:", summary["ee_isolated_replay"]["callback_dependent"],
                       flush=True)
                 return 0
@@ -1158,7 +1194,7 @@ def main():
                                 # Keep every targeted candidate IR/object, even after a stopped build.
                                 for index in native_mul.WIDE_INDICES:
                                     retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
-                            if args.suite in ("vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries", "ee-late-isolated-replay"):
+                            if args.suite in ("vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries", "ee-late-isolated-replay", "ee-event-yield-replay"):
                                 for index in final_vu1.COUNTS:
                                     retained.update({(f"program_{index}.obj",), ("ir", f"program_{index}.ll")})
                             if relative.parts[1:] not in retained:

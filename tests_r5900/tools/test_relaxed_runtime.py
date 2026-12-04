@@ -14,6 +14,21 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_committed_event_yield_snapshot_guard(self):
+        import ee_replay_targets as targets
+        before = dict.fromkeys(targets.RUNTIME_FIELDS, 0)
+        before.update(event_budget_yield_enabled=1, event_budget_slot_deadline=100,
+                      reference_instruction_slots=90, scheduler_source=2, scheduler_cycle=200)
+        after = dict(before, reference_instruction_slots=103)
+        self.assertTrue(targets.valid_event_boundary(before, after))
+        for change in ({"reference_instruction_slots": 99}, {"event_budget_yield_enabled": 0},
+                       {"event_budget_slot_deadline": 101}, {"scheduler_cycle": 201},
+                       {"scheduler_yields": 1}, {"scheduler_perf_capabilities": 1},
+                       {"timing_observer_failed": 1}, {"idle_probe_state": 1},
+                       {"fastmem_word_size": 32}):
+            self.assertFalse(targets.valid_event_boundary(before, dict(after, **change)))
+        self.assertFalse(targets.valid_event_boundary(dict(before, reference_instruction_slots=100), after))
+
     def test_late_replay_has_distinct_bounded_targets(self):
         import ee_replay_targets as targets
         self.assertEqual(len(targets.LATE_TARGETS), 8)

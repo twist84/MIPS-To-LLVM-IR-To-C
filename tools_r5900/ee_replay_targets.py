@@ -38,6 +38,7 @@ LATE_TARGETS = (
 )
 LATE_FIRST, LATE_LAST, LATE_CAPACITY = 35000000, 39500000, 32768
 P30_SHA = "857d4100a7b6da425cea597f4c45bc61dadd641dedf2cfa6828628ff509da918"
+P31_SHA = "d172baa5182e104e64b21d480013ee536655bced9193feb6e6d7c154ca11d3"
 require = feedback.require
 
 
@@ -181,6 +182,19 @@ def read_csv(path, columns):
     return rows
 
 
+def valid_event_boundary(before, after):
+    return (before["event_budget_yield_enabled"] == after["event_budget_yield_enabled"] == 1 and
+            0 < before["event_budget_slot_deadline"] == after["event_budget_slot_deadline"] and
+            before["reference_instruction_slots"] < before["event_budget_slot_deadline"] <=
+            after["reference_instruction_slots"] and
+            before["scheduler_source"] == after["scheduler_source"] == 2 and
+            before["scheduler_cycle"] == after["scheduler_cycle"] and
+            all(before[k] == after[k] == 0 for k in
+                ("scheduler_yields", "scheduler_perf_capabilities", "scheduler_perf_revoked",
+                 "timing_observer_failed", "idle_probe_state", "fastmem_word_size",
+                 "fastmem_other_scalar_size", "fastmem_quad_size")))
+
+
 def validate_case(folder, row, *, capacity=4096):
     import struct
     files = {}
@@ -206,6 +220,10 @@ def validate_case(folder, row, *, capacity=4096):
         f"<{len(RUNTIME_FIELDS)}Q", (folder / "runtime-before.bin").read_bytes())))
     after = dict(zip(RUNTIME_FIELDS, struct.unpack(
         f"<{len(RUNTIME_FIELDS)}Q", (folder / "runtime-after.bin").read_bytes())))
+    if row["reason"] == 8:
+        require(struct.unpack_from("<I", (folder / "cpu-after.bin").read_bytes(), 552)[0] == 8 and
+                row["pc"] % 4 == 0 and valid_event_boundary(before, after),
+                "invalid committed event-yield boundary")
     events = read_csv(folder / "trace.csv", ("attempt", "slot", "pc", "opcode", "kind", "service"))
     require(len(events) == row["events"] and 0 < len(events) <= capacity and
             events[0]["pc"] == row["entry"], "replay trace endpoints differ")
@@ -243,7 +261,8 @@ def validate_case(folder, row, *, capacity=4096):
             "changed_ram_pages": pages, "runtime_before": before, "runtime_after": after}
 
 
-def corpus(folder, library_sha256, *, late=False):
+def corpus(folder, library_sha256, *, late=False, event_yield=False):
+    require(not event_yield or late, "event-yield capture requires late mode")
     selected = LATE_TARGETS if late else TARGETS
     first, last, capacity = (LATE_FIRST, LATE_LAST, LATE_CAPACITY) if late else (1, 40000000, 4096)
     rows = read_csv(folder / "receipt.csv", CORPUS_COLUMNS)
@@ -267,7 +286,7 @@ def corpus(folder, library_sha256, *, late=False):
         case = dict(row, library=2, library_sha256=library_sha256,
                     callbacks_sha256=feedback.digest(callback_path))
         eligible = (row["trace_complete"] == 1 and row["callbacks"] == 0 and
-                    row["reason"] in (0, 2, 3))
+                    row["reason"] in ((0, 2, 3, 8) if event_yield else (0, 2, 3)))
         require(bool(row["eligible"]) == eligible, "replay eligibility differs")
         case_folder = folder / f"entry-{row['entry']:08x}"
         if eligible:
@@ -348,3 +367,70 @@ def late_targets(path, p20):
         return {"targets": captures[0], "profiles": captures, "count_identity": count_hashes[0],
                 "first": LATE_FIRST, "last": LATE_LAST, "capacity": LATE_CAPACITY,
                 "profile_is_not_callback_proof": True, "capture_only": True}
+
+
+def read_p31(path, p20):
+    require(feedback.digest(path) == P31_SHA, "P31 archive identity differs")
+    with zipfile.ZipFile(path) as archive:
+        require(len(archive.namelist()) == len(set(archive.namelist())) == 100 and
+                archive.testzip() is None, "P31 archive integrity differs")
+        report = json.loads(archive.read("relaxed-runtime.json"))
+        require(report["error"] is None and report["p20_prior_sha256"] == feedback.P20_SHA and
+                report["p30_prior_sha256"] == P30_SHA and
+                report["source"] == {"parent": "8b0b49087583707ae0f135e3d5dad398827ea5a5",
+                                     "r5900": "f17e12cebb463e17ff045fe77c4a4f3be51bb950"} and
+                all(report[k] == p20[k] for k in ("inputs", "native_inventory",
+                                                 "library_sha256", "environment")) and
+                report["p21_exact_inventory"] ==
+                p20["native_shortcut"]["candidates"][feedback.EXACT]["inventory_sha256"],
+                "P31 retained source or workload differs")
+        reference = next(r for r in p20["deterministic_runs"] if r["arm"] == feedback.EXACT)
+        runs = report["ee_transfer_runs"]
+        require([r["arm"] for r in runs] == ["control", "isolated-replay"],
+                "P31 run identities differ")
+        for row in runs:
+            prefix = row["folder"] + "/"
+            require(row["returncode"] == 4 and all(row[k] == reference[k] for k in
+                    ("fields", "instruction_attempts", "activation", "trace",
+                     "raw_sha256", "display_sha256")), "P31 exact reference differs")
+            for name, key in (("report.json", "report_sha256"), ("gs-webgpu.ppm", "raw_sha256"),
+                              ("gs-webgpu-display.ppm", "display_sha256")):
+                require(sha(archive.read(prefix + name)) == row[key], "P31 raw artifact differs")
+            require(trace(archive.read(prefix + "stdout.log")) == reference["trace"],
+                    "P31 raw trace differs")
+        captured = report["ee_isolated_replay"]
+        require(captured["capture_exact"] is True and captured["exact"] == 5 and
+                captured["callback_dependent"] == 0 and
+                sha(archive.read("ee-replay-states/receipt.csv")) == captured["receipt_sha256"],
+                "P31 capture receipt differs")
+        cases = captured["captures"]
+        require({(c["entry"], c["owner"]) for c in cases} == set(LATE_TARGETS) and
+                len(cases) == 8 and all(c["trace_complete"] == 1 and c["callbacks"] == 0 for c in cases) and
+                {c["entry"] for c in cases if not c["exact"]} == {0x001102B0, 0x00110304, 0x001106A0} and
+                all(c["reason"] == 8 for c in cases if not c["exact"]),
+                "P31 event-yield cases differ")
+        return cases
+
+
+def check_event_corpus(previous, captured):
+    fields = ("entry", "owner", "dispatch", "setup", "events", "callbacks",
+              "callback_log_saved", "trace_complete", "reason", "pc", "callbacks_sha256")
+    old = {r["entry"]: r for r in previous}
+    new = captured["captures"]
+    require(captured["exact"] == 8 and captured["callback_dependent"] == 0 and
+            len(new) == len(old) == 8 and {r["entry"] for r in new} == set(old),
+            "P32 all eight exact cases required")
+    for row in new:
+        require(all(row[k] == old[row["entry"]][k] for k in fields),
+                "P32 invocation differs from P31")
+        if old[row["entry"]]["exact"]:
+            prior = old[row["entry"]]["snapshot"]
+            current = row["snapshot"]
+            require(all(current[k] == prior[k] for k in
+                        ("expected_ram_after_sha256", "runtime_before", "runtime_after",
+                         "changed_ram_pages")) and
+                    all(current["files"][k] == prior["files"][k] for k in
+                        ("trace.csv", "ram-before.bin", "ram-after-delta.bin",
+                         "scratch-before.bin", "scratch-after.bin", "tlb-before.bin", "tlb-after.bin")),
+                    "P32 previously eligible case differs")
+    return True
