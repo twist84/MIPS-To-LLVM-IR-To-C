@@ -40,7 +40,9 @@ def actual_coff():
     llvm.initialize_all_targets()
     llvm.initialize_all_asmprinters()
     triple = "x86_64-pc-windows-msvc"
-    machine = llvm.Target.from_triple(triple).create_target_machine(opt=2)
+    # Windows jitdefault forces ELF for MCJIT; exercise AOT COFF instead.
+    machine = llvm.Target.from_triple(triple).create_target_machine(
+        opt=2, codemodel="default")
     raw = b"""define internal void @ee_cold_helper_long_name(ptr %p) noinline {
 entry:
   store i32 1, ptr %p

@@ -8,6 +8,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import struct
 
 
 class U128(ctypes.Structure):
@@ -64,7 +65,8 @@ def main():
         ir_path = root / "scalar_compare.ll"
         object_dir = root / "objects"
         metadata_path = root / "ee_functions.json"
-        library_path = root / "libguest_compare.so"
+        library_path = root / ("guest_compare.dll" if sys.platform == "win32"
+                               else "libguest_compare.so")
 
         subprocess.run([str(fixture), str(ir_path)], check=True)
         subprocess.run(
@@ -85,8 +87,17 @@ def main():
 
         object_data = object_path.read_bytes()
         require(len(object_data) > 256, "native object is unexpectedly small")
-        require(object_data[:4] == b"\x7fELF",
-                "host object is not an ELF relocatable object")
+        if sys.platform == "win32":
+            machine, sections, _, _, _, optional, _ = struct.unpack_from(
+                "<HHIIIHH", object_data)
+            require(machine == 0x8664 and sections > 0 and optional == 0 and
+                    20 + 40 * sections <= len(object_data),
+                    "host object is not an x86-64 COFF relocatable object")
+        else:
+            require(object_data[:4] == b"\x7fELF",
+                    "host object is not an ELF relocatable object")
+            require(struct.unpack_from("<H", object_data, 16)[0] == 1,
+                    "host ELF object is not relocatable")
 
         # The static cost audit uses the same backend profile as the
         # production object emitter and must not rewrite the source.
@@ -168,60 +179,67 @@ def main():
                 "host dispatcher export is missing from link manifest")
 
         library = ctypes.CDLL(str(library_path))
-        game_run = library.ee_game_run
-        game_run.argtypes = [
-            ctypes.POINTER(EEState),
-            ctypes.c_void_p,
-            ctypes.c_uint32,
-            ctypes.POINTER(ctypes.c_uint32),
-            ctypes.POINTER(ctypes.c_uint32),
-            ctypes.POINTER(ctypes.c_uint32),
-        ]
-        game_run.restype = ctypes.c_uint32
+        try:
+            game_run = library.ee_game_run
+            game_run.argtypes = [
+                ctypes.POINTER(EEState),
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_uint32),
+                ctypes.POINTER(ctypes.c_uint32),
+                ctypes.POINTER(ctypes.c_uint32),
+            ]
+            game_run.restype = ctypes.c_uint32
 
-        backing, state = make_aligned_state()
-        _ = backing
-        mask64 = 0xFFFFFFFFFFFFFFFF
-        state.gpr[4].lo = mask64 - 2
-        state.gpr[5].lo = 1
-        state.gpr[6].lo = 0
-        state.gpr[7].lo = mask64
-        state.gpr[10].lo = mask64
-        state.gpr[11].lo = 0
-        state.gpr[12].lo = mask64
-        state.gpr[13].lo = 1
-        for reg in (2, 3, 6, 7, 8, 9, 10, 12):
-            state.gpr[reg].hi = 0xA500000000000000 | reg
+            backing, state = make_aligned_state()
+            _ = backing
+            mask64 = 0xFFFFFFFFFFFFFFFF
+            state.gpr[4].lo = mask64 - 2
+            state.gpr[5].lo = 1
+            state.gpr[6].lo = 0
+            state.gpr[7].lo = mask64
+            state.gpr[10].lo = mask64
+            state.gpr[11].lo = 0
+            state.gpr[12].lo = mask64
+            state.gpr[13].lo = 1
+            for reg in (2, 3, 6, 7, 8, 9, 10, 12):
+                state.gpr[reg].hi = 0xA500000000000000 | reg
 
-        dispatch_count = ctypes.c_uint32()
-        guest_pc = ctypes.c_uint32()
-        dispatch_status = ctypes.c_uint32()
-        exit_reason = game_run(
-            ctypes.pointer(state),
-            None,
-            8,
-            ctypes.byref(dispatch_count),
-            ctypes.byref(guest_pc),
-            ctypes.byref(dispatch_status),
-        )
+            dispatch_count = ctypes.c_uint32()
+            guest_pc = ctypes.c_uint32()
+            dispatch_status = ctypes.c_uint32()
+            exit_reason = game_run(
+                ctypes.pointer(state),
+                None,
+                8,
+                ctypes.byref(dispatch_count),
+                ctypes.byref(guest_pc),
+                ctypes.byref(dispatch_status),
+            )
 
-        require(exit_reason == 3, f"dispatcher returned exit {exit_reason}, expected DISPATCH")
-        require(state.exit_reason == 3, "CPU state exit reason was not updated")
-        require(dispatch_count.value == 1,
-                f"expected one translated call, got {dispatch_count.value}")
-        require(guest_pc.value == 0x00120024,
-                f"wrong dispatcher continuation PC 0x{guest_pc.value:08x}")
-        require(dispatch_status.value == 0,
-                f"expected EXITED dispatcher status, got {dispatch_status.value}")
+            require(exit_reason == 3, f"dispatcher returned exit {exit_reason}, expected DISPATCH")
+            require(state.exit_reason == 3, "CPU state exit reason was not updated")
+            require(dispatch_count.value == 1,
+                    f"expected one translated call, got {dispatch_count.value}")
+            require(guest_pc.value == 0x00120024,
+                    f"wrong dispatcher continuation PC 0x{guest_pc.value:08x}")
+            require(dispatch_status.value == 0,
+                    f"expected EXITED dispatcher status, got {dispatch_status.value}")
 
-        expected = {2: 1, 3: 1, 6: 1, 7: 0, 8: 1, 9: 0, 10: 1, 12: 1, 0: 0}
-        for reg, value in expected.items():
-            require(state.gpr[reg].lo == value,
-                    f"GPR[{reg}] expected {value}, got 0x{state.gpr[reg].lo:x}")
-        for reg in (2, 3, 6, 7, 8, 9, 10, 12):
-            expected_hi = 0xA500000000000000 | reg
-            require(state.gpr[reg].hi == expected_hi,
-                    f"GPR[{reg}] upper half changed: 0x{state.gpr[reg].hi:x}")
+            expected = {2: 1, 3: 1, 6: 1, 7: 0, 8: 1, 9: 0, 10: 1, 12: 1, 0: 0}
+            for reg, value in expected.items():
+                require(state.gpr[reg].lo == value,
+                        f"GPR[{reg}] expected {value}, got 0x{state.gpr[reg].lo:x}")
+            for reg in (2, 3, 6, 7, 8, 9, 10, 12):
+                expected_hi = 0xA500000000000000 | reg
+                require(state.gpr[reg].hi == expected_hi,
+                        f"GPR[{reg}] upper half changed: 0x{state.gpr[reg].hi:x}")
+        finally:
+            # Windows cannot remove a loaded DLL from TemporaryDirectory.
+            if sys.platform == "win32":
+                import _ctypes
+                _ctypes.FreeLibrary(library._handle)
+
 
     print("object_emission_and_dispatch: PASS")
 
