@@ -1,10 +1,15 @@
 #include "ee_orc_native.h"
 
+#include <llvm/ExecutionEngine/ObjectCache.h>
+#include <llvm/ExecutionEngine/Orc/CompileUtils.h>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
+#include <llvm/Config/llvm-config.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/IRReader/IRReader.h>
 #include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Process.h>
+#include <llvm/Support/SHA256.h>
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/raw_ostream.h>
@@ -12,6 +17,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -48,6 +55,119 @@ bool identifier(llvm::StringRef name, llvm::StringRef prefix)
         });
 }
 
+std::string digest(llvm::StringRef bytes)
+{
+    const auto hash = llvm::SHA256::hash(llvm::ArrayRef<uint8_t>(
+        reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(64);
+    for (const uint8_t byte : hash)
+    {
+        result.push_back(hex[byte >> 4]);
+        result.push_back(hex[byte & 15]);
+    }
+    return result;
+}
+
+// Only locally generated relocatable objects are trusted. The caller
+// namespaces this cache by the bridge binary and authenticated stage.
+// Bind each object to its IR/target key and verify its payload before use.
+class c_object_cache final : public llvm::ObjectCache
+{
+    std::filesystem::path m_root;
+    static constexpr size_t k_header_bytes = 128;
+    static constexpr size_t k_max_object_bytes = 32u * 1024u * 1024u;
+
+    std::filesystem::path path(const llvm::Module* module) const
+    {
+        const auto& key = module->getModuleIdentifier();
+        if (key.size() != 64 || !std::all_of(key.begin(), key.end(), [](char ch)
+            {
+                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+            }))
+        {
+            return {};
+        }
+        return m_root / (key + ".obj");
+    }
+
+public:
+    size_t m_hits = 0;
+    size_t m_misses = 0;
+    size_t m_writes = 0;
+    explicit c_object_cache(std::filesystem::path root) : m_root(std::move(root)) {}
+
+    std::unique_ptr<llvm::MemoryBuffer> getObject(const llvm::Module* module) override
+    {
+        const auto file = path(module);
+        std::error_code ec;
+        if (!file.empty() && !std::filesystem::is_symlink(file, ec) &&
+            std::filesystem::is_regular_file(file, ec))
+        {
+            const auto size = std::filesystem::file_size(file, ec);
+            if (!ec && size > k_header_bytes && size <= k_header_bytes + k_max_object_bytes)
+            {
+                std::string bytes(static_cast<size_t>(size), '\0');
+                std::ifstream input(file, std::ios::binary);
+                input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                if (input && input.peek() == std::char_traits<char>::eof())
+                {
+                    const llvm::StringRef payload(bytes.data() + k_header_bytes,
+                                                 bytes.size() - k_header_bytes);
+                    if (llvm::StringRef(bytes.data(), 64) == module->getModuleIdentifier() &&
+                        llvm::StringRef(bytes.data() + 64, 64) == digest(payload))
+                    {
+                        ++m_hits;
+                        return llvm::MemoryBuffer::getMemBufferCopy(payload);
+                    }
+                }
+            }
+        }
+        ++m_misses;
+        return nullptr;
+    }
+
+    void notifyObjectCompiled(const llvm::Module* module, llvm::MemoryBufferRef object) override
+    {
+        const auto file = path(module);
+        const auto bytes = object.getBuffer();
+        if (file.empty() || bytes.empty() || bytes.size() > k_max_object_bytes)
+        {
+            return;
+        }
+        // A private directory is an atomic writer reservation. Never
+        // overwrite an existing cache entry (even if corrupt), and never
+        // expose a partly written object. A stale reservation is just a miss.
+        auto pending = file;
+        pending += ".pending";
+        std::error_code ec;
+        if (!std::filesystem::create_directory(pending, ec))
+        {
+            return;
+        }
+        const auto temporary = pending / "object";
+        {
+            std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+            output << module->getModuleIdentifier() << digest(bytes);
+            output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            output.close();
+            if (output && !std::filesystem::exists(file, ec) &&
+                !std::filesystem::is_symlink(file, ec))
+            {
+                ec.clear();
+                std::filesystem::rename(temporary, file, ec);
+                if (!ec)
+                {
+                    ++m_writes;
+                }
+            }
+        }
+        std::filesystem::remove(temporary, ec);
+        std::filesystem::remove(pending, ec);
+    }
+};
+
 struct s_entry
 {
     std::string m_symbol;
@@ -59,6 +179,9 @@ struct s_entry
 
 struct s_ee_orc_session
 {
+    // The compiler borrows the cache; destroy LLJIT before the cache.
+    std::unique_ptr<c_object_cache> m_object_cache;
+    std::string m_object_namespace;
     std::unique_ptr<llvm::orc::LLJIT> m_jit;
     std::unordered_map<std::string, uintptr_t> m_imports;
     std::unordered_map<uint32_t, s_entry> m_entries;
@@ -67,6 +190,15 @@ struct s_ee_orc_session
 
 extern "C" s_ee_orc_session* ee_orc_create(
     unsigned opt, const s_ee_orc_import* imports, size_t count,
+    char* error, size_t error_size)
+{
+    const auto cache = llvm::sys::Process::GetEnv("PS2_EE_ORC_OBJECT_CACHE");
+    return ee_orc_create_cached(opt, imports, count,
+        cache && !cache->empty() ? cache->c_str() : nullptr, error, error_size);
+}
+
+extern "C" s_ee_orc_session* ee_orc_create_cached(
+    unsigned opt, const s_ee_orc_import* imports, size_t count, const char* directory,
     char* error, size_t error_size)
 {
     set_error(error, error_size, "");
@@ -98,8 +230,30 @@ extern "C" s_ee_orc_session* ee_orc_create(
         return nullptr;
     }
     target->setCodeGenOptLevel(opt ? llvm::CodeGenOptLevel::Less : llvm::CodeGenOptLevel::None);
-    auto jit = llvm::orc::LLJITBuilder()
-        .setJITTargetMachineBuilder(std::move(*target))
+    llvm::orc::LLJITBuilder builder;
+    if (directory != nullptr)
+    {
+        const std::filesystem::path root(directory);
+        std::error_code ec;
+        if (!root.is_absolute() || !std::filesystem::is_directory(root, ec) ||
+            std::filesystem::canonical(root, ec) != root || ec)
+        {
+            set_error(error, error_size, "invalid native object cache directory");
+            return nullptr;
+        }
+        session->m_object_cache = std::make_unique<c_object_cache>(root);
+        session->m_object_namespace = std::string("ee-orc-object-v1\n") +
+            LLVM_VERSION_STRING + "\n" + target->getTargetTriple().str() + "\n" +
+            target->getCPU() + "\n" + target->getFeatures().getString() + "\n" +
+            std::to_string(opt) + "\n";
+        auto* cache = session->m_object_cache.get();
+        builder.setCompileFunctionCreator([cache](llvm::orc::JITTargetMachineBuilder jtmb)
+            -> llvm::Expected<std::unique_ptr<llvm::orc::IRCompileLayer::IRCompiler>>
+        {
+            return std::make_unique<llvm::orc::ConcurrentIRCompiler>(std::move(jtmb), cache);
+        });
+    }
+    auto jit = builder.setJITTargetMachineBuilder(std::move(*target))
         .setLinkProcessSymbolsByDefault(false)
         .setPlatformSetUp(llvm::orc::setUpInactivePlatform)
         .create();
@@ -230,6 +384,13 @@ extern "C" uintptr_t ee_orc_compile(
             return 0;
         }
     }
+    if (session->m_object_cache)
+    {
+        const std::string key = session->m_object_namespace +
+            session->m_jit->getDataLayout().getStringRepresentation() + "\n" +
+            symbol + "\n" + std::string(ir, ir_size);
+        module->setModuleIdentifier(digest(key));
+    }
     auto tracker = session->m_jit->getMainJITDylib().createResourceTracker();
     if (auto failure = session->m_jit->addIRModule(
             tracker, llvm::orc::ThreadSafeModule(std::move(module), std::move(context))))
@@ -253,5 +414,11 @@ extern "C" uintptr_t ee_orc_compile(
 
 extern "C" void ee_orc_destroy(s_ee_orc_session* session)
 {
+    if (session != nullptr && session->m_object_cache)
+    {
+        const auto& cache = *session->m_object_cache;
+        std::printf("EE ORC object cache: hits=%zu misses=%zu writes=%zu\n",
+                    cache.m_hits, cache.m_misses, cache.m_writes);
+    }
     delete session;
 }
