@@ -1563,6 +1563,8 @@ def main(argv=None):
     )
     parser.add_argument("--replay-after-expand", action="store_true",
                         help="Use legacy reboot/replay after each new IR function")
+    parser.add_argument("--jit-discovery-journal", type=Path,
+                        help="Opt-in pre-launch AOT promotion of validated immutable EE discoveries")
     parser.add_argument("--live-full-relink", action="store_true",
                         help="Relink the whole library on each live cache miss "
                              "instead of loading a small overlay of new functions")
@@ -1945,6 +1947,32 @@ def main(argv=None):
                     raise ValueError(
                         f"--no-recompile --auto-expand requires object directory: {object_dir}"
                     )
+
+        if args.jit_discovery_journal is not None:
+            if args.llvm_to_c is not None:
+                raise ValueError("JIT discovery promotion requires the LLVM AOT backend")
+            from ee_jit_discovery import DiscoveryJournal
+            journal = DiscoveryJournal(args.jit_discovery_journal, elf, ir_sources)
+            metadata = shared_ir.read_json(metadata_path)
+            pending = journal.pending(covered_pcs(metadata))
+            if pending:
+                print(f"EE JIT: promoting {len(pending)} retained discovery entries", flush=True)
+                # Existing append ownership, provenance and object validation
+                # are authoritative. No JIT-native bytes become persistent.
+                new_modules = []
+                for start in range(0, len(pending), 128):
+                    new_modules.extend(batch_append_functions(
+                        recomp, elf, work, metadata_path, pending[start:start + 128]))
+                if new_modules:
+                    build_linked_library(
+                        source_root, work, metadata_path, object_dir, library,
+                        args.emit_opt, pdb=args.pdb, emit_jobs=args.emit_jobs,
+                        appended_ir=new_modules, cache_base=library)
+                    write_translation_cache(cache_path, inputs, args.emit_opt,
+                                            metadata_path, library, ir_sources)
+                if journal.pending(covered_pcs(shared_ir.read_json(metadata_path))):
+                    raise ValueError("JIT discovery promotion incomplete")
+                print("EE JIT: discovery promotion complete before native launch", flush=True)
 
         if args.link_only:
             print(f"run_game: native library ready: {library}", flush=True)

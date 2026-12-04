@@ -32,6 +32,9 @@ endforeach()
 if(MIPS_BUILD_R5900)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME ee_jit_discovery_journal
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_jit_discovery.py")
         add_test(NAME gameplay_profile_accounting
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_packed_profile_compare.py")
