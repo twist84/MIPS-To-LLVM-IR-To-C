@@ -100,6 +100,23 @@ def verify_patch_jit(build, bridge):
             assert b.stdout.count("EE patch VSync: activated") == (1 if budget == 2048 else 0)
             assert "EE patch JIT: 1 replacement owners prepared" in b.stdout
 
+        # Same scalar owner, but timing zero must select the replacement
+        # before the first VBlank (and retain it across later VBlanks).
+        boot_plan = root / "boot.txt"
+        boot_plan.write_text(
+            "ps2-executable-vsync-v3\n1\n00100040 26100001 26100002 ffffffff 0\n",
+            encoding="ascii", newline="\n")
+        boot = [f"--patch-vsync-plan={boot_plan}", f"--patch-vsync-jit={stage}"]
+        for budget, expected in ((128, 2), (2048, 4)):
+            result, state, _ = replay(f"boot-{budget}", boot, jit_env, budget, expected)
+            assert result.stdout.count("EE boot patch: activated before guest execution, dispatch=0") == 1
+            if budget == 128:
+                assert state["gs_fields_started"] == 0
+        for options in ([f"--patch-vsync-plan={boot_plan}",
+                         f"--patch-vsync-library={libraries['patched']}"],
+                        boot + ["--patch-jit-toggle-field=2"]):
+            rejected = run(base + options, 2, jit_env)
+            assert "EE boot patches require sparse fixed executable owners" in rejected.stderr
         # Missing owner or mismatched projected code must refuse startup,
         # rather than activating a partial replacement set.
         inventory = stage / "inventory.txt"
