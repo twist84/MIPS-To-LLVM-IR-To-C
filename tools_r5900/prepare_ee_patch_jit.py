@@ -6,6 +6,7 @@ original AOT library and a temporary replacement generation. Only timing-1
 executable patches preserving instruction and dispatch ownership are supported.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -51,7 +52,7 @@ def owner_inventory(metadata):
     return owners, all_blocks, all_words
 
 
-def replacement_owners(metadata, receipt, *, inventory=None):
+def replacement_owners(metadata, receipt, *, inventory=None, allow_injected=False):
     writes = receipt["writes"]
     if not writes or any(row["timing"] != 1 or
                          row["status"] != "file_backed" or
@@ -63,10 +64,12 @@ def replacement_owners(metadata, receipt, *, inventory=None):
         raise ValueError("no changed instruction words")
     owners, all_blocks, all_words = (owner_inventory(metadata) if inventory is None else inventory)
     missing = changed - all_words.keys()
-    if missing:
+    if missing and (not allow_injected or any(
+            int(row["old_word"], 0) != 0 for row in writes
+            if int(row["address"], 0) in missing)):
         raise ValueError("patch includes unowned executable words: " +
                          ", ".join(f"0x{pc:08x}" for pc in sorted(missing)))
-    affected = set().union(*(all_words[pc] for pc in changed))
+    affected = set().union(*(all_words.get(pc, set()) for pc in changed))
     if len(affected) > 128:
         raise ValueError("replacement owner budget exceeded")
     for entry in affected:
@@ -144,9 +147,128 @@ def audit_group_ownership(data, patch, metadata, names=()):
     return groups
 
 
-def stage_replacements(folder, projected, receipt, metadata, recomp, run):
+def direct_target(pc, word, opcode):
+    return (((pc + 4) & 0xf0000000) | ((word & 0x03ffffff) << 2)
+            if word >> 26 == opcode else None)
+
+
+def injected_span(rows, extra, all_words, target, resume, *, wrapper=False):
+    """Only explicit bounded, originally zero, straight-line J-tail caves."""
+    if (not extra or target != min(extra) or len(extra) < 3 or len(extra) > 64 or
+            extra != set(range(target, max(extra) + 4, 4)) or
+            any(pc in all_words or pc not in rows or
+                int(rows[pc]["old_word"], 0) != 0 for pc in extra)):
+        raise ValueError("injected code is not an explicitly patched unowned zero span")
+    tail = max(extra) - 4
+    word = lambda pc: int(rows[pc]["new_word"], 0)
+    if direct_target(tail, word(tail), 2) != resume or word(tail + 4) != 0:
+        raise ValueError("injected code does not have the expected J tail and NOP delay slot")
+
+    def straight(value):
+        op = value >> 26
+        if op == 9 or (not wrapper and op == 15):
+            return (value >> 16) & 31 != 31
+        if op == 0:
+            return (value & 63) in (0, 2, 3, 33) and (value >> 11) & 31 != 31
+        # Sprite trampoline supports MTC1 and basic single-precision
+        # arithmetic; the emitter must still report zero unsupported ops.
+        return not wrapper and op == 17 and (
+            ((value >> 21) & 31) == 4 or
+            (((value >> 21) & 31) == 16 and (value & 63) in (0, 1, 2)))
+    if any(not straight(word(pc)) for pc in extra if pc < tail):
+        raise ValueError("injected code contains a non-certified prefix instruction")
+
+
+def certify_replacement(entry, record, original_words, original_blocks, rows, inventory,
+                        *, allow_injected):
+    _, all_blocks, all_words = inventory
+    actual_words = {pc for pc, _ in record["words"]}
+    actual_blocks = set(record["blocks"])
+    if not original_words <= actual_words or not original_blocks <= actual_blocks:
+        raise ValueError(f"patched owner 0x{entry:08x} loses original instruction or dispatch ownership")
+    extra = actual_words - original_words
+    new_blocks = actual_blocks - original_blocks
+    if not extra and not new_blocks:
+        return set()
+    if not allow_injected:
+        raise ValueError(f"patched owner 0x{entry:08x} changes instruction or dispatch ownership")
+    candidates = []
+    for pc in original_words & rows.keys():
+        row = rows[pc]
+        target = direct_target(pc, int(row["new_word"], 0), 2)
+        if target in extra and int(row["old_word"], 0) != int(row["new_word"], 0):
+            candidates.append((pc, target))
+    if len(candidates) != 1:
+        raise ValueError("expanded owner requires one direct injection redirection")
+    source, target = candidates[0]
+    resume = source + 8
+    injected_span(rows, extra, all_words, target, resume)
+    if (resume not in original_words or new_blocks != {target, resume} or
+            any(pc in all_blocks for pc in new_blocks) or
+            int(rows[source]["old_word"], 0) != int(rows[target]["new_word"], 0)):
+        raise ValueError("trampoline must retain the displaced instruction and original continuation")
+    return new_blocks
+
+
+def wrapper_candidates(rows, inventory, changed):
+    owners, all_blocks, all_words = inventory
+    result = {}
+    for source in sorted(changed & all_words.keys()):
+        row = rows[source]
+        old_target = direct_target(source, int(row["old_word"], 0), 3)
+        target = direct_target(source, int(row["new_word"], 0), 3)
+        if old_target is None or target is None or target == old_target or target in all_words:
+            continue
+        if (target not in rows or old_target not in owners or
+                all_blocks.get(old_target) != {old_target} or
+                len(all_words[source]) != 1):
+            raise ValueError("injected call does not redirect a uniquely owned original callee")
+        function, words, blocks = owners[old_target]
+        if (function["unsupported_count"] != 0 or words & changed or
+                any(all_blocks[pc] != {old_target} for pc in blocks)):
+            raise ValueError("wrapper callee is not unchanged and independently dispatchable")
+        if target in result and result[target] != old_target:
+            raise ValueError("ambiguous injected call target")
+        result[target] = old_target
+    return result
+
+
+def certify_wrapper(record, entry, old_target, rows, inventory):
+    owners, all_blocks, all_words = inventory
+    _, original_words, original_blocks = owners[old_target]
+    actual_words = {pc for pc, _ in record["words"]}
+    actual_blocks = set(record["blocks"])
+    if not original_words <= actual_words or actual_blocks != original_blocks | {entry}:
+        raise ValueError("injected wrapper does not retain the complete original callee")
+    injected_span(rows, actual_words - original_words, all_words, entry, old_target, wrapper=True)
+    if entry in all_blocks:
+        raise ValueError("injected wrapper dispatch collides with original AOT")
+    # Publish the wrapper's new root only. Existing callee PCs still
+    # dispatch to original AOT; the wrapper IR includes the unchanged body.
+    return {entry}
+
+
+def restrict_plan(record, blocks):
+    words = record["words"]
+    entry = record["entry"]
+    plan = record["plan"]
+    plan.write_text("EE_JIT_V1\n" + f"{entry} {len(words)} {len(blocks)}\nee_fn_{entry:08x}\n" +
+                    "".join(f"{pc} {word}\n" for pc, word in words) +
+                    "".join(f"{pc}\n" for pc in sorted(blocks)),
+                    encoding="ascii", newline="\n")
+    record["blocks"] = sorted(blocks)
+    record["plan_sha256"] = hashlib.sha256(plan.read_bytes()).hexdigest()
+
+
+def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, allow_injected=False):
     """Re-lift precisely the affected owners; do not reuse original discovery."""
-    owners = replacement_owners(metadata, receipt)
+    inventory = owner_inventory(metadata)
+    owners = replacement_owners(metadata, receipt, inventory=inventory, allow_injected=allow_injected)
+    rows = {int(row["address"], 0): row for row in receipt["writes"]}
+    changed = {pc for pc, row in rows.items() if int(row["old_word"], 0) != int(row["new_word"], 0)}
+    wrappers = wrapper_candidates(rows, inventory, changed) if allow_injected else {}
+    if len(owners) + len(wrappers) > 128:
+        raise ValueError("replacement owner budget exceeded")
     folder.mkdir()
     image = folder / "projected.elf"
     image.write_bytes(projected)
@@ -156,31 +278,58 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run):
     # original discovery journal. The dummy metadata path has no cache.
     words = DiscoveryJournal(folder / "unused-journal.json", image, {})
     records = []
+    covered, published = set(), set()
+
+    def lift(entry):
+        return stage_miss(folder / f"owner-{entry:08x}", entry, recomp,
+                          image, folder / "unused-metadata.json", set(),
+                          words, run, shared_ir.module_path)
+
+    def append(record, original_owner, new_blocks):
+        blocks = set(record["blocks"])
+        if published & blocks:
+            raise ValueError("patch dispatch additions overlap")
+        published.update(blocks)
+        covered.update(pc for pc, _ in record["words"] if pc in changed)
+        records.append({"entry": record["entry"], "words": record["words"],
+                        "blocks": record["blocks"], "ir_sha256": record["ir_sha256"],
+                        "plan_sha256": record["plan_sha256"], "original_owner": original_owner,
+                        "new_blocks": sorted(new_blocks)})
+
     for function, original_words, original_blocks in owners:
         entry = int(function["vaddr"], 0)
-        record = stage_miss(folder / f"owner-{entry:08x}", entry, recomp,
-                            image, folder / "unused-metadata.json", set(),
-                            words, run, shared_ir.module_path)
-        if ({pc for pc, _ in record["words"]} != original_words or
-                set(record["blocks"]) != original_blocks):
-            raise ValueError(f"patched owner 0x{entry:08x} changes instruction or dispatch ownership")
-        records.append({"entry": entry, "words": record["words"],
-                        "blocks": record["blocks"], "ir_sha256": record["ir_sha256"],
-                        "plan_sha256": record["plan_sha256"]})
-    # Private staging bundle for a separately gated native runner session.
-    # These files are not a persistent cache and contain no runtime addresses.
-    (folder / "inventory.txt").write_text(
-        "EE_PATCH_JIT_V1\n" + str(len(records)) + "\n" +
-        "".join(f"{record['entry']}\n" for record in records),
-        encoding="ascii", newline="\n")
+        record = lift(entry)
+        new_blocks = certify_replacement(entry, record, original_words, original_blocks, rows,
+                                         inventory, allow_injected=allow_injected)
+        append(record, entry, new_blocks)
+    for entry, old_target in sorted(wrappers.items()):
+        record = lift(entry)
+        new_blocks = certify_wrapper(record, entry, old_target, rows, inventory)
+        restrict_plan(record, new_blocks)
+        append(record, 0, new_blocks)
+    if covered != changed:
+        raise ValueError("patch includes uncovered changed instruction words: " +
+                         ", ".join(f"0x{pc:08x}" for pc in sorted(changed - covered)))
+    records.sort(key=lambda record: record["entry"])
+    expanded = any(record["new_blocks"] for record in records)
+    # V1 remains the normal exact-owner gate. V2 carries explicit new
+    # dispatch PCs and never exports the existing callee's wrapper cases.
+    body = ("EE_PATCH_JIT_V2\n" if expanded else "EE_PATCH_JIT_V1\n") + str(len(records)) + "\n"
+    for record in records:
+        body += str(record["entry"])
+        if expanded:
+            new = record["new_blocks"]
+            body += f" {record['original_owner']} {len(new)}"
+            body += "".join(f" {pc}" for pc in new)
+        body += "\n"
+    (folder / "inventory.txt").write_text(body, encoding="ascii", newline="\n")
     masks = {int(span["address"], 0): int(span["byte_mask"], 0)
              for span in receipt["executable_spans"]}
-    rows = receipt["writes"]
     (folder / "vsync.txt").write_text(
         "ps2-executable-vsync-v2\n" + str(len(rows)) + "\n" +
         "".join(f"{int(row['address'], 0):08x} {int(row['old_word'], 0):08x} "
                 f"{int(row['new_word'], 0):08x} {masks[int(row['address'], 0)]:08x}\n"
-                for row in rows), encoding="ascii", newline="\n")
+                for row in receipt["writes"]), encoding="ascii", newline="\n")
     return records
 
 
@@ -247,6 +396,8 @@ def main():
     parser.add_argument("elf", type=Path)
     parser.add_argument("--patch-dir", type=Path, default=RUNTIME_DIR / "patches")
     parser.add_argument("--group", action="append", default=[])
+    parser.add_argument("--allow-injected", action="store_true",
+                        help="Opt-in bounded J trampolines and JAL tail wrappers")
     parser.add_argument("--audit-groups", action="store_true",
                         help="Read-only exact group names and AOT instruction ownership")
     parser.add_argument("--build-dir", type=Path, default=WORKSPACE_DIR / "build")
@@ -259,8 +410,8 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
-        if args.audit_groups and args.execute:
-            raise ValueError("--audit-groups cannot execute")
+        if args.audit_groups and (args.execute or args.allow_injected):
+            raise ValueError("--audit-groups cannot execute or allow injected code")
         if not args.group and not args.audit_groups:
             raise ValueError("select at least one --group or use --audit-groups")
         if args.execute:
@@ -330,7 +481,8 @@ def main():
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
                 stage = Path(temporary) / "stage"
                 started = time.monotonic()
-                records = stage_replacements(stage, projected, receipt, metadata, recomp, run)
+                records = stage_replacements(stage, projected, receipt, metadata, recomp, run,
+                                             allow_injected=args.allow_injected)
                 preparation_seconds = time.monotonic() - started
                 files = stage_identity(stage, records)
                 staging_bytes = sum((stage / name).stat().st_size for name in files)
@@ -350,7 +502,8 @@ def main():
                 print(json.dumps({"schema": "ee-patch-jit-preflight-v1", "projection": receipt,
                                   "recompiler_sha256": recomp_hash, "ir_sources": sources,
                                   "aot_modules": len(hashes), "replacement_count": len(records),
-                                  "untouched_modules": len(hashes) - len(records),
+                                  "untouched_modules": len(hashes) - sum(r["original_owner"] != 0 for r in records),
+                                  "injected_entry_count": sum(r["original_owner"] == 0 for r in records),
                                   "replacements": records, "staging_bytes": staging_bytes,
                                   "preparation_seconds": preparation_seconds,
                                   "native": native, "runtime_executed": False,
