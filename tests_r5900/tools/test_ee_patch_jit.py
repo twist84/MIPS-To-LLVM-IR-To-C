@@ -28,6 +28,38 @@ class PatchJitTest(unittest.TestCase):
                                    "new_word": "0x2", "timing": 1,
                                    "status": "file_backed", "executable": True}]}
 
+    def test_independent_live_group_partition(self):
+        from prepare_ee_patch_jit import live_group_plan
+
+        def word(pc, old=0x26100001, new=0x26100002):
+            return {"address": hex(pc), "old_word": hex(old), "new_word": hex(new)}
+
+        def owner(pc, words, additions=()):
+            return {"entry": pc, "original_owner": pc, "new_blocks": list(additions),
+                    "words": [(address, 0) for address in words]}
+
+        a, b, fixed = word(0x1004), word(0x2004), word(0x3004, 0x08000400, 0x08000401)
+        rows = {"a": [a], "b": [b], "fixed": [fixed]}
+        receipt = {"writes": [a, b, fixed]}
+        records = [owner(0x1000, [0x1004]), owner(0x2000, [0x2004]),
+                   owner(0x3000, [0x3004], [0x3008])]
+        plan, status = live_group_plan(rows, {"ram": [0x4000]}, receipt, records)
+        self.assertEqual(status["allowed"], 7)
+        self.assertEqual([row["bit"] for row in status["groups"]], [1, 2, 0, 4])
+        self.assertEqual(plan, b"EE_PATCH_GROUPS_V1\n7\n2\n4100 1\n8196 2\n1\n16384 4\n")
+        shared = [owner(0x1000, [0x1004, 0x2004]), records[2]]
+        _, status = live_group_plan(rows, {"ram": [0x4000]}, receipt, shared)
+        self.assertEqual([row["bit"] for row in status["groups"]], [0, 0, 0, 1])
+        rows["b"].append(a)
+        _, status = live_group_plan(rows, {}, receipt, records)
+        self.assertEqual(status["allowed"], 0)
+        with self.assertRaisesRegex(ValueError, "cover"):
+            live_group_plan(rows, {}, receipt, records[:1])
+        command = patch_jit_command("runner", "original", "library", Path("stage"),
+                                    "disc", 128, live_control_kind="groups",
+                                    live_control_dir=Path("session"))
+        self.assertIn("--patch-live-group-control=session", command)
+
     def test_sparse_overlay_partition(self):
         from ee_patch_aot_overlay import overlay_inventory
         first = {"entry": 0x1000, "words": [(0x1000, 1)], "blocks": [0x1000],

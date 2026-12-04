@@ -101,6 +101,69 @@ class c_live_patch_control:
         self.pending = True
 
 
+class c_live_group_control:
+    """Acknowledged per-group mask; one outstanding request per session."""
+    def __init__(self, folder, names):
+        self.folder = Path(folder)
+        self.names = set(names)
+        self.sequence = 0
+        self.active = None
+        self.pending = True
+        self.groups = {}
+        self.allowed = 0
+        self.expected = None
+
+    def poll(self):
+        if not self.pending:
+            return False
+        receipt = self.folder / f"ack-{self.sequence}.txt"
+        if not receipt.is_file():
+            return False
+        if self.sequence == 0:
+            metadata = json.loads((self.folder / "groups.json").read_bytes())
+            if metadata.get("schema") != "ee-patch-groups-v1":
+                raise ValueError("Invalid patch group metadata.")
+            groups = {}
+            allowed = 0
+            for row in metadata["groups"]:
+                name, bit = row["name"], row["bit"]
+                if (name not in self.names or name in groups or type(bit) is not int or
+                        not 0 <= bit <= 0xffffffff or (bit and (bit & (bit - 1) or allowed & bit))):
+                    raise ValueError("Invalid patch group identity.")
+                if row["kind"] not in ("executable", "ram") or not isinstance(row["reason"], str):
+                    raise ValueError("Invalid patch group capability.")
+                groups[name] = row
+                allowed |= bit
+            if set(groups) != self.names or allowed != metadata["allowed"]:
+                raise ValueError("Prepared patch group selection differs.")
+            self.groups, self.allowed, self.expected = groups, allowed, allowed
+        raw = receipt.read_bytes()
+        if len(raw) > 11 or not raw.endswith(b"\n") or not raw[:-1].isdigit():
+            raise ValueError("Invalid live group acknowledgement.")
+        mask = int(raw[:-1])
+        if mask & ~self.allowed or mask != self.expected:
+            raise ValueError("Live group acknowledgement differs from requested state.")
+        self.active = mask
+        self.pending = False
+        return True
+
+    def request(self, name, enabled):
+        if self.pending or self.active is None:
+            raise ValueError("Wait for the current VBlank acknowledgement.")
+        bit = self.groups.get(name, {}).get("bit", 0)
+        if not bit:
+            raise ValueError("This group requires a restart.")
+        desired = self.active | bit if enabled else self.active & ~bit
+        sequence = self.sequence + 1
+        target = self.folder / f"request-{sequence}.txt"
+        if target.exists():
+            raise ValueError("Live group request already exists.")
+        temporary = target.with_suffix(".tmp")
+        temporary.write_bytes(f"{desired}\n".encode("ascii"))
+        temporary.rename(target)
+        self.sequence, self.expected, self.pending = sequence, desired, True
+
+
 def parse_hybrid_fields(value):
     if not value.strip():
         return []
@@ -863,10 +926,10 @@ class Launcher(ttk.Frame):
         self.hybrid_toggle = tk.StringVar(value="")
         self.hybrid_data_toggle = tk.StringVar(value="")
         self.hybrid_idle = tk.BooleanVar(value=True)
-        self.hybrid_live_kind = tk.StringVar(value="Off")
-        self.live_patch_enabled = tk.BooleanVar(value=True)
-        self.live_patch_status = tk.StringVar(value="Live control disabled")
+        self.live_patch_status = tk.StringVar(value="Live capability is verified at launch")
         self.live_patch_control = None
+        self.patch_rows = {}
+        self.patch_run_selection = None
         self.patch_status = tk.StringVar(value="Refresh to inspect the selected game's PNACH.")
         self.disc = self.fields["disc"]
         self.card = self.fields["card"]
@@ -1173,7 +1236,7 @@ class Launcher(ttk.Frame):
     def create_patch_preview(self):
         page = self.patches
         page.rowconfigure(2, weight=1)
-        ttk.Label(page, text="Select groups independently for the next fresh process. Live control can enable or disable the prepared selection, not add new groups.",
+        ttk.Label(page, text="Tick the patch groups to prepare for the next launch. Eligible prepared groups can be switched independently during play.",
                   wraplength=720).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
         ttk.Label(page, text="PNACH directory").grid(row=1, column=0, sticky="w")
         ttk.Entry(page, textvariable=self.fields["patch_directory"]).grid(
@@ -1186,20 +1249,22 @@ class Launcher(ttk.Frame):
                 self.refresh_patch_preview()
 
         ttk.Button(page, text="Browse", command=browse).grid(row=1, column=2)
-        columns = ("group", "kind", "writes", "author", "aspect", "description")
-        self.patch_tree = ttk.Treeview(page, columns=columns, show="headings", selectmode="extended")
-        for column, title, width in zip(columns,
-                ("Group", "Candidate type", "Writes", "Author", "Aspect", "Description"),
-                (240, 110, 60, 100, 65, 300)):
-            self.patch_tree.heading(column, text=title)
-            self.patch_tree.column(column, width=width, stretch=False)
-        self.patch_tree.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
-        scroll = ttk.Scrollbar(page, orient="vertical", command=self.patch_tree.yview)
-        scroll.grid(row=2, column=2, sticky="ns")
-        horizontal = ttk.Scrollbar(page, orient="horizontal", command=self.patch_tree.xview)
-        horizontal.grid(row=3, column=0, columnspan=2, sticky="ew")
-        self.patch_tree.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
-        self.patch_tree.bind("<<TreeviewSelect>>", self.update_patch_preview)
+        list_frame = ttk.Frame(page)
+        list_frame.grid(row=2, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+        list_frame.rowconfigure(0, weight=1)
+        list_frame.columnconfigure(0, weight=1)
+        self.patch_canvas = tk.Canvas(list_frame, height=200, highlightthickness=0)
+        self.patch_canvas.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.patch_canvas.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.patch_canvas.configure(yscrollcommand=scroll.set)
+        self.patch_list = ttk.Frame(self.patch_canvas)
+        self.patch_list.columnconfigure(0, weight=1)
+        window_id = self.patch_canvas.create_window((0, 0), window=self.patch_list, anchor="nw")
+        self.patch_list.bind("<Configure>", lambda _event:
+                             self.patch_canvas.configure(scrollregion=self.patch_canvas.bbox("all")))
+        self.patch_canvas.bind("<Configure>", lambda event:
+                               self.patch_canvas.itemconfigure(window_id, width=event.width))
         ttk.Button(page, text="Refresh", command=self.refresh_patch_preview).grid(
             row=4, column=0, sticky="w", pady=6)
         ttk.Button(page, text="Save selection", command=self.save_patch_preview).grid(
@@ -1233,37 +1298,51 @@ class Launcher(ttk.Frame):
          ):
             ttk.Label(page, text=label).grid(row=row, column=0, sticky="w")
             ttk.Entry(page, textvariable=value).grid(row=row, column=1, sticky="ew")
-        ttk.Label(page, text="Live patch control (next launch)").grid(row=11, column=0, sticky="w")
-        ttk.Combobox(page, textvariable=self.hybrid_live_kind, state="readonly",
-                     values=("Off", "Executable", "RAM")).grid(row=11, column=1, sticky="ew")
-        self.live_patch_checkbox = ttk.Checkbutton(
-            page, text="Prepared patch set enabled", variable=self.live_patch_enabled,
-            command=self.request_live_patch, state="disabled")
-        self.live_patch_checkbox.grid(row=12, column=0, columnspan=2, sticky="w")
-        ttk.Label(page, textvariable=self.live_patch_status, wraplength=720).grid(
-            row=15, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(page, text="Accelerate unaffected AOT polling loops (hybrid modes)",
-                        variable=self.hybrid_idle).grid(row=13, column=0, columnspan=3, sticky="w")
-        ttk.Label(page, text="Hybrid modes prepare only affected code and reuse authenticated caches. "
-                  "Discovery: 0 disables, 1–128 enables. Live control changes the entire prepared "
-                  "executable or RAM selection at VBlank; disable discovery to use it. "
-                  "Injected executable patches require restart to change. "
-                  "RAM toggles stop future writes, not rollback. Incompatible selections "
-                  "are refused; no silent fallback. New modes are opt-in each session.",
-                  wraplength=720).grid(row=14, column=0, columnspan=3, sticky="w")
+                        variable=self.hybrid_idle).grid(row=11, column=0, columnspan=3, sticky="w")
+        ttk.Label(page, text="Hybrid modes automatically certify individual live-safe groups when "
+                  "ordinary discovery is disabled. Injected code, shared owners and unprepared "
+                  "groups require a restart. RAM toggles pause future writes; they do not roll back RAM.",
+                  wraplength=720).grid(row=12, column=0, columnspan=3, sticky="w")
+        ttk.Label(page, textvariable=self.live_patch_status, wraplength=720).grid(
+            row=13, column=0, columnspan=3, sticky="w")
 
-    def request_live_patch(self):
+    def sync_patch_rows(self):
+        running = self.process is not None
+        control = self.live_patch_control
+        prepared = set(self.patch_run_selection or ())
+        for name, (variable, checkbox, status, supported) in self.patch_rows.items():
+            if not running:
+                checkbox.state(["!disabled"] if supported else ["disabled"])
+                status.set("Check to prepare" if supported else "Unsupported")
+            elif control is not None and control.active is not None and name in control.groups:
+                row = control.groups[name]
+                bit = row["bit"]
+                variable.set(not bit or bool(control.active & bit))
+                checkbox.state(["!disabled"] if bit and not control.pending and
+                               not self.close_requested else ["disabled"])
+                status.set(row["reason"] if bit else "Restart required: " + row["reason"])
+            else:
+                checkbox.state(["disabled"])
+                if self.patch_run_selection is not None:
+                    variable.set(name in prepared)
+                status.set("Authenticating…" if name in prepared and control is not None else
+                           "Restart required")
+
+    def request_patch_group(self, name):
+        if self.process is None:
+            self.update_patch_preview()
+            return
         control = self.live_patch_control
         if control is None or self.close_requested:
+            self.sync_patch_rows()
             return
         try:
-            control.request(self.live_patch_enabled.get())
-            self.live_patch_checkbox.state(["disabled"])
+            control.request(name, self.patch_rows[name][0].get())
             self.live_patch_status.set("Waiting for VBlank acknowledgement")
         except (OSError, ValueError) as error:
-            if control.active is not None:
-                self.live_patch_enabled.set(control.active)
             self.live_patch_status.set(str(error))
+        self.sync_patch_rows()
 
     def poll_live_patch(self):
         control = self.live_patch_control
@@ -1271,12 +1350,12 @@ class Launcher(ttk.Frame):
             return
         try:
             if control.poll():
-                self.live_patch_enabled.set(control.active)
-                self.live_patch_checkbox.state(["!disabled"])
-                self.live_patch_status.set("Prepared patch set enabled" if control.active else
-                                           "Prepared patch set disabled")
-        except (OSError, ValueError) as error:
-            self.live_patch_checkbox.state(["disabled"])
+                self.sync_patch_rows()
+                self.live_patch_status.set("Live group state acknowledged" if control.allowed else
+                                           "All prepared groups require restart")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            for _, checkbox, _, _ in self.patch_rows.values():
+                checkbox.state(["disabled"])
             self.live_patch_status.set(str(error))
 
     def clear_live_patch(self):
@@ -1284,8 +1363,12 @@ class Launcher(ttk.Frame):
         if control is not None:
             shutil.rmtree(control.folder, ignore_errors=True)
             self.live_patch_control = None
-            self.live_patch_checkbox.state(["disabled"])
-            self.live_patch_status.set("Live control disabled")
+        if self.patch_run_selection is not None:
+            for name, (variable, _, _, _) in self.patch_rows.items():
+                variable.set(name in self.patch_run_selection)
+        self.patch_run_selection = None
+        self.sync_patch_rows()
+        self.live_patch_status.set("Live capability is verified at launch")
 
     def inspect_current_patches(self):
         directory = self.fields["patch_directory"].get().strip()
@@ -1295,10 +1378,13 @@ class Launcher(ttk.Frame):
         return inspect_catalogue(elf, Path(directory).expanduser().resolve())
 
     def refresh_patch_preview(self):
+        if self.process is not None:
+            self.patch_status.set("Close the current game before changing its prepared selection.")
+            return
         self.patch_catalogue = None
-        children = self.patch_tree.get_children()
-        if children:
-            self.patch_tree.delete(*children)
+        for child in self.patch_list.winfo_children():
+            child.destroy()
+        self.patch_rows.clear()
         try:
             catalogue = self.inspect_current_patches()
             if catalogue is None:
@@ -1311,12 +1397,19 @@ class Launcher(ttk.Frame):
             except ValueError:
                 saved = []
             for index, row in enumerate(catalogue.groups):
-                meta = row["metadata"]
-                self.patch_tree.insert("", "end", iid=str(index), values=(
-                    row["name"], row["kind"], row["write_count"], meta.get("author", ""),
-                    meta.get("gsaspectratio", ""), meta.get("description", "")))
-                if row["name"] in saved:
-                    self.patch_tree.selection_add(str(index))
+                name, meta = row["name"], row["metadata"]
+                supported = row["kind"] in ("executable", "ram")
+                variable = tk.BooleanVar(value=supported and name in saved)
+                status = tk.StringVar()
+                checkbox = ttk.Checkbutton(self.patch_list, text=name, variable=variable,
+                                           command=lambda name=name: self.request_patch_group(name))
+                checkbox.grid(row=index, column=0, sticky="w", pady=3)
+                ttk.Label(self.patch_list, textvariable=status, wraplength=240).grid(
+                    row=index, column=1, sticky="w", padx=8)
+                Tooltip(checkbox, f"{row['kind']}; {row['write_count']} writes. " +
+                        meta.get("description", ""))
+                self.patch_rows[name] = (variable, checkbox, status, supported)
+            self.sync_patch_rows()
             self.update_patch_preview()
         except (OSError, ValueError) as error:
             self.patch_status.set(f"Patch inspection refused: {error}")
@@ -1324,8 +1417,8 @@ class Launcher(ttk.Frame):
     def selected_patch_preview(self):
         if self.patch_catalogue is None:
             raise ValueError("Refresh the patch catalogue first.")
-        names = [self.patch_catalogue.groups[int(index)]["name"]
-                 for index in self.patch_tree.selection()]
+        names = [name for name, (variable, _, _, _) in self.patch_rows.items()
+                 if variable.get()]
         return preview_selection(self.patch_catalogue, names)
 
     def update_patch_preview(self, _event=None):
@@ -1341,6 +1434,9 @@ class Launcher(ttk.Frame):
             self.patch_status.set(f"Selection refused: {error}")
 
     def save_patch_preview(self):
+        if self.process is not None:
+            self.patch_status.set("Close the game before saving the next-launch selection.")
+            return
         try:
             selected = self.selected_patch_preview()
             current = self.inspect_current_patches()
@@ -1917,16 +2013,18 @@ class Launcher(ttk.Frame):
                     output.write(aspect)
                 env["EE_WEBGPU_ASPECT"] = aspect
                 env["EE_WEBGPU_ASPECT_FILE"] = str(self.aspect_file)
-            if (not is_direct and not help_only and
-                    self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
-                    self.hybrid_live_kind.get() != "Off"):
-                folder = Path(mkdtemp(prefix="ps2-live-patch-")).resolve()
-                self.live_patch_control = c_live_patch_control(folder)
-                command += ["--live-control-kind", self.hybrid_live_kind.get().lower(),
-                            "--live-control-dir", str(folder)]
-                self.live_patch_enabled.set(True)
-                self.live_patch_checkbox.state(["disabled"])
-                self.live_patch_status.set("Waiting for initial VBlank acknowledgement")
+            if not is_direct and not help_only and self.patch_launch_mode.get() not in (
+                    "Unpatched", "Unpatched (ORC JIT)"):
+                self.patch_run_selection = [arg[len("--group="):] for arg in command
+                                            if arg.startswith("--group=")]
+                if (self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
+                        int(self.hybrid_discovery.get()) == 0 and
+                        not self.hybrid_toggle.get().strip() and
+                        not self.hybrid_data_toggle.get().strip()):
+                    folder = Path(mkdtemp(prefix="ps2-live-patch-")).resolve()
+                    self.live_patch_control = c_live_group_control(folder, self.patch_run_selection)
+                    command += ["--live-control-kind", "groups", "--live-control-dir", str(folder)]
+                    self.live_patch_status.set("Waiting for initial VBlank acknowledgement")
             with LOG_PATH.open("wb") as output:
                 self.process = subprocess.Popen(
                     command,
@@ -1939,6 +2037,7 @@ class Launcher(ttk.Frame):
                 )
             self.log = LOG_PATH.open(encoding="utf-8", errors="replace")
             self.embedded_running = embed_game
+            self.sync_patch_rows()
             self.update_fields()
             self.update_fullscreen_button()
         except (OSError, ValueError) as error:

@@ -187,3 +187,8 @@ Choose Live patch control (Executable or RAM) before launch. The checkbox become
 ### CI selection
 
 See [CI selection policy](ci-selection.md). Request `[JIT][PATCH][GPU]` for hybrid launcher/runtime changes and `[C23]` for LLVM-to-C work. Native hybrid coverage is independent of the C23 converter.
+
+
+### Independent live patch groups
+
+The Patches tab now shows a checkbox for each catalogue group. Before launch the checkboxes select the prepared set; a hybrid launch with ordinary discovery disabled automatically certifies individual group ownership and enables eligible checkboxes only after the first VBlank acknowledgement. The supervisor partitions the combined authenticated stage by normalized executable words, dispatch owners and RAM writes. Groups sharing a changed compiled owner or normalized word, non-reversible immediates, and unpaired dispatch additions remain fixed until restart. Unprepared groups also require restart. RAM groups can independently pause/resume writes without rolling back RAM. The session-local `EE_PATCH_GROUPS_V1` plan maps changed words and RAM addresses to up to 32 independent bits, leaving other groups fixed; numbered request and acknowledgement files contain decimal masks. The runner validates group ownership and applies both arms at the existing VBlank boundary; the GUI shows only acknowledged state and serializes requests. No combinatorial IR/native cache generation or mid-session compilation. Existing scalar CLI controls and scheduled tests remain supported. Headless classification/GUI protocol and native combined code/RAM execution fixtures cover the new behavior.

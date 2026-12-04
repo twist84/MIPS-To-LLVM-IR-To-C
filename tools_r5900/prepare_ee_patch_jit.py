@@ -768,6 +768,91 @@ def certify_toggle_fields(fields, receipt, records):
             raise ValueError("toggle requires matching original and projected paired ownership")
 
 
+def live_group_plan(group_rows, ram_addresses, receipt, records):
+    """Conservatively partition a combined certified inventory without new lifts.
+
+    Shared normalized words, shared replacement owners and non-reversible
+    owners lock the corresponding entire groups, not just individual words.
+    A zero bit denotes a fixed group that is never disabled mid-session.
+    """
+    changed = {int(row["address"], 0): row for row in receipt["writes"]
+               if int(row["old_word"], 0) != int(row["new_word"], 0)}
+    owners = {}
+    reasons = {}
+    per_group = {}
+    for name, rows in group_rows.items():
+        addresses = {int(row["address"], 0) for row in rows}
+        per_group[name] = addresses & changed.keys()
+        for address in addresses:
+            owners.setdefault(address, set()).add(name)
+        if not per_group[name]:
+            reasons[name] = "No reversible changed instruction"
+        try:
+            certify_toggle_fields([2], {"writes": rows}, [])
+        except ValueError:
+            reasons[name] = "Non-reversible executable change"
+    for names in owners.values():
+        if len(names) > 1:
+            for name in names:
+                reasons[name] = "Shared executable word"
+    covered = set()
+    for record in records:
+        words = {pc for pc, _ in record["words"]} & changed.keys()
+        covered.update(words)
+        names = set().union(*(owners.get(pc, set()) for pc in words))
+        if any(pc not in owners for pc in words):
+            raise ValueError("live group partition misses a changed word")
+        if len(names) > 1:
+            for name in names:
+                reasons[name] = "Shared compiled owner"
+        try:
+            certify_toggle_fields([2], {"writes": []}, [record])
+        except ValueError:
+            for name in names:
+                reasons[name] = "Unpaired or changed dispatch ownership"
+    if covered != changed.keys():
+        raise ValueError("live group partition does not cover changed words")
+    # An unchanged paired case has identical original and projected words.
+    # It need not be assigned a group bit.
+    code, ram, groups = {}, {}, []
+    allowed = 0
+    for name, addresses, kind in (
+            [(name, addresses, "executable") for name, addresses in per_group.items()] +
+            [(name, set(addresses), "ram") for name, addresses in ram_addresses.items()]):
+        if not addresses:
+            reasons.setdefault(name, "No eligible writes")
+        if allowed.bit_count() >= 32:
+            reasons.setdefault(name, "Live group limit reached")
+        bit = 0
+        if name not in reasons:
+            bit = 1 << allowed.bit_count()
+            allowed |= bit
+            target = code if kind == "executable" else ram
+            for address in addresses:
+                if address in target:
+                    raise ValueError("live group addresses overlap")
+                target[address] = bit
+        groups.append({"name": name, "kind": kind, "bit": bit,
+                       "reason": reasons.get(name, "Live toggle" if kind == "executable" else
+                                             "Live pause/resume writes")})
+    plan = "EE_PATCH_GROUPS_V1\n" + str(allowed) + "\n"
+    for mapping in (code, ram):
+        plan += str(len(mapping)) + "\n"
+        plan += "".join(f"{pc} {bit}\n" for pc, bit in sorted(mapping.items()))
+    return plan.encode("ascii"), {"schema": "ee-patch-groups-v1", "allowed": allowed,
+                                   "groups": groups}
+
+
+def prepare_live_groups(data, patch, executable, ram, receipt, records):
+    from common.ps2_patches import select_groups
+
+    group_rows = {name: projection_report(data, patch, [name], normalize=True)[0]["writes"]
+                  for name in executable}
+    ram_addresses = {name: [write.address for write in select_groups(patch, [name])]
+                     for name in ram}
+    return live_group_plan(group_rows, ram_addresses, receipt, records)
+
+
 def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=False,
                       data_plan=None, toggle_fields=(), data_toggle_fields=(), overlay=None,
                       live_control_kind=None, live_control_dir=None):
@@ -787,7 +872,7 @@ def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=
     if overlay is not None:
         command.append(f"--patch-aot-overlay={overlay}")
     if live_control_kind is not None:
-        arm = "code" if live_control_kind == "executable" else "ram"
+        arm = {"executable": "code", "ram": "ram", "groups": "group"}[live_control_kind]
         command.append(f"--patch-live-{arm}-control={live_control_dir}")
     if window:
         command.append("--gs-webgpu-window")
@@ -827,7 +912,7 @@ def main():
     parser.add_argument("--window", action="store_true")
     parser.add_argument("--idle-skip", action="store_true",
                         help="Opt-in idle skip for unaffected permanent AOT owners")
-    parser.add_argument("--live-control-kind", choices=("executable", "ram"))
+    parser.add_argument("--live-control-kind", choices=("executable", "ram", "groups"))
     parser.add_argument("--live-control-dir", type=Path)
     parser.add_argument("--toggle-field", type=int, action="append", default=[],
                         help="Experimental reversible immediate patch toggle at VBlank N >= 2")
@@ -1074,6 +1159,14 @@ def main():
                                                 live_control_dir=args.live_control_dir)
                     if data_path is not None and data_path.read_bytes() != data_plan:
                         raise ValueError("private RAM plan changed before launch")
+                    if args.live_control_kind == "groups":
+                        plan_bytes, group_status = prepare_live_groups(
+                            data, patch, args.group, args.data_group, receipt, records)
+                        if any(args.live_control_dir.iterdir()):
+                            raise ValueError("live group session directory is no longer empty")
+                        (args.live_control_dir / "group-plan.txt").write_bytes(plan_bytes)
+                        (args.live_control_dir / "groups.json").write_text(
+                            json.dumps(group_status), encoding="utf-8")
                     if args.discover_misses:
                         journal_path = RUNTIME_DIR / game / "jit-discovery.json"
                         if journal_path.resolve() != journal_path.absolute():

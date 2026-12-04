@@ -754,6 +754,42 @@ def test_hybrid_gui_options():
         assert (root / "request-2.txt").read_bytes() == b"1\n"
         (root / "ack-2.txt").write_bytes(b"1\n")
         assert control.poll() and control.active
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        control = GUI.c_live_group_control(root, ["a", "b", "fixed"])
+        (root / "groups.json").write_text(json.dumps({
+            "schema": "ee-patch-groups-v1", "allowed": 3,
+            "groups": [
+                {"name": "a", "bit": 1, "kind": "executable", "reason": "Live toggle"},
+                {"name": "b", "bit": 2, "kind": "ram", "reason": "Live pause/resume writes"},
+                {"name": "fixed", "bit": 0, "kind": "executable", "reason": "Shared owner"},
+            ]}), encoding="utf-8")
+        assert not control.poll()
+        (root / "ack-0.txt").write_bytes(b"3\n")
+        assert control.poll() and control.active == 3
+        control.request("a", False)
+        assert (root / "request-1.txt").read_bytes() == b"2\n"
+        assert control.pending and control.active == 3
+        (root / "ack-1.txt").write_bytes(b"2\n")
+        assert control.poll() and control.active == 2
+        control.request("b", False)
+        assert (root / "request-2.txt").read_bytes() == b"0\n"
+        (root / "ack-2.txt").write_bytes(b"0\n")
+        assert control.poll() and control.active == 0
+        try:
+            control.request("fixed", False)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("fixed group toggled")
+        control.request("a", True)
+        (root / "ack-3.txt").write_bytes(b"3\n")
+        try:
+            control.poll()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("mismatched acknowledgement accepted")
     assert GUI.parse_hybrid_fields("") == []
     assert GUI.parse_hybrid_fields("600, 1200") == [600, 1200]
     for invalid in ("1", "3,2", "2,2", "2,", "x", "4294967296"):

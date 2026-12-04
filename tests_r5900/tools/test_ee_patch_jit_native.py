@@ -674,6 +674,36 @@ def verify_combined_patch_jit_data(build, bridge, toggle=False):
                 for state in states[1:]:
                     differences = list(report_differences(states[0], state))
                     assert not differences, differences
+            # Exercise independent code and RAM bits in a single prepared
+            # generation. Turn RAM off at field two, then switch to original
+            # code while re-enabling RAM at field three.
+            from prepare_ee_patch_jit import prepare_live_groups
+            group_plan, status = prepare_live_groups(
+                data, patch_file, ["code"], ["ram"], receipt, records)
+            assert status["allowed"] == 3
+            for second_mask, expected_code, expected_ram in (
+                    (1, 3, 0x3456789a), (2, 2, 0x12345678)):
+                control = root / f"groups-{second_mask}"
+                control.mkdir()
+                (control / "group-plan.txt").write_bytes(group_plan)
+                (control / "request-1.txt").write_bytes(b"1\n")
+                (control / "request-2.txt").write_bytes(f"{second_mask}\n".encode("ascii"))
+                for ack in stage.glob("*/accepted.txt"):
+                    ack.unlink()
+                report = root / f"group-state-{second_mask}.json"
+                result = run(base + arms[1][1] + [f"--patch-live-group-control={control}",
+                             f"--report={report}"], 3, arms[1][2])
+                state = architectural_report(report)
+                assert state["gpr_lo"][16] == expected_code, state
+                assert state["gpr_lo"][3] == expected_ram, state
+                assert (control / "ack-0.txt").read_bytes() == b"3\n"
+                assert (control / "ack-1.txt").read_bytes() == b"1\n"
+                assert (control / "ack-2.txt").read_bytes() == f"{second_mask}\n".encode("ascii")
+                if second_mask == 1:
+                    # The RAM-only scheduled reference leaves the executable
+                    # active and preserves the guest's intervening RAM store.
+                    reference = architectural_report(root / "jit-0.json")
+                    assert not list(report_differences(reference, state))
             for invalid in (["--patch-data-toggle-field=1"],
                             ["--patch-data-toggle-field=2", "--patch-data-toggle-field=2"],
                             ["--patch-data-toggle-field=2", "--patch-jit-toggle-field=3"]):
