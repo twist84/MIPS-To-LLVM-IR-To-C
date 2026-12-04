@@ -9,6 +9,9 @@ on:
       - 'tools_r5900/project_ps2_patches.py'
       - 'tools_r5900/compare_ps2_patch_ir.py'
       - 'tools_r5900/refresh_ps2_patch_ir.py'
+      - 'tools_r5900/patch_cache_store.py'
+      - 'scripts/cleanup_project.py'
+      - 'tests_r5900/tools/test_ps2_shared_cache.py'
       - 'tools_r5900/publish_ps2_patch_cache.py'
       - 'tools_r5900/prepare_ps2_patch_runtime.py'
       - 'tools_r5900/audit_ps2_patch_spans.py'
@@ -61,6 +64,9 @@ on:
       - 'tools_r5900/project_ps2_patches.py'
       - 'tools_r5900/compare_ps2_patch_ir.py'
       - 'tools_r5900/refresh_ps2_patch_ir.py'
+      - 'tools_r5900/patch_cache_store.py'
+      - 'scripts/cleanup_project.py'
+      - 'tests_r5900/tools/test_ps2_shared_cache.py'
       - 'tools_r5900/publish_ps2_patch_cache.py'
       - 'tools_r5900/prepare_ps2_patch_runtime.py'
       - 'tools_r5900/audit_ps2_patch_spans.py'
@@ -143,6 +149,7 @@ jobs:
       - run: python -W error tests_r5900/tools/test_ps2_gui_patch.py
       - run: python -W error tests_r5900/tools/test_launch_ps2_gui.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_matched.py
+      - run: python -W error tests_r5900/tools/test_ps2_shared_cache.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_publication.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_runtime_pair.py
       - run: python -W error tests_r5900/tools/test_ps2_patch_spans.py
