@@ -1,11 +1,16 @@
 """Conservative patch owner selection regressions."""
 import copy
+import hashlib
+import os
 from pathlib import Path
 import sys
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from prepare_ee_patch_jit import replacement_owners
+from prepare_ee_patch_jit import (authenticate_native, main, patch_jit_command,
+                                  replacement_owners, stage_identity)
 
 
 def function(entry, words, blocks):
@@ -51,6 +56,77 @@ class PatchJitTest(unittest.TestCase):
         self.meta["functions"][0]["unsupported_count"] = 1
         with self.assertRaisesRegex(ValueError, "unsupported instructions"):
             replacement_owners(self.meta, self.receipt)
+
+    def test_private_stage_identity(self):
+        with TemporaryDirectory() as temporary:
+            stage = Path(temporary)
+            owner = stage / "owner-00001000"
+            owner.mkdir()
+            files = {"inventory.txt": b"EE_PATCH_JIT_V1\n1\n4096\n",
+                     "vsync.txt": b"plan", "owner-00001000/plan.txt": b"owner",
+                     "owner-00001000/module.ll": b"ir"}
+            for name, data in files.items():
+                (stage / name).write_bytes(data)
+            digest = lambda data: hashlib.sha256(data).hexdigest()
+            records = [{"entry": 0x1000, "plan_sha256": digest(b"owner"),
+                        "ir_sha256": digest(b"ir")}]
+            expected = {name: digest(data) for name, data in files.items()}
+            self.assertEqual(stage_identity(stage, records), expected)
+            (stage / "vsync.txt").write_bytes(b"changed")
+            self.assertNotEqual(stage_identity(stage, records), expected)
+            (owner / "module.ll").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "staged patch owner changed"):
+                stage_identity(stage, records)
+
+    def test_native_identity_refuses_modified_library(self):
+        with TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            ir = work / "ir"
+            ir.mkdir()
+            marker = ir / "ee_functions.json"
+            marker.write_bytes(b"metadata")
+            elf, recomp, runner, bridge = [work / name for name in
+                                         ("game.elf", "recomp", "runner", "bridge")]
+            for path in (elf, recomp, runner, bridge):
+                path.write_bytes(path.name.encode("ascii"))
+            library = work / ("game-translated.dll" if os.name == "nt" else
+                              "libgame-translated.dylib" if sys.platform == "darwin" else
+                              "libgame-translated.so")
+            library.write_bytes(b"native")
+            import json
+            import run_game
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            snapshot = {"schema": run_game.CACHE_SCHEMA, "inputs": {},
+                        "emit_opt": 0, "ir_pipeline": None, "native_target": None,
+                        "metadata_sha256": digest(marker), "library_sha256": digest(library)}
+            receipt = work / "translation-cache.json"
+            receipt.write_text(json.dumps(snapshot), encoding="utf-8")
+            with patch("run_game.translation_inputs", return_value={}):
+                self.assertEqual(authenticate_native(elf, work, recomp, runner, bridge)[0], library)
+                before = receipt.read_bytes()
+                library.write_bytes(b"tampered")
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    authenticate_native(elf, work, recomp, runner, bridge)
+                self.assertEqual(receipt.read_bytes(), before)
+
+    def test_explicit_launch_gate_and_command(self):
+        for options in (["--execute"], ["--bridge", "bridge"], ["--window"],
+                        ["--max-dispatches", "3"]):
+            with patch.object(sys, "argv", ["prepare", "game.elf", "--group", "test", *options]):
+                with self.assertRaises(SystemExit) as result:
+                    main()
+                self.assertEqual(result.exception.code, 1)
+        stage = Path("stage")
+        command = patch_jit_command("runner", "original.elf", "base.dll", stage, "disc", 2048, True)
+        self.assertEqual(command[:3], ["runner", "original.elf", "base.dll"])
+        self.assertIn(f"--patch-vsync-plan={stage / 'vsync.txt'}", command)
+        self.assertIn(f"--patch-vsync-jit={stage}", command)
+        self.assertIn("--gs-webgpu-window", command)
+        self.assertIn("--memcard-discard-writes", command)
+        self.assertFalse(any("patch-vsync-library" in arg for arg in command))
+        for count in (0, 0x100000000):
+            with self.assertRaisesRegex(ValueError, "dispatch limit"):
+                patch_jit_command("runner", "original.elf", "base.dll", stage, "disc", count)
 
 
 if __name__ == "__main__":
