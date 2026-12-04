@@ -1,116 +1,11 @@
 name: PS2 patch tooling
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'common/**'
-      - 'tools_r5900/inspect_ps2_patches.py'
-      - 'tools_r5900/project_ps2_patches.py'
-      - 'tools_r5900/compare_ps2_patch_ir.py'
-      - 'tools_r5900/refresh_ps2_patch_ir.py'
-      - 'tools_r5900/patch_cache_store.py'
-      - 'scripts/cleanup_project.py'
-      - 'tests_r5900/tools/test_ps2_shared_cache.py'
-      - 'tools_r5900/publish_ps2_patch_cache.py'
-      - 'tools_r5900/prepare_ps2_patch_runtime.py'
-      - 'tools_r5900/audit_ps2_patch_spans.py'
-      - 'tools_r5900/launch_ps2_data_patch.py'
-      - 'tools_r5900/ps2_patch_catalogue.py'
-      - 'tools_r5900/replay_ps2_patch_optimization.py'
-      - 'tools_r5900/replay_ps2_patch_host_pgo.py'
-      - 'tools_r5900/replay_ps2_patch_guest_pgo.py'
-      - 'tools_r5900/replay_ps2_patch_pipeline.py'
-      - 'tools_r5900/launch_ps2_optimized_patch.py'
-      - 'tools_r5900/launch_ps2_gui.py'
-      - 'tools_r5900/launch_ps2_gui_patch.py'
-      - 'tools_r5900/prepare_ps2_gui_patch.py'
-      - 'tests_r5900/tools/test_launch_ps2_gui.py'
-      - 'tests_r5900/tools/test_ps2_gui_patch.py'
-      - 'tests_r5900/tools/test_ps2_optimized_patch.py'
-      - 'tests_r5900/tools/test_ps2_patch_pipeline.py'
-      - 'tools_r5900/ee_ir_pgo.py'
-      - 'tests_r5900/tools/test_ps2_patch_guest_pgo.py'
-      - 'tests_r5900/tools/test_ps2_patch_host_pgo.py'
-      - 'tests_r5900/tools/test_ps2_patch_optimization_replay.py'
-      - 'tests_r5900/tools/test_ps2_patch_catalogue.py'
-      - 'tools_r5900/link_native_objects.py'
-      - 'tools_r5900/verify_ir.py'
-      - 'tools_r5900/run_game.py'
-      - 'tools_r5900/audit_ps2_patch_ir.py'
-      - 'tools_r5900/build_ps2_patch_objects.py'
-      - 'tools_r5900/audit_ps2_patch_gameplay.py'
-      - 'tools_r5900/seed_ps2_patch_gameplay.py'
-      - 'tools_r5900/r5900_layout.py'
-      - 'tests_r5900/tools/test_ps2_patches.py'
-      - 'tests_r5900/tools/test_elf_patch_projection.py'
-      - 'tests_r5900/tools/test_ps2_patch_ir.py'
-      - 'tests_r5900/tools/test_ps2_patch_matched.py'
-      - 'tests_r5900/tools/test_ps2_patch_publication.py'
-      - 'tests_r5900/tools/test_ps2_patch_runtime_pair.py'
-      - 'tests_r5900/tools/test_ps2_patch_spans.py'
-      - 'tests_r5900/tools/test_ps2_data_launch.py'
-      - 'tests_r5900/tools/test_ps2_patch_ir_audit.py'
-      - 'tests_r5900/tools/test_ps2_patch_objects.py'
-      - 'tests_r5900/tools/test_ps2_patch_gameplay.py'
-      - 'tests_r5900/tools/test_ps2_patch_gameplay_seed.py'
-      - 'tests_r5900/fixtures/patches/**'
-      - '.github/workflows/ps2-patches.yml'
   push:
     branches: [main]
-    paths:
-      - 'common/**'
-      - 'tools_r5900/inspect_ps2_patches.py'
-      - 'tools_r5900/project_ps2_patches.py'
-      - 'tools_r5900/compare_ps2_patch_ir.py'
-      - 'tools_r5900/refresh_ps2_patch_ir.py'
-      - 'tools_r5900/patch_cache_store.py'
-      - 'scripts/cleanup_project.py'
-      - 'tests_r5900/tools/test_ps2_shared_cache.py'
-      - 'tools_r5900/publish_ps2_patch_cache.py'
-      - 'tools_r5900/prepare_ps2_patch_runtime.py'
-      - 'tools_r5900/audit_ps2_patch_spans.py'
-      - 'tools_r5900/launch_ps2_data_patch.py'
-      - 'tools_r5900/ps2_patch_catalogue.py'
-      - 'tools_r5900/replay_ps2_patch_optimization.py'
-      - 'tools_r5900/replay_ps2_patch_host_pgo.py'
-      - 'tools_r5900/replay_ps2_patch_guest_pgo.py'
-      - 'tools_r5900/replay_ps2_patch_pipeline.py'
-      - 'tools_r5900/launch_ps2_optimized_patch.py'
-      - 'tools_r5900/launch_ps2_gui.py'
-      - 'tools_r5900/launch_ps2_gui_patch.py'
-      - 'tools_r5900/prepare_ps2_gui_patch.py'
-      - 'tests_r5900/tools/test_launch_ps2_gui.py'
-      - 'tests_r5900/tools/test_ps2_gui_patch.py'
-      - 'tests_r5900/tools/test_ps2_optimized_patch.py'
-      - 'tests_r5900/tools/test_ps2_patch_pipeline.py'
-      - 'tools_r5900/ee_ir_pgo.py'
-      - 'tests_r5900/tools/test_ps2_patch_guest_pgo.py'
-      - 'tests_r5900/tools/test_ps2_patch_host_pgo.py'
-      - 'tests_r5900/tools/test_ps2_patch_optimization_replay.py'
-      - 'tests_r5900/tools/test_ps2_patch_catalogue.py'
-      - 'tools_r5900/link_native_objects.py'
-      - 'tools_r5900/verify_ir.py'
-      - 'tools_r5900/run_game.py'
-      - 'tools_r5900/audit_ps2_patch_ir.py'
-      - 'tools_r5900/build_ps2_patch_objects.py'
-      - 'tools_r5900/audit_ps2_patch_gameplay.py'
-      - 'tools_r5900/seed_ps2_patch_gameplay.py'
-      - 'tools_r5900/r5900_layout.py'
-      - 'tests_r5900/tools/test_ps2_patches.py'
-      - 'tests_r5900/tools/test_elf_patch_projection.py'
-      - 'tests_r5900/tools/test_ps2_patch_ir.py'
-      - 'tests_r5900/tools/test_ps2_patch_matched.py'
-      - 'tests_r5900/tools/test_ps2_patch_publication.py'
-      - 'tests_r5900/tools/test_ps2_patch_runtime_pair.py'
-      - 'tests_r5900/tools/test_ps2_patch_spans.py'
-      - 'tests_r5900/tools/test_ps2_data_launch.py'
-      - 'tests_r5900/tools/test_ps2_patch_ir_audit.py'
-      - 'tests_r5900/tools/test_ps2_patch_objects.py'
-      - 'tests_r5900/tools/test_ps2_patch_gameplay.py'
-      - 'tests_r5900/tools/test_ps2_patch_gameplay_seed.py'
-      - 'tests_r5900/fixtures/patches/**'
-      - '.github/workflows/ps2-patches.yml'
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -121,7 +16,14 @@ permissions:
   contents: read
 
 jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: PATCH
+
   parser:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     strategy:
       fail-fast: false
       matrix:

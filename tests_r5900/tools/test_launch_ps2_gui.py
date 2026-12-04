@@ -226,6 +226,7 @@ def test_game_tab_command_and_environment():
         vars["fields"] = {key: c_fake_variable(default) for key, (_, default, _) in GUI.RUNTIME_SETTINGS.items()}
         vars["fields"]["display_aspect"] = c_fake_variable("4:3 (PS2)")
         vars["fields"]["deinterlace"] = c_fake_variable("Automatic")
+        vars["fields"]["resolution_scale"] = c_fake_variable("1x")
         instance = SimpleNamespace(**vars)
         env = {"EXPANSION_PER_PASS": "99", "PS2_DISC_ROOT": "stale", "PS2_PAD0_SCRIPT": "1:1:cross", "PS2_TRACE_IPU": "1", "PS2_IOP_AOT_VERIFY": "1"}
         command = GUI.Launcher.game_command(instance, env)
@@ -238,6 +239,11 @@ def test_game_tab_command_and_environment():
         assert env["PS2_SPEED_PERCENT"] == "150"
         assert env["EE_WEBGPU_ASPECT"] == "4:3"
         assert env["EE_WEBGPU_DEINTERLACE"] == "0"
+        assert env["PS2_SCALE"] == "1"
+        for name, value in GUI.RESOLUTION_SCALES.items():
+            instance.fields["resolution_scale"] = c_fake_variable(name)
+            GUI.Launcher.game_command(instance, env)
+            assert env["PS2_SCALE"] == value
         for name, value in GUI.DEINTERLACE_MODES.items():
             instance.fields["deinterlace"] = c_fake_variable(name)
             GUI.Launcher.game_command(instance, env)
@@ -483,7 +489,8 @@ def test_fullscreen_controls():
     button.winfo_manager.return_value = ""
     instance = SimpleNamespace(
         tabs=tabs, game_view=game_view, fullscreen_button=button,
-        embedded_running=False, fullscreen_active=False, set_fullscreen=Mock(),
+        embedded_running=False, fullscreen_active=False, fullscreen_pending=False,
+        compile_paused=False, set_fullscreen=Mock(), status=Mock(),
     )
     tabs.select.return_value = "setup"
     GUI.Launcher.update_fullscreen_button(instance)
@@ -500,14 +507,26 @@ def test_fullscreen_controls():
     button.state.assert_called_with(["!disabled"])
     GUI.Launcher.toggle_fullscreen(instance)
     instance.set_fullscreen.assert_called_with(True)
+    instance.cancel_fullscreen = lambda: GUI.Launcher.cancel_fullscreen(instance)
     instance.fullscreen_active = True
     GUI.Launcher.toggle_fullscreen(instance)
     instance.set_fullscreen.assert_called_with(False)
+    instance.fullscreen_active = False
+    instance.compile_paused = True
+    instance.set_fullscreen.reset_mock()
+    GUI.Launcher.toggle_fullscreen(instance)
+    assert instance.fullscreen_pending
+    instance.set_fullscreen.assert_not_called()
+    GUI.Launcher.toggle_fullscreen(instance)
+    assert not instance.fullscreen_pending
+    instance.set_fullscreen.assert_called_once_with(False)
+    instance.compile_paused = False
 
     # Held F11 must not repeatedly toggle fullscreen.
     hotkey = SimpleNamespace(
         read_fullscreen_key=Mock(side_effect=[False, True, True, False, True]),
         fullscreen_key_down=False, toggle_fullscreen=Mock(), after=Mock(),
+        fullscreen_active=False, fullscreen_pending=False, escape_key_down=False,
     )
     hotkey.poll_fullscreen_hotkey = lambda: GUI.Launcher.poll_fullscreen_hotkey(hotkey)
     for _ in range(5):
@@ -521,21 +540,24 @@ def test_fullscreen_controls():
     instance.configure = Mock()
     instance.rowconfigure = Mock()
     instance.update_fullscreen_button = Mock()
-    for key in ("action_bar", "status_label", "output", "scrollbar", "game_hint", "game_speed", "game_host"):
+    for key in ("action_bar", "status_label", "output", "scrollbar", "game_hint", "game_speed", "game_host", "game_viewport"):
         setattr(instance, key, Mock())
     GUI.Launcher.set_fullscreen(instance, True)
     assert instance.fullscreen_active
     instance.winfo_toplevel.return_value.attributes.assert_called_with("-fullscreen", True)
-    instance.tabs.grid_remove.assert_called_once_with()
-    instance.game_host.grid.assert_called_with(in_=instance, row=0, column=0, columnspan=3, sticky="nsew")
-    instance.output.grid_remove.assert_called_once_with()
+    instance.tabs.grid_remove.assert_not_called()
+    instance.game_host.place_configure.assert_called_with(
+        in_=instance, x=0, y=0, relwidth=1, relheight=1)
+    instance.output.grid_remove.assert_not_called()
     GUI.Launcher.set_fullscreen(instance, False)
     assert not instance.fullscreen_active
     instance.winfo_toplevel.return_value.attributes.assert_called_with("-fullscreen", False)
-    instance.tabs.grid.assert_called_once_with()
-    instance.output.grid.assert_called_once_with()
-    instance.game_host.grid.assert_called_with(in_=instance.game_view, row=0, column=0, columnspan=1, sticky="nsew")
-    assert instance.game_host.grid_remove.call_count == 2
+    instance.tabs.grid.assert_not_called()
+    instance.output.grid.assert_not_called()
+    instance.game_host.place_configure.assert_called_with(
+        in_=instance.game_viewport, x=0, y=0, relwidth=1, relheight=1)
+    instance.game_host.grid_remove.assert_not_called()
+    instance.game_host.place_forget.assert_not_called()
     assert instance.game_host.tkraise.call_count == 2
     instance.game_host.destroy.assert_not_called()
 
@@ -705,6 +727,22 @@ def test_patched_game_command():
         command = GUI.Launcher.patched_game_command(instance)
         assert "--prepare-missing" not in command
         assert command[command.index("--mode") + 1] == "optimized"
+        instance.patch_launch_mode = c_fake_variable("Hybrid JIT")
+        instance.hybrid_bridge = c_fake_variable(str(root / "bridge.dll"))
+        instance.hybrid_discovery = c_fake_variable("8")
+        instance.hybrid_toggle = c_fake_variable("")
+        instance.hybrid_data_toggle = c_fake_variable("")
+        instance.hybrid_idle = c_fake_variable(True)
+        command = GUI.Launcher.patched_game_command(instance)
+        assert command[command.index("--mode") + 1] == "hybrid-jit"
+        assert "--bridge" in command and "--discover-misses" in command
+        assert "--idle-skip" in command and "--prepare-missing" not in command
+        instance.patch_launch_mode = c_fake_variable("Sparse AOT")
+        instance.hybrid_discovery = c_fake_variable("0")
+        instance.hybrid_toggle = c_fake_variable("600, 1200")
+        command = GUI.Launcher.patched_game_command(instance)
+        assert command[command.index("--mode") + 1] == "sparse-aot"
+        assert "--bridge" not in command and command.count("--toggle-field") == 2
         instance.inspect_current_patches.return_value = SimpleNamespace(key="changed")
         try:
             GUI.Launcher.patched_game_command(instance)
@@ -712,8 +750,206 @@ def test_patched_game_command():
             assert "refresh" in str(error)
         else:
             raise AssertionError("stale selection accepted")
-    assert "patch_launch_mode" not in GUI.default_settings()
-    assert "patch_prepare_missing" not in GUI.default_settings()
+    assert GUI.default_settings()["patch_launch_mode"] == "Unpatched"
+    assert GUI.default_settings()["patch_prepare_missing"] is False
+
+
+def test_all_settings_persistence():
+    from unittest.mock import Mock, patch
+
+    defaults = GUI.default_settings()
+    settings = dict(defaults, patch_launch_mode="Hybrid JIT",
+                    patch_prepare_missing=True, hybrid_bridge="custom/bridge.dll",
+                    hybrid_discovery="128", hybrid_toggle="600, 1200",
+                    hybrid_data_toggle="800", hybrid_idle=False,
+                    resolution_scale="3x", speed="150%",
+                    patch_directory="custom/patches")
+    key = "a" * 64 + ":" + "b" * 64
+    settings["patch_preview_selections"] = {key: ["Widescreen", "Unlock"]}
+    settings["numeric"] = {name: "123" for name in defaults["numeric"]}
+    settings["diagnostics"] = {name: "0x1000" for name in GUI.DIAGNOSTIC_SETTINGS}
+    settings["tool_options"] = {
+        tool: {**{option.name: True if option.kind == "flag" else "custom"
+                 for options in groups.values() for option in options}, "extra": "--extra"}
+        for tool, groups in TOOL_OPTIONS.items()
+    }
+    fields = {name: c_fake_variable(value) for name, value in settings.items()
+              if name not in ("numeric", "arguments", "tool_options", "diagnostics",
+                              "patch_preview_selections")}
+    instance = SimpleNamespace(
+        fields=fields, patch_selections=settings["patch_preview_selections"],
+        numeric={label: c_fake_variable(settings["numeric"][name])
+                 for label, (name, _, _) in GUI.NUMERIC_SETTINGS.items()},
+        diagnostics={label: c_fake_variable(value) for label, value in settings["diagnostics"].items()},
+        tool_extra={tool: Mock() for tool in TOOL_OPTIONS},
+        direct_values=lambda tool: {name: value for name, value in
+                                    settings["tool_options"][tool].items() if name != "extra"},
+        settings_save_timer="timer", after_cancel=Mock(),
+    )
+    for extra in instance.tool_extra.values():
+        extra.get.return_value = "--extra"
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "settings.json"
+        with patch.object(GUI, "SETTINGS_PATH", path):
+            GUI.Launcher.persist_settings(instance)
+            restored, warning = GUI.load_settings(path)
+            assert not warning
+            assert restored == settings
+            instance.after_cancel.assert_called_once_with("timer")
+            assert instance.settings_save_timer is None
+
+            # Missing legacy keys and invalid saved choices remain safe.
+            GUI.save_settings(path, {"patch_launch_mode": "invalid"})
+            restored, warning = GUI.load_settings(path)
+            assert not warning and restored["patch_launch_mode"] == "Unpatched"
+            assert restored["hybrid_discovery"] == "0"
+
+    instance.after = Mock(return_value="next-timer")
+    instance.autosave_settings = Mock()
+    GUI.Launcher.queue_settings_save(instance)
+    GUI.Launcher.queue_settings_save(instance)
+    instance.after_cancel.assert_called_with("next-timer")
+    instance.after.assert_called_with(350, instance.autosave_settings)
+
+    # Checkbox changes save next-launch preferences, not live patch state.
+    draft = SimpleNamespace(
+        process=None, patch_catalogue=SimpleNamespace(key=key),
+        patch_rows={"Widescreen": (c_fake_variable(True), None, None, True),
+                    "Unlock": (c_fake_variable(False), None, None, True)},
+        patch_selections={}, update_patch_preview=Mock(), queue_settings_save=Mock(),
+    )
+    GUI.Launcher.request_patch_group(draft, "Widescreen")
+    assert draft.patch_selections == {key: ["Widescreen"]}
+    draft.queue_settings_save.assert_called_once_with()
+
+
+def test_hybrid_gui_options():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        control = GUI.c_live_patch_control(root)
+        assert not control.poll()
+        (root / "ack-0.txt").write_bytes(b"1\n")
+        assert control.poll() and control.active
+        control.request(False)
+        assert (root / "request-1.txt").read_bytes() == b"0\n"
+        assert not control.poll() and control.active
+        try:
+            control.request(True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unacknowledged state change accepted")
+        (root / "ack-1.txt").write_bytes(b"0\n")
+        assert control.poll() and not control.active
+        control.request(True)
+        assert (root / "request-2.txt").read_bytes() == b"1\n"
+        (root / "ack-2.txt").write_bytes(b"1\n")
+        assert control.poll() and control.active
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        control = GUI.c_live_group_control(root, ["a", "b", "fixed"])
+        (root / "groups.json").write_text(json.dumps({
+            "schema": "ee-patch-groups-v1", "allowed": 3,
+            "groups": [
+                {"name": "a", "bit": 1, "kind": "executable", "reason": "Live toggle"},
+                {"name": "b", "bit": 2, "kind": "ram", "reason": "Live pause/resume writes"},
+                {"name": "fixed", "bit": 0, "kind": "executable", "reason": "Shared owner"},
+            ]}), encoding="utf-8")
+        assert not control.poll()
+        (root / "ack-0.txt").write_bytes(b"3\n")
+        assert control.poll() and control.active == 3
+        control.request("a", False)
+        assert (root / "request-1.txt").read_bytes() == b"2\n"
+        assert control.pending and control.active == 3
+        (root / "ack-1.txt").write_bytes(b"2\n")
+        assert control.poll() and control.active == 2
+        control.request("b", False)
+        assert (root / "request-2.txt").read_bytes() == b"0\n"
+        (root / "ack-2.txt").write_bytes(b"0\n")
+        assert control.poll() and control.active == 0
+        try:
+            control.request("fixed", False)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("fixed group toggled")
+        control.request("a", True)
+        (root / "ack-3.txt").write_bytes(b"3\n")
+        try:
+            control.poll()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("mismatched acknowledgement accepted")
+    assert GUI.parse_hybrid_fields("") == []
+    assert GUI.parse_hybrid_fields("600, 1200") == [600, 1200]
+    for invalid in ("1", "3,2", "2,2", "2,", "x", "4294967296"):
+        try:
+            GUI.parse_hybrid_fields(invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid field schedule accepted")
+    with tempfile.TemporaryDirectory() as temp:
+        bridge = Path(temp) / "bridge.dll"
+        bridge.touch()
+        env = {}
+        GUI.configure_unpatched_jit(env, bridge, "Full replay", True, True, True)
+        assert env["PS2_EE_JIT_LIBRARY"] == str(bridge.resolve())
+        assert env["PS2_EE_DIRECT_DISPATCH"] == "1"
+        assert env["PS2_SKIP_HEADLESS_EXPANSION"] == "1"
+        for mode, window, resume, overlays in (
+            ("Automatic", True, True, True), ("Full replay", False, True, True),
+            ("Full replay", True, False, True), ("Full replay", True, True, False),
+        ):
+            try:
+                GUI.configure_unpatched_jit({}, bridge, mode, window, resume, overlays)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incompatible unpatched JIT mode accepted")
+
+
+def test_patch_catalogue_appearance_and_wheel():
+    from unittest.mock import Mock
+
+    assert GUI.patch_stripe_colour((65535,) * 3, (0,) * 3) == "#ededed"
+    assert GUI.patch_stripe_colour((0,) * 3, (65535,) * 3) == "#121212"
+    canvas, widget = Mock(), Mock()
+    GUI.bind_patch_wheel(widget, canvas)
+    callbacks = {call.args[0]: call.args[1] for call in widget.bind.call_args_list}
+    assert set(callbacks) == {"<MouseWheel>", "<Button-4>", "<Button-5>"}
+    for sequence, num, delta, state, steps, horizontal in (
+        ("<MouseWheel>", 0, 120, 0, -3, False),
+        ("<MouseWheel>", 0, -240, 0, 6, False),
+        ("<MouseWheel>", 0, 30, 0, -3, False),
+        ("<Button-4>", 4, 0, 0, -3, False),
+        ("<Button-5>", 5, 0, 0, 3, False),
+        ("<MouseWheel>", 0, -120, 1, 3, True),
+    ):
+        canvas.reset_mock()
+        event = SimpleNamespace(num=num, delta=delta, state=state)
+        assert callbacks[sequence](event) == "break"
+        expected = canvas.xview_scroll if horizontal else canvas.yview_scroll
+        other = canvas.yview_scroll if horizontal else canvas.xview_scroll
+        expected.assert_called_once_with(steps, "units")
+        other.assert_not_called()
+
+
+def test_resolution_scale():
+    assert GUI.default_settings()["resolution_scale"] == "1x"
+    assert GUI.RESOLUTION_SCALES == {"1x": "1", "2x": "2", "3x": "3", "4x": "4"}
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "settings.json"
+        for value, expected in ((None, "1x"), ("3x", "3x"), ("invalid", "1x"),
+                                ("5x", "1x"), (2, "1x")):
+            saved = {"gui_scale": "150%"}
+            if value is not None:
+                saved["resolution_scale"] = value
+            GUI.save_settings(path, saved)
+            settings, warning = GUI.load_settings(path)
+            assert not warning and settings["resolution_scale"] == expected
+            assert "gui_scale" not in settings
 
 
 def test_batch_route():
@@ -766,6 +1002,10 @@ def main():
     test_game_window_environment()
     test_direct_commands()
     test_patched_game_command()
+    test_all_settings_persistence()
+    test_hybrid_gui_options()
+    test_resolution_scale()
+    test_patch_catalogue_appearance_and_wheel()
     test_batch_route()
     print("launcher live cache-miss controls: PASS")
 

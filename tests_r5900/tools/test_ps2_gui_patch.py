@@ -66,6 +66,82 @@ class GuiPatchTests(unittest.TestCase):
                 self.assertEqual(gui.run(args), 0)
                 launch.assert_called_once()
 
+    def test_hybrid_commands_and_refusals(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bridge = root / "bridge.dll"
+            bridge.touch()
+            args = SimpleNamespace(mode="hybrid-jit", catalogue_key="expected",
+                                   prepare_missing=False, bridge=bridge, discover_misses=8,
+                                   toggle_field=[], data_toggle_field=[], idle_skip=True)
+            def command(code, ram):
+                return gui.hybrid_command(args, root / "game.elf", root, root,
+                                          root / "runner.exe", root / "card.ps2", code, ram)
+            jit = command(["code", "UI"], ["ram"])
+            self.assertEqual(Path(jit[1]).name, "prepare_ee_patch_jit.py")
+            self.assertIn("--catalogue-key", jit)
+            self.assertIn("expected", jit)
+            self.assertIn("--allow-injected", jit)
+            self.assertIn("--cache-stage", jit)
+            self.assertIn("--cache-native", jit)
+            self.assertIn("--allow-jump-tables", jit)
+            self.assertIn("--data-group=ram", jit)
+            self.assertIn("--group=UI", jit)
+            self.assertIn("--discover-misses", jit)
+            self.assertNotIn("--use-overlay", jit)
+            args.toggle_field = [600, 1200]
+            with self.assertRaisesRegex(ValueError, "isolated"):
+                command(["code"], ["ram"])
+            args.discover_misses = 0
+            jit = command(["code"], [])
+            self.assertNotIn("--allow-injected", jit)
+            self.assertEqual(jit.count("--toggle-field"), 2)
+            args.mode, args.bridge = "sparse-aot", None
+            aot = command(["code"], [])
+            self.assertIn("--use-overlay", aot)
+            self.assertNotIn("--bridge", aot)
+            self.assertNotIn("--cache-native", aot)
+            self.assertNotIn("--allow-injected", aot)
+            with self.assertRaisesRegex(ValueError, "executable-only"):
+                command(["code"], ["ram"])
+            args.toggle_field = []
+            args.live_control_kind, args.live_control_dir = "executable", root / "control"
+            live = command(["code"], [])
+            self.assertIn("--live-control-kind", live)
+            self.assertIn("executable", live)
+            self.assertNotIn("--allow-injected", live)
+            args.discover_misses = 1
+            with self.assertRaisesRegex(ValueError, "Live control"):
+                command(["code"], [])
+            args.live_control_kind, args.live_control_dir = None, None
+            with self.assertRaisesRegex(ValueError, "executable-only"):
+                command(["code"], [])
+            with self.assertRaisesRegex(ValueError, "executable selection"):
+                command([], ["ram"])
+
+    def test_hybrid_run_never_selects_full_pair(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            elf, runner = root / "game.elf", root / "runner.exe"
+            elf.touch()
+            runner.touch()
+            args = SimpleNamespace(disc_folder=root, patch_dir=root, catalogue_key="exact",
+                                   group=["code"], memcard=None, mode="sparse-aot",
+                                   runner=runner, prepare_missing=False, bridge=None,
+                                   discover_misses=0, toggle_field=[], data_toggle_field=[],
+                                   idle_skip=True)
+            catalogue = SimpleNamespace(key="exact", game="fixture")
+            with patch.object(gui, "resolve_boot_elf", return_value=elf), \
+                    patch.object(gui, "GENERATED_DIR", root), \
+                    patch.object(gui, "inspect_catalogue", return_value=catalogue), \
+                    patch.object(gui, "split_selection", return_value=(["code"], [])), \
+                    patch.object(gui, "select_pair") as full, \
+                    patch.object(gui.subprocess, "run", return_value=SimpleNamespace(returncode=3)) as launch:
+                self.assertEqual(gui.run(args), 3)
+                full.assert_not_called()
+                self.assertIn("--use-overlay", launch.call_args.args[0])
+                self.assertFalse(launch.call_args.kwargs["check"])
+
     def test_generation_reuse(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -112,16 +188,19 @@ class GuiPatchTests(unittest.TestCase):
 
     def test_environment(self):
         parent = {"PS2_GS_PARENT_HWND": "123", "EE_WEBGPU_ASPECT_FILE": "aspect.mode",
+                  "PS2_SCALE": "3",
                   "PS2_PAD0_SCRIPT": "unwanted", "PS2_IDLE_SKIP": "1",
                   "LLVM_PROFILE_FILE": "bad", "PATH": "tools"}
         env = gui.baseline_environment(Path("card.ps2"), parent)
         self.assertEqual(env["PS2_GS_PARENT_HWND"], "123")
         self.assertEqual(env["EE_WEBGPU_ASPECT_FILE"], "aspect.mode")
+        self.assertEqual(env["PS2_SCALE"], "3")
         self.assertEqual(env["PS2_IDLE_SKIP"], "0")
         self.assertEqual(env["PS2_MEMCARD"], "card.ps2")
         self.assertNotIn("PS2_PAD0_SCRIPT", env)
         self.assertNotIn("LLVM_PROFILE_FILE", env)
         self.assertNotIn("PS2_GS_PARENT_HWND", gui.presentation_environment(env, {}))
+        self.assertNotIn("PS2_SCALE", env)
 
     def test_missing_pair_is_distinct_from_failed_authentication(self):
         with tempfile.TemporaryDirectory() as temp:

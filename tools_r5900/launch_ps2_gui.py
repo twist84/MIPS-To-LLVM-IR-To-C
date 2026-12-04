@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile
+import shutil
+from tempfile import NamedTemporaryFile, mkdtemp
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -21,6 +22,37 @@ FORCE_CLOSE_HOLD_MS = 2000
 
 
 SPEEDS = {"50%": 50, "100%": 100, "150%": 150, "200%": 200, "Unlimited": 0}
+RESOLUTION_SCALES = {f"{scale}x": str(scale) for scale in range(1, 5)}
+
+
+def patch_stripe_colour(background, foreground):
+    """Blend 7% of the theme foreground into its field background (Tk RGB16)."""
+    return "#" + "".join(f"{round((base * 0.93 + ink * 0.07) / 257):02x}"
+                         for base, ink in zip(background, foreground))
+
+
+def scroll_patch_canvas(canvas, event):
+    if event.num == 4:
+        steps = -3
+    elif event.num == 5:
+        steps = 3
+    elif event.delta:
+        steps = max(1, abs(event.delta) // 120) * (3 if event.delta < 0 else -3)
+    else:
+        return "break"
+    # Shift-wheel scrolls horizontally; the ordinary wheel scrolls vertically.
+    scroll = canvas.xview_scroll if event.state & 0x0001 else canvas.yview_scroll
+    scroll(steps, "units")
+    return "break"
+
+
+def bind_patch_wheel(widget, canvas):
+    # Bind only the catalogue and its children; other launcher tabs keep
+    # their own wheel handling, and refresh never leaves global bindings.
+    for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        widget.bind(sequence, lambda event: scroll_patch_canvas(canvas, event), add="+")
+
+
 DISPLAY_ASPECTS = {"4:3 (PS2)": "4:3", "16:9": "16:9", "Native pixels": "native", "1:1": "1:1"}
 DEINTERLACE_MODES = {
     "Automatic": "0", "Off": "1",
@@ -53,6 +85,138 @@ NUMERIC_SETTINGS = {
     "Report snapshot interval (ms)": ("PS2_REPORT_SNAPSHOT_MS", 0, 60000),
 }
 COMMAND_TOOLS = ("Boot session", "Game runner (Python)", "Native runner")
+
+PATCH_LAUNCH_MODES = {
+    "Unpatched": None,
+    "Authenticated": "authenticated",
+    "Optimized (retained)": "optimized",
+    "Hybrid JIT": "hybrid-jit",
+    "Sparse AOT": "sparse-aot",
+    "Unpatched (ORC JIT)": None,
+}
+HYBRID_PATCH_MODES = ("Hybrid JIT", "Sparse AOT")
+
+
+class c_live_patch_control:
+    """One outstanding state request; immutable numbered files in a fresh session."""
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.sequence = 0
+        self.active = None
+        self.pending = True
+
+    def poll(self):
+        if not self.pending:
+            return False
+        receipt = self.folder / f"ack-{self.sequence}.txt"
+        if not receipt.is_file():
+            return False
+        data = receipt.read_bytes()
+        if data not in (b"0\n", b"1\n"):
+            raise ValueError("Invalid live patch acknowledgement.")
+        self.active = data == b"1\n"
+        self.pending = False
+        return True
+
+    def request(self, active):
+        if self.pending or self.active is None:
+            raise ValueError("Wait for the current VBlank acknowledgement.")
+        sequence = self.sequence + 1
+        target = self.folder / f"request-{sequence}.txt"
+        if target.exists():
+            raise ValueError("Live patch request already exists.")
+        temporary = target.with_suffix(".tmp")
+        temporary.write_bytes(b"1\n" if active else b"0\n")
+        temporary.rename(target)
+        self.sequence = sequence
+        self.pending = True
+
+
+class c_live_group_control:
+    """Acknowledged per-group mask; one outstanding request per session."""
+    def __init__(self, folder, names):
+        self.folder = Path(folder)
+        self.names = set(names)
+        self.sequence = 0
+        self.active = None
+        self.pending = True
+        self.groups = {}
+        self.allowed = 0
+        self.expected = None
+
+    def poll(self):
+        if not self.pending:
+            return False
+        receipt = self.folder / f"ack-{self.sequence}.txt"
+        if not receipt.is_file():
+            return False
+        if self.sequence == 0:
+            metadata = json.loads((self.folder / "groups.json").read_bytes())
+            if metadata.get("schema") != "ee-patch-groups-v1":
+                raise ValueError("Invalid patch group metadata.")
+            groups = {}
+            allowed = 0
+            for row in metadata["groups"]:
+                name, bit = row["name"], row["bit"]
+                if (name not in self.names or name in groups or type(bit) is not int or
+                        not 0 <= bit <= 0xffffffff or (bit and (bit & (bit - 1) or allowed & bit))):
+                    raise ValueError("Invalid patch group identity.")
+                if row["kind"] not in ("executable", "ram") or not isinstance(row["reason"], str):
+                    raise ValueError("Invalid patch group capability.")
+                groups[name] = row
+                allowed |= bit
+            if set(groups) != self.names or allowed != metadata["allowed"]:
+                raise ValueError("Prepared patch group selection differs.")
+            self.groups, self.allowed, self.expected = groups, allowed, allowed
+        raw = receipt.read_bytes()
+        if len(raw) > 11 or not raw.endswith(b"\n") or not raw[:-1].isdigit():
+            raise ValueError("Invalid live group acknowledgement.")
+        mask = int(raw[:-1])
+        if mask & ~self.allowed or mask != self.expected:
+            raise ValueError("Live group acknowledgement differs from requested state.")
+        self.active = mask
+        self.pending = False
+        return True
+
+    def request(self, name, enabled):
+        if self.pending or self.active is None:
+            raise ValueError("Wait for the current VBlank acknowledgement.")
+        bit = self.groups.get(name, {}).get("bit", 0)
+        if not bit:
+            raise ValueError("This group requires a restart.")
+        desired = self.active | bit if enabled else self.active & ~bit
+        sequence = self.sequence + 1
+        target = self.folder / f"request-{sequence}.txt"
+        if target.exists():
+            raise ValueError("Live group request already exists.")
+        temporary = target.with_suffix(".tmp")
+        temporary.write_bytes(f"{desired}\n".encode("ascii"))
+        temporary.rename(target)
+        self.sequence, self.expected, self.pending = sequence, desired, True
+
+
+def parse_hybrid_fields(value):
+    if not value.strip():
+        return []
+    parts = [part.strip() for part in value.split(",")]
+    if any(not part.isascii() or not part.isdecimal() for part in parts):
+        raise ValueError("Toggle fields must be comma-separated whole numbers.")
+    fields = [int(part) for part in parts]
+    if (len(fields) > 64 or any(not 2 <= field <= 0xffffffff for field in fields)
+            or fields != sorted(set(fields))):
+        raise ValueError("Toggle fields must be strictly increasing, from 2 to 4294967295 (maximum 64).")
+    return fields
+
+
+def configure_unpatched_jit(env, bridge, mode, window, resume, overlays):
+    if mode != "Full replay" or not window or not resume or not overlays:
+        raise ValueError("Unpatched ORC JIT requires Full replay, game window and live cache-miss resume with fast overlays.")
+    bridge = Path(bridge).expanduser().resolve(strict=True)
+    if not bridge.is_file():
+        raise ValueError("Choose an existing native ORC bridge.")
+    env.update(PS2_EE_JIT_LIBRARY=str(bridge), PS2_EE_DIRECT_DISPATCH="1",
+               PS2_SKIP_HEADLESS_EXPANSION="1")
+
 
 DIAGNOSTIC_SETTINGS = {
     "Watch guest word": ("PS2_WATCH_WORD", "word"),
@@ -251,6 +415,7 @@ OPTION_HELP = {
     ),
     "WebGPU window": "Open the raylib game window with live controller input. Available for Full replay and Automatic.",
     "Deinterlacing": "Reconstruct interlaced fields at presentation: weave, bob, blend or motion-adaptive. TFF/BFF selects top/bottom field first. Changes apply during gameplay; raw captures are unchanged.",
+    "Resolution scale": "Native GS render resolution multiplier (PS2_SCALE). 1x is native; higher values require more GPU memory and work. The renderer may reduce the scale to fit device limits. Applies on the next launch.",
     "Display aspect": "Host presentation aspect ratio. 4:3 corrects PS2 non-square pixels; Native pixels preserves raw GS dimensions. Changes apply during gameplay; raw captures are unchanged and display captures use the selected aspect.",
     "Speed": "Target emulation speed for the game window. Headless expansion remains unpaced.",
     "WebGPU snapshot": "Save a WebGPU-rendered display snapshot. Available for Full replay and Automatic.",
@@ -382,9 +547,17 @@ def default_settings():
         "embed_game_window": True,
         "snapshot": True,
         "speed": "100%",
+        "resolution_scale": "1x",
         "display_aspect": "4:3 (PS2)",
         "patch_directory": str(ROOT / "runtime" / "patches"),
         "patch_preview_selections": {},
+        "patch_launch_mode": "Unpatched",
+        "patch_prepare_missing": False,
+        "hybrid_bridge": str(ROOT / "build-ee-orc" / "ee_orc" / "ee_orc_native.dll"),
+        "hybrid_discovery": "0",
+        "hybrid_toggle": "",
+        "hybrid_data_toggle": "",
+        "hybrid_idle": True,
         "deinterlace": "Automatic",
         "cache_miss_resume": True,
         "precompile_all": True,
@@ -509,7 +682,7 @@ def load_settings(path):
         settings["pad_script"] = RUNTIME_SETTINGS["pad_script"][1]
     if not settings["frame_interval"].strip():
         settings["frame_interval"] = RUNTIME_SETTINGS["frame_interval"][1]
-    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES)):
+    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("resolution_scale", RESOLUTION_SCALES), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES), ("patch_launch_mode", PATCH_LAUNCH_MODES)):
         if settings[key] not in choices:
             settings[key] = default_settings()[key]
     saved_diagnostics = saved.get("diagnostics")
@@ -669,8 +842,8 @@ def write_display_aspect(path, selection):
     write_presentation_setting(path, DISPLAY_ASPECTS[selection])
 
 
-def fullscreen_key_reader(window):
-    """Read F11 only while the launcher or its native child owns foreground focus."""
+def fullscreen_key_reader(window, virtual_key=0x7A):
+    """Read a key only while the launcher or native child owns foreground focus."""
     if os.name != "nt":
         return lambda: False
     import ctypes
@@ -692,7 +865,7 @@ def fullscreen_key_reader(window):
         # GA_ROOT includes the Tk Win32 wrapper and the embedded raylib HWND.
         if not active or ancestor(active, 2) != ancestor(window.winfo_id(), 2):
             return False
-        return bool(key_state(0x7A) & 0x8000)  # VK_F11
+        return bool(key_state(virtual_key) & 0x8000)
 
     return pressed
 
@@ -717,24 +890,28 @@ def game_context_input_reader(window, host):
     get_cursor = user32.GetCursorPos
     get_cursor.argtypes = (ctypes.POINTER(wintypes.POINT),)
     get_cursor.restype = wintypes.BOOL
-    window_from_point = user32.WindowFromPoint
-    window_from_point.argtypes = (wintypes.POINT,)
-    window_from_point.restype = wintypes.HWND
-    is_child = user32.IsChild
-    is_child.argtypes = (wintypes.HWND, wintypes.HWND)
-    is_child.restype = wintypes.BOOL
+    get_rect = user32.GetWindowRect
+    get_rect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    get_rect.restype = wintypes.BOOL
+    was_down = False
 
     def read():
+        nonlocal was_down
+        down = bool(key_state(0x02) & 0x8000)  # VK_RBUTTON
+        changed = down != was_down
+        was_down = down
         active = foreground()
         if not active or ancestor(active, 2) != ancestor(window.winfo_id(), 2):
             return False, None
-        down = bool(key_state(0x02) & 0x8000)  # VK_RBUTTON
-        point = wintypes.POINT()
-        if not host.winfo_ismapped() or not get_cursor(ctypes.byref(point)):
+        if not changed:
             return down, None
-        target = window_from_point(point)
-        parent_handle = host.winfo_id()
-        if target and (target == parent_handle or is_child(parent_handle, target)):
+        # Do not hit-test the other process's HWND from Tk's event thread.
+        # Only read the host viewport rectangle at a button transition.
+        point = wintypes.POINT()
+        rect = wintypes.RECT()
+        if (host.winfo_ismapped() and get_cursor(ctypes.byref(point)) and
+                get_rect(host.winfo_id(), ctypes.byref(rect)) and
+                rect.left <= point.x < rect.right and rect.top <= point.y < rect.bottom):
             return down, (point.x, point.y)
         return down, None
 
@@ -785,9 +962,21 @@ class Launcher(ttk.Frame):
         }
         self.patch_selections = settings["patch_preview_selections"]
         self.patch_catalogue = None
-        # Saved selections never constitute launch consent.
-        self.patch_launch_mode = tk.StringVar(value="Unpatched")
-        self.patch_prepare_missing = tk.BooleanVar(value=False)
+        # Restore the configured mode, but never launch or apply patches
+        # until the user explicitly launches an authenticated selection.
+        self.patch_launch_mode = self.fields["patch_launch_mode"]
+        self.patch_prepare_missing = self.fields["patch_prepare_missing"]
+        self.hybrid_bridge = self.fields["hybrid_bridge"]
+        self.hybrid_discovery = self.fields["hybrid_discovery"]
+        self.hybrid_toggle = self.fields["hybrid_toggle"]
+        self.hybrid_data_toggle = self.fields["hybrid_data_toggle"]
+        self.hybrid_idle = self.fields["hybrid_idle"]
+        self.settings_save_timer = None
+        self.patch_preview_source = None
+        self.live_patch_status = tk.StringVar(value="Live capability is verified at launch")
+        self.live_patch_control = None
+        self.patch_rows = {}
+        self.patch_run_selection = None
         self.patch_status = tk.StringVar(value="Refresh to inspect the selected game's PNACH.")
         self.disc = self.fields["disc"]
         self.card = self.fields["card"]
@@ -820,8 +1009,13 @@ class Launcher(ttk.Frame):
         self.log = None
         self.embedded_running = False
         self.fullscreen_active = False
+        self.fullscreen_pending = False
+        self.compile_paused = False
+        self.output_line_tail = ""
         self.fullscreen_key_down = False
+        self.escape_key_down = False
         self.read_fullscreen_key = fullscreen_key_reader(window)
+        self.read_escape_key = fullscreen_key_reader(window, 0x1B)
         self.previous_mode = self.mode.get()
         self.numeric = {
             label: tk.StringVar(value=settings["numeric"][key])
@@ -851,16 +1045,18 @@ class Launcher(ttk.Frame):
         self.game_view.columnconfigure(1, weight=0)
         self.game_view.columnconfigure(0, weight=1)
         self.game_view.rowconfigure(0, weight=1)
+        self.game_viewport = ttk.Frame(self.game_view, width=800, height=450)
+        self.game_viewport.grid(row=0, column=0, sticky="nsew")
         # A real Win32 child HWND is parented to this black Tk viewport.
         # tk.Frame, rather than a canvas image, keeps controller input and
         # native WebGPU presentation in the game's own process.
-        # Parent to the launcher itself so geometry can move between the
-        # notebook page and the full client area without replacing the HWND.
+        # Parent to the launcher itself. Use the same geometry manager
+        # in both modes: never explicitly unmap the native child viewport.
         self.game_host = tk.Frame(
             self, background="black", width=800, height=450,
             highlightthickness=0, borderwidth=0,
         )
-        self.game_host.grid(in_=self.game_view, row=0, column=0, sticky="nsew")
+        self.game_host.place(in_=self.game_viewport, x=0, y=0, relwidth=1, relheight=1)
         self.game_host.tkraise()
         self.context_pressed = False
         self.context_armed = False
@@ -907,6 +1103,8 @@ class Launcher(ttk.Frame):
         self.aspect_picker = self.choice_row(self.setup, 11, "Display aspect", self.fields["display_aspect"], DISPLAY_ASPECTS)
         self.deinterlace_picker = self.choice_row(self.setup, 12, "Deinterlacing", self.fields["deinterlace"], DEINTERLACE_MODES)
         ttk.Label(self.setup, textvariable=self.speed_status).grid(row=13, column=1, sticky="w")
+        self.choice_row(self.setup, 14, "Resolution scale", self.fields["resolution_scale"],
+                        RESOLUTION_SCALES)
         ttk.Label(
             self.performance,
             text="Native dispatch uses the indexed guest-PC lookup from PR #152.",
@@ -1056,6 +1254,7 @@ class Launcher(ttk.Frame):
         self.precompile_all.trace_add("write", self.update_fields)
         self.fast_overlays.trace_add("write", self.update_fields)
         window.protocol("WM_DELETE_WINDOW", self.close)
+        window.bind("<Escape>", self.cancel_fullscreen, add="+")
         self.pad.trace_add("write", self.update_fields)
         self.fields["deinterlace"].trace_add("write", self.change_deinterlace)
         self.fields["display_aspect"].trace_add("write", self.change_display_aspect)
@@ -1081,7 +1280,9 @@ class Launcher(ttk.Frame):
         self.scrollbar.grid(row=4, column=2, sticky="ns")
         self.output.configure(yscrollcommand=self.scrollbar.set)
         self.tabs.bind("<<NotebookTabChanged>>", self.update_fullscreen_button)
+        self.tabs.bind("<<NotebookTabChanged>>", self.refresh_saved_patch_tab, add="+")
         self.update_fullscreen_button()
+        self.watch_settings()
         if os.name == "nt":
             self.after(25, self.poll_fullscreen_hotkey)
             self.after(15, self.poll_game_context_input)
@@ -1094,7 +1295,7 @@ class Launcher(ttk.Frame):
     def create_patch_preview(self):
         page = self.patches
         page.rowconfigure(2, weight=1)
-        ttk.Label(page, text="Select groups independently. Patched launch requires authenticated prepared artifacts. Changes apply only to the next fresh process.",
+        ttk.Label(page, text="Tick the patch groups to prepare for the next launch. Eligible prepared groups can be switched independently during play.",
                   wraplength=720).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
         ttk.Label(page, text="PNACH directory").grid(row=1, column=0, sticky="w")
         ttk.Entry(page, textvariable=self.fields["patch_directory"]).grid(
@@ -1107,20 +1308,49 @@ class Launcher(ttk.Frame):
                 self.refresh_patch_preview()
 
         ttk.Button(page, text="Browse", command=browse).grid(row=1, column=2)
-        columns = ("group", "kind", "writes", "author", "aspect", "description")
-        self.patch_tree = ttk.Treeview(page, columns=columns, show="headings", selectmode="extended")
-        for column, title, width in zip(columns,
-                ("Group", "Candidate type", "Writes", "Author", "Aspect", "Description"),
-                (240, 110, 60, 100, 65, 300)):
-            self.patch_tree.heading(column, text=title)
-            self.patch_tree.column(column, width=width, stretch=False)
-        self.patch_tree.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
-        scroll = ttk.Scrollbar(page, orient="vertical", command=self.patch_tree.yview)
-        scroll.grid(row=2, column=2, sticky="ns")
-        horizontal = ttk.Scrollbar(page, orient="horizontal", command=self.patch_tree.xview)
-        horizontal.grid(row=3, column=0, columnspan=2, sticky="ew")
-        self.patch_tree.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
-        self.patch_tree.bind("<<TreeviewSelect>>", self.update_patch_preview)
+        list_frame = ttk.Frame(page)
+        list_frame.grid(row=2, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+        list_frame.rowconfigure(0, weight=1)
+        list_frame.columnconfigure(0, weight=1)
+        # Match the previous Treeview's field colours, not the notebook background.
+        style = ttk.Style(page)
+        background = (style.lookup("Treeview", "fieldbackground") or
+                      style.lookup("Treeview", "background") or "white")
+        foreground = style.lookup("Treeview", "foreground") or "black"
+        style.configure("PatchList.TFrame", background=background)
+        self.patch_row_backgrounds = (background, patch_stripe_colour(
+            page.winfo_rgb(background), page.winfo_rgb(foreground)))
+        for index, colour in enumerate(self.patch_row_backgrounds):
+            prefix = f"PatchRow{index}"
+            style.configure(f"{prefix}.TLabel", background=colour, foreground=foreground)
+            style.configure(f"{prefix}.TCheckbutton", background=colour, foreground=foreground)
+            style.map(f"{prefix}.TCheckbutton",
+                      background=[("active", colour), ("!active", colour)])
+        style.configure("PatchHeading.TLabel", font="TkHeadingFont")
+        self.patch_canvas = tk.Canvas(list_frame, height=200, background=background,
+                                      borderwidth=1, relief="sunken", highlightthickness=0,
+                                      xscrollincrement=16, yscrollincrement=16)
+        self.patch_canvas.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.patch_canvas.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        horizontal = ttk.Scrollbar(list_frame, orient="horizontal", command=self.patch_canvas.xview)
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self.patch_canvas.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
+        self.patch_list = ttk.Frame(self.patch_canvas, style="PatchList.TFrame")
+        for widget in (self.patch_canvas, self.patch_list):
+            bind_patch_wheel(widget, self.patch_canvas)
+        for column, width in enumerate((240, 110, 60, 100, 65, 300, 180)):
+            self.patch_list.columnconfigure(column, minsize=width, weight=int(column == 5))
+        window_id = self.patch_canvas.create_window((0, 0), window=self.patch_list, anchor="nw")
+
+        def resize_patch_list(_event=None):
+            width = max(self.patch_canvas.winfo_width() - 2, self.patch_list.winfo_reqwidth())
+            if int(float(self.patch_canvas.itemcget(window_id, "width"))) != width:
+                self.patch_canvas.itemconfigure(window_id, width=width)
+            self.patch_canvas.configure(scrollregion=self.patch_canvas.bbox("all"))
+
+        self.patch_list.bind("<Configure>", resize_patch_list)
+        self.patch_canvas.bind("<Configure>", resize_patch_list)
         ttk.Button(page, text="Refresh", command=self.refresh_patch_preview).grid(
             row=4, column=0, sticky="w", pady=6)
         ttk.Button(page, text="Save selection", command=self.save_patch_preview).grid(
@@ -1129,15 +1359,109 @@ class Launcher(ttk.Frame):
             row=5, column=0, columnspan=3, sticky="w")
         ttk.Label(page, text="Patch launch mode").grid(row=6, column=0, sticky="w", pady=(6, 0))
         ttk.Combobox(page, textvariable=self.patch_launch_mode,
-                     values=("Unpatched", "Authenticated", "Optimized (retained)"),
+                     values=tuple(PATCH_LAUNCH_MODES),
                      state="readonly").grid(row=6, column=1, sticky="ew", pady=(6, 0))
         ttk.Label(page, text="Authenticated: existing runner (Direct command executable). "
-                  "Optimized: accepted retained experiment binaries. Both use live input, "
+                  "Optimized: accepted retained experiment binaries. Hybrid JIT: sparse cached IR and ORC objects. "
+                  "Sparse AOT: cached native libraries, executable-only without injected code. "
+                  "Unpatched (ORC JIT): Full replay with existing cache. Patched modes use live input, "
                   "unlimited speed, disabled audio and discard memory card writes.",
                   wraplength=720).grid(row=7, column=0, columnspan=3, sticky="w", pady=(4, 0))
         ttk.Checkbutton(page, text="Prepare missing executable selections (Authenticated mode only)",
                         variable=self.patch_prepare_missing).grid(
             row=8, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(page, text="Native ORC bridge").grid(row=9, column=0, sticky="w")
+        ttk.Entry(page, textvariable=self.hybrid_bridge).grid(row=9, column=1, sticky="ew")
+
+        def browse_bridge():
+            selected = filedialog.askopenfilename(parent=self)
+            if selected:
+                self.hybrid_bridge.set(selected)
+
+        ttk.Button(page, text="Browse", command=browse_bridge).grid(row=9, column=2)
+        for row, label, value in (
+            (10, "Ordinary discovery budget (JIT only)", self.hybrid_discovery),
+         ):
+            ttk.Label(page, text=label).grid(row=row, column=0, sticky="w")
+            ttk.Entry(page, textvariable=value).grid(row=row, column=1, sticky="ew")
+        ttk.Checkbutton(page, text="Accelerate unaffected AOT polling loops (hybrid modes)",
+                        variable=self.hybrid_idle).grid(row=11, column=0, columnspan=3, sticky="w")
+        ttk.Label(page, text="Hybrid modes automatically certify individual live-safe groups when "
+                  "ordinary discovery is disabled. Injected code, shared owners and unprepared "
+                  "groups require a restart. RAM toggles pause future writes; they do not roll back RAM.",
+                  wraplength=720).grid(row=12, column=0, columnspan=3, sticky="w")
+        ttk.Label(page, textvariable=self.live_patch_status, wraplength=720).grid(
+            row=13, column=0, columnspan=3, sticky="w")
+
+    def sync_patch_rows(self):
+        running = self.process is not None
+        control = self.live_patch_control
+        prepared = set(self.patch_run_selection or ())
+        for name, (variable, checkbox, status, supported) in self.patch_rows.items():
+            if not running:
+                checkbox.state(["!disabled"] if supported else ["disabled"])
+                status.set("Check to prepare" if supported else "Unsupported")
+            elif control is not None and control.active is not None and name in control.groups:
+                row = control.groups[name]
+                bit = row["bit"]
+                variable.set(not bit or bool(control.active & bit))
+                checkbox.state(["!disabled"] if bit and not control.pending and
+                               not self.close_requested else ["disabled"])
+                status.set(row["reason"] if bit else "Restart required: " + row["reason"])
+            else:
+                checkbox.state(["disabled"])
+                if self.patch_run_selection is not None:
+                    variable.set(name in prepared)
+                status.set("Authenticating…" if name in prepared and control is not None else
+                           "Restart required")
+
+    def request_patch_group(self, name):
+        if self.process is None:
+            self.update_patch_preview()
+            if self.patch_catalogue is not None:
+                # Keep even an invalid draft visible; launch still checks
+                # conflicts and exact ELF/PNACH identity before execution.
+                self.patch_selections[self.patch_catalogue.key] = [
+                    group for group, (variable, _, _, supported) in self.patch_rows.items()
+                    if supported and variable.get()]
+                self.queue_settings_save()
+            return
+        control = self.live_patch_control
+        if control is None or self.close_requested:
+            self.sync_patch_rows()
+            return
+        try:
+            control.request(name, self.patch_rows[name][0].get())
+            self.live_patch_status.set("Waiting for VBlank acknowledgement")
+        except (OSError, ValueError) as error:
+            self.live_patch_status.set(str(error))
+        self.sync_patch_rows()
+
+    def poll_live_patch(self):
+        control = self.live_patch_control
+        if control is None or self.close_requested:
+            return
+        try:
+            if control.poll():
+                self.sync_patch_rows()
+                self.live_patch_status.set("Live group state acknowledged" if control.allowed else
+                                           "All prepared groups require restart")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            for _, checkbox, _, _ in self.patch_rows.values():
+                checkbox.state(["disabled"])
+            self.live_patch_status.set(str(error))
+
+    def clear_live_patch(self):
+        control = getattr(self, "live_patch_control", None)
+        if control is not None:
+            shutil.rmtree(control.folder, ignore_errors=True)
+            self.live_patch_control = None
+        if self.patch_run_selection is not None:
+            for name, (variable, _, _, _) in self.patch_rows.items():
+                variable.set(name in self.patch_run_selection)
+        self.patch_run_selection = None
+        self.sync_patch_rows()
+        self.live_patch_status.set("Live capability is verified at launch")
 
     def inspect_current_patches(self):
         directory = self.fields["patch_directory"].get().strip()
@@ -1146,11 +1470,27 @@ class Launcher(ttk.Frame):
         elf = resolve_boot_elf(Path(self.disc.get()).expanduser().resolve())
         return inspect_catalogue(elf, Path(directory).expanduser().resolve())
 
+    def refresh_saved_patch_tab(self, _event=None):
+        source = (self.disc.get(), self.fields["patch_directory"].get())
+        if (self.process is None and self.tabs.select() == str(self.patches) and
+                source != self.patch_preview_source):
+            self.refresh_patch_preview()
+
     def refresh_patch_preview(self):
+        if self.process is not None:
+            self.patch_status.set("Close the current game before changing its prepared selection.")
+            return
+        self.patch_preview_source = (self.disc.get(), self.fields["patch_directory"].get())
         self.patch_catalogue = None
-        children = self.patch_tree.get_children()
-        if children:
-            self.patch_tree.delete(*children)
+        for child in self.patch_list.winfo_children():
+            child.destroy()
+        self.patch_rows.clear()
+        for column, heading in enumerate(("Group", "Candidate type", "Writes", "Author",
+                                          "Aspect", "Description", "Status")):
+            label = ttk.Label(self.patch_list, text=heading, style="PatchHeading.TLabel",
+                              padding=(4, 3))
+            label.grid(row=0, column=column, sticky="nsew")
+            bind_patch_wheel(label, self.patch_canvas)
         try:
             catalogue = self.inspect_current_patches()
             if catalogue is None:
@@ -1158,17 +1498,40 @@ class Launcher(ttk.Frame):
                 return
             self.patch_catalogue = catalogue
             saved = self.patch_selections.get(catalogue.key, [])
-            try:
-                saved = preview_selection(catalogue, saved)["groups"]
-            except ValueError:
-                saved = []
             for index, row in enumerate(catalogue.groups):
-                meta = row["metadata"]
-                self.patch_tree.insert("", "end", iid=str(index), values=(
-                    row["name"], row["kind"], row["write_count"], meta.get("author", ""),
-                    meta.get("gsaspectratio", ""), meta.get("description", "")))
-                if row["name"] in saved:
-                    self.patch_tree.selection_add(str(index))
+                name, meta = row["name"], row["metadata"]
+                supported = row["kind"] in ("executable", "ram")
+                variable = tk.BooleanVar(value=supported and name in saved)
+                status = tk.StringVar()
+                stripe = index % 2
+                prefix = f"PatchRow{stripe}"
+                # Fill the whole row, including the gaps and unused space in
+                # wrapped cells, without changing the shared column geometry.
+                backing = tk.Frame(self.patch_list, background=self.patch_row_backgrounds[stripe],
+                                   borderwidth=0, highlightthickness=0)
+                backing.grid(row=index + 1, column=0, columnspan=7, sticky="nsew")
+                bind_patch_wheel(backing, self.patch_canvas)
+                checkbox = ttk.Checkbutton(self.patch_list, text=name, variable=variable,
+                                           style=f"{prefix}.TCheckbutton",
+                                           command=lambda name=name: self.request_patch_group(name))
+                checkbox.grid(row=index + 1, column=0, sticky="nw", padx=4, pady=3)
+                bind_patch_wheel(checkbox, self.patch_canvas)
+                for column, (value, wrap) in enumerate((
+                        (row["kind"], 100), (str(row["write_count"]), 52),
+                        (meta.get("author", ""), 92), (meta.get("gsaspectratio", ""), 57),
+                        (meta.get("description", ""), 420)), start=1):
+                    label = ttk.Label(self.patch_list, text=value, wraplength=wrap,
+                                      style=f"{prefix}.TLabel", justify="left")
+                    label.grid(row=index + 1, column=column, sticky="nw", padx=4, pady=3)
+                    bind_patch_wheel(label, self.patch_canvas)
+                label = ttk.Label(self.patch_list, textvariable=status, wraplength=240,
+                                  style=f"{prefix}.TLabel", justify="left")
+                label.grid(row=index + 1, column=6, sticky="nw", padx=4, pady=3)
+                bind_patch_wheel(label, self.patch_canvas)
+                Tooltip(checkbox, f"{row['kind']}; {row['write_count']} writes. " +
+                        meta.get("description", ""))
+                self.patch_rows[name] = (variable, checkbox, status, supported)
+            self.sync_patch_rows()
             self.update_patch_preview()
         except (OSError, ValueError) as error:
             self.patch_status.set(f"Patch inspection refused: {error}")
@@ -1176,8 +1539,8 @@ class Launcher(ttk.Frame):
     def selected_patch_preview(self):
         if self.patch_catalogue is None:
             raise ValueError("Refresh the patch catalogue first.")
-        names = [self.patch_catalogue.groups[int(index)]["name"]
-                 for index in self.patch_tree.selection()]
+        names = [name for name, (variable, _, _, _) in self.patch_rows.items()
+                 if variable.get()]
         return preview_selection(self.patch_catalogue, names)
 
     def update_patch_preview(self, _event=None):
@@ -1193,6 +1556,9 @@ class Launcher(ttk.Frame):
             self.patch_status.set(f"Selection refused: {error}")
 
     def save_patch_preview(self):
+        if self.process is not None:
+            self.patch_status.set("Close the game before saving the next-launch selection.")
+            return
         try:
             selected = self.selected_patch_preview()
             current = self.inspect_current_patches()
@@ -1200,7 +1566,7 @@ class Launcher(ttk.Frame):
                 raise ValueError("ELF or PNACH changed; refresh the catalogue.")
             self.patch_selections[current.key] = selected["groups"]
             self.persist_settings()
-            self.patch_status.set("Selection saved for these exact ELF/PNACH bytes. Launch mode is independent.")
+            self.patch_status.set("Settings and selection saved for these exact ELF/PNACH bytes.")
         except (OSError, ValueError) as error:
             self.patch_status.set(f"Could not save patch preview: {error}")
 
@@ -1255,7 +1621,6 @@ class Launcher(ttk.Frame):
         )
         self.context_open = True
         try:
-            self.game_host.focus_force()
             self.game_context_menu.tk_popup(x, y)
         finally:
             self.game_context_menu.grab_release()
@@ -1279,42 +1644,44 @@ class Launcher(ttk.Frame):
         if pressed and not self.fullscreen_key_down:
             self.toggle_fullscreen()
         self.fullscreen_key_down = pressed
+        escape = self.read_escape_key() if self.fullscreen_active or self.fullscreen_pending else False
+        if escape and not self.escape_key_down:
+            self.cancel_fullscreen()
+        self.escape_key_down = escape
         self.after(25, self.poll_fullscreen_hotkey)
 
-    def toggle_fullscreen(self):
-        if self.fullscreen_active:
+    def cancel_fullscreen(self, _event=None):
+        if self.fullscreen_pending or self.fullscreen_active:
+            self.fullscreen_pending = False
             self.set_fullscreen(False)
+            return "break"
+        return None
+
+    def toggle_fullscreen(self):
+        if self.fullscreen_active or self.fullscreen_pending:
+            self.cancel_fullscreen()
         elif self.embedded_running and self.tabs.select() == str(self.game_view):
-            self.set_fullscreen(True)
+            if self.compile_paused:
+                self.fullscreen_pending = True
+                self.status.set("Fullscreen queued until guest execution resumes; F11/Escape cancels")
+            else:
+                self.set_fullscreen(True)
 
     def set_fullscreen(self, enabled):
         if self.fullscreen_active == enabled:
             return
         window = self.winfo_toplevel()
-        if enabled:
-            self.game_host.grid_remove()
-            # Hiding the entire notebook eliminates its native theme border,
-            # not merely the tab headers. Keep the renderer's HWND alive.
-            self.tabs.grid_remove()
-            for widget in (self.action_bar, self.status_label, self.output, self.scrollbar):
-                widget.grid_remove()
-            self.configure(padding=0)
-            self.rowconfigure(4, weight=0)
-            self.game_host.grid(in_=self, row=0, column=0, columnspan=3, sticky="nsew")
-        else:
-            self.game_host.grid_remove()
-            self.tabs.grid()
-            for widget in (self.action_bar, self.status_label, self.output, self.scrollbar):
-                widget.grid()
-            self.configure(padding=18)
-            self.rowconfigure(4, weight=1)
-            self.game_host.grid(in_=self.game_view, row=0, column=0, columnspan=1, sticky="nsew")
+        # The viewport is a sibling of the notebook, not its native child.
+        # Keep the notebook and all controls mapped underneath the viewport.
+        # Reconfigure placement directly instead of unmapping/regridding.
+        self.configure(padding=0 if enabled else 18)
+        self.game_host.place_configure(in_=self if enabled else self.game_viewport,
+                                       x=0, y=0, relwidth=1, relheight=1)
         self.game_host.tkraise()
         window.attributes("-fullscreen", enabled)
         self.fullscreen_active = enabled
         self.update_fullscreen_button()
-        # Keep the original game_host HWND: the native child automatically
-        # follows its size, without recreating a WebGPU surface or guest state.
+        # The HWND is unchanged; the runner follows the new parent size.
 
     def show_tool(self, *_):
         for tool, form in self.tool_forms.items():
@@ -1421,7 +1788,39 @@ class Launcher(ttk.Frame):
                 pass
             self.aspect_file = None
 
+    def watch_settings(self):
+        for variable in (*self.fields.values(), *self.numeric.values(),
+                         *self.diagnostics.values()):
+            variable.trace_add("write", self.queue_settings_save)
+        for tool, values in self.tool_values.items():
+            for value in (*values.values(), self.tool_extra[tool]):
+                if isinstance(value, tk.Text):
+                    value.edit_modified(False)
+                    value.bind("<<Modified>>", self.text_settings_modified, add="+")
+                else:
+                    value.trace_add("write", self.queue_settings_save)
+
+    def text_settings_modified(self, event):
+        if event.widget.edit_modified():
+            event.widget.edit_modified(False)
+            self.queue_settings_save()
+
+    def queue_settings_save(self, *_):
+        if self.settings_save_timer is not None:
+            self.after_cancel(self.settings_save_timer)
+        self.settings_save_timer = self.after(350, self.autosave_settings)
+
+    def autosave_settings(self):
+        self.settings_save_timer = None
+        try:
+            self.persist_settings()
+        except OSError as error:
+            self.status.set(f"Could not save settings: {error}")
+
     def persist_settings(self):
+        if self.settings_save_timer is not None:
+            self.after_cancel(self.settings_save_timer)
+            self.settings_save_timer = None
         settings = {key: variable.get() for key, variable in self.fields.items()}
         settings["patch_preview_selections"] = self.patch_selections
         settings["numeric"] = {
@@ -1453,6 +1852,25 @@ class Launcher(ttk.Frame):
         self.clear_deinterlace_file()
         self.clear_aspect_file()
         self.winfo_toplevel().destroy()
+
+    def interrupt_shutdown(self):
+        try:
+            self.persist_settings()
+        except OSError as error:
+            print(f"Launcher: could not save settings: {error}", file=sys.stderr)
+        try:
+            if self.process is not None and self.process.poll() is None:
+                killer = self.stop_process or stop_process_tree(self.process)
+                if killer is not None and killer.wait(timeout=5) != 0:
+                    print("Launcher: could not stop the process tree", file=sys.stderr)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print(f"Launcher: process tree shutdown failed: {error}", file=sys.stderr)
+        finally:
+            if self.log is not None:
+                self.log.close()
+                self.log = None
+            self.clear_deinterlace_file()
+            self.clear_aspect_file()
 
     def update_fields(self, *_):
         mode = self.mode.get()
@@ -1570,6 +1988,7 @@ class Launcher(ttk.Frame):
         prepare_runtime_outputs(overrides)
         env.update(overrides, PS2_DISC_ROOT=str(disc),
                    PS2_SPEED_PERCENT=str(SPEEDS[self.speed.get()]),
+                   PS2_SCALE=RESOLUTION_SCALES[self.fields["resolution_scale"].get()],
                    EE_WEBGPU_ASPECT=DISPLAY_ASPECTS[self.fields["display_aspect"].get()],
                    EE_WEBGPU_DEINTERLACE=DEINTERLACE_MODES[self.fields["deinterlace"].get()])
         return ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", *args]
@@ -1577,6 +1996,8 @@ class Launcher(ttk.Frame):
     def patched_game_command(self):
         if self.mode.get() not in ("Automatic", "Full replay") or not self.window.get():
             raise ValueError("Patched launch requires Full replay or Automatic and the game window.")
+        if self.patch_catalogue is None:
+            self.refresh_patch_preview()
         selected = self.selected_patch_preview()
         current = self.inspect_current_patches()
         if current is None or current.key != self.patch_catalogue.key:
@@ -1589,8 +2010,21 @@ class Launcher(ttk.Frame):
         command = [sys.executable, str(ROOT / "tools_r5900" / "launch_ps2_gui_patch.py"),
                    "--disc-folder", str(disc), "--patch-dir", str(directory),
                    "--catalogue-key", current.key, "--mode",
-                   "optimized" if self.patch_launch_mode.get() == "Optimized (retained)" else "authenticated",
+                   PATCH_LAUNCH_MODES[self.patch_launch_mode.get()],
                    "--runner", str(Path(self.executable.get()).expanduser().resolve())]
+        if self.patch_launch_mode.get() in HYBRID_PATCH_MODES:
+            budget = self.hybrid_discovery.get().strip()
+            if not budget.isascii() or not budget.isdecimal() or not 0 <= int(budget) <= 128:
+                raise ValueError("Ordinary discovery budget must be 0–128.")
+            command += ["--discover-misses", str(int(budget))]
+            if self.patch_launch_mode.get() == "Hybrid JIT":
+                command += ["--bridge", str(Path(self.hybrid_bridge.get()).expanduser().resolve())]
+            for field in parse_hybrid_fields(self.hybrid_toggle.get()):
+                command += ["--toggle-field", str(field)]
+            for field in parse_hybrid_fields(self.hybrid_data_toggle.get()):
+                command += ["--data-toggle-field", str(field)]
+            if self.hybrid_idle.get():
+                command.append("--idle-skip")
         if self.patch_launch_mode.get() == "Authenticated" and self.patch_prepare_missing.get():
             command.append("--prepare-missing")
         for group in selected["groups"]:
@@ -1606,6 +2040,7 @@ class Launcher(ttk.Frame):
             self.close_session()
 
     def close_session(self):
+        self.fullscreen_pending = False
         if self.process is None or self.process.poll() is not None or self.stop_process is not None:
             return
         if self.close_requested:
@@ -1699,6 +2134,11 @@ class Launcher(ttk.Frame):
                     tool, self.direct_values(tool), self.tool_extra[tool].get("1.0", "end-1c")
                 )
                 command = direct_command(tool, self.executable.get(), arguments, help_only)
+            elif self.patch_launch_mode.get() == "Unpatched (ORC JIT)":
+                command = self.game_command(env)
+                configure_unpatched_jit(env, self.hybrid_bridge.get(), self.mode.get(),
+                                        self.window.get(), self.cache_miss_resume.get(),
+                                        self.fast_overlays.get())
             elif self.patch_launch_mode.get() != "Unpatched":
                 command = self.patched_game_command()
             else:
@@ -1737,6 +2177,8 @@ class Launcher(ttk.Frame):
                 or (is_direct and "--gs-webgpu-window" in command)
             )
             if graphical:
+                if not is_direct:
+                    env["PS2_SCALE"] = RESOLUTION_SCALES[self.fields["resolution_scale"].get()]
                 selection = self.fields["deinterlace"].get()
                 with NamedTemporaryFile(mode="w", encoding="ascii", dir=LOG_PATH.parent,
                                         prefix="deinterlace-", suffix=".mode", delete=False) as output:
@@ -1751,6 +2193,18 @@ class Launcher(ttk.Frame):
                     output.write(aspect)
                 env["EE_WEBGPU_ASPECT"] = aspect
                 env["EE_WEBGPU_ASPECT_FILE"] = str(self.aspect_file)
+            if not is_direct and not help_only and self.patch_launch_mode.get() not in (
+                    "Unpatched", "Unpatched (ORC JIT)"):
+                self.patch_run_selection = [arg[len("--group="):] for arg in command
+                                            if arg.startswith("--group=")]
+                if (self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
+                        int(self.hybrid_discovery.get()) == 0 and
+                        not self.hybrid_toggle.get().strip() and
+                        not self.hybrid_data_toggle.get().strip()):
+                    folder = Path(mkdtemp(prefix="ps2-live-patch-")).resolve()
+                    self.live_patch_control = c_live_group_control(folder, self.patch_run_selection)
+                    command += ["--live-control-kind", "groups", "--live-control-dir", str(folder)]
+                    self.live_patch_status.set("Waiting for initial VBlank acknowledgement")
             with LOG_PATH.open("wb") as output:
                 self.process = subprocess.Popen(
                     command,
@@ -1759,15 +2213,19 @@ class Launcher(ttk.Frame):
                     stdin=subprocess.DEVNULL,
                     stdout=output,
                     stderr=subprocess.STDOUT,
-                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    creationflags=(subprocess.CREATE_NO_WINDOW |
+                                   subprocess.CREATE_NEW_PROCESS_GROUP),
                 )
             self.log = LOG_PATH.open(encoding="utf-8", errors="replace")
             self.embedded_running = embed_game
+            self.sync_patch_rows()
             self.update_fields()
             self.update_fullscreen_button()
         except (OSError, ValueError) as error:
             self.clear_deinterlace_file()
             self.clear_aspect_file()
+            if self.process is None:
+                self.clear_live_patch()
             self.status.set(str(error))
             return
 
@@ -1780,19 +2238,45 @@ class Launcher(ttk.Frame):
         self.play.state(["!disabled"])
         self.help_button.state(["disabled"])
         self.speed_status.set("")
+        self.fullscreen_pending = False
+        self.compile_paused = False
+        self.output_line_tail = ""
         self.status.set("Running command")
         self.read_output()
 
     def read_output(self):
+        if getattr(self, "live_patch_control", None) is not None:
+            self.poll_live_patch()
         chunk = self.log.read(32768)
         if chunk:
-            for line in chunk.splitlines():
+            # Preserve split lines and process status transitions in order.
+            # A resumed and a subsequent paused event can share one read.
+            lines = (self.output_line_tail + chunk).split("\n")
+            self.output_line_tail = lines.pop()
+            for line in lines:
                 if line.startswith("EE speed: "):
                     self.speed_status.set(line.removeprefix("EE speed: "))
-            if not self.close_requested and "live cache-miss: PC=" in chunk:
-                self.status.set("Compiling missing EE code; game state paused")
-            if not self.close_requested and "EE hot-expand: resumed guest pc=" in chunk:
-                self.status.set("Guest execution resumed after live IR expansion")
+                if self.close_requested:
+                    continue
+                if "Preparing sparse patch selection" in line:
+                    self.compile_paused = True
+                    self.status.set("Authenticating and preparing sparse patch cache")
+                elif ("live cache-miss: PC=" in line or
+                        "EE ordinary discovery preparing:" in line or
+                        "EE hot-expand: paused at missing guest pc=" in line or
+                        "EE JIT admission begin:" in line):
+                    self.compile_paused = True
+                    self.status.set("Compiling missing EE code; game state paused")
+                elif ("EE hot-expand: resumed guest pc=" in line or
+                        "EE JIT: resumed guest pc=" in line or
+                        "EE patch VSync: activated" in line):
+                    self.compile_paused = False
+                    self.status.set("Guest execution running")
+            if (self.fullscreen_pending and not self.compile_paused and
+                    not self.close_requested and self.embedded_running):
+                self.fullscreen_pending = False
+                if self.tabs.select() == str(self.game_view) and self.process.poll() is None:
+                    self.set_fullscreen(True)
             self.output.configure(state="normal")
             self.output.insert(tk.END, chunk)
             lines = int(self.output.index("end-1c").split(".")[0])
@@ -1816,9 +2300,12 @@ class Launcher(ttk.Frame):
             self.log.close()
             self.log = None
             self.process = None
+            self.clear_live_patch()
             self.clear_deinterlace_file()
             self.clear_aspect_file()
             self.embedded_running = False
+            self.fullscreen_pending = False
+            self.compile_paused = False
             self.set_fullscreen(False)
             self.update_fullscreen_button()
             self.close_requested = False
@@ -1836,8 +2323,16 @@ def main():
     window.minsize(800, 650)
     window.columnconfigure(0, weight=1)
     window.rowconfigure(0, weight=1)
-    Launcher(window)
-    window.mainloop()
+    launcher = Launcher(window)
+    try:
+        window.mainloop()
+    except KeyboardInterrupt:
+        # Ctrl+C is an explicit request to stop the launcher. Do not
+        # leave a detached native runner or compilation supervisor alive.
+        try:
+            launcher.interrupt_shutdown()
+        finally:
+            window.destroy()
 
 
 if __name__ == "__main__":

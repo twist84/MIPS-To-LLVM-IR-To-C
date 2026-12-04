@@ -40,7 +40,8 @@ def clean(text):
 
 def read_module(path):
     data = path.read_bytes()
-    text = data.decode("utf-8")
+    # Normalize line endings for parsing, but authenticate the original bytes.
+    text = data.decode("utf-8").replace("\r\n", "\n")
     matches = list(FUNCTION.finditer(text))
     if len(matches) != 1:
         raise ValueError("unsupported_guest_function_signature")

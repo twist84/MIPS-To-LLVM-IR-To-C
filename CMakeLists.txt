@@ -3,6 +3,7 @@ project(MIPS_To_LLVM_IR_To_C LANGUAGES C CXX)
 
 option(MIPS_BUILD_R5900 "Build the PlayStation 2 recompiler and runtime" ON)
 option(MIPS_BUILD_R3000A "Build the PlayStation R3000A prototype lifter" ON)
+option(MIPS_BUILD_EE_ORC "Build optional native EE LLVM ORC bridge" OFF)
 option(MIPS_BUILD_LLVM_TO_C "Build the experimental LLVM IR-to-C backend" OFF)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
@@ -29,8 +30,21 @@ endforeach()
 
 # Parent-only gameplay diagnostic accounting regression.
 if(MIPS_BUILD_R5900)
+    add_executable(ee_performance_sample_test tests_r5900/smoke/ee_performance_sample_test.cpp)
+    target_include_directories(ee_performance_sample_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/r5900/src/runtime")
+    target_compile_features(ee_performance_sample_test PRIVATE cxx_std_17)
+    add_test(NAME ee_performance_sample COMMAND ee_performance_sample_test)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME windows_llvm_sdk_extraction
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_windows_llvm_sdk_extraction.py")
+        add_test(NAME ee_patch_jit_preflight
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_patch_jit.py")
+        add_test(NAME ee_jit_discovery_journal
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_ee_jit_discovery.py")
         add_test(NAME gameplay_profile_accounting
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests_r5900/tools/test_packed_profile_compare.py")
@@ -57,4 +71,8 @@ endif()
 
 if(MIPS_BUILD_LLVM_TO_C)
     add_subdirectory(llvm_to_c)
+endif()
+
+if(MIPS_BUILD_EE_ORC)
+    add_subdirectory(ee_orc)
 endif()

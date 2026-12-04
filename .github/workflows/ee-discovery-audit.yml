@@ -1,16 +1,25 @@
 name: EE discovery audit
 on:
+  push:
+    branches: [main]
   pull_request:
-    paths:
-      - 'tools_r5900/audit_ee_jump_tables.py'
-      - 'tests_r5900/tools/test_ee_jump_tables.py'
-      - '.github/workflows/ee-discovery-audit.yml'
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_dispatch:
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: DISCOVERY
+
   audit:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]

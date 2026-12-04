@@ -1,25 +1,12 @@
 name: PS2 runtime baseline evidence
 
 on:
-  pull_request:
-    paths:
-      - 'tools_r5900/audit_runtime_baseline.py'
-      - 'tools_r5900/replay_relaxed_runtime.py'
-      - 'tools_r5900/replay_relaxed_window.py'
-      - 'tests_r5900/tools/test_relaxed_window.py'
-      - 'tests_r5900/tools/test_relaxed_runtime.py'
-      - 'tests_r5900/tools/test_runtime_baseline.py'
-      - '.github/workflows/runtime-baseline.yml'
   push:
     branches: [main]
-    paths:
-      - 'tools_r5900/audit_runtime_baseline.py'
-      - 'tools_r5900/replay_relaxed_runtime.py'
-      - 'tools_r5900/replay_relaxed_window.py'
-      - 'tests_r5900/tools/test_relaxed_window.py'
-      - 'tests_r5900/tools/test_relaxed_runtime.py'
-      - 'tests_r5900/tools/test_runtime_baseline.py'
-      - '.github/workflows/runtime-baseline.yml'
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -29,7 +16,14 @@ permissions:
   contents: read
 
 jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: RUNTIME
+
   evidence:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     strategy:
       fail-fast: false
       matrix:

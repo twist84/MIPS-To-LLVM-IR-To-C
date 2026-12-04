@@ -422,28 +422,35 @@ static bool build_and_run_multi_test(const std::vector<TestFn>& tests)
     cpp_file << "}\n";
     cpp_file.close();
 
-    std::string obj_path = "build/recompiled/multi_fn_test.obj";
+#ifdef _WIN32
+    const std::filesystem::path executable_path = "build/recompiled/multi_fn_test.exe";
+#else
+    const std::filesystem::path executable_path = "build/recompiled/multi_fn_test";
+#endif
+    const std::string executable = std::filesystem::path(executable_path).make_preferred().string();
     std::string compile_cmd =
         "clang++ -std=c++23 -O2 -Wall -Wextra -I include -I include/ee -I src/lift -I src/runtime "
         + cpp_path + " tests/smoke/native_smoke.cpp src/runtime/ee_memory.cpp "
-        + "src/runtime/ee_exceptions.cpp -o " + obj_path;
+        + "src/runtime/ee_exceptions.cpp -o \"" + executable + "\"";
     int rc = std::system(compile_cmd.c_str());
     if (rc != 0) {
         std::printf("FAIL: compile multi-function test\n");
         return false;
     }
 
-    std::string run_cmd = obj_path + " > build/recompiled/multi_fn_result.txt 2>&1";
+    // Fixed relative executable path contains no spaces; use native separators.
+    const std::string run_cmd = executable + " > build/recompiled/multi_fn_result.txt 2>&1";
     rc = std::system(run_cmd.c_str());
-    if (rc != 0) {
-        std::printf("FAIL: run multi-function test\n");
-        return false;
-    }
 
     std::string result_path = "build/recompiled/multi_fn_result.txt";
     std::ifstream result_file(result_path);
     std::string result((std::istreambuf_iterator<char>(result_file)),
                        std::istreambuf_iterator<char>());
+    if (rc != 0)
+    {
+        std::printf("FAIL: run multi-function test (status=%d)\n%s\n", rc, result.c_str());
+        return false;
+    }
     if (result.find("ALL PASS") == std::string::npos) {
         std::printf("FAIL: multi-function test did not pass\n%s\n", result.c_str());
         return false;

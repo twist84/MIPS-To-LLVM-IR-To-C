@@ -52,6 +52,17 @@ def run():
         owner = emit(b, 0x1000, owner_body, cases=[0x1000, 0x1008, 0x1010])
         status, fingerprint = compare(source, owner, 0x1008)
         assert status == "matching_emitted_ir" and len(fingerprint) == 64
+        # Both line endings must yield the same certificate but raw byte hashes.
+        import hashlib
+        original = a.read_bytes().replace(b"\r\n", b"\n")
+        for ending in (b"\n", b"\r\n"):
+            raw = original.replace(b"\n", ending)
+            a.write_bytes(raw)
+            parsed = read_module(a)
+            assert parsed[0] == hashlib.sha256(raw).hexdigest()
+            assert compare(parsed, owner, 0x1008) == (status, fingerprint)
+        a.write_bytes(original)
+        source = read_module(a)
         assert compare(source, owner, 0)[0] == "source_not_exact_resume_case"
         assert compare(source, emit(b, 0x1000, owner_body, cases=[0x1000, 0x1010]),
                        0x1008)[0] == "owner_not_exact_resume_case"

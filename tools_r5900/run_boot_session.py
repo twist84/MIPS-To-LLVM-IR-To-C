@@ -178,7 +178,7 @@ def capture_replay_provenance(repo, env, expansion_limit, replay_limit):
                 replay_sha256 = digest.hexdigest()
         except OSError:
             pass
-    return {
+    provenance = {
         "schema": "ee-retail-replay-provenance-v1",
         "pad0_replay_configured": bool(replay_input),
         "pad0_replay_source_sha256": replay_sha256,
@@ -196,6 +196,15 @@ def capture_replay_provenance(repo, env, expansion_limit, replay_limit):
             "controller_input_reproduction_requires_valid_pad0_stream",
         ],
     }
+    jit_library = env.get("PS2_EE_JIT_LIBRARY")
+    if jit_library:
+        sha = hashlib.sha256()
+        with Path(jit_library).open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                sha.update(block)
+        provenance["ee_jit"] = {"enabled": True, "backend": "native-orc-O0",
+                                "library_sha256": sha.hexdigest()}
+    return provenance
 
 
 class c_ll_file_progress:
@@ -209,6 +218,7 @@ class c_ll_file_progress:
         self.m_last = None
         self.m_visible = False
         self.m_line_width = 0
+        self.m_jit_progress = None
 
     def refresh(self):
         if not self.m_enabled:
@@ -233,12 +243,23 @@ class c_ll_file_progress:
 
         # New runtime-discovered entries can extend the original static
         # discovery total. Never display impossible progress (N > total).
-        total = max(total, current)
-        status = (current, total)
+        aot = current
+        jit = 0
+        if self.m_jit_progress is not None:
+            receipt = read_report(self.m_jit_progress)
+            if (isinstance(receipt, dict) and type(receipt.get("aot")) is int and
+                    receipt["aot"] == aot and type(receipt.get("jit")) is int and
+                    0 <= receipt["jit"] <= 4096):
+                jit = receipt["jit"]
+        # The numerator measures permanent AOT IR only. Newly admitted
+        # JIT modules extend the known inventory until next-launch promotion.
+        total = max(total, current) + jit
+        precision = 4 if self.m_jit_progress is not None else 1
+        status = (current, total, precision)
         if status == self.m_last:
             return
         percentage = current * 100.0 / total
-        line = f"LLVM IR [{current}/{total}] {percentage:.1f}%"
+        line = f"LLVM IR [{current}/{total}] {percentage:.{precision}f}%"
         if self.m_gui:
             self.m_stream.write(line + "\n")
         else:
@@ -444,6 +465,8 @@ def main(argv=None):
             not args.no_recompile or args.quick_probe or args.replay_after_expand or
             not (args.gs_webgpu_window or args.gs_webgpu_snapshot is not None)):
         parser.error("--skip-headless-expansion requires a cached graphics replay with live expansion")
+    if os.environ.get("PS2_EE_JIT_LIBRARY") and not args.skip_headless_expansion:
+        parser.error("EE JIT pilot requires a single cached graphics session (--skip-headless-expansion)")
     if args.quick_probe and (args.gs_snapshot or args.gs_upload_snapshot or
                              args.gs_webgpu_snapshot or args.gs_webgpu_window):
         parser.error("GS snapshots and the WebGPU window require a full boot session")
@@ -552,10 +575,13 @@ def main(argv=None):
     requested_paths = [
         path.resolve() for _, path in snapshots if path is not None
     ]
+    performance_path = Path(str(report) + ".performance.csv")
     if len(requested_paths) != len(set(requested_paths)) or any(
-            path in (report, expansion_log, boot_log, catalog_path, provenance_path, work / EVIDENCE_NAME)
+            path in (report, performance_path, expansion_log, boot_log, catalog_path, provenance_path, work / EVIDENCE_NAME)
             for path in requested_paths):
         parser.error("GS snapshot paths must be distinct from diagnostic outputs")
+    # Never attach a previous run's performance samples to a failed boot.
+    performance_path.unlink(missing_ok=True)
     if args.replay_provenance:
         # Replace evidence before executing any replay, never archive an
         # old revision/settings record from a previous run.
@@ -701,13 +727,18 @@ def main(argv=None):
     graphics_replay = args.gs_webgpu_window or args.gs_webgpu_snapshot is not None
     final_expansion = args.expansion_per_pass if graphics_replay else 0
     if graphics_replay:
-        print(
-            f"Graphics replay can cache up to {final_expansion} new functions. "
-            "A missing function pauses and relinks within the same live guest "
-            "process; a replay is needed only if the expansion budget is exhausted. "
-            "Memory card writes remain in memory during expansion.",
-            flush=True,
-        )
+        if os.environ.get("PS2_EE_JIT_LIBRARY"):
+            print(f"Graphics replay can JIT up to {final_expansion} missing functions. "
+                  "Admitted discoveries are persisted for AOT on the next launch. "
+                  "Memory card writes remain in memory during expansion.", flush=True)
+        else:
+            print(
+                f"Graphics replay can cache up to {final_expansion} new functions. "
+                "A missing function pauses and relinks within the same live guest "
+                "process; a replay is needed only if the expansion budget is exhausted. "
+                "Memory card writes remain in memory during expansion.",
+                flush=True,
+            )
     final_command = [
         *base, *replay_args, "--no-recompile", f"--auto-expand={final_expansion}", "--trace",
     ]
@@ -721,9 +752,21 @@ def main(argv=None):
         final_command.append("--gs-webgpu-window")
     report.unlink(missing_ok=True)
     report.with_name(report.name + ".pc-profile.csv").unlink(missing_ok=True)
-    code, final_output, elapsed = run_session(
-        final_command, boot_log, **progress_kwargs
-    )
+    if progress is not None and os.environ.get("PS2_EE_JIT_LIBRARY"):
+        # A unique receipt per boot avoids reading stale entries from an
+        # interrupted session. The driver publishes only acknowledged JITs.
+        with tempfile.TemporaryDirectory(prefix="ee-jit-progress-") as temporary:
+            progress.m_jit_progress = Path(temporary) / "progress.json"
+            try:
+                code, final_output, elapsed = run_session(
+                    [*final_command, "--jit-progress-file", progress.m_jit_progress],
+                    boot_log, **progress_kwargs)
+            finally:
+                progress.m_jit_progress = None
+    else:
+        code, final_output, elapsed = run_session(
+            final_command, boot_log, **progress_kwargs
+        )
     preserve_discovery(final_output)
     if code == 130:
         print(
