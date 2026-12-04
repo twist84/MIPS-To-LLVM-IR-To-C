@@ -101,3 +101,10 @@ patch=1,EE,2042A444,extended,00052883
 patch=1,EE,2042A448,extended,24A50040
 patch=1,EE,2042A44C,extended,08044A50
 patch=1,EE,2042A450,extended,00000000
+
+[No Interlacing]
+author=Twist.
+description=Removes the half-pixel vertical drawing offset while preserving GS field parity and framebuffer selection.
+
+// 0x00104FD0: addiu v1, v1, 8 (0x24630008) -> nop
+patch=1,EE,20104FD0,extended,00000000

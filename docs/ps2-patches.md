@@ -1,6 +1,6 @@
 # PS2 patch support — P1/P2/P3
 
-The initial fixture is the maintainer-supplied DE2DF62D PNACH, stored byte-for-byte under tests_r5900/fixtures/patches. It is not automatically installed or enabled. Only this revision is an initial regression target.
+The fixture under tests_r5900/fixtures/patches is based on the maintainer-supplied DE2DF62D PNACH. The three original widescreen/UI groups are unchanged. A fourth optional No Interlacing group removes the half-pixel vertical offset at 0x00104FD0 (24630008 -> 00000000) while retaining the GS FIELD-bit store and framebuffer selection. The maintainer observed improved HUD presentation in the retail training stage; broader visual validation remains outstanding. This replaces the older expanded-file parity override described in the historical P6 results below. The fixture is not automatically installed or enabled. Only this retail revision is an initial regression target.
 
 P1 is read-only. It discovers CRC-named PNACH files from runtime/patches, lists named groups and metadata and decodes selected EE extended type-2 writes. The timing field (0, 1 or 2) is retained, not executed. Unsupported directives, CPU targets, extended codes, unaligned/out-of-range writes and conflicting selected writes are refused. The original ELF and generated cache are never modified.
 
