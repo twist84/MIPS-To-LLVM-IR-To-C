@@ -90,3 +90,7 @@ modified code. It remains experimental until the synthetic and retail gates
 pass.
 
 Windows SDK relocation: LLVM's imported PDB target may reference an absolute VS 2022 DIA GUID library on the original build machine. The ORC CMake configuration remaps a missing absolute diaguids.lib dependency to the active x64 VS DIA SDK (or explicit EE_ORC_DIA_GUIDS_LIBRARY). The installed LLVM SDK files remain unchanged.
+
+## First Windows retail admission results
+
+At parent 57305103 the neutral retail session admitted and resumed four missing entries (003f9170, 003ff910, 003ff900, 00378cd8) without replay; all four were acknowledged and persisted. The fifth (00379998, 357 supported instructions, 71 blocks) failed ORC materialization because Windows x64 backend-generated __chkstk was not bound. The permanent cache receipt retained 15,805 IR modules. Bind the real toolchain stack probe as a backend-only absolute symbol; keep process-wide symbol lookup disabled and prohibit direct IR imports of it. Add O0/O1 32 KiB frame materialization/invocation regression. No changes to guest lowering, stack-probing policy or journal identity. Windows regression and repeat retail launch remain required.

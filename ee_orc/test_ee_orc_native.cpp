@@ -67,6 +67,47 @@ define i32 @guest_missing(ptr %cpu, ptr %rt) {
         ok &= check(!compile(0x1004, missing, "guest_missing") &&
                     std::strstr(error, "unbound EE helper"), "missing helper", error);
         ok &= check(compile(0x1000, ir, "guest_probe") == address, "retained entry", error);
+        // Force a 32 KiB stack allocation with escaped addresses at opposite
+        // ends, exercising real stack probing rather than a small leaf frame.
+        const char* large = R"IR(
+declare i32 @ee_test_probe(ptr, ptr)
+define i32 @guest_large_stack(ptr %cpu, ptr %rt) {
+  %storage = alloca [8192 x i32], align 16
+  %first = getelementptr [8192 x i32], ptr %storage, i32 0, i32 0
+  %last = getelementptr [8192 x i32], ptr %storage, i32 0, i32 8191
+  store volatile i32 17, ptr %first
+  store volatile i32 29, ptr %last
+  %a = call i32 @ee_test_probe(ptr %first, ptr %rt)
+  %b = call i32 @ee_test_probe(ptr %last, ptr %rt)
+  %x = load volatile i32, ptr %first
+  %y = load volatile i32, ptr %last
+  %sum = add i32 %a, %b
+  %sum2 = add i32 %x, %y
+  %result = add i32 %sum, %sum2
+  ret i32 %result
+}
+)IR";
+        const auto large_address = compile(0x1004, large, "guest_large_stack");
+        ok &= check(large_address != 0, "large stack materialization", error);
+        if (large_address)
+        {
+            const auto large_entry = reinterpret_cast<uint32_t (*)(void*, void*)>(large_address);
+            for (unsigned i = 0; i < 128; ++i)
+            {
+                ok &= check(large_entry(nullptr, nullptr) == 104, "large stack invocation", error);
+            }
+        }
+        const char* direct_stack_probe = R"IR(
+declare void @__chkstk()
+define i32 @guest_direct_stack_probe(ptr %cpu, ptr %rt) {
+  call void @__chkstk()
+  ret i32 0
+}
+)IR";
+        ok &= check(!compile(0x1008, direct_stack_probe, "guest_direct_stack_probe") &&
+                    std::strstr(error, "unbound EE helper"), "direct stack probe refused", error);
+        ok &= check(compile(0x1000, ir, "guest_probe") == address, "entry survives large stack", error);
+
     }
     ee_orc_destroy(session);
     return ok;
@@ -79,7 +120,7 @@ int main()
     const bool o1 = run(1);
     if (o0 && o1)
     {
-        std::puts("Native ORC: 256 exact callback invocations and admission checks passed");
+        std::puts("Native ORC: 256 callback and 256 large-stack invocations plus admission checks passed");
     }
     return o0 && o1 ? 0 : 1;
 }

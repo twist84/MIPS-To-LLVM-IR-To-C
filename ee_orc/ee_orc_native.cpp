@@ -17,6 +17,13 @@
 #include <string_view>
 #include <unordered_map>
 
+// Windows x64 code generation inserts calls to the real CRT stack probe
+// for large frames. Its special register ABI is supplied by the toolchain;
+// never invoke it as a C function or replace it with an empty stub.
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+extern "C" void __chkstk(void);
+#endif
+
 namespace
 {
 constexpr size_t k_max_entries = 4096;
@@ -109,6 +116,13 @@ extern "C" s_ee_orc_session* ee_orc_create(
             llvm::orc::ExecutorAddr(address), llvm::JITSymbolFlags::Exported |
             llvm::JITSymbolFlags::Callable);
     }
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+    // Backend-generated symbol, deliberately absent from m_imports:
+    // guest IR cannot directly declare/call this special-ABI routine.
+    symbols[session->m_jit->mangleAndIntern("__chkstk")] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr(reinterpret_cast<uintptr_t>(&__chkstk)),
+        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+#endif
     if (!symbols.empty())
     {
         if (auto failure = session->m_jit->getMainJITDylib().define(
