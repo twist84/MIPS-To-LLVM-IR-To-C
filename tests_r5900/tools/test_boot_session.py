@@ -280,16 +280,29 @@ def test_ll_counter():
         live = SESSION.c_ll_file_progress(temp, stream=jit_log, gui=True)
         live.m_jit_progress = Path(temp) / "jit-progress.json"
         live.refresh()
-        assert jit_log.getvalue().endswith("LLVM IR [2/2] 100.0% (AOT 2, JIT 0)\n")
+        assert jit_log.getvalue().endswith("LLVM IR [2/2] 100.0000%\n")
         live.m_jit_progress.write_text(json.dumps({"aot": 2, "jit": 1}))
         live.refresh()
-        assert jit_log.getvalue().endswith("LLVM IR [3/3] 100.0% (AOT 2, JIT 1)\n")
+        assert jit_log.getvalue().endswith("LLVM IR [2/3] 66.6667%\n")
         live.refresh()
-        assert jit_log.getvalue().count("JIT 1") == 1
+        assert jit_log.getvalue().count("LLVM IR [2/3]") == 1
+        live.m_jit_progress.write_text(json.dumps({"aot": 2, "jit": 2}))
+        live.refresh()
+        assert jit_log.getvalue().endswith("LLVM IR [2/4] 50.0000%\n")
+        # Extend the denominator even when a static discovery target exceeds
+        # the currently generated AOT inventory.
+        marker.write_text("8\n", encoding="ascii")
+        live.refresh()
+        assert jit_log.getvalue().endswith("LLVM IR [2/10] 20.0000%\n")
+        marker.write_text("2\n", encoding="ascii")
         # AOT promotion invalidates a receipt from the old base inventory.
         (ir_dir / "third.ll").write_text("define void @third() {}\n")
+        (ir_dir / "fourth.ll").write_text("define void @fourth() {}\n")
         live.refresh()
-        assert jit_log.getvalue().endswith("LLVM IR [3/3] 100.0% (AOT 3, JIT 0)\n")
+        assert jit_log.getvalue().endswith("LLVM IR [4/4] 100.0000%\n")
+        live.m_jit_progress = None
+        live.refresh()
+        assert jit_log.getvalue().endswith("LLVM IR [4/4] 100.0%\n")
 
 
 def test_windows_launcher_preserves_guest_cache():

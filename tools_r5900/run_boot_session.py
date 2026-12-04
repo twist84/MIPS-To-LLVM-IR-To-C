@@ -251,15 +251,15 @@ class c_ll_file_progress:
                     receipt["aot"] == aot and type(receipt.get("jit")) is int and
                     0 <= receipt["jit"] <= 4096):
                 jit = receipt["jit"]
-        current = aot + jit
-        total = max(total, current)
-        status = (current, total, aot, jit, self.m_jit_progress is not None)
+        # The numerator measures permanent AOT IR only. Newly admitted
+        # JIT modules extend the known inventory until next-launch promotion.
+        total = max(total, current) + jit
+        precision = 4 if self.m_jit_progress is not None else 1
+        status = (current, total, precision)
         if status == self.m_last:
             return
         percentage = current * 100.0 / total
-        line = f"LLVM IR [{current}/{total}] {percentage:.1f}%"
-        if self.m_jit_progress is not None:
-            line += f" (AOT {aot}, JIT {jit})"
+        line = f"LLVM IR [{current}/{total}] {percentage:.{precision}f}%"
         if self.m_gui:
             self.m_stream.write(line + "\n")
         else:
