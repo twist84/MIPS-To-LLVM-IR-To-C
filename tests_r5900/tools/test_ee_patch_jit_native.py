@@ -176,6 +176,7 @@ def verify_patch_jit(build, bridge):
     print("PASS: native targeted patch JIT / AOT VBlank parity, preactivation and refusal gates")
     print("PASS: authenticated original AOT startup, isolated patch stage and read-only cache")
     verify_injected_patch_jit(build, bridge)
+    verify_paired_jump_table_jit(build, bridge)
 
 
 def verify_injected_patch_jit(build, bridge):
@@ -288,3 +289,112 @@ def verify_injected_patch_jit(build, bridge):
         rejected = run(base + jit, 2, jit_env)
         assert "EE patch JIT new dispatch inventory rejected" in rejected.stderr
     print("PASS: native injected J trampoline / JAL tail wrapper VBlank parity, original callee and refusal gates")
+
+
+def verify_paired_jump_table_jit(build, bridge):
+    """Original and patched missing switch cases must work on both sides of VBlank."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PS2_", "SDBZ_", "EE_WEBGPU_"))}
+    env.update(PS2_IDLE_SKIP="0", PS2_PROFILE_HORIZON="0", PS2_HOST_AUDIO="0",
+               PS2_EE_DIRECT_DISPATCH="1", PS2_EE_SUCCESSOR_LINKS="1",
+               PS2_STATE_TRACE_FIRST="1", PS2_STATE_TRACE_LAST="2048",
+               PS2_STATE_TRACE_EVERY="1", PS2_DISPATCH_TRACE_EVERY="1",
+               PS2_RTC_FIXED_UTC="1167609600")
+    recomp = run_game.native_executable(build, "ee_recomp", "Release")
+    runner = run_game.native_executable(build, "ee_game_runner", "Release")
+    with TemporaryDirectory(prefix="ee-native-paired-switch-") as temporary:
+        root = Path(temporary).resolve()
+
+        def run(command, expected=0, settings=env):
+            result = subprocess.run([str(x) for x in command], env=settings,
+                                    capture_output=True, text=True, timeout=120)
+            assert result.returncode == expected, (command, result.returncode,
+                                                    result.stdout, result.stderr)
+            return result
+
+        original = root / "original.elf"
+        make_elf(original, 1)
+        image = bytearray(original.read_bytes())
+        image.extend(bytes(0x1d0 - len(image)))
+        struct.pack_into("<I", image, 52 + 16, 0xd0)
+        jal = 0x0c040010
+        fixture = {
+            8: jal, 12: 0x24020000, 36: jal, 40: 0x24020000,
+            44: jal, 48: 0x24020001, 52: 0x02001021, 56: 8, 60: 0,
+            64: 0x2c410002, 68: 0x10200008, 72: 0,
+            76: 0x3c030010, 80: 0x00021080, 84: 0x246300c0,
+            88: 0x00431021, 92: 0x8c420000, 96: 0x00400008, 100: 0,
+            104: 0x26100008, 108: 0x03e00008, 112: 0,
+            128: 0x26100001, 132: 0x03e00008, 136: 0,
+            144: 0x26100004, 148: 0x03e00008, 152: 0,
+            192: 0x00100080, 196: 0x00100090,
+        }
+        for offset, word in fixture.items():
+            struct.pack_into("<I", image, 0x100 + offset, word)
+        original.write_bytes(image)
+        receipt, projected = projection_report(
+            bytes(image), parse_pnach(b"[switch]\npatch=1,EE,20100080,extended,26100002\n"),
+            ["switch"], normalize=True, project=True)
+        patched_elf = root / "patched.elf"
+        patched_elf.write_bytes(projected)
+        libraries = {}
+        for arm, elf, full in (("base", original, False), ("original", original, True),
+                               ("patched", patched_elf, True)):
+            ir, objects = root / (arm + "-ir"), root / (arm + "-objects")
+            library = root / (arm + (".dll" if sys.platform == "win32" else ".so"))
+            options = ["--functions=0x100008,0x100040,0x100080,0x100090"] if full else []
+            run([recomp, elf, ir, *options])
+            run([sys.executable, ROOT / "tools_r5900/verify_ir.py", ir / "*.ll",
+                 f"--emit-dir={objects}", "--emit-opt=0", "--jobs=1"])
+            run([sys.executable, ROOT / "tools_r5900/link_native_objects.py",
+                 ir / "ee_functions.json", objects, library,
+                 "--source-root", ROOT / "r5900", "--data-dispatch"])
+            libraries[arm] = library
+        metadata = json.loads((root / "base-ir/ee_functions.json").read_text(encoding="utf-8"))
+        stage = root / "stage"
+        records = stage_replacements(stage, projected, receipt, metadata, recomp, run,
+                                     original=bytes(image), allow_jump_tables=True)
+        assert [r["entry"] for r in records] == [0x100080, 0x100090], records
+        assert all("original_pair" in r for r in records), records
+        assert [r["blocks"] for r in records] == [[0x100080], [0x100090]], records
+        assert (stage / "inventory.txt").read_text(encoding="ascii").startswith("EE_PATCH_JIT_V3\n")
+        plan = stage / "vsync.txt"
+        common = ["--hle-startup", "--kseg-ram", "--sif-poll-limit=2048",
+                  "--loop-budget=1000000", "--loop-yield-resumes=16",
+                  "--memcard-discard-writes", "--trace", f"--patch-vsync-plan={plan}"]
+        control = [runner, original, libraries["original"], *common,
+                   f"--patch-vsync-library={libraries['patched']}"]
+        jit = [runner, original, libraries["base"], *common, f"--patch-vsync-jit={stage}"]
+        jit_env = dict(env, PS2_EE_JIT_LIBRARY=str(bridge))
+
+        def replay(name, command, settings, budget, expected):
+            for ack in stage.glob("*/accepted.txt"):
+                ack.unlink()
+            report = root / (name + ".json")
+            result = run(command + [f"--max-dispatches={budget}", f"--report={report}"],
+                         3, settings)
+            state = architectural_report(report)
+            assert state["gpr_lo"][16] == expected, (name, state, result.stdout)
+            log = root / (name + ".log")
+            log.write_text(result.stdout, encoding="utf-8")
+            return result, state, log
+
+        for budget, expected in ((128, 1), (2048, 7)):
+            a, a_state, a_log = replay(f"aot-{budget}", control, env, budget, expected)
+            b, b_state, b_log = replay(f"jit-{budget}", jit, jit_env, budget, expected)
+            differences = list(report_differences(a_state, b_state))
+            assert not differences, differences
+            trace = trace_comparison(a_log, b_log)
+            assert trace["common_samples"] and not trace["different_common_samples"] and not trace["unpaired_samples"], trace
+            assert b.stdout.count("EE patch VSync: activated") == (1 if budget == 2048 else 0)
+        # Tampering with the preactivation arm must refuse before guest entry.
+        for ack in stage.glob("*/accepted.txt"):
+            ack.unlink()
+        original_plan = stage / "original-00100080/plan.txt"
+        raw = original_plan.read_text(encoding="ascii")
+        original_plan.write_text(raw.replace(f"{0x100080} {0x26100001}",
+                                             f"{0x100080} {0x26100002}"),
+                                 encoding="ascii", newline="\n")
+        rejected = run(jit, 2, jit_env)
+        assert "EE patch JIT original owner 00100080 refused" in rejected.stderr, rejected.stderr
+    print("PASS: paired original/patched missing jump-table cases, unchanged case and VBlank parity")
