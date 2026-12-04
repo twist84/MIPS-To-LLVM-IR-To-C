@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import struct
 import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -174,3 +175,116 @@ def verify_patch_jit(build, bridge):
                              if arg.startswith("--patch-vsync-jit="))).exists()
     print("PASS: native targeted patch JIT / AOT VBlank parity, preactivation and refusal gates")
     print("PASS: authenticated original AOT startup, isolated patch stage and read-only cache")
+    verify_injected_patch_jit(build, bridge)
+
+
+def verify_injected_patch_jit(build, bridge):
+    """Exercise a J trampoline and a JAL tail wrapper in one native session."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PS2_", "SDBZ_", "EE_WEBGPU_"))}
+    env.update(PS2_IDLE_SKIP="0", PS2_PROFILE_HORIZON="0", PS2_HOST_AUDIO="0",
+               PS2_EE_DIRECT_DISPATCH="1", PS2_EE_SUCCESSOR_LINKS="1",
+               PS2_STATE_TRACE_FIRST="1", PS2_STATE_TRACE_LAST="2048",
+               PS2_STATE_TRACE_EVERY="1", PS2_DISPATCH_TRACE_EVERY="1",
+               PS2_RTC_FIXED_UTC="1167609600")
+    recomp = run_game.native_executable(build, "ee_recomp", "Release")
+    runner = run_game.native_executable(build, "ee_game_runner", "Release")
+    with TemporaryDirectory(prefix="ee-native-injected-patch-jit-") as temporary:
+        root = Path(temporary).resolve()
+
+        def run(command, expected=0, settings=env):
+            result = subprocess.run([str(x) for x in command], env=settings,
+                                    capture_output=True, text=True, timeout=90)
+            assert result.returncode == expected, (command, result.returncode,
+                                                    result.stdout, result.stderr)
+            return result
+
+        def jump(address, opcode=2):
+            return (opcode << 26) | (address >> 2)
+
+        original = root / "original.elf"
+        make_elf(original, 1)
+        image = bytearray(original.read_bytes())
+        image.extend(bytes(0x1b0 - len(image)))
+        struct.pack_into("<I", image, 52 + 16, 0xb0)
+        # The first call precedes activation; the second and third follow it.
+        # The third re-enters the sprite routine; the second invokes a
+        # separately owned, unchanged callee through the injected wrapper.
+        fixture = {36: jump(0x100060, 3), 44: jump(0x100040, 3), 48: 0,
+                   52: 0x02001021, 56: 8, 60: 0x8d2300a0,
+                   64: 0x26100001, 68: 0, 72: 0x03e00008, 76: 0,
+                   96: 0x26100001, 100: 0x03e00008, 104: 0}
+        for offset, word in fixture.items():
+            struct.pack_into("<I", image, 0x100 + offset, word)
+        original.write_bytes(image)
+        changes = {0x100040: jump(0x100080), 0x100080: 0x26100001,
+                   0x100084: 0x26100001, 0x100088: jump(0x100048), 0x10008c: 0,
+                   0x100024: jump(0x100090, 3), 0x100090: 0x26100002,
+                   0x100094: jump(0x100060), 0x100098: 0}
+        raw = ("[injected]\n" + "".join(f"patch=1,EE,{0x20000000 | pc:08X},extended,{word:08X}\n"
+                                        for pc, word in changes.items())).encode("ascii")
+        receipt, projected = projection_report(image, parse_pnach(raw), ["injected"],
+                                               normalize=True, project=True)
+        patched_elf = root / "patched.elf"
+        patched_elf.write_bytes(projected)
+        libraries = {}
+        for arm, elf in (("original", original), ("patched", patched_elf)):
+            ir, objects = root / (arm + "-ir"), root / (arm + "-objects")
+            library = root / (arm + (".dll" if sys.platform == "win32" else ".so"))
+            run([recomp, elf, ir])
+            run([sys.executable, ROOT / "tools_r5900/verify_ir.py", ir / "*.ll",
+                 f"--emit-dir={objects}", "--emit-opt=0", "--jobs=1"])
+            run([sys.executable, ROOT / "tools_r5900/link_native_objects.py",
+                 ir / "ee_functions.json", objects, library,
+                 "--source-root", ROOT / "r5900", "--data-dispatch"])
+            libraries[arm] = library
+        metadata = json.loads((root / "original-ir/ee_functions.json").read_text(encoding="utf-8"))
+        stage = root / "stage"
+        records = stage_replacements(stage, projected, receipt, metadata, recomp, run,
+                                     allow_injected=True)
+        selected = {record["entry"]: record for record in records}
+        assert set(selected) == {0x100008, 0x100040, 0x100090}, records
+        assert selected[0x100040]["new_blocks"] == [0x100048, 0x100080], records
+        assert selected[0x100090]["original_owner"] == 0, records
+        assert selected[0x100090]["blocks"] == [0x100090], records
+        assert (stage / "inventory.txt").read_text(encoding="ascii").startswith("EE_PATCH_JIT_V2\n")
+        plan = stage / "vsync.txt"
+        base = [runner, original, libraries["original"], "--hle-startup", "--kseg-ram",
+                "--sif-poll-limit=2048", "--loop-budget=1000000", "--loop-yield-resumes=16",
+                "--memcard-discard-writes", "--trace"]
+        control = [f"--patch-vsync-plan={plan}", f"--patch-vsync-library={libraries['patched']}"]
+        jit = [f"--patch-vsync-plan={plan}", f"--patch-vsync-jit={stage}"]
+        jit_env = dict(env, PS2_EE_JIT_LIBRARY=str(bridge))
+
+        def replay(name, options, settings, budget, expected):
+            for ack in stage.glob("owner-*/accepted.txt"):
+                ack.unlink()
+            report = root / (name + ".json")
+            result = run(base + options + [f"--max-dispatches={budget}", f"--report={report}"],
+                         3, settings)
+            state = architectural_report(report)
+            assert state["gpr_lo"][16] == expected, (name, state, result.stdout)
+            log = root / (name + ".log")
+            log.write_text(result.stdout, encoding="utf-8")
+            return result, state, log
+
+        for budget, expected in ((128, 1), (2048, 6)):
+            a, a_state, a_log = replay(f"aot-{budget}", control, env, budget, expected)
+            b, b_state, b_log = replay(f"jit-{budget}", jit, jit_env, budget, expected)
+            differences = list(report_differences(a_state, b_state))
+            assert not differences, differences
+            trace = trace_comparison(a_log, b_log)
+            assert trace["common_samples"] and not trace["different_common_samples"] and not trace["unpaired_samples"], trace
+            assert b.stdout.count("EE patch VSync: activated") == (1 if budget == 2048 else 0)
+        _, original_state, _ = replay("unpatched-restart", [], env, 2048, 3)
+        assert original_state["gs_fields_started"] == 2
+
+        # A declared new block must not collide with original dispatch.
+        inventory = stage / "inventory.txt"
+        original_inventory = inventory.read_text(encoding="ascii")
+        inventory.write_text(original_inventory.replace(
+            f"{0x100090} 0 1 {0x100090}", f"{0x100090} 0 1 {0x100060}"),
+            encoding="ascii", newline="\n")
+        rejected = run(base + jit, 2, jit_env)
+        assert "EE patch JIT new dispatch inventory rejected" in rejected.stderr
+    print("PASS: native injected J trampoline / JAL tail wrapper VBlank parity, original callee and refusal gates")
