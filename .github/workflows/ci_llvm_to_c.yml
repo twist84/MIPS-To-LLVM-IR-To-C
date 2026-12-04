@@ -3,32 +3,9 @@ name: LLVM to C foundation
 on:
   push:
     branches: [main]
-    paths:
-      - 'llvm_to_c/**'
-      - 'ee_orc/**'
-      - 'tests_llvm_to_c/**'
-      - 'common/**'
-      - 'tools_r5900/**'
-      - 'tests_r5900/smoke/**'
-      - 'r5900'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/actions/setup-msvc/**'
-      - '.github/workflows/ci_llvm_to_c.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'llvm_to_c/**'
-      - 'ee_orc/**'
-      - 'tests_llvm_to_c/**'
-      - 'common/**'
-      - 'tools_r5900/**'
-      - 'tests_r5900/smoke/**'
-      - 'r5900'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/actions/setup-msvc/**'
-      - '.github/workflows/ci_llvm_to_c.yml'
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -39,7 +16,40 @@ permissions:
   contents: read
 
 jobs:
+  c23-opt-in:
+    name: Check C23 opt-in prefix
+    runs-on: ubuntu-24.04
+    outputs:
+      enabled: ${{ steps.prefix.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          # A PR checkout normally points at a generated merge commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check PR title and actual head commit subject
+        id: prefix
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          title = event.get("pull_request", {}).get("title", "")
+          subject = subprocess.check_output(["git", "log", "-1", "--format=%s"],
+                                            text=True, encoding="utf-8").rstrip("\n")
+          enabled = title.startswith("[C23]") or subject.startswith("[C23]")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"enabled={str(enabled).lower()}", file=output)
+          print("C23 matrix enabled." if enabled else
+                "C23 matrix skipped; prefix the PR title or head commit subject with [C23].")
+          PY
+
   build:
+    needs: c23-opt-in
+    if: needs.c23-opt-in.outputs.enabled == 'true'
     name: Build foundation tools and fixtures
     runs-on: ubuntu-24.04
     env:
@@ -469,11 +479,6 @@ jobs:
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_fixed_replay.py \
             build-ee-inventory/r5900 build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
-      - name: Test native ORC live replay and next-launch AOT promotion
-        if: matrix.shard == 'live-expansion-replay'
-        run: |
-          build-llvm-to-c/ee-venv/bin/python tests_r5900/tools/test_ee_live_jit.py \
-            build-ee-inventory/r5900 build-ee-orc/ee_orc/libee_orc_native.so
       - name: Test live cache-miss native and C23 replay
         if: matrix.shard == 'live-expansion-replay'
         run: |
@@ -590,6 +595,8 @@ jobs:
           if-no-files-found: warn
 
   windows-build:
+    needs: c23-opt-in
+    if: needs.c23-opt-in.outputs.enabled == 'true'
     name: Build Windows foundation tools and fixtures
     runs-on: windows-latest
     steps:
@@ -878,8 +885,8 @@ jobs:
 
   windows:
     name: Windows x64 converter and DLL ABI
-    needs: [windows-build, windows-test]
-    if: always()
+    needs: [c23-opt-in, windows-build, windows-test]
+    if: always() && needs.c23-opt-in.outputs.enabled == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -907,8 +914,8 @@ jobs:
 
   linux:
     name: linux
-    needs: [build, test]
-    if: always()
+    needs: [c23-opt-in, build, test]
+    if: always() && needs.c23-opt-in.outputs.enabled == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1

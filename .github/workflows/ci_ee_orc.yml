@@ -1,0 +1,189 @@
+name: Native EE ORC and hybrid patches
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ee_orc/**'
+      - 'common/**'
+      - 'tools_r5900/**'
+      - 'tests_r5900/**'
+      - 'r5900'
+      - 'CMakeLists.txt'
+      - '.github/actions/setup-cmake/**'
+      - '.github/actions/setup-msvc/**'
+      - '.github/workflows/ci_ee_orc.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ee_orc/**'
+      - 'common/**'
+      - 'tools_r5900/**'
+      - 'tests_r5900/**'
+      - 'r5900'
+      - 'CMakeLists.txt'
+      - '.github/actions/setup-cmake/**'
+      - '.github/actions/setup-msvc/**'
+      - '.github/workflows/ci_ee_orc.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Native hybrid (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Checkout R5900 tool sources
+        run: git submodule update --init r5900
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
+      - name: Resolve installed LLVM SDK cache key
+        id: sdk-key
+        run: |
+          # The snapshot contains only newly installed package files.
+          # Never restore it onto a different hosted runner image.
+          echo "image=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+      - name: Restore installed LLVM SDK
+        id: sdk-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/foundation-sdk.tar.zst
+          key: foundation-installed-sdk-22-v1-${{ runner.arch }}-${{ steps.sdk-key.outputs.image }}-${{ hashFiles('tools_r5900/ci/foundation_sdk.sh') }}
+      - name: Install LLVM SDK and capture installation
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        id: sdk-install
+        run: |
+          bash tools_r5900/ci/foundation_sdk.sh install "$RUNNER_TEMP/foundation-sdk.tar.zst"
+          if [[ -s "$RUNNER_TEMP/foundation-sdk.tar.zst" ]]; then
+            echo "snapshot=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Activate cached LLVM SDK
+        if: steps.sdk-cache.outputs.cache-hit == 'true'
+        run: bash tools_r5900/ci/foundation_sdk.sh restore "$RUNNER_TEMP/foundation-sdk.tar.zst"
+      - name: Verify LLVM SDK installation
+        run: bash tools_r5900/ci/foundation_sdk.sh verify
+      - name: Save installed LLVM SDK
+        if: steps.sdk-install.outputs.snapshot == 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/foundation-sdk.tar.zst
+          key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
+      - name: Prepare Python LLVM binding
+        run: |
+          python3 -m venv build-ee-hybrid/ee-venv
+          build-ee-hybrid/ee-venv/bin/python -m pip install --only-binary=:all: llvmlite==0.50.0
+      - name: Build native EE tools
+        run: |
+          cmake -S . -B build-ee-hybrid -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=OFF
+          cmake --build build-ee-hybrid --parallel 2 --target ee_recomp ee_game_runner
+      - name: Build and test native ORC bridge
+        run: |
+          cmake -S . -B build-ee-orc -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON \
+            -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
+          cmake --build build-ee-orc --parallel 2
+          ctest --test-dir build-ee-orc --output-on-failure
+      - name: Test native live discovery, patch admission and toggling
+        run: |
+          build-ee-hybrid/ee-venv/bin/python -W error tests_r5900/tools/test_ee_patch_jit.py
+          build-ee-hybrid/ee-venv/bin/python -W error tests_r5900/tools/test_ee_live_jit.py \
+            build-ee-hybrid/r5900 build-ee-orc/ee_orc/libee_orc_native.so
+
+  windows:
+    name: Native hybrid (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Checkout R5900 tool sources
+        run: git submodule update --init r5900
+      - name: Activate x64 MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Set up CMake 4.5.1 (cache-first)
+        uses: ./.github/actions/setup-cmake
+      - name: Restore installed Windows LLVM development SDK
+        id: windows-sdk
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/llvm-sdk-22
+          key: foundation-windows-sdk-v1-${{ runner.arch }}-22.1.8-d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234
+      - name: Install pinned Windows LLVM development SDK
+        if: steps.windows-sdk.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          & ./tools_r5900/ci/install_windows_llvm_sdk.ps1 -Root (Join-Path $env:RUNNER_TEMP 'llvm-sdk-22')
+      - name: Verify Windows LLVM development SDK
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'llvm-sdk-22'
+          $expected = 'd96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234'
+          if ((Get-Content (Join-Path $root 'foundation-sdk-receipt.txt') -Raw).Trim() -ne $expected) { throw 'SDK receipt mismatch' }
+          foreach ($relative in @('bin/clang.exe', 'bin/lld-link.exe', 'include/llvm/IR/Module.h',
+                                  'lib/cmake/llvm/LLVMConfig.cmake', 'lib/LLVMCore.lib',
+                                  'lib/LLVMIRReader.lib', 'lib/LLVMSupport.lib')) {
+              if (!(Test-Path (Join-Path $root $relative) -PathType Leaf)) { throw "Missing $relative" }
+          }
+          $version = & "$root/bin/clang.exe" --version
+          if ($LASTEXITCODE -ne 0 -or ($version -join "`n") -notmatch 'clang version 22\.1\.8\b') { throw 'Unexpected Clang version' }
+          $version
+          "$root/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "FOUNDATION_LLVM_SDK=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Save installed Windows LLVM development SDK
+        if: steps.windows-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/llvm-sdk-22
+          key: ${{ steps.windows-sdk.outputs.cache-primary-key }}
+      - name: Restore pinned Windows llvmlite wheel
+        id: windows-wheel
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/foundation-wheels-win
+          key: foundation-wheel-v1-Windows-${{ runner.arch }}-cpython-312-llvmlite-0.50.0
+      - name: Prepare Windows Python LLVM binding
+        shell: cmd
+        run: python tools_r5900/ci/test_windows_ee_objects.py setup
+      - name: Save Windows llvmlite wheel
+        if: steps.windows-wheel.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/foundation-wheels-win
+          key: ${{ steps.windows-wheel.outputs.cache-primary-key }}
+      - name: Build Windows native EE tools
+        shell: pwsh
+        run: |
+          cmake -S . -B build-ee-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_C_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang.exe" `
+            "-DCMAKE_CXX_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DMIPS_BUILD_R5900=ON `
+            -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=OFF `
+            "-DPython3_EXECUTABLE=$PWD/build-ee-windows/ee-venv/Scripts/python.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-ee-windows --parallel 2 --target ee_recomp ee_game_runner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and test Windows native ORC bridge
+        shell: pwsh
+        run: |
+          cmake -S . -B build-ee-orc-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_C_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang.exe" `
+            "-DCMAKE_CXX_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" `
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON `
+            "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-ee-orc-windows --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-ee-orc-windows --output-on-failure
+      - name: Test native live discovery, patch admission and toggling
+        shell: cmd
+        run: |
+          build-ee-windows\ee-venv\Scripts\python.exe -W error tests_r5900/tools/test_ee_patch_jit.py
+          if errorlevel 1 exit /b 1
+          build-ee-windows\ee-venv\Scripts\python.exe -W error tests_r5900/tools/test_ee_live_jit.py build-ee-windows/r5900 build-ee-orc-windows/ee_orc/ee_orc_native.dll
+          if errorlevel 1 exit /b 1

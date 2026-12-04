@@ -79,8 +79,6 @@ def main():
     elif mode == "fixed-inventory-replay":
         run(python, "tests_llvm_to_c/test_fixed_replay.py", fixtures, converter, clang)
     elif mode == "live-expansion-replay":
-        run(python, "tests_r5900/tools/test_ee_live_jit.py", fixtures,
-            root / "build-ee-orc-windows/ee_orc/ee_orc_native.dll")
         run(python, "tests_llvm_to_c/test_live_expansion.py", fixtures, converter, clang)
     elif mode == "iop-aot":
         run(python, "tests_llvm_to_c/test_iop_build.py", fixtures, converter, clang)
