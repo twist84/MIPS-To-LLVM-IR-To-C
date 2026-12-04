@@ -1,0 +1,66 @@
+name: Optional CI selection
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        description: Suite tag without brackets
+        required: true
+        type: string
+    outputs:
+      enabled:
+        description: Whether the optional suite was explicitly requested
+        value: ${{ jobs.select.outputs.enabled }}
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    name: Select optional suite
+    runs-on: ubuntu-24.04
+    outputs:
+      enabled: ${{ steps.prefix.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check leading suite tags
+        id: prefix
+        env:
+          SUITE: ${{ inputs.suite }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          def tags(subject):
+              result = set()
+              while match := re.match(r"^\[([A-Z0-9]+)\]\s*", subject):
+                  result.add(match.group(1))
+                  subject = subject[match.end():]
+              return result
+
+          assert tags("[JIT][PATCH] Fix") == {"JIT", "PATCH"}
+          assert tags("[C23] [GPU] Fix") == {"C23", "GPU"}
+          assert tags("Fix [ALL]") == set()
+          assert tags("[c23] Fix") == set()
+          assert tags("[JIT] Fix [ALL]") == {"JIT"}
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          title = event.get("pull_request", {}).get("title", "")
+          subject = subprocess.check_output(["git", "log", "-1", "--format=%s"],
+                                            text=True, encoding="utf-8").rstrip("\n")
+          suite = os.environ["SUITE"]
+          selected = tags(title) | tags(subject)
+          enabled = (suite in selected or "ALL" in selected or
+                     os.environ["EVENT_NAME"] == "workflow_dispatch")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"enabled={str(enabled).lower()}", file=output)
+          print(f"{suite}: {'enabled' if enabled else 'skipped (opt-in required)'}")
+          PY

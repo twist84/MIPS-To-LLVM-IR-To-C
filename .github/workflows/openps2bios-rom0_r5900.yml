@@ -1,18 +1,11 @@
 name: R5900 — OpenPS2BIOS ROM0 execution
 
 on:
+  push:
+    branches: [main]
   pull_request:
-    branches:
-      - main
-    paths:
-      - 'r5900'
-      - 'common/**'
-      - 'scripts_r5900/**'
-      - 'tests_r5900/**'
-      - 'tools_r5900/**'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/workflows/*_r5900.yml'
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -23,8 +16,14 @@ permissions:
   contents: read
 
 jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: BIOS
 
   build-patched-v07:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     name: Build patched OpenPS2BIOS v0.7
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -67,6 +66,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   diagnose-v06:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     name: OpenPS2BIOS v0.6 firmware regression
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -349,6 +350,8 @@ jobs:
           retention-days: 7
 
   diagnose-v07:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     name: OpenPS2BIOS v0.7 firmware diagnostics
     runs-on: ubuntu-latest
     timeout-minutes: 15

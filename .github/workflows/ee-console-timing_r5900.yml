@@ -1,15 +1,11 @@
 name: R5900 — R5900 console timing ELF
 
 on:
+  push:
+    branches: [main]
   pull_request:
-    paths:
-      - 'r5900'
-      - 'common/**'
-      - 'scripts_r5900/**'
-      - 'tests_r5900/**'
-      - 'tools_r5900/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/*_r5900.yml'
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -20,7 +16,14 @@ permissions:
   contents: read
 
 jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: TIMING
+
   build-console-elf:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:

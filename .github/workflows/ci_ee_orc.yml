@@ -3,28 +3,9 @@ name: Native EE ORC and hybrid patches
 on:
   push:
     branches: [main]
-    paths:
-      - 'ee_orc/**'
-      - 'common/**'
-      - 'tools_r5900/**'
-      - 'tests_r5900/**'
-      - 'r5900'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/actions/setup-msvc/**'
-      - '.github/workflows/ci_ee_orc.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'ee_orc/**'
-      - 'common/**'
-      - 'tools_r5900/**'
-      - 'tests_r5900/**'
-      - 'r5900'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/actions/setup-msvc/**'
-      - '.github/workflows/ci_ee_orc.yml'
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -35,7 +16,14 @@ permissions:
   contents: read
 
 jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: JIT
+
   linux:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     name: Native hybrid (Linux)
     runs-on: ubuntu-24.04
     steps:
@@ -98,6 +86,8 @@ jobs:
             build-ee-hybrid/r5900 build-ee-orc/ee_orc/libee_orc_native.so
 
   windows:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     name: Native hybrid (Windows)
     runs-on: windows-latest
     steps:

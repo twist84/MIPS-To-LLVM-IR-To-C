@@ -16,40 +16,14 @@ permissions:
   contents: read
 
 jobs:
-  c23-opt-in:
-    name: Check C23 opt-in prefix
-    runs-on: ubuntu-24.04
-    outputs:
-      enabled: ${{ steps.prefix.outputs.enabled }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          # A PR checkout normally points at a generated merge commit.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Check PR title and actual head commit subject
-        id: prefix
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import subprocess
-          from pathlib import Path
-
-          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-          title = event.get("pull_request", {}).get("title", "")
-          subject = subprocess.check_output(["git", "log", "-1", "--format=%s"],
-                                            text=True, encoding="utf-8").rstrip("\n")
-          enabled = title.startswith("[C23]") or subject.startswith("[C23]")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              print(f"enabled={str(enabled).lower()}", file=output)
-          print("C23 matrix enabled." if enabled else
-                "C23 matrix skipped; prefix the PR title or head commit subject with [C23].")
-          PY
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: C23
 
   build:
-    needs: c23-opt-in
-    if: needs.c23-opt-in.outputs.enabled == 'true'
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     name: Build foundation tools and fixtures
     runs-on: ubuntu-24.04
     env:
@@ -595,8 +569,8 @@ jobs:
           if-no-files-found: warn
 
   windows-build:
-    needs: c23-opt-in
-    if: needs.c23-opt-in.outputs.enabled == 'true'
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     name: Build Windows foundation tools and fixtures
     runs-on: windows-latest
     steps:
@@ -885,8 +859,8 @@ jobs:
 
   windows:
     name: Windows x64 converter and DLL ABI
-    needs: [c23-opt-in, windows-build, windows-test]
-    if: always() && needs.c23-opt-in.outputs.enabled == 'true'
+    needs: [opt-in, windows-build, windows-test]
+    if: always() && needs.opt-in.outputs.enabled == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -914,8 +888,8 @@ jobs:
 
   linux:
     name: linux
-    needs: [c23-opt-in, build, test]
-    if: always() && needs.c23-opt-in.outputs.enabled == 'true'
+    needs: [opt-in, build, test]
+    if: always() && needs.opt-in.outputs.enabled == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1

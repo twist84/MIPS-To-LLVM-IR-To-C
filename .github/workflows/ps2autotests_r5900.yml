@@ -2,29 +2,10 @@ name: R5900 — Original ps2autotests
 
 on:
   push:
-    branches:
-      - main
-    paths:
-      - 'r5900'
-      - 'common/**'
-      - 'scripts_r5900/**'
-      - 'tests_r5900/**'
-      - 'tools_r5900/**'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/workflows/*_r5900.yml'
+    branches: [main]
   pull_request:
-    branches:
-      - main
-    paths:
-      - 'r5900'
-      - 'common/**'
-      - 'scripts_r5900/**'
-      - 'tests_r5900/**'
-      - 'tools_r5900/**'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/workflows/*_r5900.yml'
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -35,7 +16,14 @@ permissions:
   contents: read
 
 jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: AUTOTEST
+
   build:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     name: Build autotest tools
     runs-on: ubuntu-latest
     steps:
@@ -200,8 +188,8 @@ jobs:
 
   summary:
     name: All 55 original transcripts (${{ matrix.policy }})
-    needs: [build, autotests, shortcut_probe]
-    if: always()
+    needs: [opt-in, build, autotests, shortcut_probe]
+    if: always() && needs.opt-in.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

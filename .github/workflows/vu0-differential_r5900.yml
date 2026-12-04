@@ -1,13 +1,25 @@
 name: R5900 — VU0 PCSX2 differential
 
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: VU0
+
   differential:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
     name: Compare against pinned PCSX2 interpreter
     runs-on: ubuntu-22.04
     timeout-minutes: 240
