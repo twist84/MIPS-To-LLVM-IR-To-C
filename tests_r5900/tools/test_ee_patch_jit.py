@@ -237,6 +237,31 @@ class PatchJitTest(unittest.TestCase):
         inventory[2][0x1010] = {0x1000, 0x3000}
         self.assertEqual(bounded_absolute_tables(data, segments, 0x1000, inventory), [])
 
+    def test_paired_case_certificate_refuses_ownership_or_word_drift(self):
+        from prepare_ee_patch_jit import certify_case_pair, owner_inventory
+        metadata = {"function_count": 2, "functions": [
+            function(0x1000, [0x1000, 0x1004], [0x1000]),
+            function(0x2000, [0x2000, 0x2004], [0x2000])]}
+        inventory = owner_inventory(metadata)
+        a = {"entry": 0x3000, "words": [(0x1000, 8), (0x3000, 0x26100001)],
+             "blocks": [0x1000, 0x3000]}
+        b = dict(a, words=[(0x1000, 8), (0x3000, 0x26100002)])
+        rows = {0x3000: {"old_word": "0x26100001", "new_word": "0x26100002"}}
+        self.assertEqual(certify_case_pair(a, b, 0x1000, {0x3000}, rows, inventory),
+                         ({0x3000}, {0x3000}))
+        self.assertEqual(certify_case_pair(a, a, 0x1000, {0x3000}, rows, inventory),
+                         ({0x3000}, set()))
+        with self.assertRaisesRegex(ValueError, "CFG"):
+            certify_case_pair(a, dict(b, blocks=[0x3000]), 0x1000, {0x3000}, rows, inventory)
+        with self.assertRaisesRegex(ValueError, "unrelated AOT"):
+            certify_case_pair(a, b, 0x2000, {0x3000}, rows, inventory)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            certify_case_pair(a, dict(b, words=[(0x1000, 8), (0x3000, 3)]),
+                              0x1000, {0x3000}, rows, inventory)
+        with self.assertRaisesRegex(ValueError, "changed owned"):
+            certify_case_pair(a, dict(b, words=[(0x1000, 9), (0x3000, 0x26100002)]),
+                              0x1000, {0x1000, 0x3000}, rows, inventory)
+
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
             stage = Path(temporary)
