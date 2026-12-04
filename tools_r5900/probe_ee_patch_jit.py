@@ -33,6 +33,53 @@ def direct_target(pc, word):
     return None
 
 
+def indirect_entry_evidence(data, segments, lower, upper, all_words):
+    """Bounded candidate hints, not proof of an indirect control transfer.
+
+    A raw pointer in an executable PT_LOAD can be data. Only distinguish
+    its mapping/ownership here; a subsequent lift or runtime observation
+    must establish whether the value is actually used as a code target.
+    """
+    result = {}
+
+    def add(target, kind, source):
+        if lower <= target <= upper and target % 4 == 0 and target not in all_words:
+            row = result.setdefault(target, {"pointer_sources": [],
+                                             "materialized_sources": []})
+            if len(row[kind]) < 16:
+                row[kind].append(source)
+
+    for segment in segments:
+        skip = (-segment.address) & 3
+        length = (segment.filesz - skip) & ~3
+        if length <= 0:
+            continue
+        base = segment.address + skip
+        raw = memoryview(data)[segment.offset + skip:segment.offset + skip + length]
+        prior = 0
+        for index, (word,) in enumerate(struct.iter_unpack("<I", raw)):
+            source = base + index * 4
+            if lower <= word <= upper and source not in all_words:
+                add(word, "pointer_sources", {"address": source,
+                    "executable_segment": bool(segment.flags & 1)})
+            # LUI followed by ADDIU/ORI using that register. Require both
+            # instructions to belong to the same authenticated AOT owner.
+            if (index and segment.flags & 1 and prior >> 26 == 15 and
+                    word >> 26 in (9, 13) and ((prior >> 16) & 31) != 0 and
+                    ((word >> 21) & 31) == ((prior >> 16) & 31) and
+                    ((word >> 16) & 31) != 0 and
+                    all_words.get(source - 4, set()) & all_words.get(source, set())):
+                low = word & 0xffff
+                high = (prior & 0xffff) << 16
+                target = ((high + low - (0x10000 if low & 0x8000 else 0)) & 0xffffffff
+                          if word >> 26 == 9 else high | low)
+                add(target, "materialized_sources", {"lui": source - 4,
+                    "consumer": source, "operation": "addiu" if word >> 26 == 9 else "ori",
+                    "owners": sorted(all_words[source - 4] & all_words[source])})
+            prior = word
+    return result
+
+
 def candidate_entries(data, segments, pc, all_words, max_candidates=8):
     """Find bounded candidate roots, without declaring any of them executable entries."""
     lower = pc
@@ -66,7 +113,14 @@ def candidate_entries(data, segments, pc, all_words, max_candidates=8):
                 continue
             entry = edges.setdefault(target, {"jal": [], "j": []})
             entry["jal" if word >> 26 == 3 else "j"].append(source)
-    ranked = sorted(edges, key=lambda target: (not edges[target]["jal"], -target))
+    indirect = indirect_entry_evidence(data, segments, lower, pc, all_words)
+    ranked = sorted(edges.keys() | indirect.keys(), key=lambda target: (
+        not edges.get(target, {}).get("jal"),
+        not edges.get(target, {}).get("j"),
+        not indirect.get(target, {}).get("materialized_sources"),
+        not any(not item["executable_segment"]
+                for item in indirect.get(target, {}).get("pointer_sources", [])),
+        -target))
     # The beginning of the unowned gap is a heuristic, never a verified entry.
     # Reserve one slot for it even when many direct references are present.
     selected = ranked[:max_candidates]
@@ -74,7 +128,8 @@ def candidate_entries(data, segments, pc, all_words, max_candidates=8):
         selected = selected[:max_candidates - 1] + [lower]
     return [{"entry": target, "gap_start_heuristic": target == lower,
              "jal_sources": sorted(edges.get(target, {}).get("jal", [])),
-             "j_sources": sorted(edges.get(target, {}).get("j", []))}
+             "j_sources": sorted(edges.get(target, {}).get("j", [])),
+             **indirect.get(target, {"pointer_sources": [], "materialized_sources": []})}
             for target in selected]
 
 
@@ -180,6 +235,12 @@ def probe(folder, elf, data, projected, receipt, metadata, recomp):
             row = {"entry": address(entry), "gap_start_heuristic": candidate["gap_start_heuristic"],
                    "jal_sources": [address(x) for x in candidate["jal_sources"]],
                    "j_sources": [address(x) for x in candidate["j_sources"]],
+                   "pointer_sources": [dict(item, address=address(item["address"]))
+                                       for item in candidate["pointer_sources"]],
+                   "materialized_sources": [dict(item, lui=address(item["lui"]),
+                       consumer=address(item["consumer"]),
+                       owners=[address(x) for x in item["owners"]])
+                       for item in candidate["materialized_sources"]],
                    "original": original}
             if address(pc) in original.get("covered_changed_words", []):
                 row["projected"] = lift(entry, "projected")
@@ -196,7 +257,18 @@ def probe(folder, elf, data, projected, receipt, metadata, recomp):
                          "projected": lift(int(owner, 0), "projected")}
                         for owner in overlapping]
             evidence.append(row)
-        missing_lifts.append({"address": address(pc), "candidates": evidence})
+        boundary = next((item["entry"] for item in candidates if item["gap_start_heuristic"]), pc)
+        context = []
+        for nearby in range(max(4, boundary - 32), min(0x100000000, boundary + 36), 4):
+            try:
+                word = original_reader.word(nearby)
+            except ValueError:
+                continue
+            context.append({"address": address(nearby), "word": address(word),
+                            "instruction_owners": [address(x) for x in sorted(all_words.get(nearby, ()))],
+                            "dispatch_owners": [address(x) for x in sorted(all_blocks.get(nearby, ()))]})
+        missing_lifts.append({"address": address(pc), "candidates": evidence,
+                              "gap_boundary_words": context})
     return {"redirects": redirects, "missing_original_words": missing_lifts,
             "unowned_zero_to_nonzero_words": [address(pc) for pc in missing
                                               if int(rows[pc]["old_word"], 0) == 0],
