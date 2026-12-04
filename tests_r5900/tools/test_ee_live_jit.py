@@ -36,14 +36,12 @@ def run(command, env, log):
     return result.returncode, text
 
 
-def main():
-    build, bridge = map(lambda x: Path(x).resolve(), sys.argv[1:])
-    assert bridge.is_file(), bridge
+def run_case(build, bridge, idle_skip):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("PS2_", "SDBZ_", "EE_WEBGPU_"))}
     env.update(PS2_RTC_FIXED_UTC="1167609600", PS2_HOST_AUDIO="0",
                PS2_VU1_ASYNC="0", PS2_GS_ASYNC="0", PS2_EE_DIRECT_DISPATCH="1",
-               PS2_IDLE_SKIP="0", PS2_STATE_TRACE_FIRST="1", PS2_STATE_TRACE_LAST="8",
+               PS2_IDLE_SKIP=idle_skip, PS2_STATE_TRACE_FIRST="1", PS2_STATE_TRACE_LAST="8",
                PS2_STATE_TRACE_EVERY="1", PS2_DISPATCH_TRACE_EVERY="1",
                PS2_RUNTIME_PROFILE="0", PS2_REPORT_SNAPSHOT_MS="0",
                PS2_REPORT_HOTSPOTS="0", PS2_REPORT_BOUNDARY_TIMING="0")
@@ -100,7 +98,14 @@ def main():
             checkpoints = [[line for line in path.read_text(errors="replace").splitlines()
                             if line.startswith("EE state: dispatch=")] for path in (control_log, log)]
             assert checkpoints[0] and checkpoints[0] == checkpoints[1], checkpoints
-    print("PASS: exact native AOT / live ORC / next-launch promotion; unchanged first-session AOT cache")
+    print(f"PASS: exact native AOT / live ORC / next-launch promotion; unchanged first-session AOT cache; idle_skip={idle_skip}")
+
+
+def main():
+    build, bridge = map(lambda x: Path(x).resolve(), sys.argv[1:])
+    assert bridge.is_file(), bridge
+    for idle_skip in ("0", "1"):
+        run_case(build, bridge, idle_skip)
 
 
 if __name__ == "__main__":

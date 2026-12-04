@@ -74,7 +74,7 @@ The synthetic test does not use the retail ELF or alter any canonical cache.
 For the single cached P40 graphics replay, opt in with:
 
     set "PS2_EE_JIT_LIBRARY=%CD%\build-ee-orc\ee_orc\ee_orc_native.dll"
-    set "PS2_IDLE_SKIP=0"
+    set "PS2_IDLE_SKIP=1"
     set "PS2_PROFILE_HORIZON=0"
     set "PS2_P40_VU1_AOT=static"
     scripts_r5900\run_ps2_game.bat --full --p40
@@ -98,3 +98,7 @@ At parent 57305103 the neutral retail session admitted and resumed four missing 
 ### Live inventory progress
 
 The boot wrapper passes a unique temporary display receipt to the live driver. Only acknowledged, persisted JIT modules increment the count. The terminal/GUI preserves the permanent AOT IR file count as its numerator. Acknowledged JIT modules extend only the known-inventory denominator, lowering the AOT completion percentage until promotion. JIT sessions display four decimal places so individual discoveries remain visible in a large inventory; ordinary sessions retain one decimal place. After promotion, the next session starts with a new receipt and counts the promoted modules only as AOT. This is compilation progress, not a measurement of complete game code coverage. No permanent cache marker is rewritten for session-local code.
+
+### Idle-loop acceleration in hybrid sessions
+
+The pilot initially disabled idle-loop skipping for the whole session. This unnecessarily slowed the already-compiled game. With `PS2_IDLE_SKIP=1`, the runner now retains its existing idle probes and bounded event slices for permanent AOT-owned dispatches only. Unowned PCs and JIT entries execute without probes or the reduced idle-probe slice budget. Horizon profiling remains disabled. The synthetic live-replay/promotion gate now runs with idle skip both off and on; the retail menu performance comparison remains outstanding. This does not establish that the synthetic fixture actually exercises an idle loop.
