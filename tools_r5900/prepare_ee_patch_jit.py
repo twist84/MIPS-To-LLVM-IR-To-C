@@ -740,9 +740,16 @@ def certify_toggle_fields(fields, receipt, records):
         old, new = int(row["old_word"], 0), int(row["new_word"], 0)
         if old != new and (old >> 16 != new >> 16 or old >> 26 not in (9, 13, 15)):
             raise ValueError("toggle requires reversible immediate-only code changes")
-    if any(record["original_owner"] != record["entry"] or record["new_blocks"] or
-           "original_pair" in record for record in records):
-        raise ValueError("toggle requires unchanged original dispatch ownership")
+    for record in records:
+        pair = record.get("original_pair")
+        if pair is None:
+            if record["original_owner"] != record["entry"] or record["new_blocks"]:
+                raise ValueError("toggle requires unchanged original dispatch ownership")
+        elif (record["original_owner"] != 0 or record["entry"] not in record["new_blocks"] or
+              record["blocks"] != pair["blocks"] or
+              set(record["blocks"]) != set(record["new_blocks"]) or
+              {pc for pc, _ in record["words"]} != {pc for pc, _ in pair["words"]}):
+            raise ValueError("toggle requires matching original and projected paired ownership")
 
 
 def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=False,
@@ -798,7 +805,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.toggle_field and (not args.execute or args.data_group or args.discover_misses or
-                                  args.allow_injected or args.allow_jump_tables):
+                                  args.allow_injected):
             raise ValueError("--toggle-field requires isolated executable-only same-CFG execution")
         certify_toggle_fields(args.toggle_field, {"writes": []}, [])
         if not 0 <= args.discover_misses <= 128 or (args.discover_misses and not args.execute):

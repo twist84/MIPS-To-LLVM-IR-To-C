@@ -466,6 +466,15 @@ class PatchJitTest(unittest.TestCase):
             certify_toggle_fields([2], receipt, [dict(records[0], new_blocks=[0x1004])])
         with self.assertRaisesRegex(ValueError, "ownership"):
             certify_toggle_fields([2], receipt, [dict(records[0], original_pair={})])
+        pair = {"entry": 0x2000, "original_owner": 0, "new_blocks": [0x2000],
+                "blocks": [0x2000], "words": [(0x2000, 0x26100002)],
+                "original_pair": {"blocks": [0x2000], "words": [(0x2000, 0x26100001)]}}
+        certify_toggle_fields([2, 3], receipt, [records[0], pair])
+        for broken in (dict(pair, original_owner=0x2000), dict(pair, new_blocks=[0x2004]),
+                       dict(pair, original_pair={"blocks": [0x2004], "words": pair["words"]}),
+                       dict(pair, original_pair={"blocks": [0x2000], "words": [(0x2004, 0)]})):
+            with self.assertRaisesRegex(ValueError, "paired ownership"):
+                certify_toggle_fields([2], receipt, [broken])
         self.assertIn("--patch-jit-toggle-field=2",
                       patch_jit_command("runner", "original", "library", Path("stage"),
                                         "disc", 128, toggle_fields=[2]))

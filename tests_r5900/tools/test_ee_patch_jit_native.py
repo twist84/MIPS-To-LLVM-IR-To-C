@@ -391,6 +391,23 @@ def verify_paired_jump_table_jit(build, bridge):
             trace = trace_comparison(a_log, b_log)
             assert trace["common_samples"] and not trace["different_common_samples"] and not trace["unpaired_samples"], trace
             assert b.stdout.count("EE patch VSync: activated") == (1 if budget == 2048 else 0)
+        # Both switch roots remain callable after deactivation. Compare
+        # against the complete unpatched AOT library, including the unchanged
+        # second case, with the same dispatch and field budget.
+        from prepare_ee_patch_jit import certify_toggle_fields
+        certify_toggle_fields([2], receipt, records)
+        unpatched = [runner, original, libraries["original"],
+                     *[arg for arg in common if not arg.startswith("--patch-vsync-plan=")]]
+        a, a_state, a_log = replay("toggle-original-aot", unpatched, env, 2048, 6)
+        b, b_state, b_log = replay("toggle-paired-jit", jit + ["--patch-jit-toggle-field=2"],
+                                   jit_env, 2048, 6)
+        differences = list(report_differences(a_state, b_state))
+        assert not differences, differences
+        trace = trace_comparison(a_log, b_log)
+        assert trace["common_samples"] and not trace["different_common_samples"] and not trace["unpaired_samples"], trace
+        assert "EE patch JIT toggle: field=2 active=0" in b.stdout
+        assert "EE patch JIT toggle summary: completed=1 requested=1" in b.stdout
+        print("PASS: reversible paired jump-table dispatch after VBlank deactivation")
         # Tampering with the preactivation arm must refuse before guest entry.
         for ack in stage.glob("*/accepted.txt"):
             ack.unlink()
