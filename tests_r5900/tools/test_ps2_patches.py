@@ -18,7 +18,7 @@ class PatchTests(unittest.TestCase):
     def test_user_fixture(self):
         data = FIXTURE.read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(),
-                         "76089d462b4fda56bd5bb8c3aa362971c5a937d27a5a21e78660ca191ba32eae")
+                         "cbed615a1836f2bb76728ddcc0e21a61aec47f3e1ade48685a8856b42d00bb63")
         patch = parse_pnach(data)
         self.assertEqual([len(g.writes) for g in patch.groups], [4, 11, 13, 1, 7])
         self.assertEqual(patch.groups[0].metadata["gsaspectratio"], "16:9")

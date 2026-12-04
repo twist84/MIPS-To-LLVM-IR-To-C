@@ -113,11 +113,23 @@ patch=1,EE,20104FD0,extended,00000000
 author=Twist.
 description=Compensates for UI squeeze on fullscreen fade overlays.
 
-// Redirect fade geometry initialisation
+// Enable with the widescreen and UI squeeze groups. Expand the fade geometry
+// from x=0, width=512 to x=-86, width=684 before the sprite squeeze.
+// The squeeze maps the edges to -0.5 and 512.5; vertical geometry is unchanged.
+
+// func_002C1570 fade controller: redirect geometry initialisation to the cave.
+// 0810A915  j 0x0042A454          - jump to fade geometry cave
 patch=1,EE,202C1650,extended,0810A915
+
+// AE880010  sw $t0,0x10($s4)      - store x=-86 instead of the original zero
 patch=1,EE,202C1670,extended,AE880010
 
-// Extend overlay geometry before UI squeeze
+// Cave at 0x0042A454; preserve the displaced instruction and original delay slot.
+// 3C044380  lui $a0,0x4380        - re-execute displaced load (256.0f)
+// 3C0443AB  lui $a0,0x43AB        - load expanded half-width (342.0f)
+// 3C08C2AC  lui $t0,0xC2AC        - load expanded left edge (-86.0f)
+// 080B0596  j 0x002C1658          - return to hook+8
+// 00000000  nop                   - delay slot filler
 patch=1,EE,2042A454,extended,3C044380
 patch=1,EE,2042A458,extended,3C0443AB
 patch=1,EE,2042A45C,extended,3C08C2AC
