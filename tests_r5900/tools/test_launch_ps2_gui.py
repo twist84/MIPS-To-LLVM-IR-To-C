@@ -733,6 +733,27 @@ def test_patched_game_command():
 
 
 def test_hybrid_gui_options():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        control = GUI.c_live_patch_control(root)
+        assert not control.poll()
+        (root / "ack-0.txt").write_bytes(b"1\n")
+        assert control.poll() and control.active
+        control.request(False)
+        assert (root / "request-1.txt").read_bytes() == b"0\n"
+        assert not control.poll() and control.active
+        try:
+            control.request(True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unacknowledged state change accepted")
+        (root / "ack-1.txt").write_bytes(b"0\n")
+        assert control.poll() and not control.active
+        control.request(True)
+        assert (root / "request-2.txt").read_bytes() == b"1\n"
+        (root / "ack-2.txt").write_bytes(b"1\n")
+        assert control.poll() and control.active
     assert GUI.parse_hybrid_fields("") == []
     assert GUI.parse_hybrid_fields("600, 1200") == [600, 1200]
     for invalid in ("1", "3,2", "2,2", "2,", "x", "4294967296"):

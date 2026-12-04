@@ -104,7 +104,16 @@ class GuiPatchTests(unittest.TestCase):
             self.assertNotIn("--allow-injected", aot)
             with self.assertRaisesRegex(ValueError, "executable-only"):
                 command(["code"], ["ram"])
+            args.toggle_field = []
+            args.live_control_kind, args.live_control_dir = "executable", root / "control"
+            live = command(["code"], [])
+            self.assertIn("--live-control-kind", live)
+            self.assertIn("executable", live)
+            self.assertNotIn("--allow-injected", live)
             args.discover_misses = 1
+            with self.assertRaisesRegex(ValueError, "Live control"):
+                command(["code"], [])
+            args.live_control_kind, args.live_control_dir = None, None
             with self.assertRaisesRegex(ValueError, "executable-only"):
                 command(["code"], [])
             with self.assertRaisesRegex(ValueError, "executable selection"):

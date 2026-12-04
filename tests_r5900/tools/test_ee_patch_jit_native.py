@@ -866,6 +866,19 @@ def verify_patch_jit_toggle(build, bridge):
             if long_loop:
                 assert "EE patch JIT toggle: field=3 active=1" in b.stdout
             assert f"EE patch JIT toggle summary: completed={len(fields)} requested={len(fields)}" in b.stdout
+            live = root / "live-control"
+            live.mkdir()
+            for sequence, field in enumerate(fields, 1):
+                (live / f"request-{sequence}.txt").write_bytes(b"0\n" if field == 2 else b"1\n")
+            live_report = root / "live.json"
+            result = run(jit + [f"--patch-live-code-control={live}", f"--report={live_report}"], 3, settings)
+            assert not list(report_differences(b_state, architectural_report(live_report)))
+            assert [line for line in result.stdout.splitlines() if line.startswith("dispatch=")] == [
+                line for line in b.stdout.splitlines() if line.startswith("dispatch=")]
+            assert (live / "ack-0.txt").read_bytes() == b"1\n"
+            assert (live / "ack-1.txt").read_bytes() == b"0\n"
+            if long_loop:
+                assert (live / "ack-2.txt").read_bytes() == b"1\n"
             invalid = run(jit + ["--patch-jit-toggle-field=2", "--patch-jit-toggle-field=2"], 2, settings)
             assert "invalid or unordered patch JIT toggle field" in invalid.stderr
     print("PASS: reversible immediate-only patch JIT disable/reactivate at VBlank, AOT parity and schedule refusal")

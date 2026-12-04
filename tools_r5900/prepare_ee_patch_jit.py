@@ -769,7 +769,8 @@ def certify_toggle_fields(fields, receipt, records):
 
 
 def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=False,
-                      data_plan=None, toggle_fields=(), data_toggle_fields=(), overlay=None):
+                      data_plan=None, toggle_fields=(), data_toggle_fields=(), overlay=None,
+                      live_control_kind=None, live_control_dir=None):
     if not 1 <= max_dispatches <= 0xffffffff:
         raise ValueError("invalid dispatch limit")
     command = [str(runner), str(elf), str(library),
@@ -785,6 +786,9 @@ def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=
     command.extend(f"--patch-data-toggle-field={field}" for field in data_toggle_fields)
     if overlay is not None:
         command.append(f"--patch-aot-overlay={overlay}")
+    if live_control_kind is not None:
+        arm = "code" if live_control_kind == "executable" else "ram"
+        command.append(f"--patch-live-{arm}-control={live_control_dir}")
     if window:
         command.append("--gs-webgpu-window")
     return command
@@ -823,6 +827,8 @@ def main():
     parser.add_argument("--window", action="store_true")
     parser.add_argument("--idle-skip", action="store_true",
                         help="Opt-in idle skip for unaffected permanent AOT owners")
+    parser.add_argument("--live-control-kind", choices=("executable", "ram"))
+    parser.add_argument("--live-control-dir", type=Path)
     parser.add_argument("--toggle-field", type=int, action="append", default=[],
                         help="Experimental reversible immediate patch toggle at VBlank N >= 2")
     parser.add_argument("--data-toggle-field", type=int, action="append", default=[],
@@ -832,6 +838,17 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
+        if bool(args.live_control_kind) != bool(args.live_control_dir):
+            raise ValueError("live control requires kind and session directory")
+        if args.live_control_kind:
+            if (not args.execute or args.discover_misses or args.toggle_field or args.data_toggle_field or
+                    (args.live_control_kind == "executable" and (args.allow_injected or args.data_group)) or
+                    (args.live_control_kind == "ram" and (not args.data_group or args.use_overlay))):
+                raise ValueError("incompatible live patch control configuration")
+            folder = args.live_control_dir.absolute()
+            if not folder.is_dir() or folder.resolve(strict=True) != folder or any(folder.iterdir()):
+                raise ValueError("live control requires an empty, non-redirected session directory")
+            args.live_control_dir = folder
         if args.build_overlay and (not args.cache_stage or args.execute or args.audit_groups or
                                    args.data_group):
             raise ValueError("--build-overlay requires --cache-stage and executable-only non-executing preflight")
@@ -951,7 +968,8 @@ def main():
                     records = stage_replacements(stage, projected, receipt, metadata, recomp, run,
                                                  allow_injected=args.allow_injected, original=data,
                                                  allow_jump_tables=args.allow_jump_tables)
-                certify_toggle_fields(args.toggle_field, receipt, records)
+                certify_toggle_fields([2] if args.live_control_kind == "executable" else
+                                      args.toggle_field, receipt, records)
                 data_plan = combined_data_plan(data, patch, args.group, args.data_group, metadata, records)
                 if data_plan != initial_data_plan:
                     raise ValueError("RAM plan changed during preparation")
@@ -1041,6 +1059,7 @@ def main():
                                   "data_groups": args.data_group,
                                   "data_plan_sha256": hashlib.sha256(data_plan).hexdigest() if data_plan else None,
                                   "ordinary_discovery_budget": args.discover_misses,
+                                  "live_control_kind": args.live_control_kind,
                                   "toggle_fields": args.toggle_field,
                                   "data_toggle_fields": args.data_toggle_field,
                                   "idle_skip_requested": args.idle_skip,
@@ -1050,7 +1069,9 @@ def main():
                     command = patch_jit_command(runner, elf, library, stage, disc,
                                                 args.max_dispatches, args.window, data_path,
                                                 args.toggle_field, args.data_toggle_field,
-                                                overlay=private_overlay)
+                                                overlay=private_overlay,
+                                                live_control_kind=args.live_control_kind,
+                                                live_control_dir=args.live_control_dir)
                     if data_path is not None and data_path.read_bytes() != data_plan:
                         raise ValueError("private RAM plan changed before launch")
                     if args.discover_misses:

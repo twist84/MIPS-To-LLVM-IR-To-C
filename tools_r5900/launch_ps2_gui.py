@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile
+import shutil
+from tempfile import NamedTemporaryFile, mkdtemp
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -63,6 +64,41 @@ PATCH_LAUNCH_MODES = {
     "Unpatched (ORC JIT)": None,
 }
 HYBRID_PATCH_MODES = ("Hybrid JIT", "Sparse AOT")
+
+
+class c_live_patch_control:
+    """One outstanding state request; immutable numbered files in a fresh session."""
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.sequence = 0
+        self.active = None
+        self.pending = True
+
+    def poll(self):
+        if not self.pending:
+            return False
+        receipt = self.folder / f"ack-{self.sequence}.txt"
+        if not receipt.is_file():
+            return False
+        data = receipt.read_bytes()
+        if data not in (b"0\n", b"1\n"):
+            raise ValueError("Invalid live patch acknowledgement.")
+        self.active = data == b"1\n"
+        self.pending = False
+        return True
+
+    def request(self, active):
+        if self.pending or self.active is None:
+            raise ValueError("Wait for the current VBlank acknowledgement.")
+        sequence = self.sequence + 1
+        target = self.folder / f"request-{sequence}.txt"
+        if target.exists():
+            raise ValueError("Live patch request already exists.")
+        temporary = target.with_suffix(".tmp")
+        temporary.write_bytes(b"1\n" if active else b"0\n")
+        temporary.rename(target)
+        self.sequence = sequence
+        self.pending = True
 
 
 def parse_hybrid_fields(value):
@@ -827,6 +863,10 @@ class Launcher(ttk.Frame):
         self.hybrid_toggle = tk.StringVar(value="")
         self.hybrid_data_toggle = tk.StringVar(value="")
         self.hybrid_idle = tk.BooleanVar(value=True)
+        self.hybrid_live_kind = tk.StringVar(value="Off")
+        self.live_patch_enabled = tk.BooleanVar(value=True)
+        self.live_patch_status = tk.StringVar(value="Live control disabled")
+        self.live_patch_control = None
         self.patch_status = tk.StringVar(value="Refresh to inspect the selected game's PNACH.")
         self.disc = self.fields["disc"]
         self.card = self.fields["card"]
@@ -1133,7 +1173,7 @@ class Launcher(ttk.Frame):
     def create_patch_preview(self):
         page = self.patches
         page.rowconfigure(2, weight=1)
-        ttk.Label(page, text="Select groups independently. Patched launch requires authenticated prepared artifacts. Changes apply only to the next fresh process.",
+        ttk.Label(page, text="Select groups independently for the next fresh process. Live control can enable or disable the prepared selection, not add new groups.",
                   wraplength=720).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
         ttk.Label(page, text="PNACH directory").grid(row=1, column=0, sticky="w")
         ttk.Entry(page, textvariable=self.fields["patch_directory"]).grid(
@@ -1190,19 +1230,62 @@ class Launcher(ttk.Frame):
         ttk.Button(page, text="Browse", command=browse_bridge).grid(row=9, column=2)
         for row, label, value in (
             (10, "Ordinary discovery budget (JIT only)", self.hybrid_discovery),
-            (11, "Executable toggle fields", self.hybrid_toggle),
-            (12, "RAM pause/resume fields (JIT only)", self.hybrid_data_toggle),
-        ):
+         ):
             ttk.Label(page, text=label).grid(row=row, column=0, sticky="w")
             ttk.Entry(page, textvariable=value).grid(row=row, column=1, sticky="ew")
+        ttk.Label(page, text="Live patch control (next launch)").grid(row=11, column=0, sticky="w")
+        ttk.Combobox(page, textvariable=self.hybrid_live_kind, state="readonly",
+                     values=("Off", "Executable", "RAM")).grid(row=11, column=1, sticky="ew")
+        self.live_patch_checkbox = ttk.Checkbutton(
+            page, text="Prepared patch set enabled", variable=self.live_patch_enabled,
+            command=self.request_live_patch, state="disabled")
+        self.live_patch_checkbox.grid(row=12, column=0, columnspan=2, sticky="w")
+        ttk.Label(page, textvariable=self.live_patch_status, wraplength=720).grid(
+            row=15, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(page, text="Accelerate unaffected AOT polling loops (hybrid modes)",
                         variable=self.hybrid_idle).grid(row=13, column=0, columnspan=3, sticky="w")
         ttk.Label(page, text="Hybrid modes prepare only affected code and reuse authenticated caches. "
-                  "Discovery: 0 disables, 1–128 enables. Toggle fields are scheduled VBlanks, "
-                  "not live buttons; leave blank for fixed patches. Injected patches require restart "
-                  "to change. RAM toggles stop future writes, not rollback. Incompatible selections "
+                  "Discovery: 0 disables, 1–128 enables. Live control changes the entire prepared "
+                  "executable or RAM selection at VBlank; disable discovery to use it. "
+                  "Injected executable patches require restart to change. "
+                  "RAM toggles stop future writes, not rollback. Incompatible selections "
                   "are refused; no silent fallback. New modes are opt-in each session.",
                   wraplength=720).grid(row=14, column=0, columnspan=3, sticky="w")
+
+    def request_live_patch(self):
+        control = self.live_patch_control
+        if control is None or self.close_requested:
+            return
+        try:
+            control.request(self.live_patch_enabled.get())
+            self.live_patch_checkbox.state(["disabled"])
+            self.live_patch_status.set("Waiting for VBlank acknowledgement")
+        except (OSError, ValueError) as error:
+            if control.active is not None:
+                self.live_patch_enabled.set(control.active)
+            self.live_patch_status.set(str(error))
+
+    def poll_live_patch(self):
+        control = self.live_patch_control
+        if control is None or self.close_requested:
+            return
+        try:
+            if control.poll():
+                self.live_patch_enabled.set(control.active)
+                self.live_patch_checkbox.state(["!disabled"])
+                self.live_patch_status.set("Prepared patch set enabled" if control.active else
+                                           "Prepared patch set disabled")
+        except (OSError, ValueError) as error:
+            self.live_patch_checkbox.state(["disabled"])
+            self.live_patch_status.set(str(error))
+
+    def clear_live_patch(self):
+        control = getattr(self, "live_patch_control", None)
+        if control is not None:
+            shutil.rmtree(control.folder, ignore_errors=True)
+            self.live_patch_control = None
+            self.live_patch_checkbox.state(["disabled"])
+            self.live_patch_status.set("Live control disabled")
 
     def inspect_current_patches(self):
         directory = self.fields["patch_directory"].get().strip()
@@ -1834,6 +1917,16 @@ class Launcher(ttk.Frame):
                     output.write(aspect)
                 env["EE_WEBGPU_ASPECT"] = aspect
                 env["EE_WEBGPU_ASPECT_FILE"] = str(self.aspect_file)
+            if (not is_direct and not help_only and
+                    self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
+                    self.hybrid_live_kind.get() != "Off"):
+                folder = Path(mkdtemp(prefix="ps2-live-patch-")).resolve()
+                self.live_patch_control = c_live_patch_control(folder)
+                command += ["--live-control-kind", self.hybrid_live_kind.get().lower(),
+                            "--live-control-dir", str(folder)]
+                self.live_patch_enabled.set(True)
+                self.live_patch_checkbox.state(["disabled"])
+                self.live_patch_status.set("Waiting for initial VBlank acknowledgement")
             with LOG_PATH.open("wb") as output:
                 self.process = subprocess.Popen(
                     command,
@@ -1851,6 +1944,8 @@ class Launcher(ttk.Frame):
         except (OSError, ValueError) as error:
             self.clear_deinterlace_file()
             self.clear_aspect_file()
+            if self.process is None:
+                self.clear_live_patch()
             self.status.set(str(error))
             return
 
@@ -1867,6 +1962,8 @@ class Launcher(ttk.Frame):
         self.read_output()
 
     def read_output(self):
+        if getattr(self, "live_patch_control", None) is not None:
+            self.poll_live_patch()
         chunk = self.log.read(32768)
         if chunk:
             for line in chunk.splitlines():
@@ -1903,6 +2000,7 @@ class Launcher(ttk.Frame):
             self.log.close()
             self.log = None
             self.process = None
+            self.clear_live_patch()
             self.clear_deinterlace_file()
             self.clear_aspect_file()
             self.embedded_running = False
