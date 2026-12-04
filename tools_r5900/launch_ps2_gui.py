@@ -883,8 +883,11 @@ class c_borderless_fullscreen:
                            ctypes.POINTER(MonitorInfo))
         get_placement = api("GetWindowPlacement", wintypes.BOOL, wintypes.HWND,
                             ctypes.POINTER(WindowPlacement))
+        # The saved placement was created on the previous call; use
+        # its actual ctypes class for the restore pointer signature.
+        placement_type = type(self.saved[2]) if self.saved is not None else WindowPlacement
         set_placement = api("SetWindowPlacement", wintypes.BOOL, wintypes.HWND,
-                            ctypes.POINTER(WindowPlacement))
+                            ctypes.POINTER(placement_type))
         set_pos = api("SetWindowPos", wintypes.BOOL, wintypes.HWND, wintypes.HWND,
                       ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT)
 
@@ -911,7 +914,7 @@ class c_borderless_fullscreen:
             try:
                 # Remove frame decorations; retain visibility and all other
                 # style bits. Never use wm fullscreen/withdraw/overrideredirect.
-                change_style(handle, style & ~0x00cf0000)
+                change_style(handle, style & ~0x01cf0000)
                 rect = info.rcMonitor
                 if not set_pos(handle, None, rect.left, rect.top,
                                rect.right - rect.left, rect.bottom - rect.top, flags):
