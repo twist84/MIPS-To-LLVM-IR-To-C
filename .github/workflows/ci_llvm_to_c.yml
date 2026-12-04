@@ -181,6 +181,7 @@ jobs:
             build-ee-inventory/r5900/vu1_recomp
             build-ee-inventory/r5900/ee_recomp
             build-ee-inventory/r5900/ee_game_runner
+            build-ee-orc/ee_orc/libee_orc_native.so
           )
           sha256sum foundation-revision.txt "${files[@]}" > foundation-sha256.txt
           tar -czf "$RUNNER_TEMP/foundation-inputs.tar.gz" foundation-revision.txt foundation-sha256.txt "${files[@]}"
@@ -468,6 +469,11 @@ jobs:
         run: |
           build-llvm-to-c/ee-venv/bin/python tests_llvm_to_c/test_fixed_replay.py \
             build-ee-inventory/r5900 build-llvm-to-c/llvm_to_c/llvm_to_c "$(command -v clang-22)"
+      - name: Test native ORC live replay and next-launch AOT promotion
+        if: matrix.shard == 'live-expansion-replay'
+        run: |
+          build-llvm-to-c/ee-venv/bin/python tests_r5900/tools/test_ee_live_jit.py \
+            build-ee-inventory/r5900 build-ee-orc/ee_orc/libee_orc_native.so
       - name: Test live cache-miss native and C23 replay
         if: matrix.shard == 'live-expansion-replay'
         run: |
@@ -638,6 +644,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Windows converter and IOP fixture
         run: cmake --build build-llvm-to-c-windows --parallel 2
+      - name: Build and test Windows native ORC bridge
+        shell: pwsh
+        run: |
+          cmake -S . -B build-ee-orc-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON `
+            "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-ee-orc-windows --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-ee-orc-windows --output-on-failure
       - name: Restore pinned Windows llvmlite wheel
         id: windows-wheel
         uses: actions/cache/restore@v6.1.0
