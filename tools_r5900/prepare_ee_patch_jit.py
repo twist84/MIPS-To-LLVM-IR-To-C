@@ -52,7 +52,8 @@ def owner_inventory(metadata):
     return owners, all_blocks, all_words
 
 
-def replacement_owners(metadata, receipt, *, inventory=None, allow_injected=False):
+def replacement_owners(metadata, receipt, *, inventory=None, allow_injected=False,
+                       certified_missing=()):
     writes = receipt["writes"]
     if not writes or any(row["timing"] != 1 or
                          row["status"] != "file_backed" or
@@ -63,7 +64,7 @@ def replacement_owners(metadata, receipt, *, inventory=None, allow_injected=Fals
     if not changed:
         raise ValueError("no changed instruction words")
     owners, all_blocks, all_words = (owner_inventory(metadata) if inventory is None else inventory)
-    missing = changed - all_words.keys()
+    missing = changed - all_words.keys() - set(certified_missing)
     if missing and (not allow_injected or any(
             int(row["old_word"], 0) != 0 for row in writes
             if int(row["address"], 0) in missing)):
@@ -260,20 +261,118 @@ def restrict_plan(record, blocks):
     record["plan_sha256"] = hashlib.sha256(plan.read_bytes()).hexdigest()
 
 
-def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, allow_injected=False):
+def certify_case_pair(original, projected, owner, changed, rows, inventory):
+    _, all_blocks, all_words = inventory
+    old, new = dict(original["words"]), dict(projected["words"])
+    blocks = set(original["blocks"])
+    if (original["entry"] != projected["entry"] or set(old) != set(new) or
+            blocks != set(projected["blocks"])):
+        raise ValueError("jump-table case CFG differs")
+    delta = {pc for pc in old if old[pc] != new[pc]}
+    if (not delta <= changed or delta & all_words.keys() or
+            any(all_words.get(pc, set()) - {owner} for pc in old) or
+            any(all_blocks.get(pc, set()) - {owner} for pc in blocks)):
+        raise ValueError("jump-table case overlaps unrelated AOT or changed owned code")
+    if any(old[pc] != int(rows[pc]["old_word"], 0) or
+           new[pc] != int(rows[pc]["new_word"], 0) for pc in delta):
+        raise ValueError("jump-table case patch identity differs")
+    return blocks - all_blocks.keys(), delta
+
+
+def stage_table_cases(folder, original, projected, receipt, inventory, recomp, run):
+    """Lift both arms of bounded, unchanged guarded JR tables into private storage.
+
+    Preserve all original AOT PCs. Table entries are discovery evidence,
+    not assumptions about future guest RAM values: JR still reads live RAM.
+    """
+    from common.elf_patch_projection import load_segments
+    from probe_ee_patch_jit import bounded_absolute_tables
+    if identity(original) != receipt["original_elf"]:
+        raise ValueError("original ELF identity differs")
+    owners, all_blocks, all_words = inventory
+    rows = {int(row["address"], 0): row for row in receipt["writes"]}
+    changed = {pc for pc, row in rows.items() if int(row["old_word"], 0) != int(row["new_word"], 0)}
+    missing = {pc for pc in changed - all_words.keys()
+               if int(rows[pc]["old_word"], 0) != 0}
+    if not missing:
+        return [], set()
+    if len(missing) > 16:
+        raise ValueError("jump-table missing word budget exceeded")
+    segments, _ = load_segments(original)
+    tables = []
+    for owner in sorted(owners):
+        for table in bounded_absolute_tables(original, segments, owner, inventory):
+            roots = set(table["unowned_targets"])
+            if not any(0 <= pc - target <= 0x1000 for pc in missing for target in roots):
+                continue
+            if (not roots or len(roots) > 32 or
+                    table not in bounded_absolute_tables(projected, segments, owner, inventory)):
+                raise ValueError("jump-table bounds or identity differs")
+            tables.append(table)
+    # One table per initial pilot generation. No speculative multi-table
+    # ownership arbitration or arbitrary user-provided function seeds.
+    if len(tables) != 1:
+        raise ValueError("expected one bounded jump table covering missing patch words")
+    table = tables[0]
+    owner = table["owner"]
+    roots = set(table["unowned_targets"])
+    original_image = folder / "original.elf"
+    original_image.write_bytes(original)
+    projected_image = folder / "projected.elf"
+    before = DiscoveryJournal(folder / "unused-original-journal.json", original_image, {})
+    after = DiscoveryJournal(folder / "unused-journal.json", projected_image, {})
+    pending = []
+    covered = set()
+    for entry in sorted(roots):
+        def lift(prefix, image, reader):
+            return stage_miss(folder / f"{prefix}-{entry:08x}", entry, recomp,
+                              image, folder / "unused-metadata.json", set(),
+                              reader, run, shared_ir.module_path)
+        a = lift("original", original_image, before)
+        b = lift("owner", projected_image, after)
+        blocks, delta = certify_case_pair(a, b, owner, changed, rows, inventory)
+        if entry not in blocks:
+            raise ValueError("missing jump-table root dispatch")
+        covered.update(delta)
+        pending.append((a, b, blocks))
+    if covered != missing:
+        raise ValueError("jump-table cases do not cover every missing original patch word")
+    published = set()
+    pairs = []
+    for a, b, blocks in pending:
+        entry = b["entry"]
+        publish = (blocks - roots - published) | {entry}
+        if len(publish) > 128:
+            raise ValueError("jump-table case dispatch budget exceeded")
+        restrict_plan(a, publish)
+        restrict_plan(b, publish)
+        published.update(publish)
+        pairs.append((a, b, publish))
+    return pairs, covered
+
+
+def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, allow_injected=False,
+                       original=None, allow_jump_tables=False):
     """Re-lift precisely the affected owners; do not reuse original discovery."""
     inventory = owner_inventory(metadata)
-    owners = replacement_owners(metadata, receipt, inventory=inventory, allow_injected=allow_injected)
+    # Validate the receipt before attempting any isolated lifts.
+    if not receipt['writes'] or any(row['timing'] != 1 or row['status'] != 'file_backed' or
+                                    row.get('executable') is not True for row in receipt['writes']):
+        raise ValueError('only file-backed timing-1 executable patches supported')
     rows = {int(row["address"], 0): row for row in receipt["writes"]}
     changed = {pc for pc, row in rows.items() if int(row["old_word"], 0) != int(row["new_word"], 0)}
     wrappers = wrapper_candidates(rows, inventory, changed) if allow_injected else {}
-    if len(owners) + len(wrappers) > 128:
-        raise ValueError("replacement owner budget exceeded")
     folder.mkdir()
     image = folder / "projected.elf"
     image.write_bytes(projected)
     if identity(projected) != receipt["projected_elf"]:
         raise ValueError("projected ELF identity differs")
+    pairs, certified = (stage_table_cases(folder, original, projected, receipt, inventory, recomp, run)
+                        if allow_jump_tables else ([], set()))
+    owners = replacement_owners(metadata, receipt, inventory=inventory, allow_injected=allow_injected,
+                                certified_missing=certified)
+    if len(owners) + len(wrappers) + len(pairs) > 128:
+        raise ValueError("replacement owner budget exceeded")
     # Local word reader only; never persist these patched words in the
     # original discovery journal. The dummy metadata path has no cache.
     words = DiscoveryJournal(folder / "unused-journal.json", image, {})
@@ -285,7 +384,7 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
                           image, folder / "unused-metadata.json", set(),
                           words, run, shared_ir.module_path)
 
-    def append(record, original_owner, new_blocks):
+    def append(record, original_owner, new_blocks, original_record=None):
         blocks = set(record["blocks"])
         if published & blocks:
             raise ValueError("patch dispatch additions overlap")
@@ -295,6 +394,11 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
                         "blocks": record["blocks"], "ir_sha256": record["ir_sha256"],
                         "plan_sha256": record["plan_sha256"], "original_owner": original_owner,
                         "new_blocks": sorted(new_blocks)})
+        if original_record is not None:
+            records[-1]["original_pair"] = {key: original_record[key] for key in
+                                              ("words", "blocks", "plan_sha256", "ir_sha256")}
+    for a, b, blocks in pairs:
+        append(b, 0, blocks, a)
 
     for function, original_words, original_blocks in owners:
         entry = int(function["vaddr"], 0)
@@ -314,13 +418,17 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
     expanded = any(record["new_blocks"] for record in records)
     # V1 remains the normal exact-owner gate. V2 carries explicit new
     # dispatch PCs and never exports the existing callee's wrapper cases.
-    body = ("EE_PATCH_JIT_V2\n" if expanded else "EE_PATCH_JIT_V1\n") + str(len(records)) + "\n"
+    paired = any("original_pair" in record for record in records)
+    magic = "EE_PATCH_JIT_V3" if paired else "EE_PATCH_JIT_V2" if expanded else "EE_PATCH_JIT_V1"
+    body = magic + "\n" + str(len(records)) + "\n"
     for record in records:
         body += str(record["entry"])
         if expanded:
             new = record["new_blocks"]
             body += f" {record['original_owner']} {len(new)}"
             body += "".join(f" {pc}" for pc in new)
+            if paired:
+                body += f" {int('original_pair' in record)}"
         body += "\n"
     (folder / "inventory.txt").write_text(body, encoding="ascii", newline="\n")
     masks = {int(span["address"], 0): int(span["byte_mask"], 0)
@@ -338,13 +446,16 @@ def stage_identity(folder, records):
     files = {"inventory.txt": shared_ir.digest(folder / "inventory.txt"),
              "vsync.txt": shared_ir.digest(folder / "vsync.txt")}
     for record in records:
-        owner = f"owner-{record['entry']:08x}"
-        for name, key in (("plan.txt", "plan_sha256"), ("module.ll", "ir_sha256")):
-            relative = f"{owner}/{name}"
-            digest = shared_ir.digest(folder / relative)
-            if digest != record[key]:
-                raise ValueError("staged patch owner changed: " + relative)
-            files[relative] = digest
+        arms = [(f"owner-{record['entry']:08x}", record)]
+        if "original_pair" in record:
+            arms.append((f"original-{record['entry']:08x}", record["original_pair"]))
+        for owner, arm in arms:
+            for name, key in (("plan.txt", "plan_sha256"), ("module.ll", "ir_sha256")):
+                relative = f"{owner}/{name}"
+                digest = shared_ir.digest(folder / relative)
+                if digest != arm[key]:
+                    raise ValueError("staged patch owner changed: " + relative)
+                files[relative] = digest
     return files
 
 
@@ -398,6 +509,8 @@ def main():
     parser.add_argument("--group", action="append", default=[])
     parser.add_argument("--allow-injected", action="store_true",
                         help="Opt-in bounded J trampolines and JAL tail wrappers")
+    parser.add_argument("--allow-jump-tables", action="store_true",
+                        help="Opt-in paired original/projected bounded JR case supplements")
     parser.add_argument("--audit-groups", action="store_true",
                         help="Read-only exact group names and AOT instruction ownership")
     parser.add_argument("--build-dir", type=Path, default=WORKSPACE_DIR / "build")
@@ -410,7 +523,7 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
-        if args.audit_groups and (args.execute or args.allow_injected):
+        if args.audit_groups and (args.execute or args.allow_injected or args.allow_jump_tables):
             raise ValueError("--audit-groups cannot execute or allow injected code")
         if not args.group and not args.audit_groups:
             raise ValueError("select at least one --group or use --audit-groups")
@@ -482,7 +595,8 @@ def main():
                 stage = Path(temporary) / "stage"
                 started = time.monotonic()
                 records = stage_replacements(stage, projected, receipt, metadata, recomp, run,
-                                             allow_injected=args.allow_injected)
+                                             allow_injected=args.allow_injected, original=data,
+                                             allow_jump_tables=args.allow_jump_tables)
                 preparation_seconds = time.monotonic() - started
                 files = stage_identity(stage, records)
                 staging_bytes = sum((stage / name).stat().st_size for name in files)
@@ -503,7 +617,8 @@ def main():
                                   "recompiler_sha256": recomp_hash, "ir_sources": sources,
                                   "aot_modules": len(hashes), "replacement_count": len(records),
                                   "untouched_modules": len(hashes) - sum(r["original_owner"] != 0 for r in records),
-                                  "injected_entry_count": sum(r["original_owner"] == 0 for r in records),
+                                  "injected_entry_count": sum(r["original_owner"] == 0 and "original_pair" not in r for r in records),
+                                  "paired_case_count": sum("original_pair" in r for r in records),
                                   "replacements": records, "staging_bytes": staging_bytes,
                                   "preparation_seconds": preparation_seconds,
                                   "native": native, "runtime_executed": False,
