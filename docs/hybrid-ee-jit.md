@@ -1,0 +1,42 @@
+# Hybrid EE AOT/JIT execution
+
+The permanent AOT inventory remains the preferred path. Current live expansion
+lifts an ELF-backed miss, emits native objects, links an overlay and consolidates
+the AOT library after the runner exits. The planned path instead admits a
+single missed PC into a session-local JIT, then promotes authenticated entries
+in a batch before a later launch.
+
+## Phase 1: isolated ORC feasibility
+
+The existing object-emission test runs generated scalar compare IR through
+both the normal native library and llvmlite ORC O0/O1. Compare 128 identical
+state inputs per policy, full CPU-state bytes, exact continuation PC and exit
+reason. Check one compilation per entry, same-address cache hits, identity
+conflicts, aligned PCs, explicit helper resolution and rejection of an unbound
+helper. This is a null-runtime fixture: inert diagnostic callbacks are test
+imports only, not valid runtime replacements. The test keeps each resource
+tracker alive until the final invocation and closes it before unloading the
+AOT DLL. First compile time is diagnostic only.
+
+The Python ORC harness is a feasibility test, not a proposed Python-based
+retail runner. The native runner currently has a textual LLVM IR emitter but
+does not link the LLVM SDK. Native embedding must establish a portable SDK
+or shared library dependency, without conflating that with AOT toolchain
+installation. No production JIT is enabled by this phase.
+
+## Subsequent admission contract
+
+Use immutable ELF-backed instructions initially; revalidate the actual live
+words before admission and reuse. Preserve native ABI, helper semantics,
+guest PC ownership, independent resume entries, event-yield and exception
+boundaries, and current dispatch precedence. Bind explicit native helper
+addresses, with no unrestricted host-process lookup. Keep JIT memory bounded
+and alive through all dispatch references. The runtime's discovery journal
+must bind ELF SHA-256, patch identity, requested PC and code identity, with
+atomic publication and crash recovery. A later launch consumes eligible
+entries with the existing append-only AOT verification and never modifies
+a loaded DLL. Modified RAM, dynamic code and patched instruction invalidation
+need separate admission policies. Retain existing overlays as a fallback
+until the JIT path is independently qualified.
+
+No change to main or retail defaults; no performance claim from the pilot.

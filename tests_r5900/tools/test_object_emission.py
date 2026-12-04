@@ -234,6 +234,9 @@ def main():
                 expected_hi = 0xA500000000000000 | reg
                 require(state.gpr[reg].hi == expected_hi,
                         f"GPR[{reg}] upper half changed: 0x{state.gpr[reg].hi:x}")
+            # Exercise ORC on the exact same emitter IR and AOT native ABI.
+            from test_ee_orc_pilot import verify_orc
+            verify_orc(original_ir, library, EEState, make_aligned_state)
         finally:
             # Windows cannot remove a loaded DLL from TemporaryDirectory.
             if sys.platform == "win32":
