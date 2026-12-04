@@ -1034,7 +1034,9 @@ class Launcher(ttk.Frame):
         # occupies the full width of this tab.
         self.game_view.columnconfigure(1, weight=0)
         self.game_view.columnconfigure(0, weight=1)
-        self.game_view.rowconfigure(0, weight=1, minsize=450)
+        self.game_view.rowconfigure(0, weight=1)
+        self.game_viewport = ttk.Frame(self.game_view, width=800, height=450)
+        self.game_viewport.grid(row=0, column=0, sticky="nsew")
         # A real Win32 child HWND is parented to this black Tk viewport.
         # tk.Frame, rather than a canvas image, keeps controller input and
         # native WebGPU presentation in the game's own process.
@@ -1044,7 +1046,7 @@ class Launcher(ttk.Frame):
             self, background="black", width=800, height=450,
             highlightthickness=0, borderwidth=0,
         )
-        self.game_host.place(in_=self.game_view, x=0, y=0, relwidth=1, relheight=1)
+        self.game_host.place(in_=self.game_viewport, x=0, y=0, relwidth=1, relheight=1)
         self.game_host.tkraise()
         self.context_pressed = False
         self.context_armed = False
@@ -1651,7 +1653,7 @@ class Launcher(ttk.Frame):
         # Keep the notebook and all controls mapped underneath the viewport.
         # Reconfigure placement directly instead of unmapping/regridding.
         self.configure(padding=0 if enabled else 18)
-        self.game_host.place_configure(in_=self if enabled else self.game_view,
+        self.game_host.place_configure(in_=self if enabled else self.game_viewport,
                                        x=0, y=0, relwidth=1, relheight=1)
         self.game_host.tkraise()
         window.attributes("-fullscreen", enabled)

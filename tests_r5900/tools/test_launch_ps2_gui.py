@@ -540,7 +540,7 @@ def test_fullscreen_controls():
     instance.configure = Mock()
     instance.rowconfigure = Mock()
     instance.update_fullscreen_button = Mock()
-    for key in ("action_bar", "status_label", "output", "scrollbar", "game_hint", "game_speed", "game_host"):
+    for key in ("action_bar", "status_label", "output", "scrollbar", "game_hint", "game_speed", "game_host", "game_viewport"):
         setattr(instance, key, Mock())
     GUI.Launcher.set_fullscreen(instance, True)
     assert instance.fullscreen_active
@@ -555,7 +555,7 @@ def test_fullscreen_controls():
     instance.tabs.grid.assert_not_called()
     instance.output.grid.assert_not_called()
     instance.game_host.place_configure.assert_called_with(
-        in_=instance.game_view, x=0, y=0, relwidth=1, relheight=1)
+        in_=instance.game_viewport, x=0, y=0, relwidth=1, relheight=1)
     instance.game_host.grid_remove.assert_not_called()
     instance.game_host.place_forget.assert_not_called()
     assert instance.game_host.tkraise.call_count == 2
