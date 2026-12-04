@@ -312,7 +312,7 @@ def select_covering_table(tables, missing, lift_original):
     return matches[0][0]
 
 
-def stage_table_cases(folder, original, projected, receipt, inventory, recomp, run):
+def stage_table_cases(folder, original, projected, receipt, inventory, recomp, run, lift_cache=None):
     """Lift both arms of bounded, unchanged guarded JR tables into private storage.
 
     Preserve all original AOT PCs. Table entries are discovery evidence,
@@ -345,10 +345,11 @@ def stage_table_cases(folder, original, projected, receipt, inventory, recomp, r
     before = DiscoveryJournal(folder / "unused-original-journal.json", original_image, {})
     after = DiscoveryJournal(folder / "unused-journal.json", projected_image, {})
     originals = {}
+    lift = stage_miss if lift_cache is None else lift_cache.lift
 
     def lift_original(entry):
         if entry not in originals:
-            originals[entry] = stage_miss(folder / f"original-{entry:08x}", entry, recomp,
+            originals[entry] = lift(folder / f"original-{entry:08x}", entry, recomp,
                                           original_image, folder / "unused-metadata.json", set(),
                                           before, run, shared_ir.module_path)
         return originals[entry]
@@ -362,7 +363,7 @@ def stage_table_cases(folder, original, projected, receipt, inventory, recomp, r
     covered = set()
     for entry in sorted(roots):
         a = originals[entry]
-        b = stage_miss(folder / f"owner-{entry:08x}", entry, recomp,
+        b = lift(folder / f"owner-{entry:08x}", entry, recomp,
                        projected_image, folder / "unused-metadata.json", set(),
                        after, run, shared_ir.module_path)
         blocks, delta = certify_case_pair(a, b, owner, changed, rows, inventory)
@@ -387,7 +388,7 @@ def stage_table_cases(folder, original, projected, receipt, inventory, recomp, r
 
 
 def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, allow_injected=False,
-                       original=None, allow_jump_tables=False):
+                       original=None, allow_jump_tables=False, lift_cache=None):
     """Re-lift precisely the affected owners; do not reuse original discovery."""
     inventory = owner_inventory(metadata)
     # Validate the receipt before attempting any isolated lifts.
@@ -402,7 +403,7 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
     image.write_bytes(projected)
     if identity(projected) != receipt["projected_elf"]:
         raise ValueError("projected ELF identity differs")
-    pairs, certified = (stage_table_cases(folder, original, projected, receipt, inventory, recomp, run)
+    pairs, certified = (stage_table_cases(folder, original, projected, receipt, inventory, recomp, run, lift_cache)
                         if allow_jump_tables else ([], set()))
     owners = replacement_owners(metadata, receipt, inventory=inventory, allow_injected=allow_injected,
                                 certified_missing=certified)
@@ -414,8 +415,10 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
     records = []
     covered, published = set(), set()
 
+    lift_module = stage_miss if lift_cache is None else lift_cache.lift
+
     def lift(entry):
-        return stage_miss(folder / f"owner-{entry:08x}", entry, recomp,
+        return lift_module(folder / f"owner-{entry:08x}", entry, recomp,
                           image, folder / "unused-metadata.json", set(),
                           words, run, shared_ir.module_path)
 
@@ -549,6 +552,106 @@ def checked_stage_file(root, name):
             path.resolve(strict=True) != path.absolute()):
         raise ValueError("missing or redirected patch stage cache file: " + name)
     return path
+
+
+class c_patch_lift_cache:
+    """Cache raw isolated lifts; never cache selection-specific block partitions.
+
+    Discovery can depend on other executable words and ELF data, so the
+    full input image identity remains mandatory. Original table cases can
+    be shared across patch selections without assuming CFG independence.
+    """
+    def __init__(self, root, scratch, stage_inputs):
+        self.root = root
+        self.scratch = scratch
+        self.lowering = {key: stage_inputs[key] for key in ("ir_sources", "recompiler", "tooling")}
+        self.pending = {}
+        self.hits = 0
+        self.misses = 0
+
+    @staticmethod
+    def validate(source, inputs, journal):
+        if (not source.is_dir() or source.resolve(strict=True) != source.absolute() or
+                source.name != json_digest(inputs)):
+            raise ValueError("patch lift cache directory identity differs")
+        manifest = json.loads(checked_stage_file(source, "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("inputs") != inputs:
+            raise ValueError("patch lift cache identity differs")
+        record = manifest["record"]
+        if set(record) != {"entry", "words", "blocks", "ir_sha256", "plan_sha256"}:
+            raise ValueError("invalid patch lift cache record")
+        entry = journal.validate({key: record[key] for key in ("entry", "words", "ir_sha256")})
+        words, blocks = record["words"], record["blocks"]
+        if (entry != inputs["entry"] or not isinstance(blocks, list) or
+                any(type(pc) is not int for pc in blocks) or blocks != sorted(set(blocks)) or
+                entry not in blocks or not set(blocks) <= {pc for pc, _ in words}):
+            raise ValueError("patch lift cache block identity differs")
+        ir = checked_stage_file(source, "module.ll")
+        plan = checked_stage_file(source, "plan.txt")
+        expected = ("EE_JIT_V1\n" + f"{entry} {len(words)} {len(blocks)}\nee_fn_{entry:08x}\n" +
+                    "".join(f"{pc} {word}\n" for pc, word in words) +
+                    "".join(f"{pc}\n" for pc in blocks)).encode("ascii")
+        if (not 0 < ir.stat().st_size <= 16 * 1024 * 1024 or
+                shared_ir.digest(ir) != record["ir_sha256"] or
+                shared_ir.digest(plan) != record["plan_sha256"] or plan.read_bytes() != expected):
+            raise ValueError("patch lift cache file hashes differ")
+        return record
+
+    def lift(self, folder, pc, recomp, elf, metadata_path, covered, journal, run, module_path):
+        if covered or (metadata_path.parent / "ee_discovery_cache.bin").exists():
+            raise ValueError("patch lift cache requires unrestricted isolated lifting")
+        if elf.read_bytes() != journal.image:
+            raise ValueError("patch lift input image differs")
+        inputs = {"schema": "ee-patch-raw-lift-v1", "entry": pc,
+                  "image_sha256": journal.identity["elf_sha256"], "lowering": self.lowering}
+        key = json_digest(inputs)
+        cache = self.root / key
+        source = self.pending[key][0] if key in self.pending else cache
+        if source.exists() or source.is_symlink():
+            record = self.validate(source, inputs, journal)
+            folder.mkdir()
+            for name, digest in (("module.ll", "ir_sha256"), ("plan.txt", "plan_sha256")):
+                target = folder / name
+                shutil.copyfile(checked_stage_file(source, name), target)
+                if shared_ir.digest(target) != record[digest]:
+                    raise ValueError("patch lift cache changed during restore")
+            record["plan"] = folder / "plan.txt"
+            record["words"] = [tuple(pair) for pair in record["words"]]
+            self.hits += 1
+            return record
+        record = stage_miss(folder, pc, recomp, elf, metadata_path, covered,
+                            journal, run, module_path)
+        self.misses += 1
+        candidate = self.scratch / key
+        candidate.mkdir(parents=True)
+        for name in ("module.ll", "plan.txt"):
+            shutil.copyfile(checked_stage_file(folder, name), candidate / name)
+        raw = {name: value for name, value in record.items() if name != "plan"}
+        (candidate / "manifest.json").write_text(
+            json.dumps({"inputs": inputs, "record": raw}, indent=2), encoding="utf-8")
+        self.validate(candidate, inputs, journal)
+        self.pending[key] = (candidate, inputs, journal)
+        return record
+
+    def publish(self):
+        # Called only after the full patch stage and source identities have
+        # passed final authentication. Keep immutable private copies of the
+        # raw lift even when the stage subsequently restricts its dispatch.
+        if not self.pending:
+            return
+        self.root.mkdir(parents=True, exist_ok=True)
+        if self.root.resolve(strict=True) != self.root.absolute():
+            raise ValueError("redirected patch lift cache root")
+        for key, (candidate, inputs, journal) in self.pending.items():
+            destination = self.root / key
+            if destination.exists() or destination.is_symlink():
+                raise ValueError("patch lift cache publication collision")
+            self.validate(candidate, inputs, journal)
+            with tempfile.TemporaryDirectory(prefix=".pending-", dir=self.root) as temporary:
+                private = Path(temporary) / key
+                shutil.copytree(candidate, private)
+                self.validate(private, inputs, journal)
+                private.rename(destination)
 
 
 def cache_stage_files(stage, records):
@@ -1071,6 +1174,7 @@ def main():
                 started = time.monotonic()
                 cache, cache_inputs, cache_hit = None, None, False
                 records = None
+                lift_cache = None
                 if args.cache_stage:
                     cache_inputs = stage_cache_identity(
                         receipt, metadata, hashes, sources, recomp_hash,
@@ -1078,10 +1182,14 @@ def main():
                     cache = RUNTIME_DIR / game / "patch-jit-stages" / json_digest(cache_inputs)
                     records = restore_stage_cache(cache, stage, cache_inputs)
                     cache_hit = records is not None
+                    if not cache_hit:
+                        lift_cache = c_patch_lift_cache(RUNTIME_DIR / game / "patch-jit-lifts",
+                                                       Path(temporary) / "lift-cache-pending", cache_inputs)
                 if records is None:
                     records = stage_replacements(stage, projected, receipt, metadata, recomp, run,
                                                  allow_injected=args.allow_injected, original=data,
-                                                 allow_jump_tables=args.allow_jump_tables)
+                                                 allow_jump_tables=args.allow_jump_tables,
+                                                 lift_cache=lift_cache)
                 certify_toggle_fields([2] if args.live_control_kind == "executable" else
                                       args.toggle_field, receipt, records)
                 data_plan = combined_data_plan(data, patch, args.group, args.data_group, metadata, records)
@@ -1115,6 +1223,7 @@ def main():
                                             allow_jump_tables=args.allow_jump_tables) != cache_inputs:
                         raise ValueError("patch stage cache inputs changed")
                     if not cache_hit:
+                        lift_cache.publish()
                         publish_stage_cache(cache, stage, cache_inputs, records)
                 overlay = None
                 private_overlay = None
@@ -1167,6 +1276,8 @@ def main():
                                   "preparation_seconds": preparation_seconds,
                                   "stage_cache": {"enabled": args.cache_stage, "hit": cache_hit,
                                                   "path": str(cache) if cache else None},
+                                  "owner_lift_cache": {"hits": lift_cache.hits, "misses": lift_cache.misses}
+                                  if lift_cache is not None else None,
                                   "native_object_cache": str(native_cache) if native_cache else None,
                                   "sparse_aot_overlay": overlay,
                                   "data_groups": args.data_group,

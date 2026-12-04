@@ -442,6 +442,65 @@ class PatchJitTest(unittest.TestCase):
         self.assertNotEqual(native_object_cache_key(native),
                             native_object_cache_key(dict(native, bridge_sha256="other")))
 
+    def test_raw_owner_lift_reuse_and_integrity(self):
+        import struct
+        from prepare_ee_patch_jit import c_patch_lift_cache, restrict_plan
+        from ee_jit_discovery import DiscoveryJournal
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            elf = root / "game.elf"
+            image = bytearray(0x10c)
+            image[:6] = b"\x7fELF\x01\x01"
+            struct.pack_into("<H", image, 18, 8)
+            struct.pack_into("<I", image, 28, 52)
+            struct.pack_into("<HH", image, 42, 32, 1)
+            struct.pack_into("<8I", image, 52, 1, 0x100, 0x1000, 0x1000, 12, 12, 5, 4)
+            elf.write_bytes(image)
+            journal = DiscoveryJournal(root / "unused.json", elf, {})
+            inputs = {"ir_sources": {}, "recompiler": "recomp", "tooling": {}}
+
+            def fake_lift(folder, *args):
+                folder.mkdir()
+                ir = folder / "module.ll"
+                ir.write_bytes(b"test IR")
+                record = {"entry": 0x1000, "words": [(0x1000, 0), (0x1004, 0)],
+                          "blocks": [0x1000, 0x1004], "plan": folder / "plan.txt",
+                          "ir_sha256": hashlib.sha256(ir.read_bytes()).hexdigest()}
+                restrict_plan(record, {0x1000, 0x1004})
+                return record
+
+            def lift(cache, name, reader=journal):
+                return cache.lift(root / name, 0x1000, root / "recomp", elf,
+                                  root / "unused-metadata.json", set(), reader, None, None)
+
+            cold = c_patch_lift_cache(root / "cache", root / "scratch", inputs)
+            with patch("prepare_ee_patch_jit.stage_miss", side_effect=fake_lift) as emit:
+                first = lift(cold, "first")
+                restrict_plan(first, {0x1000})
+                self.assertFalse((root / "cache").exists())
+                cold.publish()
+                warm = c_patch_lift_cache(root / "cache", root / "scratch2", inputs)
+                second = lift(warm, "second")
+                self.assertEqual(second["blocks"], [0x1000, 0x1004])
+                self.assertEqual((warm.hits, warm.misses), (1, 0))
+                self.assertEqual(emit.call_count, 1)
+
+                # Even a change outside the recorded owner must invalidate
+                # the lift; discovery may depend on that part of the ELF.
+                image[-1] = 1
+                elf.write_bytes(image)
+                changed = DiscoveryJournal(root / "unused.json", elf, {})
+                lift(warm, "different-image", changed)
+                self.assertEqual((warm.hits, warm.misses), (1, 1))
+                self.assertEqual(emit.call_count, 2)
+                image[-1] = 0
+                elf.write_bytes(image)
+                entry = next((root / "cache").iterdir())
+                (entry / "module.ll").write_bytes(b"corrupt")
+                with self.assertRaisesRegex(ValueError, "file hashes differ"):
+                    lift(warm, "corrupt")
+                self.assertEqual(emit.call_count, 2)
+
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
             stage = Path(temporary)
