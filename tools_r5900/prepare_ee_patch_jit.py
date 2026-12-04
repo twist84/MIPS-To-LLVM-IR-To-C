@@ -31,23 +31,11 @@ def pcs(function, key):
     return set(values)
 
 
-def replacement_owners(metadata, receipt):
-    writes = receipt["writes"]
-    if not writes or any(row["timing"] != 1 or
-                         row["status"] != "file_backed" or
-                         row.get("executable") is not True for row in writes):
-        raise ValueError("only file-backed timing-1 executable patches supported")
-    changed = {int(row["address"], 0) for row in writes
-               if int(row["old_word"], 0) != int(row["new_word"], 0)}
-    if not changed:
-        raise ValueError("no changed instruction words")
+def owner_inventory(metadata):
     functions = metadata["functions"]
     if len(functions) != metadata["function_count"]:
         raise ValueError("incomplete AOT metadata")
-    owners = {}
-    all_blocks = {}
-    affected = set()
-    covered = set()
+    owners, all_blocks, all_words = {}, {}, {}
     for function in functions:
         entry = int(function["vaddr"], 0)
         words = pcs(function, "owned_instruction_pcs")
@@ -58,12 +46,27 @@ def replacement_owners(metadata, receipt):
         owners[entry] = (function, words, blocks)
         for block in blocks:
             all_blocks.setdefault(block, set()).add(entry)
-        if words & changed:
-            affected.add(entry)
-            covered.update(words & changed)
-    if covered != changed:
-        missing = ", ".join(f"0x{pc:08x}" for pc in sorted(changed - covered))
-        raise ValueError("patch includes unowned executable words: " + missing)
+        for word in words:
+            all_words.setdefault(word, set()).add(entry)
+    return owners, all_blocks, all_words
+
+
+def replacement_owners(metadata, receipt, *, inventory=None):
+    writes = receipt["writes"]
+    if not writes or any(row["timing"] != 1 or
+                         row["status"] != "file_backed" or
+                         row.get("executable") is not True for row in writes):
+        raise ValueError("only file-backed timing-1 executable patches supported")
+    changed = {int(row["address"], 0) for row in writes
+               if int(row["old_word"], 0) != int(row["new_word"], 0)}
+    if not changed:
+        raise ValueError("no changed instruction words")
+    owners, all_blocks, all_words = (owner_inventory(metadata) if inventory is None else inventory)
+    missing = changed - all_words.keys()
+    if missing:
+        raise ValueError("patch includes unowned executable words: " +
+                         ", ".join(f"0x{pc:08x}" for pc in sorted(missing)))
+    affected = set().union(*(all_words[pc] for pc in changed))
     if len(affected) > 128:
         raise ValueError("replacement owner budget exceeded")
     for entry in affected:
@@ -73,6 +76,72 @@ def replacement_owners(metadata, receipt):
         if any(all_blocks[block] != {entry} for block in blocks):
             raise ValueError("shared dispatch ownership requires a later patch gate")
     return [owners[entry] for entry in sorted(affected)]
+
+
+def audit_group_ownership(data, patch, metadata, names=()):
+    """Report conservative eligibility; never infer code from a load segment alone."""
+    from common.elf_patch_projection import load_segments
+    from ps2_patch_catalogue import classify_group
+
+    segments, _ = load_segments(data)
+    inventory = owner_inventory(metadata)
+    _, all_blocks, all_words = inventory
+    available = [group.name for group in patch.groups]
+    if len(names) != len(set(names)) or set(names) - set(available):
+        raise ValueError("unknown or duplicate audit groups; available: " + ", ".join(available))
+
+    def fmt(pc):
+        return f"0x{pc:08X}"
+
+    def nearby(pc):
+        result = []
+        for address in range(max(0, pc - 32), min(0x100000000, pc + 36), 4):
+            matches = [s for s in segments if s.address <= address and
+                       address + 4 <= s.address + s.filesz and s.flags & 1]
+            if len(matches) != 1:
+                continue
+            segment = matches[0]
+            offset = segment.offset + address - segment.address
+            result.append({"address": fmt(address),
+                           "original_word": fmt(int.from_bytes(data[offset:offset + 4], "little")),
+                           "instruction_owners": [fmt(x) for x in sorted(all_words.get(address, ()))],
+                           "dispatch_owners": [fmt(x) for x in sorted(all_blocks.get(address, ()))]})
+        return result
+
+    groups = []
+    for group in patch.groups:
+        kind = classify_group(data, segments, patch, group)
+        row = {"name": group.name, "kind": kind, "write_count": len(group.writes)}
+        groups.append(row)
+        if names and group.name not in names:
+            continue
+        row["ownership_eligible"] = False
+        if kind != "executable":
+            row["reason"] = "not a timing-1 executable-only selection"
+            continue
+        try:
+            receipt, _ = projection_report(data, patch, [group.name],
+                                           normalize=True, project=False)
+            details = []
+            for write in receipt["writes"]:
+                pc = int(write["address"], 0)
+                changed = write["old_word"] != write["new_word"]
+                word_owners = sorted(all_words.get(pc, ()))
+                detail = dict(write, changed=changed,
+                              instruction_owners=[fmt(x) for x in word_owners],
+                              dispatch_owners=[fmt(x) for x in sorted(all_blocks.get(pc, ()))])
+                if changed and not word_owners:
+                    detail["nearby_original_words"] = nearby(pc)
+                details.append(detail)
+            row["normalized_words"] = details
+            row["unowned_changed_words"] = [item["address"] for item in details
+                                            if item["changed"] and not item["instruction_owners"]]
+            selected = replacement_owners(metadata, receipt, inventory=inventory)
+            row["replacement_owners"] = [fn["vaddr"] for fn, _, _ in selected]
+            row["ownership_eligible"] = True
+        except (ValueError, KeyError) as error:
+            row["reason"] = str(error)
+    return groups
 
 
 def stage_replacements(folder, projected, receipt, metadata, recomp, run):
@@ -177,7 +246,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
     parser.add_argument("--patch-dir", type=Path, default=RUNTIME_DIR / "patches")
-    parser.add_argument("--group", action="append", required=True)
+    parser.add_argument("--group", action="append", default=[])
+    parser.add_argument("--audit-groups", action="store_true",
+                        help="Read-only exact group names and AOT instruction ownership")
     parser.add_argument("--build-dir", type=Path, default=WORKSPACE_DIR / "build")
     parser.add_argument("--ee-recomp", type=Path)
     parser.add_argument("--execute", action="store_true", help="Explicit opt-in native patch JIT pilot")
@@ -188,6 +259,10 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
+        if args.audit_groups and args.execute:
+            raise ValueError("--audit-groups cannot execute")
+        if not args.group and not args.audit_groups:
+            raise ValueError("select at least one --group or use --audit-groups")
         if args.execute:
             if args.bridge is None or args.disc_folder is None:
                 raise ValueError("--execute requires --bridge and --disc-folder")
@@ -208,7 +283,26 @@ def main():
             if patch_path is None or identity(data) != original:
                 raise ValueError("no matching original ELF/PNACH")
             raw_patch = patch_path.read_bytes()
-            receipt, projected = projection_report(data, parse_pnach(raw_patch),
+            patch = parse_pnach(raw_patch)
+            if args.audit_groups:
+                sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+                recomp_hash = shared_ir.digest(recomp)
+                metadata, hashes, _ = production_inventory(elf, game, sources, recomp_hash, [])
+                groups = audit_group_ownership(data, patch, metadata, args.group)
+                after, after_hashes, _ = production_inventory(elf, game, sources, recomp_hash, [])
+                if (metadata != after or hashes != after_hashes or
+                        elf.read_bytes() != data or patch_path.read_bytes() != raw_patch or
+                        discover_pnach(args.patch_dir, original["crc"]) != patch_path or
+                        shared_ir.digest(recomp) != recomp_hash or
+                        run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources):
+                    raise ValueError("patch audit inputs changed")
+                print(json.dumps({"schema": "ee-patch-jit-ownership-audit-v1",
+                                  "original_elf": original, "patch_sha256": patch.sha256,
+                                  "aot_modules": len(hashes), "groups": groups,
+                                  "runtime_executed": False, "runtime_launch_allowed": False},
+                                 indent=2), flush=True)
+                return 0
+            receipt, projected = projection_report(data, patch,
                                                    args.group, normalize=True, project=True)
             sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
             recomp_hash = shared_ir.digest(recomp)
