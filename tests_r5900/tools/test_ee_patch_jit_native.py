@@ -1,13 +1,16 @@
 """Native VBlank activation of a targeted patched ORC owner vs a patched AOT pair."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from test_ee_patch_vsync import make_elf
-from prepare_ee_patch_jit import stage_replacements
+from prepare_ee_patch_jit import main as patch_main, stage_replacements
+from r5900_layout import game_identity
 from project_ps2_patches import projection_report
 from common.ps2_patches import parse_pnach
 import run_game
@@ -116,4 +119,58 @@ def verify_patch_jit(build, bridge):
         _, state, _ = replay("unpatched-restart", [], env, 2048, 2)
         assert state["gs_fields_started"] == 2
         assert not list(stage.glob("owner-*/accepted.txt"))
+        # Exercise the opt-in startup supervisor with a genuine original
+        # translation receipt and CRC-matched extracted-disc fixture. Redirect
+        # only the canonical cache location, never the authentication code.
+        game, original_identity = game_identity(original)
+        generated = root / "generated"
+        work = generated / game / "ee"
+        run([sys.executable, ROOT / "tools_r5900/run_game.py", original,
+             "--build-dir", build, "--work-dir", work, "--functions=all",
+             "--emit-opt=0", "--emit-jobs=1", "--link-only"])
+        (root / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\original.elf;1\n",
+                                         encoding="ascii")
+        patches = root / "patches"
+        patches.mkdir()
+        (patches / (original_identity["crc"] + ".pnach")).write_bytes(
+            b"[test]\npatch=1,EE,20100040,extended,26100002\n")
+        journal = root / "jit-discovery.json"
+        journal.write_bytes(b"unmodified sentinel")
+
+        def cache_hashes():
+            return {path.relative_to(work).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in work.rglob("*") if path.is_file()}
+
+        before = cache_hashes()
+        assert before
+        startup_report = root / "startup.json"
+        actual_run = subprocess.run
+        launches = []
+
+        def observe(command, **kwargs):
+            if Path(command[0]).resolve() == runner.resolve():
+                launches.append(command)
+                result = actual_run(command + [f"--report={startup_report}"],
+                                    **kwargs, capture_output=True, text=True, timeout=90)
+                assert "EE patch JIT: 1 replacement owners prepared" in result.stdout, result
+                assert result.stdout.count("EE patch VSync: activated") == 1, result
+                return result
+            return actual_run(command, **kwargs)
+
+        argv = ["prepare_ee_patch_jit", str(original), "--patch-dir", str(patches),
+                "--group", "test", "--build-dir", str(build), "--execute",
+                "--bridge", str(bridge), "--disc-folder", str(root),
+                "--max-dispatches", "2048"]
+        with patch.object(sys, "argv", argv), patch.dict(os.environ, env, clear=True), \\
+                patch("prepare_ee_patch_jit.canonical_ee", return_value=work), \\
+                patch("audit_ps2_patch_gameplay.GENERATED_DIR", generated), \\
+                patch("subprocess.run", side_effect=observe):
+            assert patch_main() == 3
+        assert len(launches) == 1 and startup_report.is_file()
+        startup_state = architectural_report(startup_report)
+        assert startup_state["gpr_lo"][16] == 3 and startup_state["gs_fields_started"] == 2
+        assert cache_hashes() == before and journal.read_bytes() == b"unmodified sentinel"
+        assert not Path(next(arg.split("=", 1)[1] for arg in launches[0]
+                             if arg.startswith("--patch-vsync-jit="))).exists()
     print("PASS: native targeted patch JIT / AOT VBlank parity, preactivation and refusal gates")
+    print("PASS: authenticated original AOT startup, isolated patch stage and read-only cache")
