@@ -290,6 +290,12 @@ class PatchJitTest(unittest.TestCase):
             certify_case_pair(a, dict(b, words=[(0x1000, 9), (0x3000, 0x26100002)]),
                               0x1000, {0x1000, 0x3000}, rows, inventory)
 
+    def test_idle_skip_requires_explicit_execution(self):
+        with patch.object(sys, "argv", ["prepare", "game.elf", "--group", "test", "--idle-skip"]):
+            with self.assertRaises(SystemExit) as result:
+                main()
+            self.assertEqual(result.exception.code, 1)
+
     def test_native_cache_requires_explicit_cached_execution(self):
         for args in (["--cache-native"], ["--cache-native", "--cache-stage"],
                      ["--cache-native", "--execute"]):

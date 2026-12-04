@@ -654,6 +654,8 @@ def main():
     parser.add_argument("--disc-folder", type=Path)
     parser.add_argument("--memcard", type=Path)
     parser.add_argument("--window", action="store_true")
+    parser.add_argument("--idle-skip", action="store_true",
+                        help="Opt-in idle skip for unaffected permanent AOT owners")
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
@@ -668,7 +670,8 @@ def main():
                 raise ValueError("--execute requires --bridge and --disc-folder")
             if not 1 <= args.max_dispatches <= 0xffffffff:
                 raise ValueError("invalid dispatch limit")
-        elif args.bridge or args.disc_folder or args.memcard or args.window or args.max_dispatches != 0xffffffff:
+        elif (args.bridge or args.disc_folder or args.memcard or args.window or
+              args.idle_skip or args.max_dispatches != 0xffffffff):
             raise ValueError("runtime options require explicit --execute")
         elf = args.elf.resolve(strict=True)
         recomp = (args.ee_recomp or run_game.native_executable(
@@ -724,6 +727,7 @@ def main():
                 library, native = authenticate_native(elf, work, recomp, runner, bridge)
                 env = baseline_environment(card, dict(os.environ))
                 env["PS2_EE_JIT_LIBRARY"] = str(bridge)
+                env["PS2_IDLE_SKIP"] = "1" if args.idle_skip else "0"
                 env.pop("PS2_EE_ORC_OBJECT_CACHE", None)
             with tempfile.TemporaryDirectory(prefix="ee-patch-jit-preflight-") as temporary:
                 def run(command):
@@ -787,6 +791,7 @@ def main():
                                   "stage_cache": {"enabled": args.cache_stage, "hit": cache_hit,
                                                   "path": str(cache) if cache else None},
                                   "native_object_cache": str(native_cache) if native_cache else None,
+                                  "idle_skip_requested": args.idle_skip,
                                   "native": native, "runtime_executed": False,
                                   "runtime_launch_allowed": args.execute}, indent=2), flush=True)
                 if args.execute:

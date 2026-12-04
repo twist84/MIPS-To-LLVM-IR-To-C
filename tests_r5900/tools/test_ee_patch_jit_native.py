@@ -177,6 +177,7 @@ def verify_patch_jit(build, bridge):
     print("PASS: authenticated original AOT startup, isolated patch stage and read-only cache")
     verify_injected_patch_jit(build, bridge)
     verify_paired_jump_table_jit(build, bridge)
+    verify_patch_jit_idle(build, bridge)
 
 
 def verify_injected_patch_jit(build, bridge):
@@ -398,3 +399,66 @@ def verify_paired_jump_table_jit(build, bridge):
         rejected = run(jit, 2, jit_env)
         assert "EE patch JIT original owner 00100080 refused" in rejected.stderr, rejected.stderr
     print("PASS: paired original/patched missing jump-table cases, unchanged case and VBlank parity")
+
+
+def verify_patch_jit_idle(build, bridge):
+    """An unchanged permanent AOT RAM-poll loop must accelerate identically."""
+    import re
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PS2_", "SDBZ_", "EE_WEBGPU_"))}
+    env.update(PS2_IDLE_SKIP="0", PS2_PROFILE_HORIZON="0", PS2_HOST_AUDIO="0",
+               PS2_EE_DIRECT_DISPATCH="1", PS2_EE_SUCCESSOR_LINKS="1",
+               PS2_RTC_FIXED_UTC="1167609600")
+    recomp = run_game.native_executable(build, "ee_recomp", "Release")
+    runner = run_game.native_executable(build, "ee_game_runner", "Release")
+    with TemporaryDirectory(prefix="ee-native-patch-idle-") as temporary:
+        root = Path(temporary).resolve()
+
+        def run(command, expected=0, settings=env):
+            result = subprocess.run([str(x) for x in command], env=settings,
+                                    capture_output=True, text=True, timeout=120)
+            assert result.returncode == expected, (command, result.returncode,
+                                                    result.stdout, result.stderr)
+            return result
+
+        original = root / "original.elf"
+        make_elf(original, 1, poll=True)
+        receipt, projected = projection_report(
+            original.read_bytes(),
+            parse_pnach(b"[test]\npatch=1,EE,20100040,extended,26100002\n"),
+            ["test"], normalize=True, project=True)
+        ir, objects = root / "ir", root / "objects"
+        library = root / ("original.dll" if sys.platform == "win32" else "original.so")
+        run([recomp, original, ir])
+        run([sys.executable, ROOT / "tools_r5900/verify_ir.py", ir / "*.ll",
+             f"--emit-dir={objects}", "--emit-opt=0", "--jobs=1"])
+        run([sys.executable, ROOT / "tools_r5900/link_native_objects.py",
+             ir / "ee_functions.json", objects, library,
+             "--source-root", ROOT / "r5900", "--data-dispatch"])
+        metadata = json.loads((ir / "ee_functions.json").read_text(encoding="utf-8"))
+        stage = root / "stage"
+        stage_replacements(stage, projected, receipt, metadata, recomp, run)
+        base = [runner, original, library, "--hle-startup", "--kseg-ram",
+                "--sif-poll-limit=2048", "--loop-budget=1000000", "--loop-yield-resumes=16",
+                "--memcard-discard-writes", "--trace",
+                f"--patch-vsync-plan={stage / 'vsync.txt'}", f"--patch-vsync-jit={stage}",
+                "--max-dispatches=512"]
+        states, traces = [], []
+        for idle in ("0", "1"):
+            for ack in stage.glob("*/accepted.txt"):
+                ack.unlink()
+            report = root / f"idle-{idle}.json"
+            settings = dict(env, PS2_EE_JIT_LIBRARY=str(bridge), PS2_IDLE_SKIP=idle)
+            result = run(base + [f"--report={report}"], 3, settings)
+            states.append(architectural_report(report))
+            traces.append([line for line in result.stdout.splitlines() if line.startswith("dispatch=")])
+            if idle == "1":
+                assert "EE patch JIT: idle skip enabled for unaffected permanent AOT entries only" in result.stdout
+                counts = re.search(r"EE idle skip: slices=(\d+) charged_instructions=(\d+) mispredictions=(\d+)",
+                                   result.stderr)
+                assert counts and int(counts[1]) > 0 and int(counts[2]) > 0 and int(counts[3]) == 0, result.stderr
+        assert states[0]["gpr_lo"][16] == 1, states[0]
+        differences = list(report_differences(states[0], states[1]))
+        assert not differences, differences
+        assert traces[0] and traces[0] == traces[1]
+    print("PASS: patch-JIT unaffected permanent AOT polling loop idle acceleration and exact parity")
