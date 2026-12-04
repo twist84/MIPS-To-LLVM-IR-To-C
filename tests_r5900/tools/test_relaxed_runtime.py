@@ -14,6 +14,23 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_late_codegen_mixed_policies(self):
+        import replay_ee_late_codegen_mixed as mixed
+        self.assertEqual(set(mixed.owner_policy("control-O3", mixed.OWNERS).values()), {"control-O3"})
+        self.assertEqual(set(mixed.owner_policy("O2", mixed.OWNERS).values()), {"O2"})
+        policy = mixed.owner_policy("mixed-main-O3", mixed.OWNERS)
+        self.assertEqual({o for o, flag in policy.items() if flag == "control-O3"}, {0x001102b0})
+        policy = mixed.owner_policy("secondary-O2", mixed.OWNERS)
+        self.assertEqual({o for o, flag in policy.items() if flag == "O2"}, {0x001106a0})
+        with self.assertRaises(ValueError):
+            mixed.owner_policy("O2", mixed.OWNERS[:-1])
+        with self.assertRaises(ValueError):
+            mixed.owner_policy("Oz", mixed.OWNERS)
+        rows = list(mixed.matrix([{"entry": 1}, {"entry": 2}], 4, mixed.ARMS))
+        self.assertEqual(len(rows), 32)
+        for entry in (1, 2):
+            self.assertEqual({arm for _, arm, c in rows if c["entry"] == entry}, set(mixed.ARMS))
+
     def test_ee_late_codegen_policies(self):
         import replay_ee_late_codegen as codegen
         self.assertEqual(codegen.ARMS, ("control-O3", "O2", "Os", "Oz", "O3-no-vector"))
