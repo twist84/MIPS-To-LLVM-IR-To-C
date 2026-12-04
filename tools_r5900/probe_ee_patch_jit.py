@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Read-only targeted CFG probe for missing original owners and injected patches.
+
+The isolated lifts are evidence, not admission certificates. No native code is
+executed, no permanent IR is generated, and no discovery journal is updated.
+"""
+import argparse
+import json
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+from prepare_ee_patch_jit import owner_inventory
+from audit_ps2_patch_gameplay import production_inventory
+from common.elf_patch_projection import load_segments
+from common.ps2_patches import discover_pnach, parse_pnach
+from ee_jit_discovery import DiscoveryJournal
+from ee_live_jit import stage_miss
+from project_ps2_patches import identity, projection_report
+from r5900_layout import RUNTIME_DIR, WORKSPACE_DIR, canonical_ee, game_identity
+import run_game
+import shared_ee_ir as shared_ir
+
+
+def address(pc):
+    return f"0x{pc:08X}"
+
+
+def direct_target(pc, word):
+    if word >> 26 in (2, 3):
+        return ((pc + 4) & 0xf0000000) | ((word & 0x03ffffff) << 2)
+    return None
+
+
+def candidate_entries(data, segments, pc, all_words, max_candidates=8):
+    """Find bounded candidate roots, without declaring any of them executable entries."""
+    lower = pc
+    while lower >= 4 and pc - lower < 0x1000 and lower - 4 not in all_words:
+        lower -= 4
+    matches = [s for s in segments if s.flags & 1 and
+               s.address <= pc and pc + 4 <= s.address + s.filesz]
+    if len(matches) != 1:
+        raise ValueError("missing or ambiguous executable segment")
+    lower = max(lower, (matches[0].address + 3) & ~3)
+    edges = {}
+    for segment in segments:
+        if not segment.flags & 1:
+            continue
+        skip = (-segment.address) & 3
+        length = (segment.filesz - skip) & ~3
+        if length <= 0:
+            continue
+        base = segment.address + skip
+        raw = memoryview(data)[segment.offset + skip:segment.offset + skip + length]
+        for index, (word,) in enumerate(struct.iter_unpack("<I", raw)):
+            if word >> 26 not in (2, 3):
+                continue
+            source = base + index * 4
+            target = direct_target(source, word)
+            if not lower <= target <= pc or target in all_words:
+                continue
+            # Only rank instructions already owned by the authenticated AOT
+            # inventory. Raw executable-segment data is not entry evidence.
+            if source not in all_words:
+                continue
+            entry = edges.setdefault(target, {"jal": [], "j": []})
+            entry["jal" if word >> 26 == 3 else "j"].append(source)
+    ranked = sorted(edges, key=lambda target: (not edges[target]["jal"], -target))
+    # The beginning of the unowned gap is a heuristic, never a verified entry.
+    # Reserve one slot for it even when many direct references are present.
+    selected = ranked[:max_candidates]
+    if lower not in selected and lower < pc:
+        selected = selected[:max_candidates - 1] + [lower]
+    return [{"entry": target, "gap_start_heuristic": target == lower,
+             "jal_sources": sorted(edges.get(target, {}).get("jal", [])),
+             "j_sources": sorted(edges.get(target, {}).get("j", []))}
+            for target in selected]
+
+
+def describe_lift(record, entry, changed, inventory):
+    owners, all_blocks, all_words = inventory
+    words = {pc for pc, _ in record["words"]}
+    blocks = set(record["blocks"])
+    word_owners = set().union(*(all_words.get(pc, set()) for pc in words))
+    block_owners = set().union(*(all_blocks.get(pc, set()) for pc in blocks))
+    result = {"entry": address(entry), "word_count": len(words),
+              "block_count": len(blocks),
+              "covered_changed_words": [address(pc) for pc in sorted(words & changed)],
+              "aot_instruction_owners": [address(pc) for pc in sorted(word_owners)],
+              "aot_dispatch_owners": [address(pc) for pc in sorted(block_owners)],
+              "unowned_instruction_count": sum(pc not in all_words for pc in words),
+              "unowned_dispatch_entries": [address(pc) for pc in sorted(blocks)
+                                           if pc not in all_blocks],
+              "ir_sha256": record["ir_sha256"]}
+    if entry in owners:
+        _, old_words, old_blocks = owners[entry]
+        result.update(added_words=[address(pc) for pc in sorted(words - old_words)],
+                      lost_words=[address(pc) for pc in sorted(old_words - words)],
+                      added_blocks=[address(pc) for pc in sorted(blocks - old_blocks)],
+                      lost_blocks=[address(pc) for pc in sorted(old_blocks - blocks)])
+    return result
+
+
+def probe(folder, elf, data, projected, receipt, metadata, recomp):
+    inventory = owner_inventory(metadata)
+    _, all_blocks, all_words = inventory
+    changed = {int(row["address"], 0) for row in receipt["writes"]
+               if row["old_word"] != row["new_word"]}
+    rows = {int(row["address"], 0): row for row in receipt["writes"]}
+    if (not changed or any(row["timing"] != 1 or row["status"] != "file_backed" or
+                           row.get("executable") is not True for row in rows.values())):
+        raise ValueError("probe requires timing-1 executable writes")
+    projected_elf = folder / "projected.elf"
+    projected_elf.write_bytes(projected)
+    if identity(projected) != receipt["projected_elf"]:
+        raise ValueError("projected ELF identity differs")
+    original_reader = DiscoveryJournal(folder / "unused-original.json", elf, {})
+    projected_reader = DiscoveryJournal(folder / "unused-projected.json", projected_elf, {})
+    if original_reader.image != data:
+        raise ValueError("original ELF changed")
+    segments, _ = load_segments(data)
+    affected = set().union(*(all_words.get(pc, set()) for pc in changed))
+    if len(affected) > 128:
+        raise ValueError("affected owner budget exceeded")
+    redirects = []
+    injected = set()
+    missing = sorted(pc for pc in changed if pc not in all_words)
+    missing_original = [pc for pc in missing if int(rows[pc]["old_word"], 0) != 0]
+    if len(missing_original) > 16:
+        raise ValueError("missing original word probe budget exceeded")
+    for pc in sorted(changed):
+        row = rows[pc]
+        target = direct_target(pc, int(row["new_word"], 0))
+        if target is None:
+            continue
+        old_target = direct_target(pc, int(row["old_word"], 0))
+        if target == old_target:
+            continue
+        redirects.append({"source": address(pc), "target": address(target),
+                          "old_target": address(old_target) if old_target is not None else None,
+                          "source_aot_owners": [address(x) for x in sorted(all_words.get(pc, ()))],
+                          "target_aot_dispatch_owners": [address(x) for x in sorted(all_blocks.get(target, ()))]})
+        if target in rows and target not in all_words and target in changed:
+            injected.add(target)
+
+    def run(command):
+        result = subprocess.run([str(arg) for arg in command], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=120, check=False)
+        if result.returncode:
+            raise ValueError("isolated lift failed: " + result.stdout.decode("utf-8", "replace")[-2000:])
+
+    cache = {}
+
+    def lift(entry, arm):
+        key = (entry, arm)
+        if key not in cache:
+            image, reader = ((elf, original_reader) if arm == "original" else
+                             (projected_elf, projected_reader))
+            try:
+                record = stage_miss(folder / f"{arm}-{entry:08x}", entry, recomp,
+                                    image, folder / "unused-metadata.json", set(),
+                                    reader, run, shared_ir.module_path)
+                cache[key] = describe_lift(record, entry, changed, inventory)
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError,
+                    subprocess.SubprocessError) as error:
+                cache[key] = {"entry": address(entry), "error": str(error)}
+        return cache[key]
+
+    replacements = [{"entry": address(entry), "original": lift(entry, "original"),
+                     "projected": lift(entry, "projected")} for entry in sorted(affected)]
+    injected_lifts = [lift(entry, "projected") for entry in sorted(injected)]
+    missing_lifts = []
+    for pc in missing_original:
+        candidates = candidate_entries(data, segments, pc, all_words)
+        evidence = []
+        for candidate in candidates:
+            entry = candidate["entry"]
+            original = lift(entry, "original")
+            row = {"entry": address(entry), "gap_start_heuristic": candidate["gap_start_heuristic"],
+                   "jal_sources": [address(x) for x in candidate["jal_sources"]],
+                   "j_sources": [address(x) for x in candidate["j_sources"]],
+                   "original": original}
+            if address(pc) in original.get("covered_changed_words", []):
+                row["projected"] = lift(entry, "projected")
+            evidence.append(row)
+        missing_lifts.append({"address": address(pc), "candidates": evidence})
+    return {"redirects": redirects, "missing_original_words": missing_lifts,
+            "unowned_zero_to_nonzero_words": [address(pc) for pc in missing
+                                              if int(rows[pc]["old_word"], 0) == 0],
+            "replacement_lifts": replacements, "injected_target_lifts": injected_lifts}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("elf", type=Path)
+    parser.add_argument("--group", action="append", required=True)
+    parser.add_argument("--patch-dir", type=Path, default=RUNTIME_DIR / "patches")
+    parser.add_argument("--build-dir", type=Path, default=WORKSPACE_DIR / "build")
+    args = parser.parse_args()
+    try:
+        elf = args.elf.resolve(strict=True)
+        recomp = run_game.native_executable(args.build_dir, "ee_recomp", "Release").resolve(strict=True)
+        game, original = game_identity(elf)
+        work = canonical_ee(elf, claim=False)
+        if not work.is_dir() or work.resolve(strict=True) != work:
+            raise ValueError("existing original AOT cache required")
+        with shared_ir.ir_lock(work):
+            data = elf.read_bytes()
+            path = discover_pnach(args.patch_dir, original["crc"])
+            if path is None or identity(data) != original:
+                raise ValueError("no matching original ELF/PNACH")
+            raw = path.read_bytes()
+            receipt, projected = projection_report(data, parse_pnach(raw), args.group,
+                                                   normalize=True, project=True)
+            sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+            recomp_hash = shared_ir.digest(recomp)
+            metadata, hashes, _ = production_inventory(elf, game, sources, recomp_hash, [])
+            with tempfile.TemporaryDirectory(prefix="ee-patch-cfg-probe-") as temporary:
+                result = probe(Path(temporary), elf, data, projected, receipt, metadata, recomp)
+            after, after_hashes, _ = production_inventory(elf, game, sources, recomp_hash, [])
+            if (metadata != after or hashes != after_hashes or elf.read_bytes() != data or
+                    path.read_bytes() != raw or discover_pnach(args.patch_dir, original["crc"]) != path or
+                    shared_ir.digest(recomp) != recomp_hash or
+                    run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources):
+                raise ValueError("patch CFG probe inputs changed")
+            print(json.dumps({"schema": "ee-patch-jit-cfg-probe-v1", "projection": receipt,
+                              "aot_modules": len(hashes), **result,
+                              "runtime_executed": False, "runtime_launch_allowed": False},
+                             indent=2), flush=True)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"Patch CFG probe refused: {error}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
