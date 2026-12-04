@@ -15,6 +15,7 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -186,6 +187,7 @@ struct s_ee_orc_session
     std::unordered_map<std::string, uintptr_t> m_imports;
     std::unordered_map<uint32_t, s_entry> m_entries;
     size_t m_ir_bytes = 0;
+    std::chrono::steady_clock::duration m_materialization{};
 };
 
 extern "C" s_ee_orc_session* ee_orc_create(
@@ -325,6 +327,7 @@ extern "C" uintptr_t ee_orc_compile(
             return 0;
         }
     }
+    const auto started = std::chrono::steady_clock::now();
     auto context = std::make_unique<llvm::LLVMContext>();
     llvm::SMDiagnostic diagnostic;
     auto buffer = llvm::MemoryBuffer::getMemBufferCopy(llvm::StringRef(ir, ir_size));
@@ -409,6 +412,7 @@ extern "C" uintptr_t ee_orc_compile(
     const uintptr_t value = static_cast<uintptr_t>(address->getValue());
     session->m_entries.emplace(pc, s_entry{symbol, std::string(ir, ir_size), value, tracker});
     session->m_ir_bytes += ir_size;
+    session->m_materialization += std::chrono::steady_clock::now() - started;
     return value;
 }
 
@@ -431,8 +435,9 @@ extern "C" void ee_orc_destroy(s_ee_orc_session* session)
     if (session != nullptr && session->m_object_cache)
     {
         const auto& cache = *session->m_object_cache;
-        std::printf("EE ORC object cache: hits=%zu misses=%zu writes=%zu\n",
-                    cache.m_hits, cache.m_misses, cache.m_writes);
+        std::printf("EE ORC object cache: hits=%zu misses=%zu writes=%zu materialization_seconds=%.6f\n",
+                    cache.m_hits, cache.m_misses, cache.m_writes,
+                    std::chrono::duration<double>(session->m_materialization).count());
     }
     delete session;
 }

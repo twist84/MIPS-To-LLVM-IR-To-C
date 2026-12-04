@@ -290,6 +290,14 @@ class PatchJitTest(unittest.TestCase):
             certify_case_pair(a, dict(b, words=[(0x1000, 9), (0x3000, 0x26100002)]),
                               0x1000, {0x1000, 0x3000}, rows, inventory)
 
+    def test_native_cache_requires_explicit_cached_execution(self):
+        for args in (["--cache-native"], ["--cache-native", "--cache-stage"],
+                     ["--cache-native", "--execute"]):
+            with patch.object(sys, "argv", ["prepare", "game.elf", *args]):
+                with self.assertRaises(SystemExit) as result:
+                    main()
+                self.assertEqual(result.exception.code, 1)
+
     def test_content_addressed_stage_roundtrip_and_refusal(self):
         from prepare_ee_patch_jit import (json_digest, publish_stage_cache,
                                           restore_stage_cache, stage_cache_identity)
