@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE = ROOT / "foundation-windows-inputs.zip"
 RECEIPT = "foundation-windows-receipt.json"
 FILES = (
+    "build-ee-orc-windows/ee_orc/ee_orc_native.dll",
     "build-llvm-to-c-windows/llvm_to_c/llvm_to_c.exe",
     "build-llvm-to-c-windows/llvm_to_c/llvm_to_c_iop_fixture.exe",
     *("build-ee-windows/r5900/" + name for name in (

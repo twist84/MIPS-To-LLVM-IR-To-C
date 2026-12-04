@@ -56,3 +56,5 @@ The parent pins R5900 c8abcaf6f2edeb46e07e4f58bf3d3da8d9d6a5ac. Set PS2_EE_JIT_L
 ## End-to-end synthetic gate
 
 The foundation Linux live-expansion shard compares complete AOT, live native ORC on a deliberately missing synthetic callee, and a subsequent launch promoting its journal. It checks state traces, architectural reports and unchanged first-session AOT IR/object/cache/library hashes. Windows SDK build runs the native bridge callback test; retail admission and platform-specific live execution still need validation.
+
+The Windows foundation build also packages the native ORC DLL in the existing revision/hash-pinned archive, and the Windows live-expansion shard runs the same three-way synthetic test. No development SDK is required for the normal AOT path or for consuming a qualified, matching prebuilt bridge.

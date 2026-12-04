@@ -648,6 +648,8 @@ jobs:
         shell: pwsh
         run: |
           cmake -S . -B build-ee-orc-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_C_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang.exe" `
+            "-DCMAKE_CXX_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" `
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON `
             "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
