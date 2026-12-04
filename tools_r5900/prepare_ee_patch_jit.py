@@ -601,7 +601,7 @@ def authenticate_native(elf, work, recomp, runner, bridge):
     library = work / ("game-translated.dll" if os.name == "nt" else
                       "libgame-translated.dylib" if sys.platform == "darwin" else
                       "libgame-translated.so")
-    for path in (receipt, marker, library, runner, bridge):
+    for path in (receipt, marker, library, runner, *([bridge] if bridge is not None else [])):
         if not path.is_file() or path.is_symlink():
             raise ValueError("missing or redirected native patch input: " + str(path))
     inputs = run_game.translation_inputs(elf, recomp, run_game.SOURCE_DIR)
@@ -613,7 +613,7 @@ def authenticate_native(elf, work, recomp, runner, bridge):
                      "library_sha256": validated["library_sha256"],
                      "metadata_sha256": validated["metadata_sha256"],
                      "runner_sha256": shared_ir.digest(runner),
-                     "bridge_sha256": shared_ir.digest(bridge),
+                     "bridge_sha256": shared_ir.digest(bridge) if bridge is not None else None,
                      "emit_opt": emit_opt}
 
 
@@ -753,7 +753,7 @@ def certify_toggle_fields(fields, receipt, records):
 
 
 def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=False,
-                      data_plan=None, toggle_fields=(), data_toggle_fields=()):
+                      data_plan=None, toggle_fields=(), data_toggle_fields=(), overlay=None):
     if not 1 <= max_dispatches <= 0xffffffff:
         raise ValueError("invalid dispatch limit")
     command = [str(runner), str(elf), str(library),
@@ -767,6 +767,8 @@ def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=
         command.append(f"--patch-data-vsync-plan={data_plan}")
     command.extend(f"--patch-jit-toggle-field={field}" for field in toggle_fields)
     command.extend(f"--patch-data-toggle-field={field}" for field in data_toggle_fields)
+    if overlay is not None:
+        command.append(f"--patch-aot-overlay={overlay}")
     if window:
         command.append("--gs-webgpu-window")
     return command
@@ -789,6 +791,8 @@ def main():
                         help="Reuse a content-addressed private IR/plan generation")
     parser.add_argument("--build-overlay", action="store_true",
                         help="Build-only sparse native AOT libraries from certified staged IR")
+    parser.add_argument("--use-overlay", action="store_true",
+                        help="Execute authenticated sparse native AOT instead of ORC (isolated V1/paired V3)")
     parser.add_argument("--overlay-opt", type=int, choices=range(4), default=0)
     parser.add_argument("--audit-groups", action="store_true",
                         help="Read-only exact group names and AOT instruction ownership")
@@ -813,8 +817,12 @@ def main():
         if args.build_overlay and (not args.cache_stage or args.execute or args.audit_groups or
                                    args.data_group):
             raise ValueError("--build-overlay requires --cache-stage and executable-only non-executing preflight")
-        if args.overlay_opt != 0 and not args.build_overlay:
-            raise ValueError("--overlay-opt requires --build-overlay")
+        if args.use_overlay and (not args.execute or not args.cache_stage or args.build_overlay or
+                                 args.cache_native or args.allow_injected or args.data_group or
+                                 args.discover_misses or args.bridge is not None):
+            raise ValueError("--use-overlay requires isolated executable-only --execute --cache-stage without ORC")
+        if args.overlay_opt != 0 and not (args.build_overlay or args.use_overlay):
+            raise ValueError("--overlay-opt requires --build-overlay or --use-overlay")
         if args.toggle_field and (not args.execute or args.data_group or args.discover_misses or
                                   args.allow_injected):
             raise ValueError("--toggle-field requires isolated executable-only same-CFG execution")
@@ -833,8 +841,8 @@ def main():
         if not args.group and not args.audit_groups:
             raise ValueError("select at least one --group or use --audit-groups")
         if args.execute:
-            if args.bridge is None or args.disc_folder is None:
-                raise ValueError("--execute requires --bridge and --disc-folder")
+            if (args.bridge is None and not args.use_overlay) or args.disc_folder is None:
+                raise ValueError("--execute requires --disc-folder and --bridge unless using sparse AOT")
             if not 1 <= args.max_dispatches <= 0xffffffff:
                 raise ValueError("invalid dispatch limit")
         elif (args.bridge or args.disc_folder or args.memcard or args.window or
@@ -890,13 +898,16 @@ def main():
                     raise ValueError("disc boot ELF differs from authenticated ELF")
                 runner = run_game.native_executable(
                     args.build_dir, "ee_game_runner", "Release").resolve(strict=True)
-                bridge = args.bridge.resolve(strict=True)
+                bridge = args.bridge.resolve(strict=True) if args.bridge is not None else None
                 card = args.memcard.resolve(strict=True) if args.memcard else None
                 if card is not None and (not card.is_file() or card.stat().st_size != 8650752):
                     raise ValueError("raw PS2 memory card required")
                 library, native = authenticate_native(elf, work, recomp, runner, bridge)
                 env = baseline_environment(card, dict(os.environ))
-                env["PS2_EE_JIT_LIBRARY"] = str(bridge)
+                if bridge is not None:
+                    env["PS2_EE_JIT_LIBRARY"] = str(bridge)
+                else:
+                    env.pop("PS2_EE_JIT_LIBRARY", None)
                 env["PS2_IDLE_SKIP"] = "1" if args.idle_skip else "0"
                 env.pop("PS2_EE_ORC_OBJECT_CACHE", None)
             with tempfile.TemporaryDirectory(prefix="ee-patch-jit-preflight-") as temporary:
@@ -952,8 +963,15 @@ def main():
                     if not cache_hit:
                         publish_stage_cache(cache, stage, cache_inputs, records)
                 overlay = None
-                if args.build_overlay:
-                    from ee_patch_aot_overlay import build_sparse_overlay
+                private_overlay = None
+                if args.build_overlay or args.use_overlay:
+                    from ee_patch_aot_overlay import build_sparse_overlay, copy_private_overlay
+
+                    if args.use_overlay and any(
+                            "original_pair" not in record and
+                            (record["original_owner"] != record["entry"] or record["new_blocks"])
+                            for record in records):
+                        raise ValueError("sparse AOT execution refuses unpaired dispatch additions")
 
                     def validate_overlay():
                         current, current_hashes, _ = production_inventory(
@@ -972,6 +990,11 @@ def main():
                     overlay = build_sparse_overlay(
                         stage, records, RUNTIME_DIR / game / "patch-aot-overlays",
                         cache_inputs, files, args.overlay_opt, validate_overlay)
+                    if args.use_overlay:
+                        private_overlay = Path(temporary) / "native-overlay"
+                        copy_private_overlay(overlay, private_overlay)
+                        if authenticate_native(elf, work, recomp, runner, bridge) != (library, native):
+                            raise ValueError("original native library changed during sparse overlay preparation")
                 native_cache = None
                 if args.cache_native:
                     native_cache = (RUNTIME_DIR / game / "patch-jit-native" /
@@ -1004,7 +1027,8 @@ def main():
                 if args.execute:
                     command = patch_jit_command(runner, elf, library, stage, disc,
                                                 args.max_dispatches, args.window, data_path,
-                                                args.toggle_field, args.data_toggle_field)
+                                                args.toggle_field, args.data_toggle_field,
+                                                overlay=private_overlay)
                     if data_path is not None and data_path.read_bytes() != data_plan:
                         raise ValueError("private RAM plan changed before launch")
                     if args.discover_misses:

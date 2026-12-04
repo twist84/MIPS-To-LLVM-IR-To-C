@@ -434,6 +434,46 @@ def verify_paired_jump_table_jit(build, bridge):
         assert cold["projected_owners"] == cold["original_paired_owners"] == 2
         generation = Path(cold["path"])
         assert len(list(generation.iterdir())) == 3
+
+        # Reuse the exact admission plan and permanent AOT library, without
+        # an ORC bridge. Check both active and inactive paired targets.
+        from ee_patch_aot_overlay import copy_private_overlay, library_name
+        private = root / "native-overlay"
+        copy_private_overlay(warm, private)
+        overlay = jit + [f"--patch-aot-overlay={private}"]
+        for budget, expected in ((128, 1), (2048, 7)):
+            a, a_state, a_log = replay(f"overlay-aot-{budget}", control, env, budget, expected)
+            b, b_state, b_log = replay(f"overlay-native-{budget}", overlay, env, budget, expected)
+            assert not list(report_differences(a_state, b_state))
+            trace = trace_comparison(a_log, b_log)
+            assert trace["common_samples"] and not trace["different_common_samples"] and not trace["unpaired_samples"], trace
+            assert "EE sparse AOT: 2 projected owners admitted, paired=1" in b.stdout
+            assert b.stdout.count("EE patch VSync: activated") == (1 if budget == 2048 else 0)
+        a, a_state, a_log = replay("overlay-original-aot", unpatched, env, 2048, 6)
+        b, b_state, b_log = replay("overlay-original-native", overlay + ["--patch-jit-toggle-field=2"],
+                                   env, 2048, 6)
+        assert not list(report_differences(a_state, b_state))
+        trace = trace_comparison(a_log, b_log)
+        assert trace["common_samples"] and not trace["different_common_samples"] and not trace["unpaired_samples"], trace
+        assert "EE patch JIT toggle: field=2 active=0" in b.stdout
+        assert "EE patch JIT toggle summary: completed=1 requested=1" in b.stdout
+        for ack in stage.glob("*/accepted.txt"):
+            ack.unlink()
+        original_native = private / library_name("original")
+        original_raw = original_native.read_bytes()
+        original_native.unlink()
+        refused = run(overlay, 2, env)
+        assert "EE patch VSync: activated" not in refused.stdout
+        assert "cannot load sparse AOT library" in refused.stderr
+        original_native.write_bytes(original_raw)
+        projected_native = private / library_name("projected")
+        projected_native.write_bytes(libraries["base"].read_bytes())
+        refused = run(overlay, 2, env)
+        assert "EE patch VSync: activated" not in refused.stdout
+        assert "sparse AOT entry missing" in refused.stderr
+        validate_overlay()
+        print("PASS: sparse native AOT runtime admission, original/projected parity and missing owner refusal")
+
         library = generation / next(iter(cold["libraries"]))
         raw_library = library.read_bytes()
         library.write_bytes(raw_library + b"corrupt")

@@ -48,7 +48,14 @@ class PatchJitTest(unittest.TestCase):
                         [first, dict(paired, original_pair=dict(paired["original_pair"], blocks=[]))]):
             with self.assertRaises(ValueError):
                 overlay_inventory(records)
-        for args in (["--build-overlay"],
+        command = patch_jit_command("runner", "original", "library", Path("stage"),
+                                    "disc", 128, overlay=Path("native-overlay"))
+        self.assertIn("--patch-aot-overlay=native-overlay", command)
+        for args in (["--use-overlay"],
+                     ["--use-overlay", "--execute", "--cache-stage", "--allow-injected"],
+                     ["--use-overlay", "--execute", "--cache-stage", "--cache-native"],
+                     ["--use-overlay", "--execute", "--cache-stage", "--bridge", "bridge.dll"],
+                     ["--build-overlay"],
                      ["--build-overlay", "--cache-stage", "--execute"],
                      ["--build-overlay", "--cache-stage", "--data-group", "ram"],
                      ["--overlay-opt", "2"]):

@@ -199,3 +199,21 @@ def build_sparse_overlay(stage, records, cache_root, stage_inputs, stage_files, 
             "original_paired_owners": len(arms.get("original", [])),
             "libraries": files, "library_bytes": sum(row["size_bytes"] for row in files.values()),
             "seconds": time.monotonic() - started, "runtime_qualified": False}
+
+
+def copy_private_overlay(result, destination):
+    """Copy only the hash-verified libraries to the isolated runner session."""
+    source = Path(result["path"])
+    files = result["libraries"]
+    expected = {library_name("projected")}
+    if result["original_paired_owners"]:
+        expected.add(library_name("original"))
+    if set(files) != expected:
+        raise ValueError("private sparse overlay partition differs")
+    destination.mkdir()
+    for name, record in files.items():
+        path = checked(source, name)
+        target = destination / name
+        shutil.copyfile(path, target)
+        if record != {"sha256": digest(target), "size_bytes": target.stat().st_size}:
+            raise ValueError("private sparse overlay library hash differs: " + name)
