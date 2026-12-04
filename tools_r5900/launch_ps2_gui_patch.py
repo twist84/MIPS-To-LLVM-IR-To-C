@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 import audit_ps2_patch_spans as audit
@@ -142,6 +143,50 @@ def command_for(runner, pair, data_plan, disc, executable, libraries=None):
     return command
 
 
+def hybrid_command(args, elf, disc, directory, runner, card, executable, ram):
+    require(bool(executable), "Hybrid patch launch requires an executable selection; use Authenticated for RAM-only.")
+    require(not args.prepare_missing, "Hybrid modes prepare sparse artifacts automatically.")
+    require(0 <= args.discover_misses <= 128, "Ordinary discovery budget must be 0–128.")
+    if args.mode == "sparse-aot":
+        require(not ram and not args.discover_misses and not args.data_toggle_field and args.bridge is None,
+                "Sparse AOT requires executable-only selection without ORC or ordinary discovery.")
+    if args.toggle_field:
+        require(not ram and not args.discover_misses and not args.data_toggle_field,
+                "Executable toggles require isolated same-CFG execution without RAM or discovery.")
+    if args.data_toggle_field:
+        require(bool(ram) and not args.discover_misses and not args.toggle_field,
+                "RAM toggles require RAM groups and fixed executable code without discovery.")
+    command = [sys.executable, str(Path(__file__).with_name("prepare_ee_patch_jit.py")),
+               str(elf), "--patch-dir", str(directory), "--catalogue-key", args.catalogue_key,
+               "--runner", str(runner), "--execute", "--disc-folder", str(disc),
+               "--window", "--cache-stage", "--allow-jump-tables"]
+    if args.mode == "sparse-aot":
+        command.append("--use-overlay")
+    else:
+        require(args.mode == "hybrid-jit" and args.bridge is not None,
+                "Hybrid JIT requires a native ORC bridge.")
+        bridge = args.bridge.resolve(strict=True)
+        require(bridge.is_file(), "Choose an existing native ORC bridge.")
+        command += ["--bridge", str(bridge), "--cache-native"]
+        if not args.toggle_field:
+            command.append("--allow-injected")
+        if args.discover_misses:
+            command += ["--discover-misses", str(args.discover_misses)]
+    for name in executable:
+        command.append("--group=" + name)
+    for name in ram:
+        command.append("--data-group=" + name)
+    for field in args.toggle_field:
+        command += ["--toggle-field", str(field)]
+    for field in args.data_toggle_field:
+        command += ["--data-toggle-field", str(field)]
+    if args.idle_skip:
+        command.append("--idle-skip")
+    if card is not None:
+        command += ["--memcard", str(card)]
+    return command
+
+
 def run(args):
     disc = args.disc_folder.resolve(strict=True)
     elf = resolve_boot_elf(disc).resolve(strict=True)
@@ -157,6 +202,12 @@ def run(args):
     card = args.memcard.resolve(strict=True) if args.memcard else None
     if card is not None:
         require(card.is_file() and card.stat().st_size == 8650752, "raw PS2 memory card required")
+    if args.mode in ("hybrid-jit", "sparse-aot"):
+        runner = args.runner.resolve(strict=True)
+        require(runner.is_file(), "choose an existing native runner in Direct command")
+        command = hybrid_command(args, elf, disc, directory, runner, card, executable, ram)
+        print("Preparing sparse patch selection (existing original AOT required).", flush=True)
+        return subprocess.run(command, env=baseline_environment(card, parent), check=False).returncode
     accepted = libraries = evidence = native_dir = guest_dir = source = None
     if args.mode == "optimized":
         require(executable and ram and card is not None,
@@ -233,14 +284,23 @@ def main():
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--memcard", type=Path)
     parser.add_argument("--catalogue-key", required=True)
-    parser.add_argument("--mode", choices=("authenticated", "optimized"), required=True)
+    parser.add_argument("--mode", choices=("authenticated", "optimized", "hybrid-jit", "sparse-aot"), required=True)
+    parser.add_argument("--bridge", type=Path)
+    parser.add_argument("--discover-misses", type=int, default=0)
+    parser.add_argument("--toggle-field", type=int, action="append", default=[])
+    parser.add_argument("--data-toggle-field", type=int, action="append", default=[])
+    parser.add_argument("--idle-skip", action="store_true")
     parser.add_argument("--group", action="append", required=True)
     parser.add_argument("--prepare-missing", action="store_true")
 
     args = parser.parse_args()
     try:
         require(not args.prepare_missing or args.mode == "authenticated",
-                "optimized mode cannot compile replacement artifacts")
+                "only Authenticated mode uses full-pair preparation")
+        require(args.mode in ("hybrid-jit", "sparse-aot") or not
+                (args.bridge or args.discover_misses or args.toggle_field or
+                 args.data_toggle_field or args.idle_skip),
+                "hybrid options require a hybrid launch mode")
         return run(args)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         print("GUI patch launch refused:", error, flush=True)

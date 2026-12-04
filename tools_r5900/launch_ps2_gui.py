@@ -54,6 +54,40 @@ NUMERIC_SETTINGS = {
 }
 COMMAND_TOOLS = ("Boot session", "Game runner (Python)", "Native runner")
 
+PATCH_LAUNCH_MODES = {
+    "Unpatched": None,
+    "Authenticated": "authenticated",
+    "Optimized (retained)": "optimized",
+    "Hybrid JIT": "hybrid-jit",
+    "Sparse AOT": "sparse-aot",
+    "Unpatched (ORC JIT)": None,
+}
+HYBRID_PATCH_MODES = ("Hybrid JIT", "Sparse AOT")
+
+
+def parse_hybrid_fields(value):
+    if not value.strip():
+        return []
+    parts = [part.strip() for part in value.split(",")]
+    if any(not part.isascii() or not part.isdecimal() for part in parts):
+        raise ValueError("Toggle fields must be comma-separated whole numbers.")
+    fields = [int(part) for part in parts]
+    if (len(fields) > 64 or any(not 2 <= field <= 0xffffffff for field in fields)
+            or fields != sorted(set(fields))):
+        raise ValueError("Toggle fields must be strictly increasing, from 2 to 4294967295 (maximum 64).")
+    return fields
+
+
+def configure_unpatched_jit(env, bridge, mode, window, resume, overlays):
+    if mode != "Full replay" or not window or not resume or not overlays:
+        raise ValueError("Unpatched ORC JIT requires Full replay, game window and live cache-miss resume with fast overlays.")
+    bridge = Path(bridge).expanduser().resolve(strict=True)
+    if not bridge.is_file():
+        raise ValueError("Choose an existing native ORC bridge.")
+    env.update(PS2_EE_JIT_LIBRARY=str(bridge), PS2_EE_DIRECT_DISPATCH="1",
+               PS2_SKIP_HEADLESS_EXPANSION="1")
+
+
 DIAGNOSTIC_SETTINGS = {
     "Watch guest word": ("PS2_WATCH_WORD", "word"),
     "Trace guest stores": ("PS2_TRACE_STORE", "word"),
@@ -788,6 +822,11 @@ class Launcher(ttk.Frame):
         # Saved selections never constitute launch consent.
         self.patch_launch_mode = tk.StringVar(value="Unpatched")
         self.patch_prepare_missing = tk.BooleanVar(value=False)
+        self.hybrid_bridge = tk.StringVar(value=str(ROOT / "build-ee-orc" / "ee_orc" / "ee_orc_native.dll"))
+        self.hybrid_discovery = tk.StringVar(value="0")
+        self.hybrid_toggle = tk.StringVar(value="")
+        self.hybrid_data_toggle = tk.StringVar(value="")
+        self.hybrid_idle = tk.BooleanVar(value=True)
         self.patch_status = tk.StringVar(value="Refresh to inspect the selected game's PNACH.")
         self.disc = self.fields["disc"]
         self.card = self.fields["card"]
@@ -1129,15 +1168,41 @@ class Launcher(ttk.Frame):
             row=5, column=0, columnspan=3, sticky="w")
         ttk.Label(page, text="Patch launch mode").grid(row=6, column=0, sticky="w", pady=(6, 0))
         ttk.Combobox(page, textvariable=self.patch_launch_mode,
-                     values=("Unpatched", "Authenticated", "Optimized (retained)"),
+                     values=tuple(PATCH_LAUNCH_MODES),
                      state="readonly").grid(row=6, column=1, sticky="ew", pady=(6, 0))
         ttk.Label(page, text="Authenticated: existing runner (Direct command executable). "
-                  "Optimized: accepted retained experiment binaries. Both use live input, "
+                  "Optimized: accepted retained experiment binaries. Hybrid JIT: sparse cached IR and ORC objects. "
+                  "Sparse AOT: cached native libraries, executable-only without injected code. "
+                  "Unpatched (ORC JIT): Full replay with existing cache. Patched modes use live input, "
                   "unlimited speed, disabled audio and discard memory card writes.",
                   wraplength=720).grid(row=7, column=0, columnspan=3, sticky="w", pady=(4, 0))
         ttk.Checkbutton(page, text="Prepare missing executable selections (Authenticated mode only)",
                         variable=self.patch_prepare_missing).grid(
             row=8, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(page, text="Native ORC bridge").grid(row=9, column=0, sticky="w")
+        ttk.Entry(page, textvariable=self.hybrid_bridge).grid(row=9, column=1, sticky="ew")
+
+        def browse_bridge():
+            selected = filedialog.askopenfilename(parent=self)
+            if selected:
+                self.hybrid_bridge.set(selected)
+
+        ttk.Button(page, text="Browse", command=browse_bridge).grid(row=9, column=2)
+        for row, label, value in (
+            (10, "Ordinary discovery budget (JIT only)", self.hybrid_discovery),
+            (11, "Executable toggle fields", self.hybrid_toggle),
+            (12, "RAM pause/resume fields (JIT only)", self.hybrid_data_toggle),
+        ):
+            ttk.Label(page, text=label).grid(row=row, column=0, sticky="w")
+            ttk.Entry(page, textvariable=value).grid(row=row, column=1, sticky="ew")
+        ttk.Checkbutton(page, text="Accelerate unaffected AOT polling loops (hybrid modes)",
+                        variable=self.hybrid_idle).grid(row=13, column=0, columnspan=3, sticky="w")
+        ttk.Label(page, text="Hybrid modes prepare only affected code and reuse authenticated caches. "
+                  "Discovery: 0 disables, 1–128 enables. Toggle fields are scheduled VBlanks, "
+                  "not live buttons; leave blank for fixed patches. Injected patches require restart "
+                  "to change. RAM toggles stop future writes, not rollback. Incompatible selections "
+                  "are refused; no silent fallback. New modes are opt-in each session.",
+                  wraplength=720).grid(row=14, column=0, columnspan=3, sticky="w")
 
     def inspect_current_patches(self):
         directory = self.fields["patch_directory"].get().strip()
@@ -1589,8 +1654,21 @@ class Launcher(ttk.Frame):
         command = [sys.executable, str(ROOT / "tools_r5900" / "launch_ps2_gui_patch.py"),
                    "--disc-folder", str(disc), "--patch-dir", str(directory),
                    "--catalogue-key", current.key, "--mode",
-                   "optimized" if self.patch_launch_mode.get() == "Optimized (retained)" else "authenticated",
+                   PATCH_LAUNCH_MODES[self.patch_launch_mode.get()],
                    "--runner", str(Path(self.executable.get()).expanduser().resolve())]
+        if self.patch_launch_mode.get() in HYBRID_PATCH_MODES:
+            budget = self.hybrid_discovery.get().strip()
+            if not budget.isascii() or not budget.isdecimal() or not 0 <= int(budget) <= 128:
+                raise ValueError("Ordinary discovery budget must be 0–128.")
+            command += ["--discover-misses", str(int(budget))]
+            if self.patch_launch_mode.get() == "Hybrid JIT":
+                command += ["--bridge", str(Path(self.hybrid_bridge.get()).expanduser().resolve())]
+            for field in parse_hybrid_fields(self.hybrid_toggle.get()):
+                command += ["--toggle-field", str(field)]
+            for field in parse_hybrid_fields(self.hybrid_data_toggle.get()):
+                command += ["--data-toggle-field", str(field)]
+            if self.hybrid_idle.get():
+                command.append("--idle-skip")
         if self.patch_launch_mode.get() == "Authenticated" and self.patch_prepare_missing.get():
             command.append("--prepare-missing")
         for group in selected["groups"]:
@@ -1699,6 +1777,11 @@ class Launcher(ttk.Frame):
                     tool, self.direct_values(tool), self.tool_extra[tool].get("1.0", "end-1c")
                 )
                 command = direct_command(tool, self.executable.get(), arguments, help_only)
+            elif self.patch_launch_mode.get() == "Unpatched (ORC JIT)":
+                command = self.game_command(env)
+                configure_unpatched_jit(env, self.hybrid_bridge.get(), self.mode.get(),
+                                        self.window.get(), self.cache_miss_resume.get(),
+                                        self.fast_overlays.get())
             elif self.patch_launch_mode.get() != "Unpatched":
                 command = self.patched_game_command()
             else:
@@ -1789,10 +1872,14 @@ class Launcher(ttk.Frame):
             for line in chunk.splitlines():
                 if line.startswith("EE speed: "):
                     self.speed_status.set(line.removeprefix("EE speed: "))
-            if not self.close_requested and "live cache-miss: PC=" in chunk:
+            if not self.close_requested and "Preparing sparse patch selection" in chunk:
+                self.status.set("Authenticating and preparing sparse patch cache")
+            if not self.close_requested and ("live cache-miss: PC=" in chunk or
+                    "EE hot-expand: paused at missing guest pc=" in chunk):
                 self.status.set("Compiling missing EE code; game state paused")
-            if not self.close_requested and "EE hot-expand: resumed guest pc=" in chunk:
-                self.status.set("Guest execution resumed after live IR expansion")
+            if not self.close_requested and ("EE hot-expand: resumed guest pc=" in chunk or
+                    "EE JIT: resumed guest pc=" in chunk or "EE patch VSync: activated" in chunk):
+                self.status.set("Guest execution running")
             self.output.configure(state="normal")
             self.output.insert(tk.END, chunk)
             lines = int(self.output.index("end-1c").split(".")[0])

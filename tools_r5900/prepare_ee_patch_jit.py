@@ -814,6 +814,8 @@ def main():
                         help="Read-only exact group names and AOT instruction ownership")
     parser.add_argument("--build-dir", type=Path, default=WORKSPACE_DIR / "build")
     parser.add_argument("--ee-recomp", type=Path)
+    parser.add_argument("--runner", type=Path, help="Explicit native runner for execution")
+    parser.add_argument("--catalogue-key", help="Expected GUI ELF SHA256:PNACH SHA256 selection")
     parser.add_argument("--execute", action="store_true", help="Explicit opt-in native patch JIT pilot")
     parser.add_argument("--bridge", type=Path, help="Native LLVM ORC bridge")
     parser.add_argument("--disc-folder", type=Path)
@@ -861,7 +863,7 @@ def main():
                 raise ValueError("--execute requires --disc-folder and --bridge unless using sparse AOT")
             if not 1 <= args.max_dispatches <= 0xffffffff:
                 raise ValueError("invalid dispatch limit")
-        elif (args.bridge or args.disc_folder or args.memcard or args.window or
+        elif (args.runner or args.bridge or args.disc_folder or args.memcard or args.window or
               args.idle_skip or args.max_dispatches != 0xffffffff):
             raise ValueError("runtime options require explicit --execute")
         elf = args.elf.resolve(strict=True)
@@ -878,6 +880,8 @@ def main():
                 raise ValueError("no matching original ELF/PNACH")
             raw_patch = patch_path.read_bytes()
             patch = parse_pnach(raw_patch)
+            if args.catalogue_key is not None and args.catalogue_key != original["sha256"] + ":" + patch.sha256:
+                raise ValueError("ELF/PNACH changed; refresh the GUI patch selection")
             if args.audit_groups:
                 sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
                 recomp_hash = shared_ir.digest(recomp)
@@ -912,8 +916,10 @@ def main():
                 disc = args.disc_folder.resolve(strict=True)
                 if resolve_boot_elf(disc).resolve(strict=True) != elf:
                     raise ValueError("disc boot ELF differs from authenticated ELF")
-                runner = run_game.native_executable(
-                    args.build_dir, "ee_game_runner", "Release").resolve(strict=True)
+                runner = (args.runner or run_game.native_executable(
+                    args.build_dir, "ee_game_runner", "Release")).resolve(strict=True)
+                if not runner.is_file():
+                    raise ValueError("native runner must be an existing file")
                 bridge = args.bridge.resolve(strict=True) if args.bridge is not None else None
                 card = args.memcard.resolve(strict=True) if args.memcard else None
                 if card is not None and (not card.is_file() or card.stat().st_size != 8650752):

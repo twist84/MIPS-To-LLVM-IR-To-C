@@ -705,6 +705,22 @@ def test_patched_game_command():
         command = GUI.Launcher.patched_game_command(instance)
         assert "--prepare-missing" not in command
         assert command[command.index("--mode") + 1] == "optimized"
+        instance.patch_launch_mode = c_fake_variable("Hybrid JIT")
+        instance.hybrid_bridge = c_fake_variable(str(root / "bridge.dll"))
+        instance.hybrid_discovery = c_fake_variable("8")
+        instance.hybrid_toggle = c_fake_variable("")
+        instance.hybrid_data_toggle = c_fake_variable("")
+        instance.hybrid_idle = c_fake_variable(True)
+        command = GUI.Launcher.patched_game_command(instance)
+        assert command[command.index("--mode") + 1] == "hybrid-jit"
+        assert "--bridge" in command and "--discover-misses" in command
+        assert "--idle-skip" in command and "--prepare-missing" not in command
+        instance.patch_launch_mode = c_fake_variable("Sparse AOT")
+        instance.hybrid_discovery = c_fake_variable("0")
+        instance.hybrid_toggle = c_fake_variable("600, 1200")
+        command = GUI.Launcher.patched_game_command(instance)
+        assert command[command.index("--mode") + 1] == "sparse-aot"
+        assert "--bridge" not in command and command.count("--toggle-field") == 2
         instance.inspect_current_patches.return_value = SimpleNamespace(key="changed")
         try:
             GUI.Launcher.patched_game_command(instance)
@@ -714,6 +730,36 @@ def test_patched_game_command():
             raise AssertionError("stale selection accepted")
     assert "patch_launch_mode" not in GUI.default_settings()
     assert "patch_prepare_missing" not in GUI.default_settings()
+
+
+def test_hybrid_gui_options():
+    assert GUI.parse_hybrid_fields("") == []
+    assert GUI.parse_hybrid_fields("600, 1200") == [600, 1200]
+    for invalid in ("1", "3,2", "2,2", "2,", "x", "4294967296"):
+        try:
+            GUI.parse_hybrid_fields(invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid field schedule accepted")
+    with tempfile.TemporaryDirectory() as temp:
+        bridge = Path(temp) / "bridge.dll"
+        bridge.touch()
+        env = {}
+        GUI.configure_unpatched_jit(env, bridge, "Full replay", True, True, True)
+        assert env["PS2_EE_JIT_LIBRARY"] == str(bridge.resolve())
+        assert env["PS2_EE_DIRECT_DISPATCH"] == "1"
+        assert env["PS2_SKIP_HEADLESS_EXPANSION"] == "1"
+        for mode, window, resume, overlays in (
+            ("Automatic", True, True, True), ("Full replay", False, True, True),
+            ("Full replay", True, False, True), ("Full replay", True, True, False),
+        ):
+            try:
+                GUI.configure_unpatched_jit({}, bridge, mode, window, resume, overlays)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incompatible unpatched JIT mode accepted")
 
 
 def test_batch_route():
@@ -766,6 +812,7 @@ def main():
     test_game_window_environment()
     test_direct_commands()
     test_patched_game_command()
+    test_hybrid_gui_options()
     test_batch_route()
     print("launcher live cache-miss controls: PASS")
 
