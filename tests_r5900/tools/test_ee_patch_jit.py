@@ -120,6 +120,60 @@ class PatchJitTest(unittest.TestCase):
         self.assertEqual(report["covered_changed_words"], ["0x00100010"])
         self.assertEqual(report["unowned_instruction_count"], 1)
 
+    def test_injected_trampoline_and_wrapper_certificates(self):
+        from prepare_ee_patch_jit import (certify_replacement, certify_wrapper,
+                                          owner_inventory, wrapper_candidates)
+        metadata = {"function_count": 3, "functions": [
+            function(0x1000, [0x1000, 0x1004, 0x1008, 0x100c], [0x1000]),
+            function(0x2000, [0x2000, 0x2004, 0x2008], [0x2000]),
+            function(0x3000, [0x3000, 0x3004, 0x3008], [0x3000])]}
+        inventory = owner_inventory(metadata)
+        def jump(pc, op=2):
+            return (op << 26) | (pc >> 2)
+        def row(pc, old, new):
+            return {"address": hex(pc), "old_word": hex(old), "new_word": hex(new),
+                    "timing": 1, "status": "file_backed", "executable": True}
+        entries = [
+            row(0x1000, 0x26100001, jump(0x4000)),
+            row(0x4000, 0, 0x26100001), row(0x4004, 0, 0x26100001),
+            row(0x4008, 0, jump(0x1008)), row(0x400c, 0, 0),
+            row(0x2000, jump(0x3000, 3), jump(0x5000, 3)),
+            row(0x5000, 0, 0x26100002), row(0x5004, 0, jump(0x3000)),
+            row(0x5008, 0, 0)]
+        rows = {int(item["address"], 0): item for item in entries}
+        changed = {pc for pc, item in rows.items() if item["old_word"] != item["new_word"]}
+        receipt = {"writes": entries}
+        with self.assertRaisesRegex(ValueError, "unowned"):
+            replacement_owners(metadata, receipt)
+        selected = replacement_owners(metadata, receipt, allow_injected=True)
+        self.assertEqual([int(fn["vaddr"], 0) for fn, _, _ in selected], [0x1000, 0x2000])
+        self.assertEqual(wrapper_candidates(rows, inventory, changed), {0x5000: 0x3000})
+        sprite_words = set(range(0x1000, 0x1010, 4))
+        sprite = {"words": [(pc, 0) for pc in sorted(sprite_words | set(range(0x4000, 0x4010, 4)))],
+                  "blocks": [0x1000, 0x1008, 0x4000]}
+        self.assertEqual(certify_replacement(0x1000, sprite, sprite_words, {0x1000},
+                                            rows, inventory, allow_injected=True), {0x1008, 0x4000})
+        wrapper = {"words": [(pc, 0) for pc in (0x3000, 0x3004, 0x3008, 0x5000, 0x5004, 0x5008)],
+                   "blocks": [0x3000, 0x5000]}
+        self.assertEqual(certify_wrapper(wrapper, 0x5000, 0x3000, rows, inventory), {0x5000})
+        # Missing original block, extra AOT ownership, nonzero code cave,
+        # and incorrect tail are all refused rather than silently shadowed.
+        broken = dict(sprite, blocks=[0x1008, 0x4000])
+        with self.assertRaisesRegex(ValueError, "loses"):
+            certify_replacement(0x1000, broken, sprite_words, {0x1000}, rows, inventory,
+                                allow_injected=True)
+        broken = dict(wrapper, blocks=[0x5000])
+        with self.assertRaisesRegex(ValueError, "complete original"):
+            certify_wrapper(broken, 0x5000, 0x3000, rows, inventory)
+        modified = copy.deepcopy(rows)
+        modified[0x5004]["new_word"] = hex(jump(0x2000))
+        with self.assertRaisesRegex(ValueError, "J tail"):
+            certify_wrapper(wrapper, 0x5000, 0x3000, modified, inventory)
+        modified = copy.deepcopy(receipt)
+        modified["writes"][1]["old_word"] = "0x1"
+        with self.assertRaisesRegex(ValueError, "unowned"):
+            replacement_owners(metadata, modified, allow_injected=True)
+
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
             stage = Path(temporary)
