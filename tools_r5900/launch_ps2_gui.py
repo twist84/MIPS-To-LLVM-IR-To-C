@@ -551,6 +551,13 @@ def default_settings():
         "display_aspect": "4:3 (PS2)",
         "patch_directory": str(ROOT / "runtime" / "patches"),
         "patch_preview_selections": {},
+        "patch_launch_mode": "Unpatched",
+        "patch_prepare_missing": False,
+        "hybrid_bridge": str(ROOT / "build-ee-orc" / "ee_orc" / "ee_orc_native.dll"),
+        "hybrid_discovery": "0",
+        "hybrid_toggle": "",
+        "hybrid_data_toggle": "",
+        "hybrid_idle": True,
         "deinterlace": "Automatic",
         "cache_miss_resume": True,
         "precompile_all": True,
@@ -675,7 +682,7 @@ def load_settings(path):
         settings["pad_script"] = RUNTIME_SETTINGS["pad_script"][1]
     if not settings["frame_interval"].strip():
         settings["frame_interval"] = RUNTIME_SETTINGS["frame_interval"][1]
-    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("resolution_scale", RESOLUTION_SCALES), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES)):
+    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("resolution_scale", RESOLUTION_SCALES), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES), ("patch_launch_mode", PATCH_LAUNCH_MODES)):
         if settings[key] not in choices:
             settings[key] = default_settings()[key]
     saved_diagnostics = saved.get("diagnostics")
@@ -955,14 +962,17 @@ class Launcher(ttk.Frame):
         }
         self.patch_selections = settings["patch_preview_selections"]
         self.patch_catalogue = None
-        # Saved selections never constitute launch consent.
-        self.patch_launch_mode = tk.StringVar(value="Unpatched")
-        self.patch_prepare_missing = tk.BooleanVar(value=False)
-        self.hybrid_bridge = tk.StringVar(value=str(ROOT / "build-ee-orc" / "ee_orc" / "ee_orc_native.dll"))
-        self.hybrid_discovery = tk.StringVar(value="0")
-        self.hybrid_toggle = tk.StringVar(value="")
-        self.hybrid_data_toggle = tk.StringVar(value="")
-        self.hybrid_idle = tk.BooleanVar(value=True)
+        # Restore the configured mode, but never launch or apply patches
+        # until the user explicitly launches an authenticated selection.
+        self.patch_launch_mode = self.fields["patch_launch_mode"]
+        self.patch_prepare_missing = self.fields["patch_prepare_missing"]
+        self.hybrid_bridge = self.fields["hybrid_bridge"]
+        self.hybrid_discovery = self.fields["hybrid_discovery"]
+        self.hybrid_toggle = self.fields["hybrid_toggle"]
+        self.hybrid_data_toggle = self.fields["hybrid_data_toggle"]
+        self.hybrid_idle = self.fields["hybrid_idle"]
+        self.settings_save_timer = None
+        self.patch_preview_source = None
         self.live_patch_status = tk.StringVar(value="Live capability is verified at launch")
         self.live_patch_control = None
         self.patch_rows = {}
@@ -1270,7 +1280,9 @@ class Launcher(ttk.Frame):
         self.scrollbar.grid(row=4, column=2, sticky="ns")
         self.output.configure(yscrollcommand=self.scrollbar.set)
         self.tabs.bind("<<NotebookTabChanged>>", self.update_fullscreen_button)
+        self.tabs.bind("<<NotebookTabChanged>>", self.refresh_saved_patch_tab, add="+")
         self.update_fullscreen_button()
+        self.watch_settings()
         if os.name == "nt":
             self.after(25, self.poll_fullscreen_hotkey)
             self.after(15, self.poll_game_context_input)
@@ -1406,6 +1418,13 @@ class Launcher(ttk.Frame):
     def request_patch_group(self, name):
         if self.process is None:
             self.update_patch_preview()
+            if self.patch_catalogue is not None:
+                # Keep even an invalid draft visible; launch still checks
+                # conflicts and exact ELF/PNACH identity before execution.
+                self.patch_selections[self.patch_catalogue.key] = [
+                    group for group, (variable, _, _, supported) in self.patch_rows.items()
+                    if supported and variable.get()]
+                self.queue_settings_save()
             return
         control = self.live_patch_control
         if control is None or self.close_requested:
@@ -1451,10 +1470,17 @@ class Launcher(ttk.Frame):
         elf = resolve_boot_elf(Path(self.disc.get()).expanduser().resolve())
         return inspect_catalogue(elf, Path(directory).expanduser().resolve())
 
+    def refresh_saved_patch_tab(self, _event=None):
+        source = (self.disc.get(), self.fields["patch_directory"].get())
+        if (self.process is None and self.tabs.select() == str(self.patches) and
+                source != self.patch_preview_source):
+            self.refresh_patch_preview()
+
     def refresh_patch_preview(self):
         if self.process is not None:
             self.patch_status.set("Close the current game before changing its prepared selection.")
             return
+        self.patch_preview_source = (self.disc.get(), self.fields["patch_directory"].get())
         self.patch_catalogue = None
         for child in self.patch_list.winfo_children():
             child.destroy()
@@ -1472,10 +1498,6 @@ class Launcher(ttk.Frame):
                 return
             self.patch_catalogue = catalogue
             saved = self.patch_selections.get(catalogue.key, [])
-            try:
-                saved = preview_selection(catalogue, saved)["groups"]
-            except ValueError:
-                saved = []
             for index, row in enumerate(catalogue.groups):
                 name, meta = row["name"], row["metadata"]
                 supported = row["kind"] in ("executable", "ram")
@@ -1544,7 +1566,7 @@ class Launcher(ttk.Frame):
                 raise ValueError("ELF or PNACH changed; refresh the catalogue.")
             self.patch_selections[current.key] = selected["groups"]
             self.persist_settings()
-            self.patch_status.set("Selection saved for these exact ELF/PNACH bytes. Launch mode is independent.")
+            self.patch_status.set("Settings and selection saved for these exact ELF/PNACH bytes.")
         except (OSError, ValueError) as error:
             self.patch_status.set(f"Could not save patch preview: {error}")
 
@@ -1766,7 +1788,39 @@ class Launcher(ttk.Frame):
                 pass
             self.aspect_file = None
 
+    def watch_settings(self):
+        for variable in (*self.fields.values(), *self.numeric.values(),
+                         *self.diagnostics.values()):
+            variable.trace_add("write", self.queue_settings_save)
+        for tool, values in self.tool_values.items():
+            for value in (*values.values(), self.tool_extra[tool]):
+                if isinstance(value, tk.Text):
+                    value.edit_modified(False)
+                    value.bind("<<Modified>>", self.text_settings_modified, add="+")
+                else:
+                    value.trace_add("write", self.queue_settings_save)
+
+    def text_settings_modified(self, event):
+        if event.widget.edit_modified():
+            event.widget.edit_modified(False)
+            self.queue_settings_save()
+
+    def queue_settings_save(self, *_):
+        if self.settings_save_timer is not None:
+            self.after_cancel(self.settings_save_timer)
+        self.settings_save_timer = self.after(350, self.autosave_settings)
+
+    def autosave_settings(self):
+        self.settings_save_timer = None
+        try:
+            self.persist_settings()
+        except OSError as error:
+            self.status.set(f"Could not save settings: {error}")
+
     def persist_settings(self):
+        if self.settings_save_timer is not None:
+            self.after_cancel(self.settings_save_timer)
+            self.settings_save_timer = None
         settings = {key: variable.get() for key, variable in self.fields.items()}
         settings["patch_preview_selections"] = self.patch_selections
         settings["numeric"] = {
@@ -1800,6 +1854,10 @@ class Launcher(ttk.Frame):
         self.winfo_toplevel().destroy()
 
     def interrupt_shutdown(self):
+        try:
+            self.persist_settings()
+        except OSError as error:
+            print(f"Launcher: could not save settings: {error}", file=sys.stderr)
         try:
             if self.process is not None and self.process.poll() is None:
                 killer = self.stop_process or stop_process_tree(self.process)
@@ -1938,6 +1996,8 @@ class Launcher(ttk.Frame):
     def patched_game_command(self):
         if self.mode.get() not in ("Automatic", "Full replay") or not self.window.get():
             raise ValueError("Patched launch requires Full replay or Automatic and the game window.")
+        if self.patch_catalogue is None:
+            self.refresh_patch_preview()
         selected = self.selected_patch_preview()
         current = self.inspect_current_patches()
         if current is None or current.key != self.patch_catalogue.key:

@@ -750,8 +750,77 @@ def test_patched_game_command():
             assert "refresh" in str(error)
         else:
             raise AssertionError("stale selection accepted")
-    assert "patch_launch_mode" not in GUI.default_settings()
-    assert "patch_prepare_missing" not in GUI.default_settings()
+    assert GUI.default_settings()["patch_launch_mode"] == "Unpatched"
+    assert GUI.default_settings()["patch_prepare_missing"] is False
+
+
+def test_all_settings_persistence():
+    from unittest.mock import Mock, patch
+
+    defaults = GUI.default_settings()
+    settings = dict(defaults, patch_launch_mode="Hybrid JIT",
+                    patch_prepare_missing=True, hybrid_bridge="custom/bridge.dll",
+                    hybrid_discovery="128", hybrid_toggle="600, 1200",
+                    hybrid_data_toggle="800", hybrid_idle=False,
+                    resolution_scale="3x", speed="150%",
+                    patch_directory="custom/patches")
+    key = "a" * 64 + ":" + "b" * 64
+    settings["patch_preview_selections"] = {key: ["Widescreen", "Unlock"]}
+    settings["numeric"] = {name: "123" for name in defaults["numeric"]}
+    settings["diagnostics"] = {name: "0x1000" for name in GUI.DIAGNOSTIC_SETTINGS}
+    settings["tool_options"] = {
+        tool: {**{option.name: True if option.kind == "flag" else "custom"
+                 for options in groups.values() for option in options}, "extra": "--extra"}
+        for tool, groups in TOOL_OPTIONS.items()
+    }
+    fields = {name: c_fake_variable(value) for name, value in settings.items()
+              if name not in ("numeric", "arguments", "tool_options", "diagnostics",
+                              "patch_preview_selections")}
+    instance = SimpleNamespace(
+        fields=fields, patch_selections=settings["patch_preview_selections"],
+        numeric={label: c_fake_variable(settings["numeric"][name])
+                 for label, (name, _, _) in GUI.NUMERIC_SETTINGS.items()},
+        diagnostics={label: c_fake_variable(value) for label, value in settings["diagnostics"].items()},
+        tool_extra={tool: Mock() for tool in TOOL_OPTIONS},
+        direct_values=lambda tool: {name: value for name, value in
+                                    settings["tool_options"][tool].items() if name != "extra"},
+        settings_save_timer="timer", after_cancel=Mock(),
+    )
+    for extra in instance.tool_extra.values():
+        extra.get.return_value = "--extra"
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "settings.json"
+        with patch.object(GUI, "SETTINGS_PATH", path):
+            GUI.Launcher.persist_settings(instance)
+            restored, warning = GUI.load_settings(path)
+            assert not warning
+            assert restored == settings
+            instance.after_cancel.assert_called_once_with("timer")
+            assert instance.settings_save_timer is None
+
+            # Missing legacy keys and invalid saved choices remain safe.
+            GUI.save_settings(path, {"patch_launch_mode": "invalid"})
+            restored, warning = GUI.load_settings(path)
+            assert not warning and restored["patch_launch_mode"] == "Unpatched"
+            assert restored["hybrid_discovery"] == "0"
+
+    instance.after = Mock(return_value="next-timer")
+    instance.autosave_settings = Mock()
+    GUI.Launcher.queue_settings_save(instance)
+    GUI.Launcher.queue_settings_save(instance)
+    instance.after_cancel.assert_called_with("next-timer")
+    instance.after.assert_called_with(350, instance.autosave_settings)
+
+    # Checkbox changes save next-launch preferences, not live patch state.
+    draft = SimpleNamespace(
+        process=None, patch_catalogue=SimpleNamespace(key=key),
+        patch_rows={"Widescreen": (c_fake_variable(True), None, None, True),
+                    "Unlock": (c_fake_variable(False), None, None, True)},
+        patch_selections={}, update_patch_preview=Mock(), queue_settings_save=Mock(),
+    )
+    GUI.Launcher.request_patch_group(draft, "Widescreen")
+    assert draft.patch_selections == {key: ["Widescreen"]}
+    draft.queue_settings_save.assert_called_once_with()
 
 
 def test_hybrid_gui_options():
@@ -933,6 +1002,7 @@ def main():
     test_game_window_environment()
     test_direct_commands()
     test_patched_game_command()
+    test_all_settings_persistence()
     test_hybrid_gui_options()
     test_resolution_scale()
     test_patch_catalogue_appearance_and_wheel()
