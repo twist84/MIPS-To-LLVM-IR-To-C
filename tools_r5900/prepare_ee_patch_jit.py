@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -493,6 +494,101 @@ def stage_identity(folder, records):
     return files
 
 
+STAGE_CACHE_SCHEMA = "ee-patch-jit-stage-cache-v1"
+
+
+def json_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                     ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def stage_cache_identity(receipt, metadata, hashes, sources, recomp_hash, *, allow_injected,
+                         allow_jump_tables):
+    root = Path(__file__).resolve().parent
+    tools = sorted(root.glob("*.py")) + sorted((root.parent / "common").glob("*.py"))
+    return {"schema": STAGE_CACHE_SCHEMA, "projection": receipt,
+            "metadata": json_digest(metadata), "aot_ir": json_digest(hashes),
+            "ir_sources": sources, "recompiler": recomp_hash,
+            "allow_injected": allow_injected, "allow_jump_tables": allow_jump_tables,
+            "tooling": {path.relative_to(root.parent).as_posix(): shared_ir.digest(path)
+                        for path in tools}}
+
+
+def checked_stage_file(root, name):
+    path = root / name
+    if (not path.is_file() or path.is_symlink() or
+            path.resolve(strict=True) != path.absolute()):
+        raise ValueError("missing or redirected patch stage cache file: " + name)
+    return path
+
+
+def cache_stage_files(stage, records):
+    if not isinstance(records, list) or not 1 <= len(records) <= 128:
+        raise ValueError("invalid cached patch stage records")
+    entries = [r["entry"] for r in records]
+    if (any(type(pc) is not int or not 0 < pc <= 0xfffffffc or pc & 3 for pc in entries)
+            or entries != sorted(set(entries))):
+        raise ValueError("invalid cached patch stage entries")
+    names = ["inventory.txt", "vsync.txt"]
+    for record in records:
+        prefixes = [f"owner-{record['entry']:08x}"]
+        if "original_pair" in record:
+            prefixes.append(f"original-{record['entry']:08x}")
+        names.extend(f"{prefix}/{name}" for prefix in prefixes for name in ("plan.txt", "module.ll"))
+    for name in names:
+        checked_stage_file(stage, name)
+    files = stage_identity(stage, records)
+    if set(files) != set(names):
+        raise ValueError("unexpected cached patch stage inputs")
+    return files
+
+
+def restore_stage_cache(cache, stage, inputs):
+    if not cache.exists() and not cache.is_symlink():
+        return None
+    if not cache.is_dir() or cache.resolve(strict=True) != cache.absolute():
+        raise ValueError("redirected patch stage cache")
+    manifest = json.loads(checked_stage_file(cache, "manifest.json").read_text(encoding="utf-8"))
+    if (manifest.get("schema") != STAGE_CACHE_SCHEMA or manifest.get("inputs") != inputs or
+            manifest.get("key") != cache.name or cache.name != json_digest(inputs)):
+        raise ValueError("patch stage cache identity differs")
+    records = manifest["records"]
+    files = cache_stage_files(cache, records)
+    if files != manifest["files"]:
+        raise ValueError("patch stage cache file hashes differ")
+    stage.mkdir()
+    for name in files:
+        target = stage / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(checked_stage_file(cache, name), target)
+    if cache_stage_files(stage, records) != files:
+        raise ValueError("patch stage cache changed during restore")
+    return records
+
+
+def publish_stage_cache(cache, stage, inputs, records):
+    files = cache_stage_files(stage, records)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    if cache.parent.resolve(strict=True) != cache.parent.absolute():
+        raise ValueError("redirected patch stage cache root")
+    if cache.exists() or cache.is_symlink():
+        raise ValueError("patch stage cache publication collision")
+    with tempfile.TemporaryDirectory(prefix=".pending-", dir=cache.parent) as temporary:
+        candidate = Path(temporary) / "generation"
+        candidate.mkdir()
+        for name in files:
+            target = candidate / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(checked_stage_file(stage, name), target)
+        if cache_stage_files(candidate, records) != files:
+            raise ValueError("patch stage cache changed during publication")
+        manifest = {"schema": STAGE_CACHE_SCHEMA, "key": cache.name,
+                    "inputs": inputs, "records": records, "files": files}
+        (candidate / "manifest.json").write_text(json.dumps(manifest, indent=2),
+                                                 encoding="utf-8", newline="\n")
+        candidate.rename(cache)
+
+
 def authenticate_native(elf, work, recomp, runner, bridge):
     """Validate the existing native receipt without publishing or relinking."""
     receipt = work / "translation-cache.json"
@@ -545,6 +641,8 @@ def main():
                         help="Opt-in bounded J trampolines and JAL tail wrappers")
     parser.add_argument("--allow-jump-tables", action="store_true",
                         help="Opt-in paired original/projected bounded JR case supplements")
+    parser.add_argument("--cache-stage", action="store_true",
+                        help="Reuse a content-addressed private IR/plan generation")
     parser.add_argument("--audit-groups", action="store_true",
                         help="Read-only exact group names and AOT instruction ownership")
     parser.add_argument("--build-dir", type=Path, default=WORKSPACE_DIR / "build")
@@ -557,7 +655,7 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
-        if args.audit_groups and (args.execute or args.allow_injected or args.allow_jump_tables):
+        if args.audit_groups and (args.execute or args.allow_injected or args.allow_jump_tables or args.cache_stage):
             raise ValueError("--audit-groups cannot execute or allow injected code")
         if not args.group and not args.audit_groups:
             raise ValueError("select at least one --group or use --audit-groups")
@@ -628,9 +726,19 @@ def main():
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
                 stage = Path(temporary) / "stage"
                 started = time.monotonic()
-                records = stage_replacements(stage, projected, receipt, metadata, recomp, run,
-                                             allow_injected=args.allow_injected, original=data,
-                                             allow_jump_tables=args.allow_jump_tables)
+                cache, cache_inputs, cache_hit = None, None, False
+                records = None
+                if args.cache_stage:
+                    cache_inputs = stage_cache_identity(
+                        receipt, metadata, hashes, sources, recomp_hash,
+                        allow_injected=args.allow_injected, allow_jump_tables=args.allow_jump_tables)
+                    cache = RUNTIME_DIR / game / "patch-jit-stages" / json_digest(cache_inputs)
+                    records = restore_stage_cache(cache, stage, cache_inputs)
+                    cache_hit = records is not None
+                if records is None:
+                    records = stage_replacements(stage, projected, receipt, metadata, recomp, run,
+                                                 allow_injected=args.allow_injected, original=data,
+                                                 allow_jump_tables=args.allow_jump_tables)
                 preparation_seconds = time.monotonic() - started
                 files = stage_identity(stage, records)
                 staging_bytes = sum((stage / name).stat().st_size for name in files)
@@ -647,6 +755,13 @@ def main():
                             resolve_boot_elf(disc).resolve(strict=True) != elf or
                             stage_identity(stage, records) != files):
                         raise ValueError("native patch launch inputs changed")
+                if cache is not None:
+                    if stage_cache_identity(receipt, after, after_hashes, sources, recomp_hash,
+                                            allow_injected=args.allow_injected,
+                                            allow_jump_tables=args.allow_jump_tables) != cache_inputs:
+                        raise ValueError("patch stage cache inputs changed")
+                    if not cache_hit:
+                        publish_stage_cache(cache, stage, cache_inputs, records)
                 print(json.dumps({"schema": "ee-patch-jit-preflight-v1", "projection": receipt,
                                   "recompiler_sha256": recomp_hash, "ir_sources": sources,
                                   "aot_modules": len(hashes), "replacement_count": len(records),
@@ -655,6 +770,8 @@ def main():
                                   "paired_case_count": sum("original_pair" in r for r in records),
                                   "replacements": records, "staging_bytes": staging_bytes,
                                   "preparation_seconds": preparation_seconds,
+                                  "stage_cache": {"enabled": args.cache_stage, "hit": cache_hit,
+                                                  "path": str(cache) if cache else None},
                                   "native": native, "runtime_executed": False,
                                   "runtime_launch_allowed": args.execute}, indent=2), flush=True)
                 if args.execute:
