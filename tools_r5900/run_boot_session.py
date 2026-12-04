@@ -575,10 +575,13 @@ def main(argv=None):
     requested_paths = [
         path.resolve() for _, path in snapshots if path is not None
     ]
+    performance_path = Path(str(report) + ".performance.csv")
     if len(requested_paths) != len(set(requested_paths)) or any(
-            path in (report, expansion_log, boot_log, catalog_path, provenance_path, work / EVIDENCE_NAME)
+            path in (report, performance_path, expansion_log, boot_log, catalog_path, provenance_path, work / EVIDENCE_NAME)
             for path in requested_paths):
         parser.error("GS snapshot paths must be distinct from diagnostic outputs")
+    # Never attach a previous run's performance samples to a failed boot.
+    performance_path.unlink(missing_ok=True)
     if args.replay_provenance:
         # Replace evidence before executing any replay, never archive an
         # old revision/settings record from a previous run.

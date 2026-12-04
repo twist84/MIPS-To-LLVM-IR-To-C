@@ -30,6 +30,10 @@ endforeach()
 
 # Parent-only gameplay diagnostic accounting regression.
 if(MIPS_BUILD_R5900)
+    add_executable(ee_performance_sample_test tests_r5900/smoke/ee_performance_sample_test.cpp)
+    target_include_directories(ee_performance_sample_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/r5900/src/runtime")
+    target_compile_features(ee_performance_sample_test PRIVATE cxx_std_17)
+    add_test(NAME ee_performance_sample COMMAND ee_performance_sample_test)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME windows_llvm_sdk_extraction
