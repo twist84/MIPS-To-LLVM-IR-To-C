@@ -617,6 +617,99 @@ def authenticate_native(elf, work, recomp, runner, bridge):
                      "emit_opt": emit_opt}
 
 
+def patch_reserved_words(records):
+    return {pc for record in records for arm in (record, record.get("original_pair", {}))
+            for pc, _ in arm.get("words", ())}
+
+
+def ordinary_discovery_record(record, reserved):
+    if any(pc in reserved for pc, _ in record["words"]) or set(record["blocks"]) & reserved:
+        raise ValueError("ordinary JIT lift overlaps reserved patch instruction ownership")
+    return record
+
+
+def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_path,
+                        metadata, records, journal, run, validate, *, timeout_seconds=3600):
+    """Use the same zero-dispatch protocol, but never admit a patched owner.
+
+    Keep this supervisor separate from run_game's translation receipt inputs.
+    All journal entries come from the original ELF and acknowledged native
+    admissions only. A later ordinary launch may promote them to AOT.
+    """
+    from ee_live_jit import collect_admissions
+    if not 1 <= limit <= 128:
+        raise ValueError("invalid ordinary discovery budget")
+    directory.mkdir()
+    reserved = patch_reserved_words(records)
+    existing = run_game.covered_pcs(metadata) | reserved
+    pending, owned = {}, set()
+    sequence, admitted, requested = 1, 0, 0
+    command = [str(arg) for arg in command] + [f"--hot-expand-dir={directory}"]
+
+    def poll():
+        nonlocal admitted
+        if any((record["plan"].parent / "accepted.txt").is_file()
+               for record in pending.values()):
+            validate()
+            admitted += collect_admissions(pending, owned, journal, run_game.read_live_request)
+
+    started = time.monotonic()
+    with tempfile.TemporaryFile(mode="w+b") as output:
+        process = subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT)
+        try:
+            while process.poll() is None:
+                poll()
+                request = directory / f"request-{sequence}.txt"
+                if request.is_file():
+                    compile_started = time.monotonic()
+                    try:
+                        parts = run_game.read_live_request(request)
+                        if len(parts) != 2 or int(parts[0]) != sequence:
+                            raise ValueError("invalid ordinary discovery request")
+                        pc = int(parts[1], 0)
+                        if (not 0 < pc <= 0xfffffffc or pc & 3 or
+                                pc in existing or pc in owned or pending):
+                            raise ValueError("ordinary discovery request overlaps existing or pending ownership")
+                        if requested >= limit:
+                            raise ValueError("ordinary discovery budget reached")
+                        journal.word(pc)
+                        validate()
+                        record = stage_miss(directory / f"jit-{sequence:04d}", pc, recomp,
+                                            elf, metadata_path, existing | owned, journal,
+                                            run, shared_ir.module_path)
+                        ordinary_discovery_record(record, reserved)
+                        validate()
+                        pending[sequence] = record
+                        requested += 1
+                        response = "jit=" + str(record["plan"].resolve())
+                    except Exception as error:
+                        response = "ERROR: " + str(error).replace("\r", " ").replace("\n", " ")
+                    finally:
+                        started += time.monotonic() - compile_started
+                    response_path = directory / f"response-{sequence}.txt"
+                    temporary = response_path.with_suffix(".tmp")
+                    temporary.write_text(f"{sequence}\n{response}\n", encoding="utf-8", newline="\n")
+                    temporary.replace(response_path)
+                    sequence += 1
+                if time.monotonic() - started > timeout_seconds:
+                    process.kill()
+                    raise ValueError("ordinary discovery runtime timeout")
+                time.sleep(0.005)
+            process.wait()
+            poll()
+            if pending:
+                raise ValueError("unacknowledged ordinary discovery admission")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            output.seek(0)
+            print(output.read().decode("utf-8", errors="replace"), end="", flush=True)
+    print(f"EE patch JIT ordinary discovery: admitted={admitted} journal_entries={len(journal.entries)}",
+          flush=True)
+    return process.returncode
+
+
 def combined_data_plan(data, patch, executable_groups, data_groups, metadata, records):
     """Authenticate disjoint timing-1 RAM writes against both native inventories."""
     from common.ps2_patches import select_groups
@@ -628,8 +721,7 @@ def combined_data_plan(data, patch, executable_groups, data_groups, metadata, re
     select_groups(patch, executable_groups + data_groups)
     writes = select_groups(patch, data_groups)
     plan = data_plan_bytes(classify(data, writes, metadata))
-    staged_words = {pc for record in records for arm in (record, record.get("original_pair", {}))
-                    for pc, _ in arm.get("words", ())}
+    staged_words = patch_reserved_words(records)
     if any(pc in staged_words for write in writes for pc in touched_words(write)):
         raise ValueError("RAM patch overlaps staged executable ownership")
     return plan
@@ -679,9 +771,13 @@ def main():
     parser.add_argument("--window", action="store_true")
     parser.add_argument("--idle-skip", action="store_true",
                         help="Opt-in idle skip for unaffected permanent AOT owners")
+    parser.add_argument("--discover-misses", type=int, default=0,
+                        help="Opt-in bounded ordinary original-ELF JIT discoveries (1..128)")
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
+        if not 0 <= args.discover_misses <= 128 or (args.discover_misses and not args.execute):
+            raise ValueError("--discover-misses requires explicit execution and a budget of 1..128")
         if args.cache_native and not (args.cache_stage and args.execute):
             raise ValueError("--cache-native requires --cache-stage and --execute")
         if args.audit_groups and (args.execute or args.allow_injected or args.allow_jump_tables or
@@ -829,6 +925,7 @@ def main():
                                   "native_object_cache": str(native_cache) if native_cache else None,
                                   "data_groups": args.data_group,
                                   "data_plan_sha256": hashlib.sha256(data_plan).hexdigest() if data_plan else None,
+                                  "ordinary_discovery_budget": args.discover_misses,
                                   "idle_skip_requested": args.idle_skip,
                                   "native": native, "runtime_executed": False,
                                   "runtime_launch_allowed": args.execute}, indent=2), flush=True)
@@ -837,9 +934,33 @@ def main():
                                                 args.max_dispatches, args.window, data_path)
                     if data_path is not None and data_path.read_bytes() != data_plan:
                         raise ValueError("private RAM plan changed before launch")
-                    result = subprocess.run(command, env=env, check=False)
-                    print(f"EE patch JIT process exit: {result.returncode}", flush=True)
-                    return result.returncode
+                    if args.discover_misses:
+                        journal_path = RUNTIME_DIR / game / "jit-discovery.json"
+                        if journal_path.resolve() != journal_path.absolute():
+                            raise ValueError("redirected original discovery journal")
+                        journal = DiscoveryJournal(journal_path, elf, sources)
+
+                        def validate():
+                            current, current_hashes, _ = production_inventory(
+                                elf, game, sources, recomp_hash, addresses)
+                            if (current != metadata or current_hashes != hashes or
+                                    elf.read_bytes() != data or patch_path.read_bytes() != raw_patch or
+                                    discover_pnach(args.patch_dir, original["crc"]) != patch_path or
+                                    shared_ir.digest(recomp) != recomp_hash or
+                                    run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources or
+                                    authenticate_native(elf, work, recomp, runner, bridge) != (library, native) or
+                                    stage_identity(stage, records) != files or
+                                    (data_path is not None and data_path.read_bytes() != data_plan)):
+                                raise ValueError("patch or original discovery inputs changed")
+
+                        code = run_patch_discovery(command, env, Path(temporary) / "discovery",
+                                                   args.discover_misses, recomp, elf,
+                                                   shared_ir.ir_directory(work) / "ee_functions.json",
+                                                   metadata, records, journal, run, validate)
+                    else:
+                        code = subprocess.run(command, env=env, check=False).returncode
+                    print(f"EE patch JIT process exit: {code}", flush=True)
+                    return code
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Patch JIT preflight refused: {error}\n")
     return 0

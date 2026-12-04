@@ -433,6 +433,24 @@ class PatchJitTest(unittest.TestCase):
                       patch_jit_command("runner", "original", "library", Path("stage"),
                                         "disc", 128, data_plan=Path("data.txt")))
 
+    def test_ordinary_discovery_reserves_both_patch_arms(self):
+        from prepare_ee_patch_jit import ordinary_discovery_record, patch_reserved_words
+        reserved = patch_reserved_words([{"words": [(0x1000, 0)], "original_pair": {
+            "words": [(0x1004, 1)]}}])
+        self.assertEqual(reserved, {0x1000, 0x1004})
+        record = {"words": [(0x2000, 0)], "blocks": [0x2000]}
+        self.assertIs(ordinary_discovery_record(record, reserved), record)
+        for pc in reserved:
+            with self.assertRaisesRegex(ValueError, "reserved patch"):
+                ordinary_discovery_record(dict(record, words=[(pc, 0)]), reserved)
+            with self.assertRaisesRegex(ValueError, "reserved patch"):
+                ordinary_discovery_record(dict(record, blocks=[pc]), reserved)
+        for args in (["--discover-misses", "1"], ["--discover-misses", "129", "--execute"]):
+            with patch.object(sys, "argv", ["prepare", "game.elf", "--group", "test", *args]):
+                with self.assertRaises(SystemExit) as result:
+                    main()
+                self.assertEqual(result.exception.code, 1)
+
     def test_explicit_launch_gate_and_command(self):
         for options in (["--execute"], ["--bridge", "bridge"], ["--window"],
                         ["--max-dispatches", "3"]):

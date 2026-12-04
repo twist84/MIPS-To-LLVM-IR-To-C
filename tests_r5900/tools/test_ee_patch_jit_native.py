@@ -179,6 +179,7 @@ def verify_patch_jit(build, bridge):
     verify_paired_jump_table_jit(build, bridge)
     verify_patch_jit_idle(build, bridge)
     verify_combined_patch_jit_data(build, bridge)
+    verify_patch_jit_discovery(build, bridge)
 
 
 def verify_injected_patch_jit(build, bridge):
@@ -545,3 +546,88 @@ def verify_combined_patch_jit_data(build, bridge):
         assert "EE patch VSync: activated" not in rejected.stdout
         assert "EE data patch VSync: activated" not in rejected.stdout
     print("PASS: combined RAM/executable patch JIT, idle acceleration, AOT parity and overlap refusal")
+
+
+def verify_patch_jit_discovery(build, bridge):
+    """Discover original-only code before and after the executable VBlank."""
+    from prepare_ee_patch_jit import run_patch_discovery
+    from ee_jit_discovery import DiscoveryJournal
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PS2_", "SDBZ_", "EE_WEBGPU_"))}
+    env.update(PS2_IDLE_SKIP="0", PS2_PROFILE_HORIZON="0", PS2_HOST_AUDIO="0",
+               PS2_EE_DIRECT_DISPATCH="1", PS2_EE_SUCCESSOR_LINKS="1",
+               PS2_RTC_FIXED_UTC="1167609600")
+    recomp = run_game.native_executable(build, "ee_recomp", "Release")
+    runner = run_game.native_executable(build, "ee_game_runner", "Release")
+    with TemporaryDirectory(prefix="ee-native-patch-discovery-") as temporary:
+        root = Path(temporary).resolve()
+
+        def run(command, expected=0, settings=env):
+            result = subprocess.run([str(x) for x in command], env=settings,
+                                    capture_output=True, text=True, timeout=120)
+            assert result.returncode == expected, (command, result.returncode,
+                                                    result.stdout, result.stderr)
+            return result
+
+        original = root / "original.elf"
+        make_elf(original, 1)
+        image = bytearray(original.read_bytes())
+        image.extend(bytes(0x1b0 - len(image)))
+        struct.pack_into("<I", image, 52 + 16, 0xb0)
+        fixture = {8: 0x0c040020, 12: 0, 44: 0x0c040024, 48: 0,
+                   52: 0x02001021, 56: 8, 60: 0,
+                   128: 0x26100001, 132: 0x03e00008, 136: 0,
+                   144: 0x26100004, 148: 0x03e00008, 152: 0}
+        for offset, word in fixture.items():
+            struct.pack_into("<I", image, 0x100 + offset, word)
+        original.write_bytes(image)
+        receipt, projected = projection_report(
+            bytes(image), parse_pnach(b"[code]\npatch=1,EE,20100040,extended,26100002\n"),
+            ["code"], normalize=True, project=True)
+        patched = root / "patched.elf"
+        patched.write_bytes(projected)
+        libraries = {}
+        for arm, elf, full in (("base", original, False), ("original", original, True),
+                               ("patched", patched, True)):
+            ir, objects = root / (arm + "-ir"), root / (arm + "-objects")
+            library = root / (arm + (".dll" if sys.platform == "win32" else ".so"))
+            entries = "0x100008,0x100040" + (",0x100080,0x100090" if full else "")
+            run([recomp, elf, ir, f"--functions={entries}"])
+            run([sys.executable, ROOT / "tools_r5900/verify_ir.py", ir / "*.ll",
+                 f"--emit-dir={objects}", "--emit-opt=0", "--jobs=1"])
+            run([sys.executable, ROOT / "tools_r5900/link_native_objects.py",
+                 ir / "ee_functions.json", objects, library,
+                 "--source-root", ROOT / "r5900", "--data-dispatch"])
+            libraries[arm] = library
+        metadata_path = root / "base-ir/ee_functions.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        assert not run_game.covered_pcs(metadata) & {0x100080, 0x100090}
+        stage = root / "stage"
+        records = stage_replacements(stage, projected, receipt, metadata, recomp, run)
+        journal = DiscoveryJournal(root / "journal.json", original, {})
+        common = ["--hle-startup", "--kseg-ram", "--sif-poll-limit=2048",
+                  "--loop-budget=1000000", "--loop-yield-resumes=16",
+                  "--memcard-discard-writes", "--trace", "--max-dispatches=2048",
+                  f"--patch-vsync-plan={stage / 'vsync.txt'}"]
+        aot_report, jit_report = root / "aot.json", root / "jit.json"
+        control = run([runner, original, libraries["original"], *common,
+                       f"--patch-vsync-library={libraries['patched']}", f"--report={aot_report}"], 3)
+        command = [runner, original, libraries["base"], *common,
+                   f"--patch-vsync-jit={stage}", f"--report={jit_report}"]
+        before = {path: path.read_bytes() for path in (metadata_path, libraries["base"])}
+        def validate():
+            assert all(path.read_bytes() == raw for path, raw in before.items())
+        code = run_patch_discovery(command, dict(env, PS2_EE_JIT_LIBRARY=str(bridge)),
+                                   root / "discovery", 2, recomp, original, metadata_path,
+                                   metadata, records, journal, run, validate, timeout_seconds=120)
+        assert code == 3
+        assert sorted(journal.entries) == [0x100080, 0x100090], journal.entries
+        assert all(pc not in {word for record in records for word, _ in record["words"]}
+                   for entry in journal.entries.values() for pc, _ in entry["words"])
+        assert all(path.read_bytes() == raw for path, raw in before.items())
+        a, b = architectural_report(aot_report), architectural_report(jit_report)
+        assert a["gpr_lo"][16] == b["gpr_lo"][16] == 7, (a, b)
+        differences = list(report_differences(a, b))
+        assert not differences, differences
+        assert control.stdout.count("EE patch VSync: activated") == 1
+    print("PASS: ordinary original-only JIT discoveries across patch VBlank, AOT parity and journal isolation")
