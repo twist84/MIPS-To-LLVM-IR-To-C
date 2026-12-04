@@ -22,20 +22,8 @@ FORCE_CLOSE_HOLD_MS = 2000
 
 
 SPEEDS = {"50%": 50, "100%": 100, "150%": 150, "200%": 200, "Unlimited": 0}
-GUI_SCALES = {f"{percent}%": percent for percent in (75, 100, 125, 150, 175, 200)}
+RESOLUTION_SCALES = {f"{scale}x": str(scale) for scale in range(1, 5)}
 
-
-def apply_gui_scale(window, base_scaling, fonts, selection):
-    """Scale from the original DPI and font sizes, never the previous selection."""
-    percent = GUI_SCALES.get(selection, 100)
-    factor = percent / 100
-    window.tk.call("tk", "scaling", base_scaling * factor)
-    for font, original_size in fonts:
-        # Tk does not reliably resize existing fonts on a scaling change.
-        # Use explicit pixel sizes to avoid applying the scale twice.
-        pixels = original_size * base_scaling if original_size > 0 else -original_size
-        size = original_size if percent == 100 else -max(1, round(pixels * factor))
-        font.configure(size=size)
 
 def patch_stripe_colour(background, foreground):
     """Blend 7% of the theme foreground into its field background (Tk RGB16)."""
@@ -427,7 +415,7 @@ OPTION_HELP = {
     ),
     "WebGPU window": "Open the raylib game window with live controller input. Available for Full replay and Automatic.",
     "Deinterlacing": "Reconstruct interlaced fields at presentation: weave, bob, blend or motion-adaptive. TFF/BFF selects top/bottom field first. Changes apply during gameplay; raw captures are unchanged.",
-    "GUI scale": "Scale launcher text and Tk controls relative to the initial system DPI. Does not change guest resolution or display aspect.",
+    "Resolution scale": "Native GS render resolution multiplier (PS2_SCALE). 1x is native; higher values require more GPU memory and work. The renderer may reduce the scale to fit device limits. Applies on the next launch.",
     "Display aspect": "Host presentation aspect ratio. 4:3 corrects PS2 non-square pixels; Native pixels preserves raw GS dimensions. Changes apply during gameplay; raw captures are unchanged and display captures use the selected aspect.",
     "Speed": "Target emulation speed for the game window. Headless expansion remains unpaced.",
     "WebGPU snapshot": "Save a WebGPU-rendered display snapshot. Available for Full replay and Automatic.",
@@ -559,7 +547,7 @@ def default_settings():
         "embed_game_window": True,
         "snapshot": True,
         "speed": "100%",
-        "gui_scale": "100%",
+        "resolution_scale": "1x",
         "display_aspect": "4:3 (PS2)",
         "patch_directory": str(ROOT / "runtime" / "patches"),
         "patch_preview_selections": {},
@@ -687,7 +675,7 @@ def load_settings(path):
         settings["pad_script"] = RUNTIME_SETTINGS["pad_script"][1]
     if not settings["frame_interval"].strip():
         settings["frame_interval"] = RUNTIME_SETTINGS["frame_interval"][1]
-    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("gui_scale", GUI_SCALES), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES)):
+    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("resolution_scale", RESOLUTION_SCALES), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES)):
         if settings[key] not in choices:
             settings[key] = default_settings()[key]
     saved_diagnostics = saved.get("diagnostics")
@@ -950,20 +938,12 @@ def stop_process_tree(process):
 
 class Launcher(ttk.Frame):
     def __init__(self, window):
-        from tkinter import font as tkfont
-
-        settings, warning = load_settings(SETTINGS_PATH)
-        base_scaling = float(window.tk.call("tk", "scaling"))
-        fonts = [tkfont.nametofont(name, root=window) for name in tkfont.names(root=window)]
-        original_fonts = [(font, int(font.cget("size"))) for font in fonts]
-        apply_gui_scale(window, base_scaling, original_fonts, settings["gui_scale"])
         super().__init__(window, padding=18)
-        self.gui_base_scaling = base_scaling
-        self.gui_original_fonts = original_fonts
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=2)
         self.rowconfigure(4, weight=1)
+        settings, warning = load_settings(SETTINGS_PATH)
         self.fields = {
             key: (tk.BooleanVar if isinstance(value, bool) else tk.StringVar)(value=value)
             for key, value in settings.items() if key not in (
@@ -1102,8 +1082,8 @@ class Launcher(ttk.Frame):
         self.aspect_picker = self.choice_row(self.setup, 11, "Display aspect", self.fields["display_aspect"], DISPLAY_ASPECTS)
         self.deinterlace_picker = self.choice_row(self.setup, 12, "Deinterlacing", self.fields["deinterlace"], DEINTERLACE_MODES)
         ttk.Label(self.setup, textvariable=self.speed_status).grid(row=13, column=1, sticky="w")
-        self.choice_row(self.setup, 14, "GUI scale", self.fields["gui_scale"], GUI_SCALES)
-        self.fields["gui_scale"].trace_add("write", self.change_gui_scale)
+        self.choice_row(self.setup, 14, "Resolution scale", self.fields["resolution_scale"],
+                        RESOLUTION_SCALES)
         ttk.Label(
             self.performance,
             text="Native dispatch uses the indexed guest-PC lookup from PR #152.",
@@ -1743,10 +1723,6 @@ class Launcher(ttk.Frame):
         self.previous_mode = mode
         self.update_fields()
 
-    def change_gui_scale(self, *_):
-        apply_gui_scale(self.winfo_toplevel(), self.gui_base_scaling,
-                        self.gui_original_fonts, self.fields["gui_scale"].get())
-
     def change_deinterlace(self, *_):
         if self.deinterlace_file is not None:
             try:
@@ -1926,6 +1902,7 @@ class Launcher(ttk.Frame):
         prepare_runtime_outputs(overrides)
         env.update(overrides, PS2_DISC_ROOT=str(disc),
                    PS2_SPEED_PERCENT=str(SPEEDS[self.speed.get()]),
+                   PS2_SCALE=RESOLUTION_SCALES[self.fields["resolution_scale"].get()],
                    EE_WEBGPU_ASPECT=DISPLAY_ASPECTS[self.fields["display_aspect"].get()],
                    EE_WEBGPU_DEINTERLACE=DEINTERLACE_MODES[self.fields["deinterlace"].get()])
         return ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", *args]
@@ -2111,6 +2088,8 @@ class Launcher(ttk.Frame):
                 or (is_direct and "--gs-webgpu-window" in command)
             )
             if graphical:
+                if not is_direct:
+                    env["PS2_SCALE"] = RESOLUTION_SCALES[self.fields["resolution_scale"].get()]
                 selection = self.fields["deinterlace"].get()
                 with NamedTemporaryFile(mode="w", encoding="ascii", dir=LOG_PATH.parent,
                                         prefix="deinterlace-", suffix=".mode", delete=False) as output:

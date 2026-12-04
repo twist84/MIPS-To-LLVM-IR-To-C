@@ -226,6 +226,7 @@ def test_game_tab_command_and_environment():
         vars["fields"] = {key: c_fake_variable(default) for key, (_, default, _) in GUI.RUNTIME_SETTINGS.items()}
         vars["fields"]["display_aspect"] = c_fake_variable("4:3 (PS2)")
         vars["fields"]["deinterlace"] = c_fake_variable("Automatic")
+        vars["fields"]["resolution_scale"] = c_fake_variable("1x")
         instance = SimpleNamespace(**vars)
         env = {"EXPANSION_PER_PASS": "99", "PS2_DISC_ROOT": "stale", "PS2_PAD0_SCRIPT": "1:1:cross", "PS2_TRACE_IPU": "1", "PS2_IOP_AOT_VERIFY": "1"}
         command = GUI.Launcher.game_command(instance, env)
@@ -238,6 +239,11 @@ def test_game_tab_command_and_environment():
         assert env["PS2_SPEED_PERCENT"] == "150"
         assert env["EE_WEBGPU_ASPECT"] == "4:3"
         assert env["EE_WEBGPU_DEINTERLACE"] == "0"
+        assert env["PS2_SCALE"] == "1"
+        for name, value in GUI.RESOLUTION_SCALES.items():
+            instance.fields["resolution_scale"] = c_fake_variable(name)
+            GUI.Launcher.game_command(instance, env)
+            assert env["PS2_SCALE"] == value
         for name, value in GUI.DEINTERLACE_MODES.items():
             instance.fields["deinterlace"] = c_fake_variable(name)
             GUI.Launcher.game_command(instance, env)
@@ -845,32 +851,20 @@ def test_patch_catalogue_appearance_and_wheel():
         other.assert_not_called()
 
 
-def test_gui_scale():
-    from unittest.mock import Mock
-
-    assert GUI.default_settings()["gui_scale"] == "100%"
-    assert list(GUI.GUI_SCALES) == ["75%", "100%", "125%", "150%", "175%", "200%"]
+def test_resolution_scale():
+    assert GUI.default_settings()["resolution_scale"] == "1x"
+    assert GUI.RESOLUTION_SCALES == {"1x": "1", "2x": "2", "3x": "3", "4x": "4"}
     with tempfile.TemporaryDirectory() as temporary:
         path = Path(temporary) / "settings.json"
-        for value, expected in ((None, "100%"), ("150%", "150%"), ("invalid", "100%"),
-                                ("0%", "100%"), (150, "100%")):
-            GUI.save_settings(path, {} if value is None else {"gui_scale": value})
+        for value, expected in ((None, "1x"), ("3x", "3x"), ("invalid", "1x"),
+                                ("5x", "1x"), (2, "1x")):
+            saved = {"gui_scale": "150%"}
+            if value is not None:
+                saved["resolution_scale"] = value
+            GUI.save_settings(path, saved)
             settings, warning = GUI.load_settings(path)
-            assert not warning and settings["gui_scale"] == expected
-    window, point_font, pixel_font = Mock(), Mock(), Mock()
-    fonts = [(point_font, 12), (pixel_font, -16)]
-    GUI.apply_gui_scale(window, 1.5, fonts, "150%")
-    window.tk.call.assert_called_with("tk", "scaling", 2.25)
-    point_font.configure.assert_called_with(size=-27)
-    pixel_font.configure.assert_called_with(size=-24)
-    GUI.apply_gui_scale(window, 1.5, fonts, "75%")
-    window.tk.call.assert_called_with("tk", "scaling", 1.125)
-    point_font.configure.assert_called_with(size=-14)
-    pixel_font.configure.assert_called_with(size=-12)
-    GUI.apply_gui_scale(window, 1.5, fonts, "100%")
-    window.tk.call.assert_called_with("tk", "scaling", 1.5)
-    point_font.configure.assert_called_with(size=12)
-    pixel_font.configure.assert_called_with(size=-16)
+            assert not warning and settings["resolution_scale"] == expected
+            assert "gui_scale" not in settings
 
 
 def test_batch_route():
@@ -924,7 +918,7 @@ def main():
     test_direct_commands()
     test_patched_game_command()
     test_hybrid_gui_options()
-    test_gui_scale()
+    test_resolution_scale()
     test_patch_catalogue_appearance_and_wheel()
     test_batch_route()
     print("launcher live cache-miss controls: PASS")
