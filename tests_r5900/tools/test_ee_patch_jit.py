@@ -414,6 +414,7 @@ class PatchJitTest(unittest.TestCase):
             data = elf.read_bytes()
         metadata = {"function_count": 1, "functions": [
             function(0x100040, [0x100040, 0x100044, 0x100048], [0x100040])]}
+        metadata["functions"][0]["ir_path"] = "ee_fn_00100040.ll"
         patch_file = parse_pnach(
             b"[code]\npatch=1,EE,20100040,extended,26100002\n"
             b"[ram]\npatch=1,EE,20100080,extended,12345678\n"
