@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
-from prepare_ee_patch_jit import (authenticate_native, main, patch_jit_command,
+from prepare_ee_patch_jit import (audit_group_ownership, authenticate_native, main, patch_jit_command,
                                   replacement_owners, stage_identity)
 
 
@@ -56,6 +56,41 @@ class PatchJitTest(unittest.TestCase):
         self.meta["functions"][0]["unsupported_count"] = 1
         with self.assertRaisesRegex(ValueError, "unsupported instructions"):
             replacement_owners(self.meta, self.receipt)
+
+    def test_group_audit_does_not_admit_unowned_words(self):
+        from common.ps2_patches import parse_pnach
+        from test_ee_patch_vsync import make_elf
+        with TemporaryDirectory() as temporary:
+            elf = Path(temporary) / "fixture.elf"
+            make_elf(elf, 1)
+            data = elf.read_bytes()
+        metadata = {"function_count": 1, "functions": [
+            function(0x100040, [0x100040], [0x100040])]}
+        pnach = parse_pnach(
+            b"[Owned]\npatch=1,EE,20100040,extended,26100002\n"
+            b"[Unowned]\npatch=1,EE,20100044,extended,00000000\n"
+            b"[No Interlacing (test)]\npatch=1,EE,20100080,extended,00000001\n")
+        rows = audit_group_ownership(data, pnach, metadata)
+        self.assertEqual([row["name"] for row in rows],
+                         ["Owned", "Unowned", "No Interlacing (test)"])
+        self.assertTrue(rows[0]["ownership_eligible"])
+        self.assertEqual(rows[0]["replacement_owners"], ["0x100040"])
+        self.assertFalse(rows[1]["ownership_eligible"])
+        self.assertEqual(rows[1]["unowned_changed_words"], ["0x00100044"])
+        nearby = rows[1]["normalized_words"][0]["nearby_original_words"]
+        self.assertIn({"address": "0x00100040", "original_word": "0x26100001",
+                       "instruction_owners": ["0x00100040"],
+                       "dispatch_owners": ["0x00100040"]}, nearby)
+        self.assertEqual(rows[2]["kind"], "ram")
+        self.assertFalse(rows[2]["ownership_eligible"])
+        selected = audit_group_ownership(data, pnach, metadata, ["Owned"])
+        self.assertNotIn("ownership_eligible", selected[1])
+        with self.assertRaisesRegex(ValueError, "available"):
+            audit_group_ownership(data, pnach, metadata, ["No Interlacing"])
+        with patch.object(sys, "argv", ["prepare", "game.elf", "--audit-groups", "--execute"]):
+            with self.assertRaises(SystemExit) as result:
+                main()
+            self.assertEqual(result.exception.code, 1)
 
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
