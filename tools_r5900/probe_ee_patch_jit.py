@@ -133,6 +133,80 @@ def candidate_entries(data, segments, pc, all_words, max_candidates=8):
             for target in selected]
 
 
+def bounded_absolute_tables(data, segments, owner, inventory):
+    """Recognize guarded absolute JR tables inside one existing AOT owner.
+
+    This is a diagnostic certificate, not a runtime admission or a claim that
+    a table is immutable. Reusing the predicate as the table-base register
+    after the branch is valid, provided the index and delay-slot survive.
+    """
+    owners, all_blocks, all_words = inventory
+    _, owned_words, owned_blocks = owners[owner]
+
+    def read(pc, executable):
+        if pc < 0 or pc > 0xfffffffc or pc & 3:
+            return None
+        matches = [seg for seg in segments if pc < seg.address + seg.memsz
+                   and pc + 4 > seg.address]
+        if len(matches) != 1:
+            return None
+        seg = matches[0]
+        if (pc < seg.address or pc + 4 > seg.address + seg.filesz or
+                (executable and not seg.flags & 1)):
+            return None
+        return struct.unpack_from("<I", data, seg.offset + pc - seg.address)[0]
+
+    def signed_low(word):
+        return (word & 0xffff) - (0x10000 if word & 0x8000 else 0)
+
+    results = []
+    for pc in sorted(owned_words):
+        sequence = set(range(pc, pc + 40, 4))
+        if not sequence <= owned_words or pc + 12 not in owned_blocks:
+            continue
+        if any(all_words[address] != {owner} for address in sequence):
+            continue
+        w = [read(address, True) for address in range(pc, pc + 40, 4)]
+        if None in w:
+            continue
+        index, pred, count = (w[0] >> 21) & 31, (w[0] >> 16) & 31, w[0] & 0xffff
+        base = (w[3] >> 16) & 31
+        if (w[0] >> 26 != 11 or not 1 <= count <= 256 or
+                not index or not pred or not base or index in (pred, base) or
+                w[1] >> 16 != (4 << 10 | pred << 5) or w[3] >> 21 != 15 << 5 or
+                w[4] != (index << 16 | index << 11 | 2 << 6) or
+                w[5] >> 16 != (9 << 10 | base << 5 | base) or
+                w[6] not in (base << 21 | index << 16 | index << 11 | 0x21,
+                             index << 21 | base << 16 | index << 11 | 0x21) or
+                w[7] != (35 << 26 | index << 21 | index << 16) or
+                w[8] != (index << 21 | 8) or w[9]):
+            continue
+        if w[2]:
+            rd, op = (w[2] >> 11) & 31, w[2] & 63
+            if (w[2] >> 26 or w[2] & 0x7c0 or op not in (0x21, 0x25, 0x2d) or
+                    not rd or rd in (index, pred, base) or
+                    ((w[2] >> 21) & 31 and (w[2] >> 16) & 31)):
+                continue
+        fallback = pc + 8 + 4 * signed_low(w[1])
+        table = ((w[3] & 0xffff) << 16) + signed_low(w[5])
+        if fallback not in owned_blocks or read(fallback, True) is None:
+            continue
+        if table < 0 or table + 4 * count > 0x100000000 or table & 3:
+            continue
+        slots = list(range(table, table + 4 * count, 4))
+        targets = [read(slot, False) for slot in slots]
+        if (any(slot in all_words for slot in slots) or
+                any(target is None or read(target, True) is None for target in targets)):
+            continue
+        results.append({"owner": owner, "guard": pc, "dispatch": pc + 32,
+                        "fallback": fallback, "table": table, "count": count,
+                        "predicate_reused_as_base": pred == base,
+                        "sequence": [(pc + 4 * i, word) for i, word in enumerate(w)],
+                        "slots": list(zip(slots, targets)),
+                        "unowned_targets": sorted(set(targets) - all_blocks.keys())})
+    return results
+
+
 def describe_lift(record, entry, changed, inventory):
     owners, all_blocks, all_words = inventory
     words = {pc for pc, _ in record["words"]}
@@ -206,6 +280,7 @@ def probe(folder, elf, data, projected, receipt, metadata, recomp):
             raise ValueError("isolated lift failed: " + result.stdout.decode("utf-8", "replace")[-2000:])
 
     cache = {}
+    raw_records = {}
 
     def lift(entry, arm):
         key = (entry, arm)
@@ -216,6 +291,7 @@ def probe(folder, elf, data, projected, receipt, metadata, recomp):
                 record = stage_miss(folder / f"{arm}-{entry:08x}", entry, recomp,
                                     image, folder / "unused-metadata.json", set(),
                                     reader, run, shared_ir.module_path)
+                raw_records[key] = record
                 cache[key] = describe_lift(record, entry, changed, inventory)
             except (OSError, ValueError, KeyError, TypeError, RuntimeError,
                     subprocess.SubprocessError) as error:
@@ -269,7 +345,72 @@ def probe(folder, elf, data, projected, receipt, metadata, recomp):
                             "dispatch_owners": [address(x) for x in sorted(all_blocks.get(nearby, ()))]})
         missing_lifts.append({"address": address(pc), "candidates": evidence,
                               "gap_boundary_words": context})
+    # Prove the bounded table shape for owners already linked to successful
+    # missing-word candidate lifts. Never guess a count from adjacent pointers.
+    table_owners = {int(owner, 0) for item in missing_lifts
+                    for candidate in item["candidates"]
+                    for owner in candidate["original"].get("aot_instruction_owners", [])
+                    if candidate["original"].get("covered_changed_words")}
+    tables = []
+    for owner in sorted(table_owners):
+        for certificate in bounded_absolute_tables(data, segments, owner, inventory):
+            targets = {target for _, target in certificate["slots"]}
+            if not targets & {int(candidate["entry"], 0) for item in missing_lifts
+                              for candidate in item["candidates"]}:
+                continue
+            original_certificates = bounded_absolute_tables(projected, segments, owner, inventory)
+            same_table = certificate in original_certificates
+            table_report = {"owner": address(owner), "guard": address(certificate["guard"]),
+                            "dispatch": address(certificate["dispatch"]),
+                            "fallback": address(certificate["fallback"]),
+                            "table": address(certificate["table"]),
+                            "count": certificate["count"],
+                            "predicate_reused_as_base": certificate["predicate_reused_as_base"],
+                            "unchanged_table_and_dispatch": same_table,
+                            "sequence": [[address(pc), address(word)] for pc, word in certificate["sequence"]],
+                            "slots": [[address(slot), address(target)] for slot, target in certificate["slots"]],
+                            "unowned_targets": [address(pc) for pc in certificate["unowned_targets"]]}
+            if not same_table or len(targets) > 32:
+                table_report["partition_refused"] = "changed table/dispatch or target budget exceeded"
+                tables.append(table_report)
+                continue
+            roots = set(certificate["unowned_targets"])
+            case_rows, claimed, pending = [], set(), []
+            for target in sorted(roots):
+                original_lift = lift(target, "original")
+                patched_lift = lift(target, "projected")
+                row = {"entry": address(target), "original": original_lift,
+                       "projected": patched_lift}
+                case_rows.append(row)
+                a = raw_records.get((target, "original"))
+                b = raw_records.get((target, "projected"))
+                if a is None or b is None:
+                    continue
+                old = dict(a["words"])
+                new = dict(b["words"])
+                same = set(old) == set(new) and a["blocks"] == b["blocks"]
+                delta = {pc for pc in old.keys() & new.keys() if old[pc] != new[pc]}
+                row["same_cfg"] = same
+                row["changed_words"] = [address(pc) for pc in sorted(delta)]
+                row["unrelated_aot_block_overlap"] = [address(pc) for pc in b["blocks"]
+                    if pc in all_blocks and all_blocks[pc] != {owner}]
+                if (same and delta <= changed and not delta & all_words.keys() and
+                        not row["unrelated_aot_block_overlap"]):
+                    pending.append((target, set(b["blocks"]) - all_blocks.keys(), row))
+            # Reserve every table root before assigning shared resume cases.
+            # No existing AOT entry or another table root is shadowed.
+            for target, blocks, row in pending:
+                publish = (blocks - roots - claimed) | {target}
+                row["proposed_dispatch_blocks"] = [address(pc) for pc in sorted(publish)]
+                claimed.update(publish)
+            table_report["cases"] = case_rows
+            table_report["partition_complete"] = len(pending) == len(roots)
+            table_report["covered_missing_words"] = sorted({pc for row in case_rows
+                if "proposed_dispatch_blocks" in row for pc in row["changed_words"]})
+            table_report["proposed_new_dispatch_count"] = len(claimed)
+            tables.append(table_report)
     return {"redirects": redirects, "missing_original_words": missing_lifts,
+            "bounded_jump_tables": tables,
             "unowned_zero_to_nonzero_words": [address(pc) for pc in missing
                                               if int(rows[pc]["old_word"], 0) == 0],
             "replacement_lifts": replacements, "injected_target_lifts": injected_lifts}
