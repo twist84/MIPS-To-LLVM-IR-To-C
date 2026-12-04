@@ -457,6 +457,7 @@ def test_game_context_menu():
     session = SimpleNamespace(
         tabs=tabs, game_view=game_view, embedded_running=True,
         context_pressed=False, context_armed=False, context_open=False,
+        fullscreen_active=False, fullscreen_transition=None,
         read_context_input=Mock(side_effect=[
             (False, None), (True, None), (False, position),
             (True, position), (True, position), (False, position),
@@ -495,7 +496,7 @@ def test_fullscreen_controls():
     instance = SimpleNamespace(
         tabs=tabs, game_view=game_view, fullscreen_button=button,
         embedded_running=False, fullscreen_active=False, fullscreen_pending=False,
-        compile_paused=False, set_fullscreen=Mock(), status=Mock(),
+        fullscreen_transition=None, compile_paused=False, set_fullscreen=Mock(), status=Mock(),
     )
     tabs.select.return_value = "setup"
     GUI.Launcher.update_fullscreen_button(instance)
@@ -532,6 +533,7 @@ def test_fullscreen_controls():
         read_fullscreen_key=Mock(side_effect=[False, True, True, False, True]),
         fullscreen_key_down=False, toggle_fullscreen=Mock(), after=Mock(),
         fullscreen_active=False, fullscreen_pending=False, escape_key_down=False,
+        fullscreen_transition=None, poll_fullscreen_transition=Mock(),
     )
     hotkey.poll_fullscreen_hotkey = lambda: GUI.Launcher.poll_fullscreen_hotkey(hotkey)
     for _ in range(5):
@@ -539,42 +541,30 @@ def test_fullscreen_controls():
     assert hotkey.toggle_fullscreen.call_count == 2
     assert hotkey.after.call_count == 5
 
-    # Entering/exiting keeps the native viewport intact and restores layout.
+    # Native acknowledgement, not Tk geometry, commits fullscreen state.
     instance.fullscreen_active = False
-    instance.winfo_toplevel = Mock()
     instance.fullscreen_window = Mock()
-    instance.configure = Mock()
-    instance.rowconfigure = Mock()
     instance.update_fullscreen_button = Mock()
-    for key in ("action_bar", "status_label", "output", "scrollbar", "game_hint", "game_speed", "game_host", "game_viewport"):
-        setattr(instance, key, Mock())
+    instance.game_host = Mock()
     GUI.Launcher.set_fullscreen(instance, True)
-    assert instance.fullscreen_active
-    instance.fullscreen_window.set.assert_called_with(True)
-    instance.winfo_toplevel.return_value.attributes.assert_not_called()
-    instance.tabs.grid_remove.assert_not_called()
-    instance.game_host.place_configure.assert_called_with(
-        in_=instance, x=0, y=0, relwidth=1, relheight=1)
-    instance.output.grid_remove.assert_not_called()
+    assert not instance.fullscreen_active and instance.fullscreen_transition is True
+    instance.fullscreen_window.request.assert_called_with(True)
+    instance.fullscreen_window.poll.return_value = None
+    GUI.Launcher.poll_fullscreen_transition(instance)
+    assert instance.fullscreen_transition is True
+    instance.fullscreen_window.poll.return_value = (True, True)
+    GUI.Launcher.poll_fullscreen_transition(instance)
+    assert instance.fullscreen_active and instance.fullscreen_transition is None
     GUI.Launcher.set_fullscreen(instance, False)
-    assert not instance.fullscreen_active
-    instance.fullscreen_window.set.assert_called_with(False)
-    instance.winfo_toplevel.return_value.attributes.assert_not_called()
-    instance.tabs.grid.assert_not_called()
-    instance.output.grid.assert_not_called()
-    instance.game_host.place_configure.assert_called_with(
-        in_=instance.game_viewport, x=0, y=0, relwidth=1, relheight=1)
-    instance.game_host.grid_remove.assert_not_called()
-    instance.game_host.place_forget.assert_not_called()
-    assert instance.game_host.tkraise.call_count == 2
-    instance.game_host.destroy.assert_not_called()
+    instance.fullscreen_window.request.assert_called_with(False)
+    instance.fullscreen_window.poll.return_value = (False, True)
+    GUI.Launcher.poll_fullscreen_transition(instance)
+    assert not instance.fullscreen_active and instance.fullscreen_transition is None
+    assert not instance.game_host.mock_calls
 
-    # A failed native transition must not hide/move the existing viewport.
-    instance.game_host.place_configure.reset_mock()
-    instance.fullscreen_window.set.side_effect = OSError("native failure")
+    instance.fullscreen_window.request.side_effect = OSError("native failure")
     GUI.Launcher.set_fullscreen(instance, True)
-    assert not instance.fullscreen_active
-    instance.game_host.place_configure.assert_not_called()
+    assert not instance.fullscreen_active and instance.fullscreen_transition is None
     instance.status.set.assert_called_with("Fullscreen transition failed: native failure")
 
 
@@ -606,7 +596,7 @@ def test_launch_close_button():
     session = SimpleNamespace(
         process=process, stop_process=None, close_requested=False,
         embedded_running=True, game_host=Mock(), play=Mock(), status=Mock(),
-        fullscreen_active=False, force_close_timer=None, force_close_press=False,
+        fullscreen_active=False, fullscreen_transition=None, force_close_timer=None, force_close_press=False,
         after=Mock(return_value="hold-timer"), after_cancel=Mock(),
     )
     session.play.instate.return_value = False

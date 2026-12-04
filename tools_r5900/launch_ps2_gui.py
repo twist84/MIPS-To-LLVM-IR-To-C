@@ -845,96 +845,74 @@ def write_display_aspect(path, selection):
     write_presentation_setting(path, DISPLAY_ASPECTS[selection])
 
 
-class c_borderless_fullscreen:
-    """Keep Tk's Win32 wrapper and all embedded child HWNDs intact."""
-    def __init__(self, window):
-        self.window = window
-        self.saved = None
+class c_detached_fullscreen:
+    """Asynchronous native-window mailbox; never reparent from Tk's thread."""
+    def __init__(self, host):
+        self.host = host
+        self.handle = None
+        self.sequence = 0
+        self.pending = None
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
 
-    def set(self, enabled):
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+            def api(name, result, *args):
+                fn = getattr(user32, name)
+                fn.restype = result
+                fn.argtypes = args
+                return fn
+
+            self.find_window = api("FindWindowExW", wintypes.HWND, wintypes.HWND,
+                                   wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
+            self.is_window = api("IsWindow", wintypes.BOOL, wintypes.HWND)
+            self.get_property = api("GetPropW", wintypes.HANDLE, wintypes.HWND, wintypes.LPCWSTR)
+            self.set_property = api("SetPropW", wintypes.BOOL, wintypes.HWND,
+                                    wintypes.LPCWSTR, wintypes.HANDLE)
+
+    def child(self):
         if os.name != "nt":
-            self.window.attributes("-fullscreen", enabled)
-            return
-        import ctypes
-        from ctypes import wintypes
+            return None
+        parent = self.host.winfo_id()
+        if self.handle and self.is_window(self.handle) and (
+                self.get_property(self.handle, "MipsEmbeddedViewport") == parent):
+            return self.handle
+        handle = self.find_window(parent, None, None, "PlayStation 2 - native WebGPU")
+        self.handle = handle if handle and (
+            self.get_property(handle, "MipsEmbeddedViewport") == parent) else None
+        return self.handle
 
-        class MonitorInfo(ctypes.Structure):
-            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
-                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+    def request(self, enabled):
+        handle = self.child()
+        if not handle:
+            raise OSError("Native fullscreen control unavailable; rebuild the runner")
+        self.sequence += 1
+        value = self.sequence * 8 + (2 if enabled else 1)
+        if not self.set_property(handle, "MipsFullscreenRequest", value):
+            raise OSError("Could not send native fullscreen request")
+        self.pending = (value, enabled)
 
-        class WindowPlacement(ctypes.Structure):
-            _fields_ = [("length", wintypes.UINT), ("flags", wintypes.UINT),
-                        ("showCmd", wintypes.UINT), ("ptMinPosition", wintypes.POINT),
-                        ("ptMaxPosition", wintypes.POINT), ("rcNormalPosition", wintypes.RECT)]
+    def poll(self):
+        if self.pending is None:
+            return None
+        handle = self.child()
+        if not handle:
+            return None
+        value, enabled = self.pending
+        ack = self.get_property(handle, "MipsFullscreenAck")
+        if ack not in (value, value | 4):
+            return None
+        self.pending = None
+        return enabled, ack == value
 
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-
-        def api(name, result, *args):
-            fn = getattr(user32, name)
-            fn.restype = result
-            fn.argtypes = args
-            return fn
-
-        ancestor = api("GetAncestor", wintypes.HWND, wintypes.HWND, wintypes.UINT)
-        get_style = api("GetWindowLongW", wintypes.LONG, wintypes.HWND, ctypes.c_int)
-        set_style = api("SetWindowLongW", wintypes.LONG, wintypes.HWND, ctypes.c_int, wintypes.LONG)
-        monitor_from = api("MonitorFromWindow", wintypes.HANDLE, wintypes.HWND, wintypes.DWORD)
-        monitor_info = api("GetMonitorInfoW", wintypes.BOOL, wintypes.HANDLE,
-                           ctypes.POINTER(MonitorInfo))
-        get_placement = api("GetWindowPlacement", wintypes.BOOL, wintypes.HWND,
-                            ctypes.POINTER(WindowPlacement))
-        # The saved placement was created on the previous call; use
-        # its actual ctypes class for the restore pointer signature.
-        placement_type = type(self.saved[2]) if self.saved is not None else WindowPlacement
-        set_placement = api("SetWindowPlacement", wintypes.BOOL, wintypes.HWND,
-                            ctypes.POINTER(placement_type))
-        set_pos = api("SetWindowPos", wintypes.BOOL, wintypes.HWND, wintypes.HWND,
-                      ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT)
-
-        def change_style(handle, style):
-            ctypes.set_last_error(0)
-            if not set_style(handle, -16, style) and ctypes.get_last_error():
-                raise ctypes.WinError(ctypes.get_last_error())
-
-        # SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW
-        flags = 0x0004 | 0x0010 | 0x0020 | 0x0040
-        if enabled:
-            if self.saved is not None:
-                return
-            handle = ancestor(self.window.winfo_id(), 2)
-            info = MonitorInfo()
-            info.cbSize = ctypes.sizeof(info)
-            placement = WindowPlacement()
-            placement.length = ctypes.sizeof(placement)
-            if (not handle or not get_placement(handle, ctypes.byref(placement)) or
-                    not monitor_info(monitor_from(handle, 2), ctypes.byref(info))):
-                raise OSError("Could not read fullscreen monitor or window placement")
-            style = get_style(handle, -16)
-            self.saved = (handle, style, placement)
-            try:
-                # Remove frame decorations; retain visibility and all other
-                # style bits. Never use wm fullscreen/withdraw/overrideredirect.
-                change_style(handle, style & ~0x01cf0000)
-                rect = info.rcMonitor
-                if not set_pos(handle, None, rect.left, rect.top,
-                               rect.right - rect.left, rect.bottom - rect.top, flags):
-                    raise ctypes.WinError(ctypes.get_last_error())
-            except OSError:
-                self.set(False)
-                raise
-        elif self.saved is not None:
-            handle, style, placement = self.saved
-            change_style(handle, style)
-            # Restore prior normal/maximized placement and refresh the
-            # non-client frame without replacing or hiding the window.
-            if not set_placement(handle, ctypes.byref(placement)):
-                raise ctypes.WinError(ctypes.get_last_error())
-            if not set_pos(handle, None, 0, 0, 0, 0, flags | 0x0001 | 0x0002):
-                raise ctypes.WinError(ctypes.get_last_error())
-            self.saved = None
+    def reset(self):
+        self.handle = None
+        self.pending = None
+        self.sequence = 0
 
 
-def fullscreen_key_reader(window, virtual_key=0x7A):
+def fullscreen_key_reader(window, virtual_key=0x7A, native_window=lambda: None):
     """Read a key only while the launcher or native child owns foreground focus."""
     if os.name != "nt":
         return lambda: False
@@ -955,14 +933,17 @@ def fullscreen_key_reader(window, virtual_key=0x7A):
     def pressed():
         active = foreground()
         # GA_ROOT includes the Tk Win32 wrapper and the embedded raylib HWND.
-        if not active or ancestor(active, 2) != ancestor(window.winfo_id(), 2):
+        if not active:
+            return False
+        root = ancestor(active, 2)
+        if root != ancestor(window.winfo_id(), 2) and root != native_window():
             return False
         return bool(key_state(virtual_key) & 0x8000)
 
     return pressed
 
 
-def game_context_input_reader(window, host):
+def game_context_input_reader(window, host, native_window=lambda: None):
     """Observe right-clicks over the native child HWND, not the whole desktop."""
     if os.name != "nt":
         return lambda: (False, None)
@@ -993,16 +974,24 @@ def game_context_input_reader(window, host):
         changed = down != was_down
         was_down = down
         active = foreground()
-        if not active or ancestor(active, 2) != ancestor(window.winfo_id(), 2):
+        if not active:
+            return False, None
+        root = ancestor(active, 2)
+        detached = native_window()
+        if root == ancestor(window.winfo_id(), 2):
+            target = host.winfo_id() if host.winfo_ismapped() else None
+        elif detached and root == detached:
+            target = detached
+        else:
             return False, None
         if not changed:
             return down, None
-        # Do not hit-test the other process's HWND from Tk's event thread.
-        # Only read the host viewport rectangle at a button transition.
+        # Read the relevant viewport only on mouse-button transitions.
+        # The detached game owns its top-level HWND and is not topmost.
         point = wintypes.POINT()
         rect = wintypes.RECT()
-        if (host.winfo_ismapped() and get_cursor(ctypes.byref(point)) and
-                get_rect(host.winfo_id(), ctypes.byref(rect)) and
+        if (target and get_cursor(ctypes.byref(point)) and
+                get_rect(target, ctypes.byref(rect)) and
                 rect.left <= point.x < rect.right and rect.top <= point.y < rect.bottom):
             return down, (point.x, point.y)
         return down, None
@@ -1010,7 +999,7 @@ def game_context_input_reader(window, host):
     return read
 
 
-def request_embedded_close(parent_handle):
+def request_embedded_close(parent_handle, native_handle=None):
     """Request a normal close of the native child so the runner can finalize."""
     if os.name != "nt" or not parent_handle:
         return False
@@ -1024,7 +1013,7 @@ def request_embedded_close(parent_handle):
     post_message = user32.PostMessageW
     post_message.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
     post_message.restype = wintypes.BOOL
-    child = find_window(parent_handle, None, None, "PlayStation 2 - native WebGPU")
+    child = native_handle or find_window(parent_handle, None, None, "PlayStation 2 - native WebGPU")
     return bool(child and post_message(child, 0x0010, 0, 0))  # WM_CLOSE
 
 
@@ -1101,14 +1090,15 @@ class Launcher(ttk.Frame):
         self.log = None
         self.embedded_running = False
         self.fullscreen_active = False
-        self.fullscreen_window = c_borderless_fullscreen(window)
+        self.fullscreen_transition = None
         self.fullscreen_pending = False
         self.compile_paused = False
         self.output_line_tail = ""
         self.fullscreen_key_down = False
         self.escape_key_down = False
-        self.read_fullscreen_key = fullscreen_key_reader(window)
-        self.read_escape_key = fullscreen_key_reader(window, 0x1B)
+        self.native_game_handle = lambda: self.fullscreen_window.child() if self.embedded_running else None
+        self.read_fullscreen_key = fullscreen_key_reader(window, native_window=self.native_game_handle)
+        self.read_escape_key = fullscreen_key_reader(window, 0x1B, self.native_game_handle)
         self.previous_mode = self.mode.get()
         self.numeric = {
             label: tk.StringVar(value=settings["numeric"][key])
@@ -1154,7 +1144,8 @@ class Launcher(ttk.Frame):
         self.context_pressed = False
         self.context_armed = False
         self.context_open = False
-        self.read_context_input = game_context_input_reader(window, self.game_host)
+        self.fullscreen_window = c_detached_fullscreen(self.game_host)
+        self.read_context_input = game_context_input_reader(window, self.game_host, self.native_game_handle)
         self.create_game_context_menu()
         self.game_hint = ttk.Label(
             self.game_view,
@@ -1690,7 +1681,8 @@ class Launcher(ttk.Frame):
         # Tk cannot receive mouse events sent to the separate native process.
         # Open on release only if both ends of the click are in the viewport.
         down, position = self.read_context_input()
-        available = self.embedded_running and self.tabs.select() == str(self.game_view)
+        available = self.embedded_running and (self.fullscreen_active or
+            self.fullscreen_transition is not None or self.tabs.select() == str(self.game_view))
         show = False
         if not available or self.context_open:
             self.context_armed = False
@@ -1705,7 +1697,9 @@ class Launcher(ttk.Frame):
         self.after(15, self.poll_game_context_input)
 
     def show_game_context_menu(self, x, y):
-        if self.context_open or not self.embedded_running or self.tabs.select() != str(self.game_view):
+        if (self.context_open or not self.embedded_running or
+                (not self.fullscreen_active and self.fullscreen_transition is None and
+                 self.tabs.select() != str(self.game_view))):
             return
         self.game_context_menu.entryconfigure(
             3, label="Exit fullscreen" if self.fullscreen_active else "Fullscreen"
@@ -1735,26 +1729,30 @@ class Launcher(ttk.Frame):
     def poll_fullscreen_hotkey(self):
         # The game is a child HWND in another process, so Tk's ordinary key
         # bindings cannot see keyboard events while raylib owns focus.
+        self.poll_fullscreen_transition()
         pressed = self.read_fullscreen_key()
         if pressed and not self.fullscreen_key_down:
             self.toggle_fullscreen()
         self.fullscreen_key_down = pressed
-        escape = self.read_escape_key() if self.fullscreen_active or self.fullscreen_pending else False
+        escape = self.read_escape_key() if (self.fullscreen_active or
+            self.fullscreen_pending or self.fullscreen_transition is not None) else False
         if escape and not self.escape_key_down:
             self.cancel_fullscreen()
         self.escape_key_down = escape
         self.after(25, self.poll_fullscreen_hotkey)
 
     def cancel_fullscreen(self, _event=None):
-        if self.fullscreen_pending or self.fullscreen_active:
+        if self.fullscreen_pending or self.fullscreen_active or self.fullscreen_transition is True:
             self.fullscreen_pending = False
             self.set_fullscreen(False)
             return "break"
         return None
 
     def toggle_fullscreen(self):
-        if self.fullscreen_active or self.fullscreen_pending:
+        if self.fullscreen_active or self.fullscreen_pending or self.fullscreen_transition is True:
             self.cancel_fullscreen()
+        elif self.fullscreen_transition is False:
+            return
         elif self.embedded_running and self.tabs.select() == str(self.game_view):
             if self.compile_paused:
                 self.fullscreen_pending = True
@@ -1762,24 +1760,32 @@ class Launcher(ttk.Frame):
             else:
                 self.set_fullscreen(True)
 
-    def set_fullscreen(self, enabled):
-        if self.fullscreen_active == enabled:
+    def poll_fullscreen_transition(self):
+        if self.fullscreen_transition is None:
             return
-        # Change the existing native wrapper, not Tk's fullscreen state.
-        # Apply the native transition before moving the viewport so failure
-        # leaves the old windowed layout usable.
+        result = self.fullscreen_window.poll()
+        if result is None:
+            return
+        enabled, success = result
+        self.fullscreen_transition = None
+        if success:
+            self.fullscreen_active = enabled
+        else:
+            self.status.set("Native fullscreen transition failed; see runner log")
+        self.update_fullscreen_button()
+
+    def set_fullscreen(self, enabled):
+        if (self.fullscreen_transition == enabled or
+                (self.fullscreen_transition is None and self.fullscreen_active == enabled)):
+            return
+        if not self.embedded_running:
+            return
         try:
-            self.fullscreen_window.set(enabled)
+            self.fullscreen_window.request(enabled)
         except OSError as error:
             self.status.set(f"Fullscreen transition failed: {error}")
             return
-        self.configure(padding=0 if enabled else 18)
-        self.game_host.place_configure(in_=self if enabled else self.game_viewport,
-                                       x=0, y=0, relwidth=1, relheight=1)
-        self.game_host.tkraise()
-        self.fullscreen_active = enabled
-        self.update_fullscreen_button()
-        # The embedded HWND is unchanged; the runner follows its parent size.
+        self.fullscreen_transition = enabled
 
     def show_tool(self, *_):
         for tool, form in self.tool_forms.items():
@@ -1947,6 +1953,9 @@ class Launcher(ttk.Frame):
         except OSError as error:
             messagebox.showerror("Could not save settings", str(error), parent=self)
         self.cancel_force_close_hold()
+        if self.fullscreen_active or self.fullscreen_transition is not None:
+            # Destroying the launcher no longer destroys a detached HWND.
+            self.interrupt_shutdown()
         self.clear_deinterlace_file()
         self.clear_aspect_file()
         self.winfo_toplevel().destroy()
@@ -2153,7 +2162,12 @@ class Launcher(ttk.Frame):
         # snapshots and the optional post-capture IOP build to finish.
         if self.embedded_running:
             try:
-                if request_embedded_close(self.game_host.winfo_id()):
+                if self.fullscreen_active or self.fullscreen_transition is not None:
+                    native = self.native_game_handle()
+                    requested = request_embedded_close(self.game_host.winfo_id(), native)
+                else:
+                    requested = request_embedded_close(self.game_host.winfo_id())
+                if requested:
                     self.close_requested = True
                     self.play.configure(text="Hold to force close")
                     self.status.set("Closing game; finalizing session and diagnostics. Hold for 2 seconds only if stuck.")
@@ -2405,8 +2419,10 @@ class Launcher(ttk.Frame):
             self.clear_aspect_file()
             self.embedded_running = False
             self.fullscreen_pending = False
+            self.fullscreen_transition = None
+            self.fullscreen_active = False
+            self.fullscreen_window.reset()
             self.compile_paused = False
-            self.set_fullscreen(False)
             self.update_fullscreen_button()
             self.close_requested = False
             self.play.configure(text="Launch")
