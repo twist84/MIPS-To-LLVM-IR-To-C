@@ -37,6 +37,17 @@ class RelaxedMatrixTest(unittest.TestCase):
             import copy
             aggregate = profile.aggregate([parsed, copy.deepcopy(parsed)])
             self.assertEqual(aggregate[0]["mean_native_ns"], 500)
+            nested_data = data.replace(",300,0", ",300,250").replace(",200,0", ",200,50")
+            nested_header = header.replace("nested_profile=0 nested_ns=0", "nested_profile=1 nested_ns=300")
+            path.write_text(nested_data, encoding="ascii")
+            nested = profile.parse_profile(path, nested_header, owners, 1, 3, nested_enabled=True)
+            self.assertEqual(nested["count_identity"], parsed["count_identity"])
+            ranked = profile.aggregate([nested, copy.deepcopy(nested)])
+            self.assertEqual(ranked[0]["mean_nested_ns"], 300)
+            self.assertEqual(ranked[0]["mean_remaining_ns"], 200)
+            path.write_text(nested_data.replace(",300,250", ",300,350"), encoding="ascii")
+            with self.assertRaises(ValueError):
+                profile.parse_profile(path, nested_header, owners, 1, 3, nested_enabled=True)
             for bad in (data.replace("0x3000", "0x1004"),
                         data.replace(",20,9,", ",20,99,"),
                         data.replace(",300,0", ",301,0")):

@@ -274,7 +274,7 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--timeout-seconds", type=int, default=900)
-    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries", "ee-late-profile"), default="all")
+    parser.add_argument("--suite", choices=("scheduler", "presentation", "locked", "all", "iop-quantum", "vu1-outline", "spu2-phase", "host-target", "host-fp", "host-opt", "vu1-native-mul", "vu1-native-add", "vu1-native-wide", "vu1-state-capture", "vu1-final-retail", "ee-transfer-feedback", "ee-isolated-replay", "ee-retail-entries", "ee-late-profile", "ee-nested-profile"), default="all")
     parser.add_argument("--host-pgo", choices=("fresh", "off", "retained"), default="fresh")
     parser.add_argument("--p4-prior", type=Path, help="authenticated P4 archive for iop-quantum")
     parser.add_argument("--p5-prior", type=Path, help="authenticated P5 archive for vu1-outline")
@@ -288,6 +288,7 @@ def main():
     parser.add_argument("--p13-prior", type=Path, help="authenticated P13 archive for vu1-native-wide")
     for stage in ("p22", "p24", "p25"):
         parser.add_argument("--" + stage + "-prior", type=Path, help="authenticated " + stage.upper() + " archive")
+    parser.add_argument("--p28-prior", type=Path, help="authenticated P28 late PC profile archive")
     parser.add_argument("--p21-prior", type=Path, help="authenticated P21 exact transfer archive")
     parser.add_argument("--p20-prior", type=Path, help="authenticated P20 final retail archive")
     parser.add_argument("--p19-prior", type=Path, help="authenticated P19 isolated VU1 archive")
@@ -318,7 +319,8 @@ def main():
         p20 = args.suite == "vu1-final-retail"
         p22 = args.suite == "ee-isolated-replay"
         p26 = args.suite == "ee-retail-entries"
-        p28 = args.suite == "ee-late-profile"
+        p29 = args.suite == "ee-nested-profile"
+        p28 = args.suite == "ee-late-profile" or p29
         p21 = args.suite == "ee-transfer-feedback" or p22 or p26 or p28
         p12 = args.suite == "vu1-native-mul" or p13 or p14 or p20
         native_coverage = final_vu1.coverage if p20 else native_mul.coverage
@@ -461,6 +463,11 @@ def main():
         plan_path.write_bytes(plan)
         print("Retained P6e.4h guest pair and patch plan authenticated", flush=True)
         if p28:
+            if p29:
+                require(args.p28_prior is not None, "P29 requires authenticated P28 archive")
+                p28_counts = ee_late.read_p28(args.p28_prior, p20_data)
+                summary["p28_prior_sha256"] = ee_late.P28_SHA
+                summary["p28_count_identity"] = p28_counts
             require(inventory == p20_data["native_inventory"] and
                     host.comparable_environment(env) == p20_data["environment"],
                     "P28 retained inventory or environment differs")
@@ -508,12 +515,15 @@ def main():
             owners = ee_late.owner_index(json.loads(metadata_path.read_text(encoding="utf-8")))
             summary["late_profile_runs"] = []
             profiles = []
-            for arm in ("control", "profile-1", "profile-2"):
+            arms = ("profile-1", "profile-2") if p29 else ("control", "profile-1", "profile-2")
+            for arm in arms:
                 folder = args.out / arm
                 flags = {} if arm == "control" else {
                     "PS2_PROFILE_PCS": "1", "PS2_PROFILE_PCS_FIRST": str(ee_late.FIRST),
                     "PS2_PROFILE_PCS_LAST": str(ee_late.LAST)}
-                print("P28 late EE owner attribution:", arm, flush=True)
+                if p29:
+                    flags["PS2_RUNTIME_PROFILE"] = "1"
+                print("P29 nested EE attribution:" if p29 else "P28 late EE owner attribution:", arm, flush=True)
                 row, observed = execute(args, runner, libraries, plan_path, auth,
                                         dict(env, **flags), folder, False, 0)
                 row.update(arm=arm, folder=folder.name, flags=flags,
@@ -532,11 +542,27 @@ def main():
                     require(f"EE PC profile window: first={ee_late.FIRST} last={ee_late.LAST} (native entry ordinal)" in stdout,
                             "P28 requested profile window not observed")
                     profile = ee_late.parse_profile(folder / "report.json.pc-profile.csv",
-                        (folder / "stderr.log").read_text(encoding="utf-8", errors="replace"), owners)
+                        (folder / "stderr.log").read_text(encoding="utf-8", errors="replace"), owners,
+                        nested_enabled=p29)
+                    if p29:
+                        from replay_ee_graphics_profile import check_accounting
+                        runtime_profile = json.loads((folder / "report.json").read_text(encoding="utf-8"))["runtime_profile"]
+                        require(runtime_profile["enabled"] is True and
+                                runtime_profile["schema"] == "ee-runtime-profile-v1" and
+                                profile["count_identity"] == p28_counts and
+                                replay.digest(args.p28_prior) == ee_late.P28_SHA,
+                                "P29 nested profile changed P28 per-entry execution counts")
+                        check_accounting(runtime_profile)
+                        row["runtime_profile"] = runtime_profile
                     row["profile"] = profile
                     profiles.append(profile)
             summary["ranked_late_owners"] = ee_late.aggregate(profiles)
-            print("P28 three exact runs, two complete late PC profiles", flush=True)
+            if p29:
+                summary["ranked_remaining_owners"] = sorted(summary["ranked_late_owners"],
+                    key=lambda row: (-row["mean_remaining_ns"], row["owner"], row["module"]))
+                print("P29 two exact nested profiles; P28 per-PC counts unchanged", flush=True)
+            else:
+                print("P28 three exact runs, two complete late PC profiles", flush=True)
             return 0
         config, static = host_configuration(root, args.build_dir, args.out / "host-build")
         require(not any(re.search(r"-f(?:lto|profile-instr)|/LTCG|/GL(?:\s|$)", item)

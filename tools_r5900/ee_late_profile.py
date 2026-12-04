@@ -15,6 +15,7 @@ HEADER = ("pc,calls,dispatches,instructions,idle_charged,native_boundary_ns,nest
 FIELDS = HEADER[1:]
 EXACT = feedback.EXACT
 P27_SHA = "858915e486130dc5d23750ca1eaf9f95092cf50006ad5bbebdde020a55659baf"
+P28_SHA = "7ae522b042ef18a126fc3ea9c079b7c4e6650ed79988193e60c30b791f61054b"
 require = feedback.require
 
 
@@ -59,13 +60,15 @@ def owner_index(metadata):
     return owners
 
 
-def parse_profile(path, stderr, owners, first=FIRST, last=LAST):
+def parse_profile(path, stderr, owners, first=FIRST, last=LAST, *, nested_enabled=False):
     header = re.findall(r"(?m)^EE profile: (\d+) entry PCs, (\d+) guest instructions "
                         r"\(ranked by inclusive native boundary time; compilation excluded\) "
                         r"idle_charged=(\d+) nested_profile=(\d+) nested_ns=(\d+) native_ns=(\d+)\r?$", stderr)
     require(len(header) == 1, "missing or ambiguous PC profile summary")
     count, instructions, idle, nested_profile, nested, native = map(int, header[0])
-    require(nested_profile == 0 and nested == 0 and native > 0 and 0 < count <= 1000000,
+    require(nested_profile == int(nested_enabled) and
+            (0 < nested <= native if nested_enabled else nested == 0) and
+            native > 0 and 0 < count <= 1000000,
             "unexpected PC profile accounting")
     rows = {}
     by_owner = {}
@@ -78,7 +81,8 @@ def parse_profile(path, stderr, owners, first=FIRST, last=LAST):
             require(pc not in rows and data["calls"] > 0 and
                     all(n >= 0 for n in data.values()) and
                     data["idle_charged"] <= data["instructions"] and
-                    data["nested_ns"] == 0, "invalid PC profile row")
+                    0 <= data["nested_ns"] <= data["native_boundary_ns"] and
+                    (nested_enabled or data["nested_ns"] == 0), "invalid PC profile row")
             owner, module = owners.get(pc, (0, "unresolved"))
             data.update(pc=pc, owner=owner, module=module)
             rows[pc] = data
@@ -99,6 +103,8 @@ def parse_profile(path, stderr, owners, first=FIRST, last=LAST):
                     key=lambda row: (-row["native_boundary_ns"], row["owner"], row["module"]))
     return {"sha256": feedback.digest(path), "first": first, "last": last,
             "totals": totals, "unique_pcs": count, "unique_owners": len(ranked),
+            "count_identity": count_identity(rows.values()),
+            "nested_enabled": nested_enabled,
             "non_idle_instructions": instructions - idle,
             "unresolved_native_ns": sum(row["native_boundary_ns"] for row in ranked if not row["owner"]),
             "top_entries": sorted(rows.values(), key=lambda row: (-row["native_boundary_ns"], row["pc"]))[:100],
@@ -108,17 +114,63 @@ def parse_profile(path, stderr, owners, first=FIRST, last=LAST):
 def aggregate(profiles):
     require(len(profiles) == 2, "two late profiles required")
     joined = {}
-    for profile in profiles:
+    for index, profile in enumerate(profiles):
         for row in profile["owners"]:
             key = (row["owner"], row["module"])
             values = joined.setdefault(key, [None, None])
-            index = 0 if profile is profiles[0] else 1
             values[index] = row
     result = []
     for (owner, module), rows in joined.items():
         times = [row["native_boundary_ns"] if row else 0 for row in rows]
+        nested = [row["nested_ns"] if row else 0 for row in rows]
+        residual = [t - n for t, n in zip(times, nested, strict=True)]
         attempts = [row["instructions"] - row["idle_charged"] if row else 0 for row in rows]
         result.append({"owner": owner, "module": module, "native_ns": times,
                        "non_idle_instructions": attempts,
+                       "nested_ns": nested, "remaining_ns": residual,
+                       "mean_nested_ns": statistics.mean(nested),
+                       "mean_remaining_ns": statistics.mean(residual),
                        "mean_native_ns": statistics.mean(times)})
     return sorted(result, key=lambda row: (-row["mean_native_ns"], row["owner"], row["module"]))
+
+
+def count_identity(rows):
+    """Hash deterministic counts, not measured wall or nested time."""
+    counts = [(parse_u32(row["pc"]), *(int(row[key]) for key in
+               ("calls", "dispatches", "instructions", "idle_charged")))
+              for row in rows]
+    return hashlib.sha256(json.dumps(sorted(counts), separators=(",", ":")).encode()).hexdigest()
+
+
+def read_p28(path, p20):
+    import io
+    require(feedback.digest(path) == P28_SHA, "P28 archive identity differs")
+    with zipfile.ZipFile(path) as archive:
+        require(len(archive.namelist()) == len(set(archive.namelist())) == 21 and
+                archive.testzip() is None, "P28 archive integrity differs")
+        report = json.loads(archive.read("relaxed-runtime.json"))
+        require(report["error"] is None and
+                report["p20_prior_sha256"] == feedback.P20_SHA and
+                report["source"]["parent"] == "ae537f1fad1152cb8a8031551cde719f81109198" and
+                report["runners"]["retained-exact"] == p20["runners"][EXACT] and
+                report["exact_inventory"] == p20["native_shortcut"]["candidates"][EXACT]["inventory_sha256"] and
+                all(report[key] == p20[key] for key in
+                    ("inputs", "native_inventory", "library_sha256", "environment", "profile_sha256")),
+                "P28 workload or runner identity differs")
+        runs = report["late_profile_runs"]
+        require([r["arm"] for r in runs] == ["control", "profile-1", "profile-2"] and
+                all(r["exact"] for r in runs), "P28 exact gates incomplete")
+        identities = []
+        for row in runs[1:]:
+            raw = archive.read(row["folder"] + "/report.json.pc-profile.csv")
+            require(hashlib.sha256(raw).hexdigest() == row["profile"]["sha256"],
+                    "P28 raw profile digest differs")
+            reader = csv.DictReader(io.StringIO(raw.decode("ascii")))
+            require(reader.fieldnames == HEADER, "P28 raw profile header differs")
+            rows = list(reader)
+            require(len(rows) == len({r["pc"] for r in rows}) == 2574 and
+                    {k: sum(int(r[k]) for r in rows) for k in FIELDS} == row["profile"]["totals"],
+                    "P28 raw profile counts differ")
+            identities.append(count_identity(rows))
+        require(identities[0] == identities[1], "P28 repeat counts differ")
+        return identities[0]
