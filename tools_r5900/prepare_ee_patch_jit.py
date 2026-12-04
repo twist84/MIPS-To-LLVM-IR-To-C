@@ -279,6 +279,38 @@ def certify_case_pair(original, projected, owner, changed, rows, inventory):
     return blocks - all_blocks.keys(), delta
 
 
+def select_covering_table(tables, missing, lift_original):
+    """Use actual original instruction coverage, not nearby target addresses.
+
+    Reject partial and ambiguous ownership rather than choose a table by
+    address or ordering. Every plausible candidate must be inspected.
+    """
+    if len(tables) > 16 or len({entry for table in tables
+                                for entry in table["unowned_targets"]}) > 128:
+        raise ValueError("jump-table candidate probe budget exceeded")
+    matches = []
+    diagnostics = []
+    for table in tables:
+        roots = set(table["unowned_targets"])
+        if not roots or len(roots) > 32:
+            raise ValueError(f"jump-table target budget exceeded at 0x{table['guard']:08x}")
+        covered = set()
+        for entry in sorted(roots):
+            record = lift_original(entry)
+            if record["entry"] != entry or entry not in record["blocks"]:
+                raise ValueError(f"invalid original table case at 0x{entry:08x}")
+            covered.update(pc for pc, _ in record["words"] if pc in missing)
+        diagnostics.append(f"0x{table['guard']:08x}: "
+                           + (", ".join(f"0x{pc:08x}" for pc in sorted(covered)) or "none"))
+        if covered:
+            matches.append((table, covered))
+    if len(matches) != 1 or matches[0][1] != missing:
+        raise ValueError("expected one bounded jump table with complete original coverage; "
+                         f"{len(tables)} candidates, {len(matches)} covering any missing word: "
+                         + ("; ".join(diagnostics) or "none"))
+    return matches[0][0]
+
+
 def stage_table_cases(folder, original, projected, receipt, inventory, recomp, run):
     """Lift both arms of bounded, unchanged guarded JR tables into private storage.
 
@@ -305,31 +337,33 @@ def stage_table_cases(folder, original, projected, receipt, inventory, recomp, r
             roots = set(table["unowned_targets"])
             if not any(0 <= pc - target <= 0x1000 for pc in missing for target in roots):
                 continue
-            if (not roots or len(roots) > 32 or
-                    table not in bounded_absolute_tables(projected, segments, owner, inventory)):
-                raise ValueError("jump-table bounds or identity differs")
             tables.append(table)
-    # One table per initial pilot generation. No speculative multi-table
-    # ownership arbitration or arbitrary user-provided function seeds.
-    if len(tables) != 1:
-        raise ValueError("expected one bounded jump table covering missing patch words")
-    table = tables[0]
-    owner = table["owner"]
-    roots = set(table["unowned_targets"])
     original_image = folder / "original.elf"
     original_image.write_bytes(original)
     projected_image = folder / "projected.elf"
     before = DiscoveryJournal(folder / "unused-original-journal.json", original_image, {})
     after = DiscoveryJournal(folder / "unused-journal.json", projected_image, {})
+    originals = {}
+
+    def lift_original(entry):
+        if entry not in originals:
+            originals[entry] = stage_miss(folder / f"original-{entry:08x}", entry, recomp,
+                                          original_image, folder / "unused-metadata.json", set(),
+                                          before, run, shared_ir.module_path)
+        return originals[entry]
+
+    table = select_covering_table(tables, missing, lift_original)
+    owner = table["owner"]
+    roots = set(table["unowned_targets"])
+    if table not in bounded_absolute_tables(projected, segments, owner, inventory):
+        raise ValueError("covering jump-table guard, slots or identity differs")
     pending = []
     covered = set()
     for entry in sorted(roots):
-        def lift(prefix, image, reader):
-            return stage_miss(folder / f"{prefix}-{entry:08x}", entry, recomp,
-                              image, folder / "unused-metadata.json", set(),
-                              reader, run, shared_ir.module_path)
-        a = lift("original", original_image, before)
-        b = lift("owner", projected_image, after)
+        a = originals[entry]
+        b = stage_miss(folder / f"owner-{entry:08x}", entry, recomp,
+                       projected_image, folder / "unused-metadata.json", set(),
+                       after, run, shared_ir.module_path)
         blocks, delta = certify_case_pair(a, b, owner, changed, rows, inventory)
         if entry not in blocks:
             raise ValueError("missing jump-table root dispatch")
