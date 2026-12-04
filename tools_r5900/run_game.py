@@ -1433,7 +1433,7 @@ def read_live_request(request):
             time.sleep(0.025)
 
 
-def run_hot_expand(command, directory, timeout_seconds, compile_missing):
+def run_hot_expand(command, directory, timeout_seconds, compile_missing, on_poll=None):
     """Hold one native process alive while the host recompiles cache misses.
 
     The runner is paused at a zero-dispatch boundary. Guest CPU/IOP, device
@@ -1451,6 +1451,8 @@ def run_hot_expand(command, directory, timeout_seconds, compile_missing):
         )
         try:
             while process.poll() is None:
+                if on_poll is not None:
+                    on_poll()
                 request = directory / f"request-{sequence}.txt"
                 if request.is_file():
                     response = directory / f"response-{sequence}.txt"
@@ -1499,6 +1501,8 @@ def run_hot_expand(command, directory, timeout_seconds, compile_missing):
                 # poll would add up to 100 ms of pure latency per miss.
                 time.sleep(0.005)
             process.wait()
+            if on_poll is not None:
+                on_poll()
         finally:
             if process.poll() is None:
                 process.kill()
@@ -1757,6 +1761,16 @@ def main(argv=None):
         acquired_lock = shared_ir.ir_lock(work)
         acquired_lock.__enter__()
         lock = acquired_lock
+        jit_library = os.environ.get("PS2_EE_JIT_LIBRARY")
+        if jit_library:
+            jit_path = Path(jit_library)
+            if (not jit_path.is_absolute() or not jit_path.is_file() or
+                    args.llvm_to_c is not None or args.live_full_relink or args.replay_after_expand or
+                    (not args.link_only and not args.auto_expand) or
+                    os.environ.get("PS2_EE_DIRECT_DISPATCH") != "1"):
+                raise ValueError("JIT pilot requires an absolute native ORC library, direct dispatch and live expansion")
+            if args.jit_discovery_journal is None:
+                args.jit_discovery_journal = game_runtime_dir(work) / "jit-discovery.json"
         entry = elf_entry(elf) if args.entry is None else args.entry
         if not 0 <= entry <= 0xFFFFFFFF or entry & 3:
             parser.error("--entry must be an aligned uint32")
@@ -2081,6 +2095,14 @@ def main(argv=None):
             c23_live = args.llvm_to_c is not None
             use_overlays = not (args.live_full_relink or c23_live)
             last_library = None
+            jit_pending = {}
+            jit_owned = set()
+            if jit_library:
+                from ee_live_jit import stage_miss, collect_admissions
+                def poll_jit():
+                    collect_admissions(jit_pending, jit_owned, journal, read_live_request)
+            else:
+                poll_jit = None
             with tempfile.TemporaryDirectory(
                 prefix="ee-live-expand-", dir=work
             ) as temporary:
@@ -2110,6 +2132,19 @@ def main(argv=None):
                         raise ValueError(
                             f"guest cache miss 0x{address:08x} is already compiled"
                         )
+                    if jit_library:
+                        poll_jit()
+                        if jit_pending:
+                            raise ValueError("previous JIT admission not acknowledged")
+                        record = stage_miss(
+                            session / f"jit-{sequence:04d}", address, recomp, elf,
+                            metadata_path, existing | jit_owned, journal, run, shared_ir.module_path)
+                        if (translation_inputs(elf, recomp, source_root) != inputs or
+                                ir_generation_inputs(elf, source_root) != ir_sources):
+                            raise ValueError("translation source changed during JIT lift")
+                        jit_pending[sequence] = record
+                        expanded_count += 1
+                        return "jit=" + str(record["plan"].resolve())
                     available = args.auto_expand - expanded_count
                     siblings = branch_anchored_jump_table_siblings(
                         elf, address, ranges,
@@ -2195,11 +2230,17 @@ def main(argv=None):
                 execution_started = time.monotonic()
                 result = run_hot_expand(
                     hot_command, session, args.timeout_seconds,
-                    compile_live_miss
+                    compile_live_miss, on_poll=poll_jit
                 )
                 execution_finished = time.monotonic()
                 print(f"EE native process wall: {execution_finished - execution_started:.3f}s",
                       flush=True)
+                if jit_library:
+                    if jit_pending and result.returncode == 0:
+                        raise ValueError("successful JIT session has unacknowledged admissions")
+                    print(f"EE JIT: {len(journal.entries)} persistent entries; "
+                          "AOT compilation deferred to next launch", flush=True)
+                    return result.returncode
                 if c23_live:
                     # Each complete generation has already been validated
                     # and activated. Do not overwrite loaded libraries or
