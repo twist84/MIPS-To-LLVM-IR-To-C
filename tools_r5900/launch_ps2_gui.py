@@ -23,6 +23,7 @@ FORCE_CLOSE_HOLD_MS = 2000
 
 SPEEDS = {"50%": 50, "100%": 100, "150%": 150, "200%": 200, "Unlimited": 0}
 RESOLUTION_SCALES = {f"{scale}x": str(scale) for scale in range(1, 5)}
+TEXTURE_UPSCALES = {"Off": "0", "2x (Scale2x)": "2"}
 
 
 def patch_stripe_colour(background, foreground):
@@ -415,6 +416,7 @@ OPTION_HELP = {
     ),
     "WebGPU window": "Open the raylib game window with live controller input. Available for Full replay and Automatic.",
     "Deinterlacing": "Reconstruct interlaced fields at presentation: weave, bob, blend or motion-adaptive. TFF/BFF selects top/bottom field first. Changes apply during gameplay; raw captures are unchanged.",
+    "Texture upscaling": "Reconstruct eligible decoded textures at twice their native dimensions. Experimental; may increase GPU cost. Independent of resolution scale. Applies on the next launch.",
     "Resolution scale": "Native GS render resolution multiplier (PS2_SCALE). 1x is native; higher values require more GPU memory and work. The renderer may reduce the scale to fit device limits. Applies on the next launch.",
     "Display aspect": "Host presentation aspect ratio. 4:3 corrects PS2 non-square pixels; Native pixels preserves raw GS dimensions. Changes apply during gameplay; raw captures are unchanged and display captures use the selected aspect.",
     "Speed": "Target emulation speed for the game window. Headless expansion remains unpaced.",
@@ -548,6 +550,7 @@ def default_settings():
         "snapshot": True,
         "speed": "100%",
         "resolution_scale": "1x",
+        "texture_upscale": "Off",
         "display_aspect": "4:3 (PS2)",
         "patch_directory": str(ROOT / "runtime" / "patches"),
         "patch_preview_selections": {},
@@ -682,7 +685,7 @@ def load_settings(path):
         settings["pad_script"] = RUNTIME_SETTINGS["pad_script"][1]
     if not settings["frame_interval"].strip():
         settings["frame_interval"] = RUNTIME_SETTINGS["frame_interval"][1]
-    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("resolution_scale", RESOLUTION_SCALES), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES), ("patch_launch_mode", PATCH_LAUNCH_MODES)):
+    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("resolution_scale", RESOLUTION_SCALES), ("texture_upscale", TEXTURE_UPSCALES), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES), ("patch_launch_mode", PATCH_LAUNCH_MODES)):
         if settings[key] not in choices:
             settings[key] = default_settings()[key]
     saved_diagnostics = saved.get("diagnostics")
@@ -1105,6 +1108,8 @@ class Launcher(ttk.Frame):
         ttk.Label(self.setup, textvariable=self.speed_status).grid(row=13, column=1, sticky="w")
         self.choice_row(self.setup, 14, "Resolution scale", self.fields["resolution_scale"],
                         RESOLUTION_SCALES)
+        self.choice_row(self.setup, 15, "Texture upscaling", self.fields["texture_upscale"],
+                        TEXTURE_UPSCALES)
         ttk.Label(
             self.performance,
             text="Native dispatch uses the indexed guest-PC lookup from PR #152.",
@@ -1989,6 +1994,7 @@ class Launcher(ttk.Frame):
         env.update(overrides, PS2_DISC_ROOT=str(disc),
                    PS2_SPEED_PERCENT=str(SPEEDS[self.speed.get()]),
                    PS2_SCALE=RESOLUTION_SCALES[self.fields["resolution_scale"].get()],
+                   PS2_TEXTURE_UPSCALE=TEXTURE_UPSCALES[self.fields["texture_upscale"].get()],
                    EE_WEBGPU_ASPECT=DISPLAY_ASPECTS[self.fields["display_aspect"].get()],
                    EE_WEBGPU_DEINTERLACE=DEINTERLACE_MODES[self.fields["deinterlace"].get()])
         return ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", *args]
@@ -2179,6 +2185,7 @@ class Launcher(ttk.Frame):
             if graphical:
                 if not is_direct:
                     env["PS2_SCALE"] = RESOLUTION_SCALES[self.fields["resolution_scale"].get()]
+                    env["PS2_TEXTURE_UPSCALE"] = TEXTURE_UPSCALES[self.fields["texture_upscale"].get()]
                 selection = self.fields["deinterlace"].get()
                 with NamedTemporaryFile(mode="w", encoding="ascii", dir=LOG_PATH.parent,
                                         prefix="deinterlace-", suffix=".mode", delete=False) as output:

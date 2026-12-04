@@ -188,19 +188,21 @@ class GuiPatchTests(unittest.TestCase):
 
     def test_environment(self):
         parent = {"PS2_GS_PARENT_HWND": "123", "EE_WEBGPU_ASPECT_FILE": "aspect.mode",
-                  "PS2_SCALE": "3",
+                  "PS2_SCALE": "3", "PS2_TEXTURE_UPSCALE": "2",
                   "PS2_PAD0_SCRIPT": "unwanted", "PS2_IDLE_SKIP": "1",
                   "LLVM_PROFILE_FILE": "bad", "PATH": "tools"}
         env = gui.baseline_environment(Path("card.ps2"), parent)
         self.assertEqual(env["PS2_GS_PARENT_HWND"], "123")
         self.assertEqual(env["EE_WEBGPU_ASPECT_FILE"], "aspect.mode")
         self.assertEqual(env["PS2_SCALE"], "3")
+        self.assertEqual(env["PS2_TEXTURE_UPSCALE"], "2")
         self.assertEqual(env["PS2_IDLE_SKIP"], "0")
         self.assertEqual(env["PS2_MEMCARD"], "card.ps2")
         self.assertNotIn("PS2_PAD0_SCRIPT", env)
         self.assertNotIn("LLVM_PROFILE_FILE", env)
         self.assertNotIn("PS2_GS_PARENT_HWND", gui.presentation_environment(env, {}))
         self.assertNotIn("PS2_SCALE", env)
+        self.assertNotIn("PS2_TEXTURE_UPSCALE", env)
 
     def test_missing_pair_is_distinct_from_failed_authentication(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -19,7 +19,7 @@ from resolve_ps2_boot import resolve_boot_elf
 
 PRESENTATION_KEYS = ("EE_WEBGPU_ASPECT", "EE_WEBGPU_ASPECT_FILE",
                      "EE_WEBGPU_DEINTERLACE", "EE_WEBGPU_DEINTERLACE_FILE",
-                     "PS2_GS_PARENT_HWND", "PS2_SCALE")
+                     "PS2_GS_PARENT_HWND", "PS2_SCALE", "PS2_TEXTURE_UPSCALE")
 
 
 def require(condition, message):

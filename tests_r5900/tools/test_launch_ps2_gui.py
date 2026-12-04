@@ -227,6 +227,7 @@ def test_game_tab_command_and_environment():
         vars["fields"]["display_aspect"] = c_fake_variable("4:3 (PS2)")
         vars["fields"]["deinterlace"] = c_fake_variable("Automatic")
         vars["fields"]["resolution_scale"] = c_fake_variable("1x")
+        vars["fields"]["texture_upscale"] = c_fake_variable("Off")
         instance = SimpleNamespace(**vars)
         env = {"EXPANSION_PER_PASS": "99", "PS2_DISC_ROOT": "stale", "PS2_PAD0_SCRIPT": "1:1:cross", "PS2_TRACE_IPU": "1", "PS2_IOP_AOT_VERIFY": "1"}
         command = GUI.Launcher.game_command(instance, env)
@@ -240,6 +241,10 @@ def test_game_tab_command_and_environment():
         assert env["EE_WEBGPU_ASPECT"] == "4:3"
         assert env["EE_WEBGPU_DEINTERLACE"] == "0"
         assert env["PS2_SCALE"] == "1"
+        assert env["PS2_TEXTURE_UPSCALE"] == "0"
+        instance.fields["texture_upscale"] = c_fake_variable("2x (Scale2x)")
+        GUI.Launcher.game_command(instance, env)
+        assert env["PS2_TEXTURE_UPSCALE"] == "2"
         for name, value in GUI.RESOLUTION_SCALES.items():
             instance.fields["resolution_scale"] = c_fake_variable(name)
             GUI.Launcher.game_command(instance, env)
@@ -762,7 +767,7 @@ def test_all_settings_persistence():
                     patch_prepare_missing=True, hybrid_bridge="custom/bridge.dll",
                     hybrid_discovery="128", hybrid_toggle="600, 1200",
                     hybrid_data_toggle="800", hybrid_idle=False,
-                    resolution_scale="3x", speed="150%",
+                    resolution_scale="3x", texture_upscale="2x (Scale2x)", speed="150%",
                     patch_directory="custom/patches")
     key = "a" * 64 + ":" + "b" * 64
     settings["patch_preview_selections"] = {key: ["Widescreen", "Unlock"]}
