@@ -26,6 +26,18 @@ TARGETS = (
     (0x0019B1F0, 0x0019B1F0),
     (0x0019B45C, 0x0019B1F0),
 )
+LATE_TARGETS = (
+    (0x00110304, 0x001102B0),
+    (0x001102B0, 0x001102B0),
+    (0x00110568, 0x001102B0),
+    (0x001106A0, 0x001106A0),
+    (0x001106F4, 0x001106A0),
+    (0x00185830, 0x00185830),
+    (0x00185CB0, 0x00185CB0),
+    (0x0010AFF8, 0x0010A940),
+)
+LATE_FIRST, LATE_LAST, LATE_CAPACITY = 35000000, 39500000, 32768
+P30_SHA = "857d4100a7b6da425cea597f4c45bc61dadd641dedf2cfa6828628ff509da918"
 require = feedback.require
 
 
@@ -169,7 +181,7 @@ def read_csv(path, columns):
     return rows
 
 
-def validate_case(folder, row):
+def validate_case(folder, row, *, capacity=4096):
     import struct
     files = {}
     expected = {"cpu-before.bin": 1472, "cpu-after.bin": 1472,
@@ -195,7 +207,7 @@ def validate_case(folder, row):
     after = dict(zip(RUNTIME_FIELDS, struct.unpack(
         f"<{len(RUNTIME_FIELDS)}Q", (folder / "runtime-after.bin").read_bytes())))
     events = read_csv(folder / "trace.csv", ("attempt", "slot", "pc", "opcode", "kind", "service"))
-    require(len(events) == row["events"] and 0 < len(events) <= 4096 and
+    require(len(events) == row["events"] and 0 < len(events) <= capacity and
             events[0]["pc"] == row["entry"], "replay trace endpoints differ")
     attempt = before["guest_instruction_attempts"]
     for event in events:
@@ -231,15 +243,17 @@ def validate_case(folder, row):
             "changed_ram_pages": pages, "runtime_before": before, "runtime_after": after}
 
 
-def corpus(folder, library_sha256):
+def corpus(folder, library_sha256, *, late=False):
+    selected = LATE_TARGETS if late else TARGETS
+    first, last, capacity = (LATE_FIRST, LATE_LAST, LATE_CAPACITY) if late else (1, 40000000, 4096)
     rows = read_csv(folder / "receipt.csv", CORPUS_COLUMNS)
-    require(len(rows) == len(TARGETS) and
-            {(r["entry"], r["owner"]) for r in rows} == set(TARGETS),
+    require(len(rows) == len(selected) and
+            {(r["entry"], r["owner"]) for r in rows} == set(selected),
             "not all eight selected native entry/owner pairs captured")
     captures = []
     for row in rows:
         require(row["setup"] == row["callback_log_saved"] == 1 and
-                1 <= row["dispatch"] <= 40000000 and 0 <= row["events"] <= 4096 and
+                first <= row["dispatch"] <= last and 0 <= row["events"] <= capacity and
                 0 <= row["callbacks"] <= 1024 and
                 all(row[key] in (0, 1) for key in
                     ("trace_complete", "eligible", "saved", "exact", *EQUALITY)),
@@ -259,7 +273,7 @@ def corpus(folder, library_sha256):
         if eligible:
             require(row["saved"] == row["exact"] == 1 and row["replay_callbacks"] == 0 and
                     all(row[key] == 1 for key in EQUALITY), "eligible isolated replay differs")
-            case["snapshot"] = validate_case(case_folder, row)
+            case["snapshot"] = validate_case(case_folder, row, capacity=capacity)
         else:
             require(row["saved"] == row["exact"] == 0 and not case_folder.exists(),
                     "ineligible replay promoted")
@@ -271,3 +285,66 @@ def corpus(folder, library_sha256):
             "captures": captures, "exact": sum(c["exact"] for c in captures),
             "callback_dependent": sum(c["callbacks"] > 0 for c in captures),
             "diagnostic_only": True, "offline_optimised_replay_accepted": False}
+
+
+def late_targets(path, p20):
+    """Authenticate P30's selected modules and verify actual profile entries."""
+    require(feedback.digest(path) == P30_SHA, "P30 archive identity differs")
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        require(len(names) == len(set(names)) == 48 and archive.testzip() is None,
+                "P30 archive duplicate or CRC failure")
+        report = json.loads(archive.read("ee-hot-owner-source.json"))
+        require(report["schema"] == "ee-hot-owner-source-v1" and report["error"] is None and
+                report["source"] == {"parent": "a688dba3f751c14595474f02ffeb11a024a592d9",
+                                     "r5900": "55702b01b01f0b9f3b8d467a7bb10799eea68a8b"} and
+                report["p29_sha256"] == "39f3f1e5f5cccb925fa9e11b675e9cc2238c3282caaa84e507118aa0d1433780",
+                "P30 receipt differs")
+        auth = p20["authentication"]
+        receipts = report["retained_receipts"]
+        require(receipts["matched-comparison.json"] == auth["ownership"]["comparison_sha256"] and
+                receipts["ee_functions.json"] == auth["projected_metadata_sha256"],
+                "P30 ownership receipt differs from P20")
+        for name, expected in receipts.items():
+            require(sha(archive.read("evidence/" + name)) == expected, "P30 retained receipt differs")
+        comparison = json.loads(archive.read("evidence/matched-comparison.json"))
+        metadata = json.loads(archive.read("evidence/ee_functions.json"))
+        manifest = json.loads(archive.read("evidence/objects.json"))
+        require(comparison["key"] == auth["ownership"]["generation"] and
+                comparison["native"]["manifest_sha256"]["projected"] == receipts["objects.json"],
+                "P30 object manifest differs")
+        from ee_late_profile import owner_index, count_identity
+        owners = owner_index(metadata)
+        modules = {row["owner"]: row for row in report["rows"]}
+        require(len(modules) == len(report["rows"]) == 21, "P30 owner inventory differs")
+        records = {Path(row["input"]).name: row for row in manifest["objects"]}
+        for row in modules.values():
+            name = row["module"]
+            obj = records[name]
+            require(sha(archive.read("ir/" + name)) == row["ir_sha256"] ==
+                    comparison["arms"]["projected"]["ir_sha256"][name] == obj["ir_sha256"] and
+                    sha(archive.read("objects/" + row["object_name"])) ==
+                    row["object_sha256"] == obj["sha256"] and obj["object"] == row["object_name"],
+                    "P30 selected source/object differs")
+        captures = []
+        count_hashes = []
+        for i in (1, 2):
+            raw = archive.read(f"evidence/profile-{i}.csv")
+            rows = list(csv.DictReader(io.StringIO(raw.decode("ascii"))))
+            count_hashes.append(count_identity(rows))
+            by_pc = {int(row["pc"], 16): row for row in rows}
+            require(len(by_pc) == len(rows) == 2574, "P30 profile PC inventory differs")
+            cases = []
+            for entry, owner in LATE_TARGETS:
+                row = by_pc[entry]
+                require(owners[entry] == (owner, modules[owner]["module"]) and
+                        int(row["calls"]) > 0 and int(row["instructions"]) > int(row["idle_charged"]) and
+                        int(row["nested_ns"]) == 0, "P31 target lacks late callback-free profile evidence")
+                cases.append({"entry": entry, "owner": owner, "calls": int(row["calls"]),
+                              "non_idle_attempts": int(row["instructions"]) - int(row["idle_charged"]),
+                              "remaining_ns": int(row["native_boundary_ns"])})
+            captures.append(cases)
+        require(count_hashes[0] == count_hashes[1], "P30 per-entry counts differ")
+        return {"targets": captures[0], "profiles": captures, "count_identity": count_hashes[0],
+                "first": LATE_FIRST, "last": LATE_LAST, "capacity": LATE_CAPACITY,
+                "profile_is_not_callback_proof": True, "capture_only": True}

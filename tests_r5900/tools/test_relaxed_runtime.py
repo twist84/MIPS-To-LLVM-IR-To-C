@@ -14,6 +14,16 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_late_replay_has_distinct_bounded_targets(self):
+        import ee_replay_targets as targets
+        self.assertEqual(len(targets.LATE_TARGETS), 8)
+        self.assertEqual(len({entry for entry, _ in targets.LATE_TARGETS}), 8)
+        self.assertEqual(len({owner for _, owner in targets.LATE_TARGETS}), 5)
+        self.assertEqual(targets.LATE_CAPACITY, 32768)
+        self.assertEqual((targets.LATE_FIRST, targets.LATE_LAST), (35000000, 39500000))
+        self.assertIn((0x00110304, 0x001102B0), targets.LATE_TARGETS)
+        self.assertTrue(set(targets.LATE_TARGETS).isdisjoint(targets.TARGETS))
+
     def test_p30_static_hot_owner_selection_and_ir(self):
         import replay_ee_hot_owner_source as hot
         ranked = [{"owner": i, "module": f"{i}.ll",
