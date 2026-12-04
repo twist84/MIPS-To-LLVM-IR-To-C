@@ -44,7 +44,8 @@ def stage_miss(folder, pc, recomp, elf, metadata_path, covered, journal, run, mo
     # published dispatch cases agree with its complete original block map.
     from audit_ee_entry_shadow import read_module
     parsed = read_module(source)
-    if set(parsed[3]) - {0} != {int(value, 0) for value in function["block_pcs"]}:
+    if (set(parsed[3]) - {0} != {int(value, 0) for value in function["block_pcs"]} or
+            any(address and int(label[3:], 16) != address for address, label in parsed[3].items())):
         raise ValueError("JIT IR and metadata dispatch cases differ")
     ir = folder / "module.ll"
     ir.write_bytes(raw)

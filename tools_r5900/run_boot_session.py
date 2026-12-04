@@ -178,7 +178,7 @@ def capture_replay_provenance(repo, env, expansion_limit, replay_limit):
                 replay_sha256 = digest.hexdigest()
         except OSError:
             pass
-    return {
+    provenance = {
         "schema": "ee-retail-replay-provenance-v1",
         "pad0_replay_configured": bool(replay_input),
         "pad0_replay_source_sha256": replay_sha256,
@@ -196,6 +196,15 @@ def capture_replay_provenance(repo, env, expansion_limit, replay_limit):
             "controller_input_reproduction_requires_valid_pad0_stream",
         ],
     }
+    jit_library = env.get("PS2_EE_JIT_LIBRARY")
+    if jit_library:
+        sha = hashlib.sha256()
+        with Path(jit_library).open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                sha.update(block)
+        provenance["ee_jit"] = {"enabled": True, "backend": "native-orc-O0",
+                                "library_sha256": sha.hexdigest()}
+    return provenance
 
 
 class c_ll_file_progress:
@@ -444,6 +453,8 @@ def main(argv=None):
             not args.no_recompile or args.quick_probe or args.replay_after_expand or
             not (args.gs_webgpu_window or args.gs_webgpu_snapshot is not None)):
         parser.error("--skip-headless-expansion requires a cached graphics replay with live expansion")
+    if os.environ.get("PS2_EE_JIT_LIBRARY") and not args.skip_headless_expansion:
+        parser.error("EE JIT pilot requires a single cached graphics session (--skip-headless-expansion)")
     if args.quick_probe and (args.gs_snapshot or args.gs_upload_snapshot or
                              args.gs_webgpu_snapshot or args.gs_webgpu_window):
         parser.error("GS snapshots and the WebGPU window require a full boot session")
@@ -701,13 +712,18 @@ def main(argv=None):
     graphics_replay = args.gs_webgpu_window or args.gs_webgpu_snapshot is not None
     final_expansion = args.expansion_per_pass if graphics_replay else 0
     if graphics_replay:
-        print(
-            f"Graphics replay can cache up to {final_expansion} new functions. "
-            "A missing function pauses and relinks within the same live guest "
-            "process; a replay is needed only if the expansion budget is exhausted. "
-            "Memory card writes remain in memory during expansion.",
-            flush=True,
-        )
+        if os.environ.get("PS2_EE_JIT_LIBRARY"):
+            print(f"Graphics replay can JIT up to {final_expansion} missing functions. "
+                  "Admitted discoveries are persisted for AOT on the next launch. "
+                  "Memory card writes remain in memory during expansion.", flush=True)
+        else:
+            print(
+                f"Graphics replay can cache up to {final_expansion} new functions. "
+                "A missing function pauses and relinks within the same live guest "
+                "process; a replay is needed only if the expansion budget is exhausted. "
+                "Memory card writes remain in memory during expansion.",
+                flush=True,
+            )
     final_command = [
         *base, *replay_args, "--no-recompile", f"--auto-expand={final_expansion}", "--trace",
     ]

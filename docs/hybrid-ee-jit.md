@@ -58,3 +58,33 @@ The parent pins R5900 c8abcaf6f2edeb46e07e4f58bf3d3da8d9d6a5ac. Set PS2_EE_JIT_L
 The foundation Linux live-expansion shard compares complete AOT, live native ORC on a deliberately missing synthetic callee, and a subsequent launch promoting its journal. It checks state traces, architectural reports and unchanged first-session AOT IR/object/cache/library hashes. Windows SDK build runs the native bridge callback test; retail admission and platform-specific live execution still need validation.
 
 The Windows foundation build also packages the native ORC DLL in the existing revision/hash-pinned archive, and the Windows live-expansion shard runs the same three-way synthetic test. No development SDK is required for the normal AOT path or for consuming a qualified, matching prebuilt bridge.
+
+## Windows build and local qualification
+
+Use the pinned LLVM 22.1.8 development SDK (the ordinary Clang installer
+may not contain headers and libraries). From the VS x64 developer prompt:
+
+    cmake -S . -B build-ee-orc -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON -DLLVM_DIR="C:/Dev/llvm-sdk-22/lib/cmake/llvm"
+    cmake --build build-ee-orc --parallel 6
+    ctest --test-dir build-ee-orc --output-on-failure
+    cmake --build build --parallel 6 --target ee_recomp ee_game_runner
+    python tests_r5900/tools/test_ee_live_jit.py build build-ee-orc/ee_orc/ee_orc_native.dll
+
+The synthetic test does not use the retail ELF or alter any canonical cache.
+For the single cached P40 graphics replay, opt in with:
+
+    set "PS2_EE_JIT_LIBRARY=%CD%\build-ee-orc\ee_orc\ee_orc_native.dll"
+    set "PS2_IDLE_SKIP=0"
+    set "PS2_PROFILE_HORIZON=0"
+    set "PS2_P40_VU1_AOT=static"
+    scripts_r5900\run_ps2_game.bat --full --p40
+
+Use the same command again to promote admitted discoveries before gameplay.
+The journal is at runtime/<game>/jit-discovery.json. Clearing the environment
+variable restores the ordinary AOT/overlay behavior; journal promotion can
+also be requested explicitly with run_game.py --jit-discovery-journal PATH.
+Boot provenance binds the bridge SHA-256 without revealing its absolute path.
+This initial path stops on refused admission, rather than mixing live
+overlays and JIT entries. Do not enable it for patched or dynamically
+modified code. It remains experimental until the synthetic and retail gates
+pass.
