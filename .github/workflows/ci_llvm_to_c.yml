@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'llvm_to_c/**'
+      - 'ee_orc/**'
       - 'tests_llvm_to_c/**'
       - 'common/**'
       - 'tools_r5900/**'
@@ -18,6 +19,7 @@ on:
     branches: [main]
     paths:
       - 'llvm_to_c/**'
+      - 'ee_orc/**'
       - 'tests_llvm_to_c/**'
       - 'common/**'
       - 'tools_r5900/**'
@@ -129,6 +131,13 @@ jobs:
             -DMIPS_LLVM_TO_C_TESTS=ON
       - name: Build
         run: cmake --build build-llvm-to-c --parallel 2
+      - name: Build and test native EE ORC bridge
+        run: |
+          cmake -S . -B build-ee-orc -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON \
+            -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
+          cmake --build build-ee-orc --parallel 2
+          ctest --test-dir build-ee-orc --output-on-failure
       - name: Build IOP fixture tool
         run: |
           mkdir -p build-llvm-to-c/iop-tool

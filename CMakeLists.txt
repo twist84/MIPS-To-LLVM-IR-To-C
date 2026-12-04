@@ -3,6 +3,7 @@ project(MIPS_To_LLVM_IR_To_C LANGUAGES C CXX)
 
 option(MIPS_BUILD_R5900 "Build the PlayStation 2 recompiler and runtime" ON)
 option(MIPS_BUILD_R3000A "Build the PlayStation R3000A prototype lifter" ON)
+option(MIPS_BUILD_EE_ORC "Build optional native EE LLVM ORC bridge" OFF)
 option(MIPS_BUILD_LLVM_TO_C "Build the experimental LLVM IR-to-C backend" OFF)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
@@ -57,4 +58,8 @@ endif()
 
 if(MIPS_BUILD_LLVM_TO_C)
     add_subdirectory(llvm_to_c)
+endif()
+
+if(MIPS_BUILD_EE_ORC)
+    add_subdirectory(ee_orc)
 endif()

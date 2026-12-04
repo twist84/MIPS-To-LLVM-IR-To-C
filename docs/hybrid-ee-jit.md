@@ -40,3 +40,7 @@ need separate admission policies. Retain existing overlays as a fallback
 until the JIT path is independently qualified.
 
 No change to main or retail defaults; no performance claim from the pilot.
+
+## Phase 2: optional native bridge
+
+`MIPS_BUILD_EE_ORC=ON` builds a separate LLVM 22 SDK shared library with a small C ABI, explicit imports, disabled default process symbol lookup, bounded input inventory and session-owned native addresses. The foundation SDK workflow builds and runs its callback and admission smoke test. The bridge is not connected to live guest execution yet; its input budget is not a measured machine-code memory bound. Windows SDK/ABI and full generated IR parity remain to qualify.
