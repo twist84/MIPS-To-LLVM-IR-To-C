@@ -883,24 +883,28 @@ def game_context_input_reader(window, host):
     get_cursor = user32.GetCursorPos
     get_cursor.argtypes = (ctypes.POINTER(wintypes.POINT),)
     get_cursor.restype = wintypes.BOOL
-    window_from_point = user32.WindowFromPoint
-    window_from_point.argtypes = (wintypes.POINT,)
-    window_from_point.restype = wintypes.HWND
-    is_child = user32.IsChild
-    is_child.argtypes = (wintypes.HWND, wintypes.HWND)
-    is_child.restype = wintypes.BOOL
+    get_rect = user32.GetWindowRect
+    get_rect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    get_rect.restype = wintypes.BOOL
+    was_down = False
 
     def read():
+        nonlocal was_down
+        down = bool(key_state(0x02) & 0x8000)  # VK_RBUTTON
+        changed = down != was_down
+        was_down = down
         active = foreground()
         if not active or ancestor(active, 2) != ancestor(window.winfo_id(), 2):
             return False, None
-        down = bool(key_state(0x02) & 0x8000)  # VK_RBUTTON
-        point = wintypes.POINT()
-        if not host.winfo_ismapped() or not get_cursor(ctypes.byref(point)):
+        if not changed:
             return down, None
-        target = window_from_point(point)
-        parent_handle = host.winfo_id()
-        if target and (target == parent_handle or is_child(parent_handle, target)):
+        # Do not hit-test the other process's HWND from Tk's event thread.
+        # Only read the host viewport rectangle at a button transition.
+        point = wintypes.POINT()
+        rect = wintypes.RECT()
+        if (host.winfo_ismapped() and get_cursor(ctypes.byref(point)) and
+                get_rect(host.winfo_id(), ctypes.byref(rect)) and
+                rect.left <= point.x < rect.right and rect.top <= point.y < rect.bottom):
             return down, (point.x, point.y)
         return down, None
 
@@ -1587,7 +1591,6 @@ class Launcher(ttk.Frame):
         )
         self.context_open = True
         try:
-            self.game_host.focus_force()
             self.game_context_menu.tk_popup(x, y)
         finally:
             self.game_context_menu.grab_release()
@@ -2162,6 +2165,7 @@ class Launcher(ttk.Frame):
             if not self.close_requested and "Preparing sparse patch selection" in chunk:
                 self.status.set("Authenticating and preparing sparse patch cache")
             if not self.close_requested and ("live cache-miss: PC=" in chunk or
+                    "EE ordinary discovery preparing:" in chunk or
                     "EE hot-expand: paused at missing guest pc=" in chunk):
                 self.status.set("Compiling missing EE code; game state paused")
             if not self.close_requested and ("EE hot-expand: resumed guest pc=" in chunk or

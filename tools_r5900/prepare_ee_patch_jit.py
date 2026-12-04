@@ -768,8 +768,23 @@ def require_acknowledged_discoveries(pending, returncode):
                          f"runner_exit={returncode} (0x{returncode & 0xffffffff:08x}); {entries}")
 
 
+def discovery_input_hashes(required, optional=()):
+    """Hash the files actually read during live admission, not dormant IR."""
+    result = {}
+    for path in (*required, *optional):
+        if path.is_symlink():
+            raise ValueError("redirected live discovery input: " + str(path))
+        if path in optional and not path.exists():
+            result[str(path)] = None
+            continue
+        if not path.is_file() or path.resolve(strict=True) != path.absolute():
+            raise ValueError("missing or redirected live discovery input: " + str(path))
+        result[str(path)] = shared_ir.digest(path)
+    return result
+
+
 def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_path,
-                        metadata, records, journal, run, validate, *, timeout_seconds=3600):
+                        metadata, records, journal, run, validate, *, validate_final=None, timeout_seconds=3600):
     """Use the same zero-dispatch protocol, but never admit a patched owner.
 
     Keep this supervisor separate from run_game's translation receipt inputs.
@@ -794,68 +809,79 @@ def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_pa
             admitted += collect_admissions(pending, owned, journal, run_game.read_live_request)
 
     started = time.monotonic()
-    with tempfile.TemporaryFile(mode="w+b") as output:
-        process = subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT)
-        try:
-            while process.poll() is None:
-                poll()
-                request = directory / f"request-{sequence}.txt"
-                if request.is_file():
-                    compile_started = time.monotonic()
-                    try:
-                        parts = run_game.read_live_request(request)
-                        if len(parts) != 2 or int(parts[0]) != sequence:
-                            raise ValueError("invalid ordinary discovery request")
-                        pc = int(parts[1], 0)
-                        # The next request may arrive between the outer poll and
-                        # request-file lookup. Collect its preceding admission now.
-                        poll()
-                        if (not 0 < pc <= 0xfffffffc or pc & 3 or
-                                pc in existing or pc in owned or
-                                any(record["entry"] == pc for record in pending.values())):
-                            raise ValueError("ordinary discovery request overlaps existing or pending ownership")
-                        if requested >= limit:
-                            raise ValueError("ordinary discovery budget reached")
-                        journal.word(pc)
-                        validate()
-                        record = stage_miss(directory / f"jit-{sequence:04d}", pc, recomp,
-                                            elf, metadata_path, existing | owned, journal,
-                                            run, shared_ir.module_path)
-                        ordinary_discovery_record(record, reserved)
-                        validate()
-                        pending[sequence] = record
-                        requested += 1
-                        print(f"EE ordinary discovery prepared: request={sequence} pc=0x{pc:08x} "
-                              f"words={len(record['words'])} blocks={len(record['blocks'])} "
-                              f"ir_sha256={record['ir_sha256']} "
-                              f"seconds={time.monotonic() - compile_started:.6f}", flush=True)
-                        response = "jit=" + str(record["plan"].resolve())
-                    except Exception as error:
-                        response = "ERROR: " + str(error).replace("\r", " ").replace("\n", " ")
-                    finally:
-                        started += time.monotonic() - compile_started
-                    response_path = directory / f"response-{sequence}.txt"
-                    temporary = response_path.with_suffix(".tmp")
-                    temporary.write_text(f"{sequence}\n{response}\n", encoding="utf-8", newline="\n")
-                    temporary.replace(response_path)
-                    print(f"EE ordinary discovery response: request={sequence} "
-                          f"result={'jit' if response.startswith('jit=') else response}", flush=True)
-                    sequence += 1
-                if time.monotonic() - started > timeout_seconds:
-                    process.kill()
-                    raise ValueError("ordinary discovery runtime timeout")
-                time.sleep(0.005)
-            returncode = process.wait()
-            print(f"EE ordinary discovery runner exit: {returncode} "
-                  f"(0x{returncode & 0xffffffff:08x})", flush=True)
+    # Inherit the supervisor's output stream. The launcher already tails
+    # a regular log file; a private spool hid all native progress until exit.
+    process = subprocess.Popen(command, env=env, stderr=subprocess.STDOUT)
+    try:
+        while process.poll() is None:
             poll()
-            require_acknowledged_discoveries(pending, returncode)
-        finally:
-            if process.poll() is None:
+            request = directory / f"request-{sequence}.txt"
+            if request.is_file():
+                compile_started = time.monotonic()
+                try:
+                    parts = run_game.read_live_request(request)
+                    if len(parts) != 2 or int(parts[0]) != sequence:
+                        raise ValueError("invalid ordinary discovery request")
+                    pc = int(parts[1], 0)
+                    # The next request may arrive between the outer poll and
+                    # request-file lookup. Collect its preceding admission now.
+                    poll()
+                    if (not 0 < pc <= 0xfffffffc or pc & 3 or
+                            pc in existing or pc in owned or
+                            any(record["entry"] == pc for record in pending.values())):
+                        raise ValueError("ordinary discovery request overlaps existing or pending ownership")
+                    if requested >= limit:
+                        raise ValueError("ordinary discovery budget reached")
+                    journal.word(pc)
+                    print(f"EE ordinary discovery preparing: request={sequence} pc=0x{pc:08x}",
+                          flush=True)
+                    phase = time.monotonic()
+                    validate()
+                    precheck_seconds = time.monotonic() - phase
+                    phase = time.monotonic()
+                    record = stage_miss(directory / f"jit-{sequence:04d}", pc, recomp,
+                                        elf, metadata_path, existing | owned, journal,
+                                        run, shared_ir.module_path)
+                    ordinary_discovery_record(record, reserved)
+                    lift_seconds = time.monotonic() - phase
+                    phase = time.monotonic()
+                    validate()
+                    postcheck_seconds = time.monotonic() - phase
+                    pending[sequence] = record
+                    requested += 1
+                    print(f"EE ordinary discovery prepared: request={sequence} pc=0x{pc:08x} "
+                          f"words={len(record['words'])} blocks={len(record['blocks'])} "
+                          f"ir_sha256={record['ir_sha256']} "
+                          f"seconds={time.monotonic() - compile_started:.6f} "
+                          f"precheck={precheck_seconds:.6f} lift={lift_seconds:.6f} "
+                          f"postcheck={postcheck_seconds:.6f}", flush=True)
+                    response = "jit=" + str(record["plan"].resolve())
+                except Exception as error:
+                    response = "ERROR: " + str(error).replace("\r", " ").replace("\n", " ")
+                finally:
+                    started += time.monotonic() - compile_started
+                response_path = directory / f"response-{sequence}.txt"
+                temporary = response_path.with_suffix(".tmp")
+                temporary.write_text(f"{sequence}\n{response}\n", encoding="utf-8", newline="\n")
+                temporary.replace(response_path)
+                print(f"EE ordinary discovery response: request={sequence} "
+                      f"result={'jit' if response.startswith('jit=') else response}", flush=True)
+                sequence += 1
+            if time.monotonic() - started > timeout_seconds:
                 process.kill()
-                process.wait()
-            output.seek(0)
-            print(output.read().decode("utf-8", errors="replace"), end="", flush=True)
+                raise ValueError("ordinary discovery runtime timeout")
+            time.sleep(0.005)
+        returncode = process.wait()
+        print(f"EE ordinary discovery runner exit: {returncode} "
+              f"(0x{returncode & 0xffffffff:08x})", flush=True)
+        poll()
+        require_acknowledged_discoveries(pending, returncode)
+        if validate_final is not None:
+            validate_final()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
     print(f"EE patch JIT ordinary discovery: admitted={admitted} journal_entries={len(journal.entries)}",
           flush=True)
     return process.returncode
@@ -1312,23 +1338,48 @@ def main():
                             raise ValueError("redirected original discovery journal")
                         journal = DiscoveryJournal(journal_path, elf, sources)
 
+                        # The canonical AOT lock remains held for the entire
+                        # session. Its full IR inventory was authenticated
+                        # before launch; dormant IR is not read by the runner
+                        # or isolated lift. Check it again after execution.
+                        marker = shared_ir.ir_directory(work) / "ee_functions.json"
+                        translation_receipt = work / "translation-cache.json"
+                        discovery_cache = marker.parent / "ee_discovery_cache.bin"
+                        required = (elf, patch_path, recomp, marker, translation_receipt,
+                                    library, runner, bridge)
+                        optional = (discovery_cache,)
+                        pinned = discovery_input_hashes(required, optional)
+                        expected = {
+                            elf: original["sha256"], patch_path: patch.sha256, recomp: recomp_hash,
+                            marker: native["metadata_sha256"],
+                            translation_receipt: native["receipt_sha256"],
+                            library: native["library_sha256"], runner: native["runner_sha256"],
+                            bridge: native["bridge_sha256"],
+                        }
+                        if any(pinned[str(path)] != digest for path, digest in expected.items()):
+                            raise ValueError("live discovery input changed before launch")
+
                         def validate():
-                            current, current_hashes, _ = production_inventory(
-                                elf, game, sources, recomp_hash, addresses)
-                            if (current != metadata or current_hashes != hashes or
-                                    elf.read_bytes() != data or patch_path.read_bytes() != raw_patch or
+                            if (discovery_input_hashes(required, optional) != pinned or
                                     discover_pnach(args.patch_dir, original["crc"]) != patch_path or
-                                    shared_ir.digest(recomp) != recomp_hash or
                                     run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources or
-                                    authenticate_native(elf, work, recomp, runner, bridge) != (library, native) or
                                     stage_identity(stage, records) != files or
                                     (data_path is not None and data_path.read_bytes() != data_plan)):
                                 raise ValueError("patch or original discovery inputs changed")
 
+                        def validate_final():
+                            validate()
+                            current, current_hashes, _ = production_inventory(
+                                elf, game, sources, recomp_hash, addresses)
+                            if (current != metadata or current_hashes != hashes or
+                                    authenticate_native(elf, work, recomp, runner, bridge) != (library, native)):
+                                raise ValueError("patch or original discovery inventory changed")
+
                         code = run_patch_discovery(command, env, Path(temporary) / "discovery",
                                                    args.discover_misses, recomp, elf,
                                                    shared_ir.ir_directory(work) / "ee_functions.json",
-                                                   metadata, records, journal, run, validate)
+                                                   metadata, records, journal, run, validate,
+                                                   validate_final=validate_final)
                     else:
                         code = subprocess.run(command, env=env, check=False).returncode
                     print(f"EE patch JIT process exit: {code}", flush=True)

@@ -501,6 +501,23 @@ class PatchJitTest(unittest.TestCase):
                     lift(warm, "corrupt")
                 self.assertEqual(emit.call_count, 2)
 
+    def test_live_discovery_input_identity(self):
+        from prepare_ee_patch_jit import discovery_input_hashes
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            required, optional = root / "required", root / "optional"
+            required.write_bytes(b"original")
+            baseline = discovery_input_hashes((required,), (optional,))
+            self.assertIsNone(baseline[str(optional)])
+            optional.write_bytes(b"cache")
+            self.assertNotEqual(discovery_input_hashes((required,), (optional,)), baseline)
+            optional.unlink()
+            required.write_bytes(b"modified")
+            self.assertNotEqual(discovery_input_hashes((required,), (optional,)), baseline)
+            required.unlink()
+            with self.assertRaisesRegex(ValueError, "missing or redirected"):
+                discovery_input_hashes((required,), (optional,))
+
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
             stage = Path(temporary)
