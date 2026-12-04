@@ -189,7 +189,7 @@ def hash_ir(folder, functions):
     return result
 
 
-def compact(folder, expected, *, apply=False, sizes=None):
+def compact(folder, expected, *, apply=False, sizes=None, planned=None):
     """Validate before any deletion; a crash leaves either the local file or
     its fully published, verified blob and index. Return logical byte counts."""
     game = scope(folder)
@@ -213,9 +213,15 @@ def compact(folder, expected, *, apply=False, sizes=None):
         if present(path):
             require(digest(check_blob(path, game)) == value, f"corrupt shared blob: {path}")
         else:
-            new[value] = paths[name].stat().st_size
+            key = (game, kind, value)
+            if planned is None or key not in planned:
+                new[value] = paths[name].stat().st_size
+                if planned is not None:
+                    planned.add(key)
     if not apply:
         return {"local_bytes": local_bytes, "new_blob_bytes": sum(new.values())}
+    if view.modules is not None and not local_names:
+        return {"local_bytes": 0, "new_blob_bytes": 0}
     written = 0
     for name, value in expected.items():
         _, size = store_blob(game, kind, value, paths[name])
@@ -280,10 +286,12 @@ def generation_inventories(generation):
             row["object"]: row["size_bytes"] for row in rows}
 
 
-def compact_generation(generation, *, apply=False):
+def compact_generation(generation, *, apply=False, planned=None):
     inventories = list(generation_inventories(generation))
     # Full preflight before changing even the first inventory.
-    estimates = [compact(folder, expected, sizes=sizes) for folder, expected, sizes in inventories]
+    planned = set() if planned is None else planned
+    estimates = [compact(folder, expected, sizes=sizes, planned=planned)
+                 for folder, expected, sizes in inventories]
     if apply:
         estimates = [compact(folder, expected, apply=True, sizes=sizes)
                      for folder, expected, sizes in inventories]
