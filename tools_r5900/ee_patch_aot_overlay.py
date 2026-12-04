@@ -1,7 +1,7 @@
-"""Build-only, content-addressed sparse native patch libraries.
+"""Content-addressed sparse native patch libraries.
 
-Never install these libraries into the original AOT cache or execute them.
-The original and projected dispatch partitions are independently linked.
+Never install these libraries into the original AOT cache or invoke their
+whole-game dispatcher. Original and projected partitions are linked separately.
 """
 import hashlib
 import json
@@ -164,13 +164,23 @@ def build_sparse_overlay(stage, records, cache_root, stage_inputs, stage_files, 
     started = time.monotonic()
     arms = overlay_inventory(records)
     inputs = build_identity(stage_inputs, stage_files, arms, opt)
+    timing = {"initial_identity": time.monotonic() - started}
     destination = cache_root / key(inputs)
     hit = destination.exists() or destination.is_symlink()
-    if hit:
-        files = validate_generation(destination, inputs)
+    def validate_inputs():
+        phase = time.monotonic()
         validate()
+        timing["source_validation"] = time.monotonic() - phase
+        phase = time.monotonic()
         if build_identity(stage_inputs, stage_files, arms, opt) != inputs:
             raise ValueError("sparse overlay inputs changed")
+        timing["final_identity"] = time.monotonic() - phase
+
+    if hit:
+        phase = time.monotonic()
+        files = validate_generation(destination, inputs)
+        timing["generation_validation"] = time.monotonic() - phase
+        validate_inputs()
     else:
         cache_root.mkdir(parents=True, exist_ok=True)
         if cache_root.resolve(strict=True) != cache_root.absolute():
@@ -179,18 +189,20 @@ def build_sparse_overlay(stage, records, cache_root, stage_inputs, stage_files, 
             scratch = Path(temporary)
             candidate = scratch / destination.name
             candidate.mkdir()
+            phase = time.monotonic()
             for name, rows in arms.items():
                 emit_arm(stage, scratch, candidate, name, rows, opt)
+            timing["native_build"] = time.monotonic() - phase
             files = {path.name: {"sha256": digest(path), "size_bytes": path.stat().st_size}
                      for path in candidate.iterdir()}
             manifest = {"schema": SCHEMA, "key": destination.name, "inputs": inputs,
                         "libraries": files}
             (candidate / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n",
                                                      encoding="utf-8")
-            validate()
-            if build_identity(stage_inputs, stage_files, arms, opt) != inputs:
-                raise ValueError("sparse overlay inputs changed")
+            validate_inputs()
+            phase = time.monotonic()
             validate_generation(candidate, inputs)
+            timing["generation_validation"] = time.monotonic() - phase
             if destination.exists() or destination.is_symlink():
                 raise ValueError("sparse overlay publication collision")
             candidate.rename(destination)
@@ -198,7 +210,8 @@ def build_sparse_overlay(stage, records, cache_root, stage_inputs, stage_files, 
             "projected_owners": len(arms["projected"]),
             "original_paired_owners": len(arms.get("original", [])),
             "libraries": files, "library_bytes": sum(row["size_bytes"] for row in files.values()),
-            "seconds": time.monotonic() - started, "runtime_qualified": False}
+            "seconds": time.monotonic() - started, "phase_seconds": timing,
+            "runtime_qualified": False}
 
 
 def copy_private_overlay(result, destination):

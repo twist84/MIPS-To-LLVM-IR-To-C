@@ -469,6 +469,18 @@ class PatchJitTest(unittest.TestCase):
                       patch_jit_command("runner", "original", "library", Path("stage"),
                                         "disc", 128, data_plan=Path("data.txt")))
 
+    def test_unacknowledged_discovery_retains_runner_exit(self):
+        from prepare_ee_patch_jit import require_acknowledged_discoveries
+        require_acknowledged_discoveries({}, 4)
+        pending = {2: {"entry": 0x408e98}}
+        with self.assertRaisesRegex(ValueError,
+                                    r"runner_exit=3221225477 \(0xc0000005\); request=2 pc=0x00408e98"):
+            require_acknowledged_discoveries(pending, 3221225477)
+        with self.assertRaisesRegex(ValueError,
+                                    r"runner_exit=-11 \(0xfffffff5\); request=2 pc=0x00408e98"):
+            require_acknowledged_discoveries(pending, -11)
+        self.assertEqual(pending, {2: {"entry": 0x408e98}})
+
     def test_ordinary_discovery_reserves_both_patch_arms(self):
         from prepare_ee_patch_jit import ordinary_discovery_record, patch_reserved_words
         reserved = patch_reserved_words([{"words": [(0x1000, 0)], "original_pair": {

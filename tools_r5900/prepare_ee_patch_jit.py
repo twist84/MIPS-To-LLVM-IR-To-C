@@ -628,6 +628,14 @@ def ordinary_discovery_record(record, reserved):
     return record
 
 
+def require_acknowledged_discoveries(pending, returncode):
+    if pending:
+        entries = ", ".join(f"request={sequence} pc=0x{record['entry']:08x}"
+                            for sequence, record in sorted(pending.items()))
+        raise ValueError(f"unacknowledged ordinary discovery admission: "
+                         f"runner_exit={returncode} (0x{returncode & 0xffffffff:08x}); {entries}")
+
+
 def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_path,
                         metadata, records, journal, run, validate, *, timeout_seconds=3600):
     """Use the same zero-dispatch protocol, but never admit a patched owner.
@@ -671,7 +679,8 @@ def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_pa
                         # request-file lookup. Collect its preceding admission now.
                         poll()
                         if (not 0 < pc <= 0xfffffffc or pc & 3 or
-                                pc in existing or pc in owned or pending):
+                                pc in existing or pc in owned or
+                                any(record["entry"] == pc for record in pending.values())):
                             raise ValueError("ordinary discovery request overlaps existing or pending ownership")
                         if requested >= limit:
                             raise ValueError("ordinary discovery budget reached")
@@ -684,6 +693,10 @@ def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_pa
                         validate()
                         pending[sequence] = record
                         requested += 1
+                        print(f"EE ordinary discovery prepared: request={sequence} pc=0x{pc:08x} "
+                              f"words={len(record['words'])} blocks={len(record['blocks'])} "
+                              f"ir_sha256={record['ir_sha256']} "
+                              f"seconds={time.monotonic() - compile_started:.6f}", flush=True)
                         response = "jit=" + str(record["plan"].resolve())
                     except Exception as error:
                         response = "ERROR: " + str(error).replace("\r", " ").replace("\n", " ")
@@ -693,15 +706,18 @@ def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_pa
                     temporary = response_path.with_suffix(".tmp")
                     temporary.write_text(f"{sequence}\n{response}\n", encoding="utf-8", newline="\n")
                     temporary.replace(response_path)
+                    print(f"EE ordinary discovery response: request={sequence} "
+                          f"result={'jit' if response.startswith('jit=') else response}", flush=True)
                     sequence += 1
                 if time.monotonic() - started > timeout_seconds:
                     process.kill()
                     raise ValueError("ordinary discovery runtime timeout")
                 time.sleep(0.005)
-            process.wait()
+            returncode = process.wait()
+            print(f"EE ordinary discovery runner exit: {returncode} "
+                  f"(0x{returncode & 0xffffffff:08x})", flush=True)
             poll()
-            if pending:
-                raise ValueError("unacknowledged ordinary discovery admission")
+            require_acknowledged_discoveries(pending, returncode)
         finally:
             if process.poll() is None:
                 process.kill()
