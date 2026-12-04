@@ -43,9 +43,32 @@ def scroll_patch_canvas(canvas, event):
     else:
         return "break"
     # Shift-wheel scrolls horizontally; the ordinary wheel scrolls vertically.
-    scroll = canvas.xview_scroll if event.state & 0x0001 else canvas.yview_scroll
-    scroll(steps, "units")
+    horizontal = bool(event.state & 0x0001)
+    view = canvas.xview if horizontal else canvas.yview
+    scroll = canvas.xview_scroll if horizontal else canvas.yview_scroll
+    first, last = view()
+    # A fully visible axis must not move, including with a short catalogue.
+    if (steps < 0 and first > 0.0) or (steps > 0 and last < 1.0):
+        scroll(steps, "units")
     return "break"
+
+
+def resize_patch_canvas(canvas, table, window_id):
+    # Tk can centre a scrollregion smaller than the viewport when confining
+    # its origin. Keep the region at least as large as the drawable area,
+    # so a short list stays anchored at the upper-left instead.
+    inset = int(canvas.cget("borderwidth")) + int(canvas.cget("highlightthickness"))
+    viewport_width = max(1, canvas.winfo_width() - 2 * inset)
+    viewport_height = max(1, canvas.winfo_height() - 2 * inset)
+    width = max(viewport_width, table.winfo_reqwidth())
+    if int(float(canvas.itemcget(window_id, "width"))) != width:
+        canvas.itemconfigure(window_id, width=width)
+    height = max(1, table.winfo_reqheight())
+    canvas.configure(scrollregion=(0, 0, width, max(height, viewport_height)))
+    if width <= viewport_width:
+        canvas.xview_moveto(0.0)
+    if height <= viewport_height:
+        canvas.yview_moveto(0.0)
 
 
 def bind_patch_wheel(widget, canvas):
@@ -1431,10 +1454,7 @@ class Launcher(ttk.Frame):
         window_id = self.patch_canvas.create_window((0, 0), window=self.patch_list, anchor="nw")
 
         def resize_patch_list(_event=None):
-            width = max(self.patch_canvas.winfo_width() - 2, self.patch_list.winfo_reqwidth())
-            if int(float(self.patch_canvas.itemcget(window_id, "width"))) != width:
-                self.patch_canvas.itemconfigure(window_id, width=width)
-            self.patch_canvas.configure(scrollregion=self.patch_canvas.bbox("all"))
+            resize_patch_canvas(self.patch_canvas, self.patch_list, window_id)
 
         self.patch_list.bind("<Configure>", resize_patch_list)
         self.patch_canvas.bind("<Configure>", resize_patch_list)

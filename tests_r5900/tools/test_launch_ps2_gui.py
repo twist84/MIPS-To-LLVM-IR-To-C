@@ -922,6 +922,7 @@ def test_patch_catalogue_appearance_and_wheel():
     assert GUI.patch_stripe_colour((65535,) * 3, (0,) * 3) == "#ededed"
     assert GUI.patch_stripe_colour((0,) * 3, (65535,) * 3) == "#121212"
     canvas, widget = Mock(), Mock()
+    canvas.xview.return_value = canvas.yview.return_value = (0.25, 0.75)
     GUI.bind_patch_wheel(widget, canvas)
     callbacks = {call.args[0]: call.args[1] for call in widget.bind.call_args_list}
     assert set(callbacks) == {"<MouseWheel>", "<Button-4>", "<Button-5>"}
@@ -940,6 +941,36 @@ def test_patch_catalogue_appearance_and_wheel():
         other = canvas.yview_scroll if horizontal else canvas.xview_scroll
         expected.assert_called_once_with(steps, "units")
         other.assert_not_called()
+
+    for bounds, delta in (((0.0, 1.0), 120), ((0.0, 1.0), -120),
+                          ((0.0, 0.5), 120), ((0.5, 1.0), -120)):
+        canvas.reset_mock()
+        canvas.yview.return_value = bounds
+        assert GUI.scroll_patch_canvas(canvas, SimpleNamespace(num=0, delta=delta, state=0)) == "break"
+        canvas.yview_scroll.assert_not_called()
+
+    # Short or shrinking catalogues must stay anchored at the top-left.
+    canvas.reset_mock()
+    canvas.cget.side_effect = lambda key: {"borderwidth": 1, "highlightthickness": 0}[key]
+    canvas.winfo_width.return_value = 1002
+    canvas.winfo_height.return_value = 302
+    canvas.itemcget.return_value = "1000"
+    table = Mock()
+    table.winfo_reqwidth.return_value = 800
+    table.winfo_reqheight.return_value = 180
+    GUI.resize_patch_canvas(canvas, table, 1)
+    canvas.configure.assert_called_once_with(scrollregion=(0, 0, 1000, 300))
+    canvas.xview_moveto.assert_called_once_with(0.0)
+    canvas.yview_moveto.assert_called_once_with(0.0)
+
+    canvas.reset_mock()
+    table.winfo_reqwidth.return_value = 1200
+    table.winfo_reqheight.return_value = 600
+    GUI.resize_patch_canvas(canvas, table, 1)
+    canvas.itemconfigure.assert_called_once_with(1, width=1200)
+    canvas.configure.assert_called_once_with(scrollregion=(0, 0, 1200, 600))
+    canvas.xview_moveto.assert_not_called()
+    canvas.yview_moveto.assert_not_called()
 
 
 def test_resolution_scale():
