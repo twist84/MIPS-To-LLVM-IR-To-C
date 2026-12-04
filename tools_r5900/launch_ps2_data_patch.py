@@ -15,7 +15,8 @@ from r5900_layout import game_identity
 from common.ps2_patches import discover_pnach, parse_pnach, select_groups
 
 
-def authenticate(elf, pair, pair_patches, generation, data_patches, groups, runner, combined=False):
+def authenticate(elf, pair, pair_patches, generation, data_patches, groups, runner, combined=False,
+                 *, pair_validator=None):
     if not groups:
         raise ValueError('explicit data group selection is required')
     _, identity = game_identity(elf)
@@ -25,7 +26,10 @@ def authenticate(elf, pair, pair_patches, generation, data_patches, groups, runn
         raise ValueError('no CRC-matched data PNACH')
     raw = source.read_bytes()
     selected = parse_pnach(raw)
-    record = runtime.validate_pair(pair, elf, pair_patches, runtime=True)
+    # The normal launcher always uses current-source admission. Only an
+    # explicit research caller can supply an independent retained-pair validator.
+    record = (runtime.validate_pair(pair, elf, pair_patches, runtime=True)
+              if pair_validator is None else pair_validator(pair, elf, pair_patches))
     metadata, reference = audit.original_inventory(generation, identity)
     inputs = record['inputs']
     if (inputs['projection']['original_elf'] != identity or

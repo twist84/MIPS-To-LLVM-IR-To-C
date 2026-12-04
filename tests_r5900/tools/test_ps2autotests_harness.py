@@ -127,6 +127,11 @@ class AutotestsHarness(unittest.TestCase):
         self.assertNotIn("ee-ctest-build", workflow)
         self.assertIn("--target ee_recomp ee_game_runner", workflow)
         self.assertIn("--prebuilt-manifest build/autotest-tools.json", workflow)
+        transcript_step = workflow.split("- name: Compare original console transcripts", 1)[1].split("- name: Upload transcripts", 1)[0]
+        self.assertNotIn("--report-only", transcript_step)
+        self.assertIn("--require-pass", workflow)
+        self.assertIn("--require-native-mul", workflow)
+        self.assertIn("policy: [reference, native-mul, native-mul-add]", workflow)
         self.assertNotIn("autotests_full", workflow)
         groups = json.loads(re.search(r"fromJSON\('([^']+)'\)", workflow).group(1))
         tests = json.loads(at.MANIFEST.read_text())["tests"]
@@ -134,6 +139,25 @@ class AutotestsHarness(unittest.TestCase):
                  for case in at.select_tests(tests, group["patterns"].split())]
         self.assertEqual(len(names), 55)
         self.assertEqual(set(names), {case["name"] for case in tests})
+
+    def test_ci_shard_artifact_patterns_isolate_policies(self):
+        import fnmatch
+        import re
+        workflow = (at.ROOT / ".github/workflows/ps2autotests_r5900.yml").read_text()
+        upload = re.search(r"^\s+name: (ps2autotests-.*matrix\.shard\.group.*)$",
+                           workflow, re.MULTILINE).group(1)
+        download = re.search(r"^\s+pattern: (ps2autotests-.*)$",
+                             workflow, re.MULTILINE).group(1)
+        policies = ("reference", "native-mul", "native-mul-add")
+        groups = ("ee", "fpu", "simd", "dma", "kernel", "vu")
+        artifacts = {policy: [upload.replace("${{ matrix.policy }}", policy)
+                              .replace("${{ matrix.shard.group }}", group)
+                              for group in groups] for policy in policies}
+        for policy in policies:
+            pattern = download.replace("${{ matrix.policy }}", policy)
+            self.assertEqual(set(fnmatch.filter(
+                [name for names in artifacts.values() for name in names], pattern)),
+                set(artifacts[policy]))
 
     def test_prebuilt_tools_require_matching_revision_and_hashes(self):
         hashes = {"ee_recomp": "a", "ee_game_runner": "b"}
@@ -148,7 +172,7 @@ class AutotestsHarness(unittest.TestCase):
                 at.verify_prebuilt_tools(path, "rev", dict(hashes, ee_recomp="changed"))
 
     def test_full_summary_requires_complete_consistent_coverage(self):
-        from ci.summarize_ps2autotests import combine, markdown
+        from ci.summarize_ps2autotests import all_pass, combine, directed_add_covered, directed_mul_covered, markdown, native_mul_covered
         manifest = {"revision": "ref", "tests": [{"name": "a"}, {"name": "b"}]}
         base = {"runtime_revision": "head", "reference_revision": "ref",
                 "native_tool_sha256": {"ee_recomp": "a", "ee_game_runner": "b"},
@@ -159,7 +183,33 @@ class AutotestsHarness(unittest.TestCase):
         self.assertEqual(combined["counts"]["PASS"], 1)
         self.assertEqual(combined["counts"]["DIFF"], 1)
         self.assertIn("1/2 exact transcripts", markdown(combined))
+        self.assertFalse(all_pass(combined))
+        self.assertFalse(native_mul_covered(combined))
+        self.assertTrue(all_pass(combine([a, dict(b, results=[{"name": "b", "status": "PASS"}])], manifest)))
         self.assertEqual([r["name"] for r in combined["results"]], ["a", "b"])
+        candidate = dict(base, vu1_policy="native-mul", vu1_recomp_sha256="v",
+                         results=[{"name": "a", "status": "PASS", "vu1_policy": "native-mul",
+                                   "vu1_coverage": {"native_pairs": 20, "vector_mul_calls": 3,
+                                                    "host_mul_calls": 2, "exact_fallback_calls": 1}}])
+        other = dict(candidate, results=[{"name": "b", "status": "PASS", "vu1_policy": "native-mul",
+                                         "vu1_coverage": {}}])
+        candidate_summary = combine([candidate, other], manifest)
+        self.assertTrue(native_mul_covered(candidate_summary))
+        proof = {"runtime_revision": "head", "vu1_recomp_sha256": "v", "vu1_fixture_sha256": "fixture",
+                 "native_runs": 2, "native_pairs": 4, "vector_mul_calls": 2,
+                 "host_mul_calls": 1, "exact_fallback_calls": 1}
+        self.assertTrue(directed_mul_covered(candidate_summary, proof))
+        self.assertFalse(directed_mul_covered(candidate_summary, dict(proof, host_mul_calls=0)))
+        self.assertFalse(directed_mul_covered(candidate_summary, dict(proof, runtime_revision="old")))
+        combined_policy = dict(candidate_summary, vu1_policy="native-mul-add")
+        both = dict(proof, policy="native-mul-add", add={"native_pairs": 6, "native_runs": 2, "vector_add_calls": 4,
+                                                       "host_add_calls": 2, "exact_add_fallback_calls": 2})
+        self.assertTrue(directed_add_covered(combined_policy, both))
+        self.assertFalse(directed_add_covered(combined_policy, dict(both, add={})))
+        self.assertFalse(native_mul_covered(combine([
+            dict(candidate, results=[dict(candidate["results"][0], vu1_coverage={})]), other], manifest)))
+        with self.assertRaises(ValueError):
+            combine([candidate, b], manifest)
         with self.assertRaisesRegex(ValueError, "missing original tests"):
             combine([a], manifest)
         with self.assertRaisesRegex(ValueError, "duplicate"):
