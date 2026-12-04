@@ -41,7 +41,8 @@ class GuiPatchTests(unittest.TestCase):
                 "BOOT2 = cdrom0:\\SLUS_214.42;1\n", encoding="ascii")
             runner = root / "runner.exe"
             runner.write_bytes(b"runner")
-            catalogue = SimpleNamespace(key="exact", game="fixture")
+            catalogue = SimpleNamespace(key="exact", game="fixture",
+                                        patch=SimpleNamespace(groups=[]))
             pair = root / "pair"
             generation = root / "matched"
             args = SimpleNamespace(disc_folder=disc, patch_dir=root, catalogue_key="exact",
@@ -130,7 +131,8 @@ class GuiPatchTests(unittest.TestCase):
                                    runner=runner, prepare_missing=False, bridge=None,
                                    discover_misses=0, toggle_field=[], data_toggle_field=[],
                                    idle_skip=True)
-            catalogue = SimpleNamespace(key="exact", game="fixture")
+            catalogue = SimpleNamespace(key="exact", game="fixture",
+                                        patch=SimpleNamespace(groups=[]))
             with patch.object(gui, "resolve_boot_elf", return_value=elf), \
                     patch.object(gui, "GENERATED_DIR", root), \
                     patch.object(gui, "inspect_catalogue", return_value=catalogue), \

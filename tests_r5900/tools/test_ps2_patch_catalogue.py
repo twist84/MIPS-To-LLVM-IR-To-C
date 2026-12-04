@@ -51,6 +51,16 @@ class CatalogueTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inspect_catalogue(elf, root)
 
+    def test_conflicting_video_modes(self):
+        from ps2_patch_catalogue import incompatible_video_groups, preview_selection
+        self.assertIn("No Interlacing", incompatible_video_groups("Native progressive 480p"))
+        self.assertIn("Native progressive 480p", incompatible_video_groups("No Interlacing"))
+        self.assertEqual(incompatible_video_groups("Widescreen"), ())
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            preview_selection(None, ["Native progressive 480p", "No Interlacing"])
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            preview_selection(None, ["Native progressive 480p - Experimental", "No Interlacing"])
+
 
 if __name__ == "__main__":
     unittest.main()

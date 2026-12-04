@@ -252,26 +252,46 @@ while any generation references them. Existing linked runtime pairs and
 PGO use libraries remain independent of the shared store.
 
 
-## Experimental retail native progressive mode (480p)
+## Retail native progressive mode (480p)
 
 The SLUS_214.42 / DE2DF62D ELF already contains a progressive video configuration. At 0x00106324, the mode selector in function 0x001062F0 is loaded from 0x005030F0. The value 2 reaches the existing progressive dimension validation at 0x00106490, rather than the interlaced branches. The initializer at 0x00105890 passes interlace=0, CRT mode=0x50, FFMD=0 to SetGsCrt. The presentation path writes SMODE2=0 at 0x001054F8. This path also bypasses the interlaced half-pixel XYOFFSET adjustment at 0x00104FD0.
 
-Experimental boot selection for this exact retail ELF (not yet in the validated fixture):
+Maintained boot selection for this exact retail ELF (also in the fixture):
 
 ```ini
-[Native progressive 480p - Experimental]
+[Native progressive 480p]
 author=Twist.
-description=Selects native progressive video mode during game initialization.
+description=Selects native progressive output with a 512-wide render/display path. Requires restart and Hybrid JIT or Sparse AOT; do not combine with No Interlacing.
 
-// func_001067E0: initialize the stored video-mode selector to 2.
-// 24020002  addiu $v0,$zero,2 - replace the redundant base load
+// Initialize stored video-mode selector to 2 (progressive).
+// 0x00106810: lui $v0,0x0050 (3C020050) -> addiu $v0,$zero,2 (24020002)
 patch=0,EE,20106810,extended,24020002
-// AC6230F0  sw $v0,0x30F0($v1) - store progressive mode
+// 0x0010681C: sw $zero,0x30F0($v1) (AC6030F0) -> sw $v0,0x30F0($v1) (AC6230F0)
 patch=0,EE,2010681C,extended,AC6230F0
-// AC603148  sw $zero,0x3148($v1) - preserve adjacent configuration initialization
+// 0x00106824: sw $zero,0x3148($v0) (AC403148) -> sw $zero,0x3148($v1) (AC603148)
+// Preserve adjacent configuration initialization after replacing the base load.
 patch=0,EE,20106824,extended,AC603148
+
+// Preserve progressive mode during subsequent graphics initialization.
+// 0x00199BF4: addiu $a0,$zero,1 (24040001) -> addiu $a0,$zero,2 (24040002)
+patch=0,EE,20199BF4,extended,24040002
+// 0x00199C08: nop (00000000) -> addiu $a0,$zero,2 (24040002)
+patch=0,EE,20199C08,extended,24040002
+
+// Keep startup and gameplay at the same 512-pixel native width.
+// 0x00106814: addiu $a0,$zero,640 (24040280) -> addiu $a0,$zero,512 (24040200)
+patch=0,EE,20106814,extended,24040200
+// 0x001064B0: addiu $s5,$zero,640 (24150280) -> nop (00000000)
+// Prevent the progressive path from expanding the requested width to 640.
+patch=0,EE,201064B0,extended,00000000
+// 0x001058D8: addiu $v1,$zero,2 (24030002) -> addiu $v1,$zero,1 (24030001)
+// Set the horizontal magnification encoding to 1 (2x).
+patch=0,EE,201058D8,extended,24030001
+// 0x001055D0: addiu $a0,$zero,1279 (240404FF) -> addiu $a0,$zero,1023 (240403FF)
+// DISPLAY.DW = 512 * 2 - 1; shares an owner with No Interlacing.
+patch=0,EE,201055D0,extended,240403FF
 ```
 
 The previous timing-1 selector-read experiment did not activate progressive output in retail testing. The sparse patch supervisor now accepts timing-0 executable words, generates a timed V3 plan for mixed selections, and certifies that boot owners preserve dispatch ownership and do not contain changed VSync words. The runner validates original ELF/RAM and admits all owners before applying boot words and exposing their replacement targets at dispatch zero. Other executable and RAM writes remain VBlank-driven. Boot groups are restart-required; V1/V2 plans retain their previous behaviour. Whole-selection executable toggles and legacy paired-library launches refuse boot plans. This is a bounded executable-only boot pilot, not general boot-time data or injected-code support.
 
-Select the new group instead of No Interlacing in Hybrid JIT, alongside the existing widescreen/UI/overlay groups. Launch from a fresh session. Require the dispatch-zero activation line, guest CRT mode 80 (0x50), and non-interlaced scanout; then verify boot, menus, gameplay, pause/fades, FMV and speed. The 480p compatibility clock retains 60000/1001 cadence, not hardware-calibrated horizontal timing. Full native and retail qualification remain outstanding.
+Select the new group instead of No Interlacing in Hybrid JIT, alongside the existing widescreen/UI/overlay groups. Launch from a fresh session. Require the dispatch-zero activation line, guest CRT mode 80 (0x50), and non-interlaced scanout; then verify boot, menus, gameplay, pause/fades, FMV and speed. The 480p compatibility clock retains 60000/1001 cadence, not hardware-calibrated horizontal timing. Retail training-stage visual qualification passed at 1x with texture upscale off and at the maintainer-reported 4x with Scale2x enabled. The latter launcher log confirmed nine timing-0 writes, dispatch-zero boot activation, both CRT requests in mode 80, non-interlaced/full-height scanout, 3119 GS field advances, zero GPU submission failures and process exit 0. Full stage/FMV coverage, physical PS2 compatibility and performance qualification remain outstanding. The GUI deselects the incompatible No Interlacing group when progressive is selected and vice versa; stale conflicting selections are refused during preview/launch. Native owner admission remains unchanged.

@@ -11,7 +11,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from ps2_direct_options import TOOL_OPTIONS, tool_arguments
-from ps2_patch_catalogue import inspect_catalogue, preview_selection, sanitize_selections
+from ps2_patch_catalogue import (incompatible_video_groups, inspect_catalogue,
+                                 preview_selection, sanitize_selections)
 from r5900_layout import game_directory, game_runtime_dir
 from resolve_ps2_boot import resolve_boot_elf
 
@@ -1503,6 +1504,10 @@ class Launcher(ttk.Frame):
 
     def request_patch_group(self, name):
         if self.process is None:
+            if self.patch_rows[name][0].get():
+                for other in incompatible_video_groups(name):
+                    if other in self.patch_rows:
+                        self.patch_rows[other][0].set(False)
             self.update_patch_preview()
             if self.patch_catalogue is not None:
                 # Keep even an invalid draft visible; launch still checks

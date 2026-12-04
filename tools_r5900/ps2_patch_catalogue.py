@@ -86,9 +86,23 @@ def inspect_catalogue(elf, directory):
     return PatchCatalogue(game, identity, path, patch, groups)
 
 
+PROGRESSIVE_GROUPS = ("Native progressive 480p", "Native progressive 480p - Experimental")
+NO_INTERLACING_GROUP = "No Interlacing"
+
+
+def incompatible_video_groups(name):
+    if name == NO_INTERLACING_GROUP:
+        return PROGRESSIVE_GROUPS
+    if name in PROGRESSIVE_GROUPS:
+        return (NO_INTERLACING_GROUP,) + tuple(group for group in PROGRESSIVE_GROUPS if group != name)
+    return ()
+
+
 def preview_selection(catalogue, names):
     # Select in file order, reject duplicates, empty groups and overlaps.
     names = list(names)
+    if any(other in names for name in names for other in incompatible_video_groups(name)):
+        raise ValueError("Native progressive and No Interlacing are mutually exclusive; select one video mode")
     select_groups(catalogue.patch, names)
     selected = [row for row in catalogue.groups if row["name"] in names]
     if any(row["kind"] in ("empty", "review") for row in selected):
