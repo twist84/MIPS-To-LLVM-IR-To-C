@@ -14,6 +14,31 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_count_inline_preserves_helper_body(self):
+        import replay_ee_count_inline as experiment
+        source = ("define internal void @ee_count_guest_instruction(ptr %rt, i32 %pc, i32 %opcode) {\n"
+                  "entry:\n  ret void\n}\n"
+                  "define void @caller(ptr %rt) {\n"
+                  "  call void @ee_count_guest_instruction(ptr %rt, i32 4, i32 0)\n"
+                  "  ret void\n}\n")
+        changed = experiment.transform(source)
+        self.assertEqual(changed.replace(" alwaysinline", "", 1), source)
+        self.assertEqual(changed.count("alwaysinline"), 1)
+        for invalid in (changed, source + source,
+                        source.replace("call void @ee_count_guest_instruction", "call void @other")):
+            with self.assertRaises(ValueError):
+                experiment.transform(invalid)
+
+    def test_ee_count_inline_rotation(self):
+        import replay_ee_count_inline as experiment
+        cases = [{"entry": i} for i in range(8)]
+        rows = list(experiment.matrix(cases, 3))
+        self.assertEqual(len(rows), 72)
+        for case in cases:
+            first = [next(arm for repeat, arm, c in rows if repeat == round_no and c == case)
+                     for round_no in (1, 2, 3)]
+            self.assertEqual(set(first), set(experiment.ARMS))
+
     def test_ee_retail_entry_overlay_coverage(self):
         import ee_retail_entries as entries
         from ee_replay_targets import TARGETS
