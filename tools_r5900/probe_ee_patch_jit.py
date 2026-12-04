@@ -183,6 +183,18 @@ def probe(folder, elf, data, projected, receipt, metadata, recomp):
                    "original": original}
             if address(pc) in original.get("covered_changed_words", []):
                 row["projected"] = lift(entry, "projected")
+                # An apparent new entry may instead be a missing part of an
+                # existing owner. Re-lift bounded overlapping owners from
+                # their actual original roots before considering admission.
+                overlapping = sorted(set(original["aot_instruction_owners"]) |
+                                     set(original["aot_dispatch_owners"]))
+                if len(overlapping) > 8:
+                    row["overlapping_owner_probe_refused"] = "owner probe budget exceeded"
+                else:
+                    row["overlapping_owner_lifts"] = [
+                        {"entry": owner, "original": lift(int(owner, 0), "original"),
+                         "projected": lift(int(owner, 0), "projected")}
+                        for owner in overlapping]
             evidence.append(row)
         missing_lifts.append({"address": address(pc), "candidates": evidence})
     return {"redirects": redirects, "missing_original_words": missing_lifts,
