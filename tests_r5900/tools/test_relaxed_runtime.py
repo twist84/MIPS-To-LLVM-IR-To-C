@@ -14,6 +14,26 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_late_codegen_policies(self):
+        import replay_ee_late_codegen as codegen
+        self.assertEqual(codegen.ARMS, ("control-O3", "O2", "Os", "Oz", "O3-no-vector"))
+        for arm in codegen.ARMS:
+            self.assertEqual(codegen.compile_flags(arm)[:4],
+                             ["-target", "x86_64-pc-windows-msvc",
+                              "-Wno-override-module", "-march=znver2"])
+            self.assertEqual(sum(flag in ("-O2", "-O3", "-Os", "-Oz")
+                                 for flag in codegen.compile_flags(arm)), 1)
+        self.assertEqual(codegen.compile_flags("O3-no-vector")[4:],
+                         ["-O3", "-fno-vectorize", "-fno-slp-vectorize"])
+        with self.assertRaises(KeyError):
+            codegen.compile_flags("fast-math")
+        rows = list(codegen.matrix([{"entry": 1}, {"entry": 2}], 3, codegen.ARMS))
+        self.assertEqual(len(rows), 30)
+        for round_id in (1, 2, 3):
+            for entry in (1, 2):
+                self.assertEqual({arm for r, arm, c in rows if r == round_id and c["entry"] == entry},
+                                 set(codegen.ARMS))
+
     def test_ee_late_ir_forwarding_and_barriers(self):
         import ee_late_ir_layout as passes
         source = """define i32 @ee_fn_001102b0(ptr %cpu, ptr %rt) {
