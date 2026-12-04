@@ -250,3 +250,23 @@ original ZIPs and creates verified supplemental archives. Use
 shared-store garbage collection is performed; never manually remove blobs
 while any generation references them. Existing linked runtime pairs and
 PGO use libraries remain independent of the shared store.
+
+
+## Experimental retail native progressive mode (480p)
+
+The SLUS_214.42 / DE2DF62D ELF already contains a progressive video configuration. At 0x00106324, the mode selector in function 0x001062F0 is loaded from 0x005030F0. The value 2 reaches the existing progressive dimension validation at 0x00106490, rather than the interlaced branches. The initializer at 0x00105890 passes interlace=0, CRT mode=0x50, FFMD=0 to SetGsCrt. The presentation path writes SMODE2=0 at 0x001054F8. This path also bypasses the interlaced half-pixel XYOFFSET adjustment at 0x00104FD0.
+
+Experimental selection for this exact retail ELF (not yet included in the validated fixture):
+
+```ini
+[Native progressive 480p - Experimental]
+author=Twist.
+description=Selects the game's existing progressive video configuration (CRT mode 0x50).
+
+// func_001062F0: force the video-mode selector to 2.
+// 8C4330F0  lw $v1,0x30F0($v0)  - load the stored mode selector
+// 24030002  addiu $v1,$zero,2    - select the native progressive branch
+patch=1,EE,20106324,extended,24030002
+```
+
+Select this instead of No Interlacing. Keep the widescreen/UI/overlay groups unchanged. Use a fresh game launch, not a live toggle: changing the selector alone cannot reinitialize already-configured video state. Timing-1 patch admission occurs at VBlank; verify the selector was active before the relevant initialization, and that the last guest SetGsCrt reports interlace=0 mode=80 ffmd=0. The native mode preserves the 60000/1001 compatibility clock cadence, uses stable FIELD, and reads full-height progressive rows rather than applying the NTSC/PAL field crop. It does not claim calibrated horizontal timing or increase the game's framebuffer resolution to 720x480. If CRT mode remains NTSC, the activation/initialization order needs further investigation. Verify boot, menus, gameplay, pause/fades, FMV and speed before accepting this group.
