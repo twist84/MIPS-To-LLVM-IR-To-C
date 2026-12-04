@@ -1253,18 +1253,38 @@ class Launcher(ttk.Frame):
         list_frame.grid(row=2, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
         list_frame.rowconfigure(0, weight=1)
         list_frame.columnconfigure(0, weight=1)
-        self.patch_canvas = tk.Canvas(list_frame, height=200, highlightthickness=0)
+        # Match the previous Treeview's field colours, not the notebook background.
+        style = ttk.Style(page)
+        background = (style.lookup("Treeview", "fieldbackground") or
+                      style.lookup("Treeview", "background") or "white")
+        foreground = style.lookup("Treeview", "foreground") or "black"
+        style.configure("PatchList.TFrame", background=background)
+        style.configure("PatchList.TLabel", background=background, foreground=foreground)
+        style.configure("PatchList.TCheckbutton", background=background, foreground=foreground)
+        style.map("PatchList.TCheckbutton", background=[("active", background),
+                                                        ("!active", background)])
+        style.configure("PatchHeading.TLabel", font="TkHeadingFont")
+        self.patch_canvas = tk.Canvas(list_frame, height=200, background=background,
+                                      borderwidth=1, relief="sunken", highlightthickness=0)
         self.patch_canvas.grid(row=0, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.patch_canvas.yview)
         scroll.grid(row=0, column=1, sticky="ns")
-        self.patch_canvas.configure(yscrollcommand=scroll.set)
-        self.patch_list = ttk.Frame(self.patch_canvas)
-        self.patch_list.columnconfigure(0, weight=1)
+        horizontal = ttk.Scrollbar(list_frame, orient="horizontal", command=self.patch_canvas.xview)
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self.patch_canvas.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
+        self.patch_list = ttk.Frame(self.patch_canvas, style="PatchList.TFrame")
+        for column, width in enumerate((240, 110, 60, 100, 65, 300, 180)):
+            self.patch_list.columnconfigure(column, minsize=width, weight=int(column == 5))
         window_id = self.patch_canvas.create_window((0, 0), window=self.patch_list, anchor="nw")
-        self.patch_list.bind("<Configure>", lambda _event:
-                             self.patch_canvas.configure(scrollregion=self.patch_canvas.bbox("all")))
-        self.patch_canvas.bind("<Configure>", lambda event:
-                               self.patch_canvas.itemconfigure(window_id, width=event.width))
+
+        def resize_patch_list(_event=None):
+            width = max(self.patch_canvas.winfo_width() - 2, self.patch_list.winfo_reqwidth())
+            if int(float(self.patch_canvas.itemcget(window_id, "width"))) != width:
+                self.patch_canvas.itemconfigure(window_id, width=width)
+            self.patch_canvas.configure(scrollregion=self.patch_canvas.bbox("all"))
+
+        self.patch_list.bind("<Configure>", resize_patch_list)
+        self.patch_canvas.bind("<Configure>", resize_patch_list)
         ttk.Button(page, text="Refresh", command=self.refresh_patch_preview).grid(
             row=4, column=0, sticky="w", pady=6)
         ttk.Button(page, text="Save selection", command=self.save_patch_preview).grid(
@@ -1385,6 +1405,10 @@ class Launcher(ttk.Frame):
         for child in self.patch_list.winfo_children():
             child.destroy()
         self.patch_rows.clear()
+        for column, heading in enumerate(("Group", "Candidate type", "Writes", "Author",
+                                          "Aspect", "Description", "Status")):
+            ttk.Label(self.patch_list, text=heading, style="PatchHeading.TLabel",
+                      padding=(4, 3)).grid(row=0, column=column, sticky="nsew")
         try:
             catalogue = self.inspect_current_patches()
             if catalogue is None:
@@ -1402,10 +1426,19 @@ class Launcher(ttk.Frame):
                 variable = tk.BooleanVar(value=supported and name in saved)
                 status = tk.StringVar()
                 checkbox = ttk.Checkbutton(self.patch_list, text=name, variable=variable,
+                                           style="PatchList.TCheckbutton",
                                            command=lambda name=name: self.request_patch_group(name))
-                checkbox.grid(row=index, column=0, sticky="w", pady=3)
-                ttk.Label(self.patch_list, textvariable=status, wraplength=240).grid(
-                    row=index, column=1, sticky="w", padx=8)
+                checkbox.grid(row=index + 1, column=0, sticky="nw", padx=4, pady=3)
+                for column, (value, wrap) in enumerate((
+                        (row["kind"], 100), (str(row["write_count"]), 52),
+                        (meta.get("author", ""), 92), (meta.get("gsaspectratio", ""), 57),
+                        (meta.get("description", ""), 420)), start=1):
+                    ttk.Label(self.patch_list, text=value, wraplength=wrap,
+                              style="PatchList.TLabel", justify="left").grid(
+                        row=index + 1, column=column, sticky="nw", padx=4, pady=3)
+                ttk.Label(self.patch_list, textvariable=status, wraplength=240,
+                          style="PatchList.TLabel", justify="left").grid(
+                    row=index + 1, column=6, sticky="nw", padx=4, pady=3)
                 Tooltip(checkbox, f"{row['kind']}; {row['write_count']} writes. " +
                         meta.get("description", ""))
                 self.patch_rows[name] = (variable, checkbox, status, supported)
