@@ -819,6 +819,34 @@ def test_hybrid_gui_options():
                 raise AssertionError("incompatible unpatched JIT mode accepted")
 
 
+def test_gui_scale():
+    from unittest.mock import Mock
+
+    assert GUI.default_settings()["gui_scale"] == "100%"
+    assert list(GUI.GUI_SCALES) == ["75%", "100%", "125%", "150%", "175%", "200%"]
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "settings.json"
+        for value, expected in ((None, "100%"), ("150%", "150%"), ("invalid", "100%"),
+                                ("0%", "100%"), (150, "100%")):
+            GUI.save_settings(path, {} if value is None else {"gui_scale": value})
+            settings, warning = GUI.load_settings(path)
+            assert not warning and settings["gui_scale"] == expected
+    window, point_font, pixel_font = Mock(), Mock(), Mock()
+    fonts = [(point_font, 12), (pixel_font, -16)]
+    GUI.apply_gui_scale(window, 1.5, fonts, "150%")
+    window.tk.call.assert_called_with("tk", "scaling", 2.25)
+    point_font.configure.assert_called_with(size=-27)
+    pixel_font.configure.assert_called_with(size=-24)
+    GUI.apply_gui_scale(window, 1.5, fonts, "75%")
+    window.tk.call.assert_called_with("tk", "scaling", 1.125)
+    point_font.configure.assert_called_with(size=-14)
+    pixel_font.configure.assert_called_with(size=-12)
+    GUI.apply_gui_scale(window, 1.5, fonts, "100%")
+    window.tk.call.assert_called_with("tk", "scaling", 1.5)
+    point_font.configure.assert_called_with(size=12)
+    pixel_font.configure.assert_called_with(size=-16)
+
+
 def test_batch_route():
     batch = (ROOT / "scripts_r5900" / "run_ps2_game.bat").read_text(encoding="utf-8")
     assert '--max-expansion-dispatches=%MAX_EXPANSION_DISPATCHES%' in batch
@@ -870,6 +898,7 @@ def main():
     test_direct_commands()
     test_patched_game_command()
     test_hybrid_gui_options()
+    test_gui_scale()
     test_batch_route()
     print("launcher live cache-miss controls: PASS")
 
