@@ -203,6 +203,40 @@ class PatchJitTest(unittest.TestCase):
         result = indirect_entry_evidence(data, segments, 0x40e44c, 0x40e644, owners)
         self.assertEqual(result[0x40e44c]["materialized_sources"], [])
 
+    def test_guarded_table_reuses_predicate_without_losing_index(self):
+        import struct
+        from common.elf_patch_projection import LoadSegment
+        from prepare_ee_patch_jit import owner_inventory
+        from probe_ee_patch_jit import bounded_absolute_tables
+        code = [0x2c430002, 0x1060000a, 0x0080802d, 0x3c030000,
+                0x00021080, 0x24632000, 0x00431021, 0x8c420000,
+                0x00400008, 0]
+        data = bytearray(0x68)
+        struct.pack_into("<10I", data, 0, *code)
+        struct.pack_into("<2I", data, 0x60, 0x1040, 0x1048)
+        segments = [LoadSegment(0, 0, 0x1000, 0x60, 0x60, 5),
+                    LoadSegment(1, 0x60, 0x2000, 8, 8, 4)]
+        words = list(range(0x1000, 0x1028, 4)) + [0x1030, 0x1034]
+        metadata = {"function_count": 1, "functions": [
+            function(0x1000, words, [0x1000, 0x100c, 0x1030])]}
+        inventory = owner_inventory(metadata)
+        tables = bounded_absolute_tables(data, segments, 0x1000, inventory)
+        self.assertEqual(len(tables), 1)
+        table = tables[0]
+        self.assertTrue(table["predicate_reused_as_base"])
+        self.assertEqual(table["dispatch"], 0x1020)
+        self.assertEqual(table["table"], 0x2000)
+        self.assertEqual(table["slots"], [(0x2000, 0x1040), (0x2004, 0x1048)])
+        self.assertEqual(table["unowned_targets"], [0x1040, 0x1048])
+        for offset, value in ((0, 0x2c430003), (4, 0x1460000a),
+                              (8, 0x0080102d), (32, 0x00600008),
+                              (0x64, 0x1049)):
+            altered = bytearray(data)
+            struct.pack_into("<I", altered, offset, value)
+            self.assertEqual(bounded_absolute_tables(altered, segments, 0x1000, inventory), [])
+        inventory[2][0x1010] = {0x1000, 0x3000}
+        self.assertEqual(bounded_absolute_tables(data, segments, 0x1000, inventory), [])
+
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
             stage = Path(temporary)
