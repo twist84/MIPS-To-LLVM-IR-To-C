@@ -18,9 +18,9 @@ class PatchTests(unittest.TestCase):
     def test_user_fixture(self):
         data = FIXTURE.read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(),
-                         "9fd999cea9aa96727f55f3eab10a9bd27166cfc1d345e11de32c5108d3078579")
+                         "c71a96ae046c0bdd1506b66db22b16542040feb04df5574dd3fc837524b2251f")
         patch = parse_pnach(data)
-        self.assertEqual([len(g.writes) for g in patch.groups], [4, 11, 13, 1, 7, 9])
+        self.assertEqual([len(g.writes) for g in patch.groups], [4, 11, 13, 7, 9])
         self.assertEqual(patch.groups[0].metadata["gsaspectratio"], "16:9")
         self.assertTrue(all(g.metadata["author"] == "Twist." for g in patch.groups))
         self.assertEqual(select_groups(patch, []), [])
@@ -29,14 +29,14 @@ class PatchTests(unittest.TestCase):
             (0x002B1034, 0x3C033F10), (0x002B12D4, 0x3C023F10),
             (0x0040E360, 0x3C023F10), (0x0040E644, 0x3C023F10)])
         writes = select_groups(patch, [g.name for g in reversed(patch.groups[:-1])])
-        self.assertEqual(len(writes), 36)
+        self.assertEqual(len(writes), 35)
         self.assertTrue(all(w.timing == 1 for w in writes))
         self.assertEqual(writes[4].address, 0x0019B1F4)
         self.assertEqual(writes[4].value, 0x0810A900)
         self.assertEqual(writes[27].address, 0x0042A450)
         self.assertEqual(writes[27].value, 0)
-        self.assertEqual(writes[28].address, 0x00104FD0)
-        self.assertEqual(writes[28].value, 0)
+        self.assertEqual(writes[28].address, 0x002C1650)
+        self.assertEqual(writes[28].value, 0x0810A915)
         overlays = select_groups(patch, ["UI widescreen - fullscreen overlays"])
         self.assertEqual([(w.address, w.width, w.value) for w in overlays], [
             (0x002C1650, 4, 0x0810A915),
@@ -46,9 +46,9 @@ class PatchTests(unittest.TestCase):
             (0x0042A45C, 4, 0x3C08C2AC),
             (0x0042A460, 4, 0x080B0596),
             (0x0042A464, 4, 0)])
-        no_interlace = select_groups(patch, ["No Interlacing"])
-        self.assertEqual([(w.address, w.width, w.value, w.timing) for w in no_interlace],
-                         [(0x00104FD0, 4, 0, 1)])
+        self.assertNotIn("No Interlacing", [g.name for g in patch.groups])
+        with self.assertRaises(ValueError):
+            select_groups(patch, ["No Interlacing"])
         progressive = select_groups(patch, ["Native progressive 480p"])
         self.assertEqual([(w.address, w.width, w.value, w.timing) for w in progressive], [
             (0x00106810, 4, 0x24020002, 0),
@@ -60,8 +60,10 @@ class PatchTests(unittest.TestCase):
             (0x001064B0, 4, 0, 0),
             (0x001058D8, 4, 0x24030001, 0),
             (0x001055D0, 4, 0x240403FF, 0)])
-        self.assertEqual(len(select_groups(patch, [g.name for g in patch.groups
-                                                  if g.name != "No Interlacing"])), 44)
+        combined = select_groups(patch, [g.name for g in patch.groups])
+        self.assertEqual(len(combined), 44)
+        self.assertEqual(sum(w.timing == 0 for w in combined), 9)
+        self.assertFalse(any(w.address == 0x00104FD0 for w in combined))
         self.assertFalse(any(0x00104C68 <= w.address < 0x00104C70 for w in writes))
 
     def test_reject_unsupported(self):
