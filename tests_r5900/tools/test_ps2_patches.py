@@ -18,9 +18,9 @@ class PatchTests(unittest.TestCase):
     def test_user_fixture(self):
         data = FIXTURE.read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(),
-                         "61f77f39f224b029d98c180c2b64a7d186b29f87edf352fde5f5d7dcaee25dac")
+                         "76089d462b4fda56bd5bb8c3aa362971c5a937d27a5a21e78660ca191ba32eae")
         patch = parse_pnach(data)
-        self.assertEqual([len(g.writes) for g in patch.groups], [4, 11, 13, 1])
+        self.assertEqual([len(g.writes) for g in patch.groups], [4, 11, 13, 1, 7])
         self.assertEqual(patch.groups[0].metadata["gsaspectratio"], "16:9")
         self.assertTrue(all(g.metadata["author"] == "Twist." for g in patch.groups))
         self.assertEqual(select_groups(patch, []), [])
@@ -29,14 +29,23 @@ class PatchTests(unittest.TestCase):
             (0x002B1034, 0x3C033F10), (0x002B12D4, 0x3C023F10),
             (0x0040E360, 0x3C023F10), (0x0040E644, 0x3C023F10)])
         writes = select_groups(patch, [g.name for g in reversed(patch.groups)])
-        self.assertEqual(len(writes), 29)
+        self.assertEqual(len(writes), 36)
         self.assertTrue(all(w.timing == 1 for w in writes))
         self.assertEqual(writes[4].address, 0x0019B1F4)
         self.assertEqual(writes[4].value, 0x0810A900)
-        self.assertEqual(writes[-2].address, 0x0042A450)
-        self.assertEqual(writes[-2].value, 0)
-        self.assertEqual(writes[-1].address, 0x00104FD0)
-        self.assertEqual(writes[-1].value, 0)
+        self.assertEqual(writes[27].address, 0x0042A450)
+        self.assertEqual(writes[27].value, 0)
+        self.assertEqual(writes[28].address, 0x00104FD0)
+        self.assertEqual(writes[28].value, 0)
+        overlays = select_groups(patch, ["UI widescreen - fullscreen overlays"])
+        self.assertEqual([(w.address, w.width, w.value) for w in overlays], [
+            (0x002C1650, 4, 0x0810A915),
+            (0x002C1670, 4, 0xAE880010),
+            (0x0042A454, 4, 0x3C044380),
+            (0x0042A458, 4, 0x3C0443AB),
+            (0x0042A45C, 4, 0x3C08C2AC),
+            (0x0042A460, 4, 0x080B0596),
+            (0x0042A464, 4, 0)])
         no_interlace = select_groups(patch, ["No Interlacing"])
         self.assertEqual([(w.address, w.width, w.value, w.timing) for w in no_interlace],
                          [(0x00104FD0, 4, 0, 1)])

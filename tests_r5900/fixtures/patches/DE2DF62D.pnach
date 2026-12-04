@@ -108,3 +108,18 @@ description=Removes the half-pixel vertical drawing offset while preserving GS f
 
 // 0x00104FD0: addiu v1, v1, 8 (0x24630008) -> nop
 patch=1,EE,20104FD0,extended,00000000
+
+[UI widescreen - fullscreen overlays]
+author=Twist.
+description=Compensates for UI squeeze on fullscreen fade overlays.
+
+// Redirect fade geometry initialisation
+patch=1,EE,202C1650,extended,0810A915
+patch=1,EE,202C1670,extended,AE880010
+
+// Extend overlay geometry before UI squeeze
+patch=1,EE,2042A454,extended,3C044380
+patch=1,EE,2042A458,extended,3C0443AB
+patch=1,EE,2042A45C,extended,3C08C2AC
+patch=1,EE,2042A460,extended,080B0596
+patch=1,EE,2042A464,extended,00000000
