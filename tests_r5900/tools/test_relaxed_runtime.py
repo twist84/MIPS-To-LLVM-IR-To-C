@@ -14,6 +14,36 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_late_ee_profile_owner_accounting(self):
+        import tempfile
+        import ee_late_profile as profile
+        metadata = {"function_count": 2, "functions": [
+            {"vaddr": "0x1000", "ir_path": "first.ll", "block_pcs": ["0x1000", "0x1004"]},
+            {"vaddr": "0x2000", "ir_path": "second.ll", "block_pcs": ["0x1004", "0x2000"]}]}
+        owners = profile.owner_index(metadata)
+        self.assertEqual(owners[0x1004], (0x1000, "first.ll"))
+        header = "EE profile: 3 entry PCs, 40 guest instructions (ranked by inclusive native boundary time; compilation excluded) idle_charged=9 nested_profile=0 nested_ns=0 native_ns=600\n"
+        data = (",".join(profile.HEADER) + "\n"
+                "0x1000,1,1,20,9,300,0\n"
+                "0x1004,1,1,10,0,200,0\n"
+                "0x3000,1,1,10,0,100,0\n")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.csv"
+            path.write_text(data, encoding="ascii")
+            parsed = profile.parse_profile(path, header, owners, 1, 3)
+            self.assertEqual(parsed["non_idle_instructions"], 31)
+            self.assertEqual(parsed["unresolved_native_ns"], 100)
+            self.assertEqual(parsed["owners"][0]["native_boundary_ns"], 500)
+            import copy
+            aggregate = profile.aggregate([parsed, copy.deepcopy(parsed)])
+            self.assertEqual(aggregate[0]["mean_native_ns"], 500)
+            for bad in (data.replace("0x3000", "0x1004"),
+                        data.replace(",20,9,", ",20,99,"),
+                        data.replace(",300,0", ",301,0")):
+                path.write_text(bad, encoding="ascii")
+                with self.assertRaises(ValueError):
+                    profile.parse_profile(path, header, owners, 1, 3)
+
     def test_ee_count_inline_preserves_helper_body(self):
         import replay_ee_count_inline as experiment
         source = ("define internal void @ee_count_guest_instruction(ptr %rt, i32 %pc, i32 %opcode) {\n"
