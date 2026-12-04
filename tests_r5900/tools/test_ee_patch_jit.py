@@ -420,6 +420,28 @@ class PatchJitTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "staged patch owner changed"):
                 restore_stage_cache(cache, root / "corrupt", inputs)
 
+    def test_cache_dependency_scope_and_native_object_namespace(self):
+        from prepare_ee_patch_jit import stage_cache_identity, native_object_cache_key, STAGE_TOOLING
+        self.assertNotIn("tools_r5900/launch_ps2_gui.py", STAGE_TOOLING)
+        self.assertNotIn("tools_r5900/launch_ps2_gui_patch.py", STAGE_TOOLING)
+        self.assertNotIn("tools_r5900/replay_ps2_patch_optimization.py", STAGE_TOOLING)
+        self.assertIn("tools_r5900/ee_live_jit.py", STAGE_TOOLING)
+        self.assertIn("common/elf_patch_projection.py", STAGE_TOOLING)
+        with patch("prepare_ee_patch_jit.shared_ir.digest", return_value="same") as digest:
+            original = stage_cache_identity(self.receipt, self.meta, {}, {}, "recomp",
+                                            allow_injected=True, allow_jump_tables=True)
+            self.assertEqual(set(original["tooling"]), set(STAGE_TOOLING))
+            self.assertEqual(digest.call_count, len(STAGE_TOOLING))
+        with patch("prepare_ee_patch_jit.shared_ir.digest",
+                   side_effect=lambda path: "changed" if path.name == "ee_live_jit.py" else "same"):
+            changed = stage_cache_identity(self.receipt, self.meta, {}, {}, "recomp",
+                                           allow_injected=True, allow_jump_tables=True)
+        self.assertNotEqual(original, changed)
+        native = {"runner_sha256": "runner", "bridge_sha256": "bridge"}
+        self.assertEqual(native_object_cache_key(native), native_object_cache_key(dict(native)))
+        self.assertNotEqual(native_object_cache_key(native),
+                            native_object_cache_key(dict(native, bridge_sha256="other")))
+
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
             stage = Path(temporary)

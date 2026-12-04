@@ -494,7 +494,31 @@ def stage_identity(folder, records):
     return files
 
 
-STAGE_CACHE_SCHEMA = "ee-patch-jit-stage-cache-v1"
+STAGE_CACHE_SCHEMA = "ee-patch-jit-stage-cache-v2"
+
+# Artifact-producing and inventory-verification dependencies, including
+# local imports in isolated lifting and ownership certification.
+STAGE_TOOLING = (
+    "tools_r5900/prepare_ee_patch_jit.py",
+    "tools_r5900/ee_live_jit.py",
+    "tools_r5900/ee_jit_discovery.py",
+    "tools_r5900/probe_ee_patch_jit.py",
+    "tools_r5900/project_ps2_patches.py",
+    "tools_r5900/audit_ps2_patch_gameplay.py",
+    "tools_r5900/audit_ps2_patch_ir.py",
+    "tools_r5900/compare_ps2_patch_ir.py",
+    "tools_r5900/audit_ee_entry_shadow.py",
+    "tools_r5900/audit_ee_function_overlap.py",
+    "tools_r5900/ee_ownership_binary.py",
+    "tools_r5900/ee_discovery_evidence.py",
+    "tools_r5900/run_game.py",
+    "tools_r5900/shared_ee_ir.py",
+    "tools_r5900/recovery_metrics.py",
+    "tools_r5900/r5900_layout.py",
+    "tools_r5900/resolve_ps2_boot.py",
+    "common/elf_patch_projection.py",
+    "common/ps2_patches.py",
+)
 
 
 def json_digest(value):
@@ -504,14 +528,19 @@ def json_digest(value):
 
 def stage_cache_identity(receipt, metadata, hashes, sources, recomp_hash, *, allow_injected,
                          allow_jump_tables):
-    root = Path(__file__).resolve().parent
-    tools = sorted(root.glob("*.py")) + sorted((root.parent / "common").glob("*.py"))
+    root = Path(__file__).resolve().parent.parent
     return {"schema": STAGE_CACHE_SCHEMA, "projection": receipt,
             "metadata": json_digest(metadata), "aot_ir": json_digest(hashes),
             "ir_sources": sources, "recompiler": recomp_hash,
             "allow_injected": allow_injected, "allow_jump_tables": allow_jump_tables,
-            "tooling": {path.relative_to(root.parent).as_posix(): shared_ir.digest(path)
-                        for path in tools}}
+            "tooling": {name: shared_ir.digest(root / name) for name in STAGE_TOOLING}}
+
+
+def native_object_cache_key(native):
+    # The bridge hashes exact module IR, symbol, LLVM version, target,
+    # CPU/features, layout and optimization for each individual object.
+    # Retain authenticated native ABI identity, not patch selection.
+    return json_digest({"schema": "ee-orc-object-selection-independent-v1", "native": native})
 
 
 def checked_stage_file(root, name):
@@ -1123,8 +1152,7 @@ def main():
                 native_cache = None
                 if args.cache_native:
                     native_cache = (RUNTIME_DIR / game / "patch-jit-native" /
-                                    json_digest({"schema": "ee-orc-object-v1",
-                                                 "stage": cache.name, "native": native}))
+                                    native_object_cache_key(native))
                     native_cache.mkdir(parents=True, exist_ok=True)
                     if native_cache.resolve(strict=True) != native_cache:
                         raise ValueError("redirected native object cache")
