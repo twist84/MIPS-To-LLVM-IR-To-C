@@ -14,6 +14,32 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_gpr_canonicalization(self):
+        import ee_gpr_canonical as canonical
+        source = """define i32 @ee_fn_001102b0(ptr %cpu, ptr %rt) {
+entry:
+  br label %loop
+loop:
+  %a = getelementptr %ee_cpu_state, ptr %cpu, i32 0, i32 0, i32 4, i32 0
+  %aa = load i64, ptr %a
+  call void @callback(ptr %rt)
+  %b = getelementptr %ee_cpu_state, ptr %cpu, i32 0, i32 0, i32 4, i32 0
+  store i64 %aa, ptr %b
+  ret i32 8
+}
+"""
+        actual, counts = canonical.canonicalize(source, 0x001102b0)
+        self.assertEqual(counts, {"original_geps": 2, "canonical_geps": 1})
+        self.assertEqual(actual.count("getelementptr"), 1)
+        self.assertIn("entry:\n  %p33_gpr_4_0 = getelementptr", actual)
+        self.assertIn("%aa = load i64, ptr %p33_gpr_4_0\n  call void @callback(ptr %rt)\n"
+                      "  store i64 %aa, ptr %p33_gpr_4_0", actual)
+        self.assertIn("ret i32 8", actual)
+        with self.assertRaises(ValueError):
+            canonical.canonicalize(source, 0x001106a0)
+        with self.assertRaises(ValueError):
+            canonical.canonicalize(actual, 0x001102b0)
+
     def test_p31_archive_identity(self):
         import ee_replay_targets as targets
         self.assertEqual(targets.P31_SHA,
