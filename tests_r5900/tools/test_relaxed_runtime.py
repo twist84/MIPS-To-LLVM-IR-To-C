@@ -14,6 +14,76 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_ee_late_ir_forwarding_and_barriers(self):
+        import ee_late_ir_layout as passes
+        source = """define i32 @ee_fn_001102b0(ptr %cpu, ptr %rt) {
+entry:
+  %cond = icmp eq ptr %rt, null
+  br i1 %cond, label %left, label %right
+left:
+  %a = getelementptr %ee_cpu_state, ptr %cpu, i32 0, i32 0, i32 4, i32 0
+  store i64 1, ptr %a
+  br label %join
+right:
+  %b = getelementptr %ee_cpu_state, ptr %cpu, i32 0, i32 0, i32 4, i32 0
+  store i64 2, ptr %b
+  br label %join
+join:
+  %c = getelementptr %ee_cpu_state, ptr %cpu, i32 0, i32 0, i32 4, i32 0
+  %v = load i64, ptr %c
+  %n = trunc i64 %v to i32
+  ret i32 %n
+}
+"""
+        actual, counts = passes.forward(source, 0x001102b0)
+        self.assertEqual(counts["phis"], 1)
+        self.assertNotIn("%v = load", actual)
+        self.assertIn("phi i64 [ 1, %left ], [ 2, %right ]", actual)
+        self.assertEqual(actual.count("store i64"), 2)
+        without_phi, _ = passes.forward(source, 0x001102b0, merge_phi=False)
+        self.assertIn("%v = load", without_phi)
+        for barrier in ("call void @callback(ptr %rt)", "store i64 0, ptr %rt"):
+            modified = source.replace("  %v = load", "  " + barrier + "\n  %v = load")
+            actual, _ = passes.forward(modified, 0x001102b0)
+            self.assertIn("%v = load", actual)
+        # Independent entry or a backedge invalidates incoming facts.
+        bypass = source.replace("label %left, label %right", "label %left, label %join")
+        self.assertIn("%v = load", passes.forward(bypass, 0x001102b0)[0])
+        loop = source.replace("ret i32 %n", "br label %join")
+        self.assertIn("%v = load", passes.forward(loop, 0x001102b0)[0])
+
+    def test_ee_late_ir_branch_layout(self):
+        import ee_late_ir_layout as passes
+        source = """define i32 @ee_fn_001102b0(ptr %cpu, ptr %rt) {
+entry:
+  br i1 %cond, label %memory_alignment_fault_7, label %memory_alignment_ok_7
+memory_alignment_fault_7:
+  ret i32 1
+memory_alignment_ok_7:
+  br i1 %cond, label %fastmem_word_direct_8, label %fastmem_word_slow_8
+fastmem_word_direct_8:
+  ret i32 0
+fastmem_word_slow_8:
+  br i1 %cond, label %bb_0x1, label %bb_0x2
+bb_0x1:
+  ret i32 8
+bb_0x2:
+  ret i32 3
+}
+"""
+        quiet, stats = passes.layout(source, 0x001102b0)
+        self.assertEqual(stats, {"quiet": 1, "slow_memory": 0})
+        slow, stats = passes.layout(source, 0x001102b0, slow_memory=True)
+        self.assertEqual(stats, {"quiet": 1, "slow_memory": 1})
+        self.assertEqual(quiet.count(", !prof"), 1)
+        self.assertEqual(slow.count(", !prof"), 2)
+        self.assertIn("label %bb_0x1, label %bb_0x2\n", slow)
+        self.assertEqual(slow.count("ret i32"), source.count("ret i32"))
+        raw = b"\x64\x86" + bytes(30)
+        self.assertTrue(passes.identical_coff(raw, raw[:4] + b"abcd" + raw[8:]))
+        self.assertFalse(passes.identical_coff(raw, raw[:-1] + b"X"))
+        self.assertFalse(passes.identical_coff(b"not an object", b"not an object"))
+
     def test_ee_gpr_canonicalization(self):
         import ee_gpr_canonical as canonical
         source = """define i32 @ee_fn_001102b0(ptr %cpu, ptr %rt) {
