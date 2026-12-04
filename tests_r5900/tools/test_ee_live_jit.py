@@ -125,6 +125,8 @@ def main():
     assert bridge.is_file(), bridge
     for idle_skip in ("0", "1"):
         run_case(build, bridge, idle_skip)
+    from test_ee_patch_jit_native import verify_patch_jit
+    verify_patch_jit(build, bridge)
 
 
 if __name__ == "__main__":

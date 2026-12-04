@@ -96,6 +96,20 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run):
         records.append({"entry": entry, "words": record["words"],
                         "blocks": record["blocks"], "ir_sha256": record["ir_sha256"],
                         "plan_sha256": record["plan_sha256"]})
+    # Private staging bundle for a separately gated native runner session.
+    # These files are not a persistent cache and contain no runtime addresses.
+    (folder / "inventory.txt").write_text(
+        "EE_PATCH_JIT_V1\n" + str(len(records)) + "\n" +
+        "".join(f"{record['entry']}\n" for record in records),
+        encoding="ascii", newline="\n")
+    masks = {int(span["address"], 0): int(span["byte_mask"], 0)
+             for span in receipt["executable_spans"]}
+    rows = receipt["writes"]
+    (folder / "vsync.txt").write_text(
+        "ps2-executable-vsync-v2\n" + str(len(rows)) + "\n" +
+        "".join(f"{int(row['address'], 0):08x} {int(row['old_word'], 0):08x} "
+                f"{int(row['new_word'], 0):08x} {masks[int(row['address'], 0)]:08x}\n"
+                for row in rows), encoding="ascii", newline="\n")
     return records
 
 
