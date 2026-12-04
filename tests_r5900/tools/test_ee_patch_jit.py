@@ -174,6 +174,35 @@ class PatchJitTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unowned"):
             replacement_owners(metadata, modified, allow_injected=True)
 
+    def test_indirect_entry_evidence_is_bounded_and_ownership_aware(self):
+        import struct
+        from common.elf_patch_projection import LoadSegment
+        from probe_ee_patch_jit import indirect_entry_evidence
+        # LUI t0,0x0041; ADDIU t1,t0,-0x1bb4 -> 0x0040e44c.
+        # Second materialization uses ORI. Raw pointers in an owned
+        # instruction must not be treated as table evidence.
+        words = [0x3c080041, 0x2509e44c, 0x3c080040, 0x350ae450,
+                 0x0040e44c, 0x0040e44c, 0x0040e450, 0x0040e648]
+        data = struct.pack("<8I", *words)
+        segments = [LoadSegment(0, 0, 0x1000, 24, 24, 5),
+                    LoadSegment(1, 24, 0x2000, 8, 8, 4)]
+        owners = {0x1000: {0x1000}, 0x1004: {0x1000},
+                  0x1008: {0x1008}, 0x100c: {0x1008},
+                  0x1010: {0x1008}}
+        result = indirect_entry_evidence(data, segments, 0x40e44c, 0x40e644, owners)
+        self.assertEqual(set(result), {0x40e44c, 0x40e450})
+        self.assertEqual(result[0x40e44c]["materialized_sources"],
+                         [{"lui": 0x1000, "consumer": 0x1004,
+                           "operation": "addiu", "owners": [0x1000]}])
+        self.assertEqual(result[0x40e44c]["pointer_sources"],
+                         [{"address": 0x1014, "executable_segment": True}])
+        self.assertEqual(result[0x40e450]["pointer_sources"],
+                         [{"address": 0x2000, "executable_segment": False}])
+        self.assertEqual(result[0x40e450]["materialized_sources"][0]["operation"], "ori")
+        owners[0x1004] = {0x3000}
+        result = indirect_entry_evidence(data, segments, 0x40e44c, 0x40e644, owners)
+        self.assertEqual(result[0x40e44c]["materialized_sources"], [])
+
     def test_private_stage_identity(self):
         with TemporaryDirectory() as temporary:
             stage = Path(temporary)
