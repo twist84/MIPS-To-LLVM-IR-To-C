@@ -14,6 +14,32 @@ from replay_relaxed_runtime import (compare, matrix, validate_retained_pair, run
 
 
 class RelaxedMatrixTest(unittest.TestCase):
+    def test_p30_static_hot_owner_selection_and_ir(self):
+        import replay_ee_hot_owner_source as hot
+        ranked = [{"owner": i, "module": f"{i}.ll",
+                   "mean_remaining_ns": 100 - i,
+                   "non_idle_instructions": [i, i]} for i in range(1, 31)]
+        selected = hot.select_targets(ranked)
+        self.assertEqual(len(selected), 30)
+        self.assertEqual(selected[0]["remaining_rank"], 1)
+        self.assertEqual(selected[20]["work_rank"], 1)
+        source = (
+            "define internal void @helper() {\nentry:\n  ret void\n}\n"
+            "define i32 @ee_fn_00001000(ptr %cpu, ptr %rt) {\nentry:\n"
+            "  ; 0x1000: addiu\n"
+            "  %p = getelementptr %ee_cpu_state, ptr %cpu, i32 0, i32 0, i32 2, i32 0\n"
+            "  %v = load i64, ptr %p\n"
+            "  store i64 %v, ptr %p\n"
+            "  call void @helper()\n  ret i32 0\n}\n")
+        row = hot.inspect_ir(source, "ee_fn_00001000")
+        self.assertEqual(row["gpr_direct_loads"], 1)
+        self.assertEqual(row["gpr_direct_stores"], 1)
+        self.assertEqual(row["gpr_accesses"], [{"register": 2, "lane": 0, "loads": 1, "stores": 1}])
+        self.assertEqual(row["direct_calls"], {"helper": 1})
+        self.assertEqual(row["guest_opcode_comments"], {"addiu": 1})
+        with self.assertRaises(ValueError):
+            hot.inspect_ir(source, "missing")
+
     def test_late_ee_profile_owner_accounting(self):
         import tempfile
         import ee_late_profile as profile
