@@ -404,6 +404,34 @@ class PatchJitTest(unittest.TestCase):
                     authenticate_native(elf, work, recomp, runner, bridge)
                 self.assertEqual(receipt.read_bytes(), before)
 
+    def test_combined_ram_plan_refuses_file_backed_and_staged_words(self):
+        from prepare_ee_patch_jit import combined_data_plan
+        from common.ps2_patches import parse_pnach
+        from test_ee_patch_vsync import make_elf
+        with TemporaryDirectory() as temporary:
+            elf = Path(temporary) / "fixture.elf"
+            make_elf(elf, 1)
+            data = elf.read_bytes()
+        metadata = {"function_count": 1, "functions": [
+            function(0x100040, [0x100040, 0x100044, 0x100048], [0x100040])]}
+        patch_file = parse_pnach(
+            b"[code]\npatch=1,EE,20100040,extended,26100002\n"
+            b"[ram]\npatch=1,EE,20100080,extended,12345678\n"
+            b"[file]\npatch=1,EE,20100044,extended,00000000\n"
+            b"[overlap]\npatch=1,EE,20100040,extended,00000000\n")
+        self.assertEqual(combined_data_plan(data, patch_file, ["code"], ["ram"], metadata, []),
+                         b"ps2-data-vsync-v1\n1\n00100080 4 12345678\n")
+        with self.assertRaisesRegex(ValueError, "unsafe RAM-only"):
+            combined_data_plan(data, patch_file, ["code"], ["file"], metadata, [])
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            combined_data_plan(data, patch_file, ["code"], ["overlap"], metadata, [])
+        with self.assertRaisesRegex(ValueError, "staged executable"):
+            combined_data_plan(data, patch_file, ["code"], ["ram"], metadata,
+                               [{"words": [], "original_pair": {"words": [(0x100080, 0)]}}])
+        self.assertIn("--patch-data-vsync-plan=data.txt",
+                      patch_jit_command("runner", "original", "library", Path("stage"),
+                                        "disc", 128, data_plan=Path("data.txt")))
+
     def test_explicit_launch_gate_and_command(self):
         for options in (["--execute"], ["--bridge", "bridge"], ["--window"],
                         ["--max-dispatches", "3"]):

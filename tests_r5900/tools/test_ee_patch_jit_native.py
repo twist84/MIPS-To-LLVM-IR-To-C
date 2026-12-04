@@ -178,6 +178,7 @@ def verify_patch_jit(build, bridge):
     verify_injected_patch_jit(build, bridge)
     verify_paired_jump_table_jit(build, bridge)
     verify_patch_jit_idle(build, bridge)
+    verify_combined_patch_jit_data(build, bridge)
 
 
 def verify_injected_patch_jit(build, bridge):
@@ -462,3 +463,85 @@ def verify_patch_jit_idle(build, bridge):
         assert not differences, differences
         assert traces[0] and traces[0] == traces[1]
     print("PASS: patch-JIT unaffected permanent AOT polling loop idle acceleration and exact parity")
+
+
+def verify_combined_patch_jit_data(build, bridge):
+    """Both plans commit at VBlank, releasing a RAM poll into patched code."""
+    from prepare_ee_patch_jit import combined_data_plan
+    import re
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PS2_", "SDBZ_", "EE_WEBGPU_"))}
+    env.update(PS2_IDLE_SKIP="0", PS2_PROFILE_HORIZON="0", PS2_HOST_AUDIO="0",
+               PS2_EE_DIRECT_DISPATCH="1", PS2_EE_SUCCESSOR_LINKS="1",
+               PS2_RTC_FIXED_UTC="1167609600")
+    recomp = run_game.native_executable(build, "ee_recomp", "Release")
+    runner = run_game.native_executable(build, "ee_game_runner", "Release")
+    with TemporaryDirectory(prefix="ee-native-combined-patch-jit-") as temporary:
+        root = Path(temporary).resolve()
+
+        def run(command, expected=0, settings=env):
+            result = subprocess.run([str(x) for x in command], env=settings,
+                                    capture_output=True, text=True, timeout=120)
+            assert result.returncode == expected, (command, result.returncode,
+                                                    result.stdout, result.stderr)
+            return result
+
+        original = root / "original.elf"
+        make_elf(original, 1, poll=True)
+        data = original.read_bytes()
+        patch_file = parse_pnach(b"[code]\npatch=1,EE,20100040,extended,26100002\n"
+                                 b"[ram]\npatch=1,EE,20100080,extended,12345678\n")
+        receipt, projected = projection_report(data, patch_file, ["code"], normalize=True, project=True)
+        patched_elf = root / "patched.elf"
+        patched_elf.write_bytes(projected)
+        libraries = {}
+        for arm, elf in (("original", original), ("patched", patched_elf)):
+            ir, objects = root / (arm + "-ir"), root / (arm + "-objects")
+            library = root / (arm + (".dll" if sys.platform == "win32" else ".so"))
+            run([recomp, elf, ir])
+            run([sys.executable, ROOT / "tools_r5900/verify_ir.py", ir / "*.ll",
+                 f"--emit-dir={objects}", "--emit-opt=0", "--jobs=1"])
+            run([sys.executable, ROOT / "tools_r5900/link_native_objects.py",
+                 ir / "ee_functions.json", objects, library,
+                 "--source-root", ROOT / "r5900", "--data-dispatch"])
+            libraries[arm] = library
+        metadata = json.loads((root / "original-ir/ee_functions.json").read_text(encoding="utf-8"))
+        stage = root / "stage"
+        records = stage_replacements(stage, projected, receipt, metadata, recomp, run)
+        data_path = root / "data-vsync.txt"
+        data_path.write_bytes(combined_data_plan(data, patch_file, ["code"], ["ram"], metadata, records))
+        base = [runner, original, libraries["original"], "--hle-startup", "--kseg-ram",
+                "--sif-poll-limit=2048", "--loop-budget=1000000", "--loop-yield-resumes=16",
+                "--memcard-discard-writes", "--trace", "--max-dispatches=4096",
+                f"--patch-vsync-plan={stage / 'vsync.txt'}", f"--patch-data-vsync-plan={data_path}"]
+        arms = [
+            ("aot", [f"--patch-vsync-library={libraries['patched']}"], env),
+            ("jit", [f"--patch-vsync-jit={stage}"], dict(env, PS2_EE_JIT_LIBRARY=str(bridge))),
+            ("jit-idle", [f"--patch-vsync-jit={stage}"],
+             dict(env, PS2_EE_JIT_LIBRARY=str(bridge), PS2_IDLE_SKIP="1"))]
+        states, traces = [], []
+        for name, options, settings in arms:
+            for ack in stage.glob("*/accepted.txt"):
+                ack.unlink()
+            report = root / (name + ".json")
+            result = run(base + options + [f"--report={report}"], 3, settings)
+            state = architectural_report(report)
+            assert state["gpr_lo"][16] == 3 and state["gpr_lo"][3] == 0x12345678, state
+            assert state["gs_fields_started"] == 1, state
+            assert result.stdout.count("EE patch VSync: activated") == 1, result.stdout
+            assert result.stdout.count("EE data patch VSync: activated") == 1, result.stdout
+            states.append(state)
+            traces.append([line for line in result.stdout.splitlines() if line.startswith("dispatch=")])
+            if name == "jit-idle":
+                counts = re.search(r"EE idle skip: slices=(\d+) charged_instructions=(\d+) mispredictions=(\d+)",
+                                   result.stderr)
+                assert counts and int(counts[1]) > 0 and int(counts[2]) > 0 and int(counts[3]) == 0
+        assert traces[0] and traces[0] == traces[1] == traces[2]
+        for state in states[1:]:
+            differences = list(report_differences(states[0], state))
+            assert not differences, differences
+        data_path.write_bytes(b"ps2-data-vsync-v1\n1\n00100040 4 26100009\n")
+        rejected = run(base + arms[1][1], 2, arms[1][2])
+        assert "EE patch VSync: activated" not in rejected.stdout
+        assert "EE data patch VSync: activated" not in rejected.stdout
+    print("PASS: combined RAM/executable patch JIT, idle acceleration, AOT parity and overlap refusal")

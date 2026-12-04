@@ -617,7 +617,26 @@ def authenticate_native(elf, work, recomp, runner, bridge):
                      "emit_opt": emit_opt}
 
 
-def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=False):
+def combined_data_plan(data, patch, executable_groups, data_groups, metadata, records):
+    """Authenticate disjoint timing-1 RAM writes against both native inventories."""
+    from common.ps2_patches import select_groups
+    from audit_ps2_patch_spans import classify, data_plan_bytes, touched_words
+
+    if not data_groups:
+        return None
+    # Validate the union, including group duplicates and byte overlap.
+    select_groups(patch, executable_groups + data_groups)
+    writes = select_groups(patch, data_groups)
+    plan = data_plan_bytes(classify(data, writes, metadata))
+    staged_words = {pc for record in records for arm in (record, record.get("original_pair", {}))
+                    for pc, _ in arm.get("words", ())}
+    if any(pc in staged_words for write in writes for pc in touched_words(write)):
+        raise ValueError("RAM patch overlaps staged executable ownership")
+    return plan
+
+
+def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=False,
+                      data_plan=None):
     if not 1 <= max_dispatches <= 0xffffffff:
         raise ValueError("invalid dispatch limit")
     command = [str(runner), str(elf), str(library),
@@ -627,6 +646,8 @@ def patch_jit_command(runner, elf, library, stage, disc, max_dispatches, window=
                "--sif-poll-limit=2048", "--loop-budget=1000000",
                "--loop-yield-resumes=16", "--memcard-discard-writes",
                "--speed-percent=0", f"--max-dispatches={max_dispatches}"]
+    if data_plan is not None:
+        command.append(f"--patch-data-vsync-plan={data_plan}")
     if window:
         command.append("--gs-webgpu-window")
     return command
@@ -637,6 +658,8 @@ def main():
     parser.add_argument("elf", type=Path)
     parser.add_argument("--patch-dir", type=Path, default=RUNTIME_DIR / "patches")
     parser.add_argument("--group", action="append", default=[])
+    parser.add_argument("--data-group", action="append", default=[],
+                        help="Explicit disjoint timing-1 BSS/unmapped RAM group")
     parser.add_argument("--allow-injected", action="store_true",
                         help="Opt-in bounded J trampolines and JAL tail wrappers")
     parser.add_argument("--allow-jump-tables", action="store_true",
@@ -661,7 +684,8 @@ def main():
     try:
         if args.cache_native and not (args.cache_stage and args.execute):
             raise ValueError("--cache-native requires --cache-stage and --execute")
-        if args.audit_groups and (args.execute or args.allow_injected or args.allow_jump_tables or args.cache_stage):
+        if args.audit_groups and (args.execute or args.allow_injected or args.allow_jump_tables or
+                                  args.cache_stage or args.data_group):
             raise ValueError("--audit-groups cannot execute or allow injected code")
         if not args.group and not args.audit_groups:
             raise ValueError("select at least one --group or use --audit-groups")
@@ -711,6 +735,9 @@ def main():
             recomp_hash = shared_ir.digest(recomp)
             addresses = [row["address"] for row in receipt["writes"]]
             metadata, hashes, _ = production_inventory(elf, game, sources, recomp_hash, addresses)
+            # Refuse unsafe RAM groups before any expensive case lifting.
+            initial_data_plan = combined_data_plan(data, patch, args.group, args.data_group,
+                                                   metadata, [])
             native = None
             if args.execute:
                 from resolve_ps2_boot import resolve_boot_elf
@@ -748,6 +775,13 @@ def main():
                     records = stage_replacements(stage, projected, receipt, metadata, recomp, run,
                                                  allow_injected=args.allow_injected, original=data,
                                                  allow_jump_tables=args.allow_jump_tables)
+                data_plan = combined_data_plan(data, patch, args.group, args.data_group, metadata, records)
+                if data_plan != initial_data_plan:
+                    raise ValueError("RAM plan changed during preparation")
+                data_path = None
+                if data_plan is not None:
+                    data_path = Path(temporary) / "data-vsync.txt"
+                    data_path.write_bytes(data_plan)
                 preparation_seconds = time.monotonic() - started
                 files = stage_identity(stage, records)
                 staging_bytes = sum((stage / name).stat().st_size for name in files)
@@ -759,6 +793,8 @@ def main():
                         shared_ir.digest(recomp) != recomp_hash or
                         run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources):
                     raise ValueError("patch or AOT inputs changed during preparation")
+                if data_plan != combined_data_plan(data, patch, args.group, args.data_group, after, records):
+                    raise ValueError("RAM plan changed during authentication")
                 if args.execute:
                     if (authenticate_native(elf, work, recomp, runner, bridge) != (library, native) or
                             resolve_boot_elf(disc).resolve(strict=True) != elf or
@@ -791,13 +827,18 @@ def main():
                                   "stage_cache": {"enabled": args.cache_stage, "hit": cache_hit,
                                                   "path": str(cache) if cache else None},
                                   "native_object_cache": str(native_cache) if native_cache else None,
+                                  "data_groups": args.data_group,
+                                  "data_plan_sha256": hashlib.sha256(data_plan).hexdigest() if data_plan else None,
                                   "idle_skip_requested": args.idle_skip,
                                   "native": native, "runtime_executed": False,
                                   "runtime_launch_allowed": args.execute}, indent=2), flush=True)
                 if args.execute:
                     command = patch_jit_command(runner, elf, library, stage, disc,
-                                                args.max_dispatches, args.window)
+                                                args.max_dispatches, args.window, data_path)
+                    if data_path is not None and data_path.read_bytes() != data_plan:
+                        raise ValueError("private RAM plan changed before launch")
                     result = subprocess.run(command, env=env, check=False)
+                    print(f"EE patch JIT process exit: {result.returncode}", flush=True)
                     return result.returncode
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Patch JIT preflight refused: {error}\n")
