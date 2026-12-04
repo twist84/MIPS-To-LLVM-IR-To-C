@@ -667,6 +667,9 @@ def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_pa
                         if len(parts) != 2 or int(parts[0]) != sequence:
                             raise ValueError("invalid ordinary discovery request")
                         pc = int(parts[1], 0)
+                        # The next request may arrive between the outer poll and
+                        # request-file lookup. Collect its preceding admission now.
+                        poll()
                         if (not 0 < pc <= 0xfffffffc or pc & 3 or
                                 pc in existing or pc in owned or pending):
                             raise ValueError("ordinary discovery request overlaps existing or pending ownership")
