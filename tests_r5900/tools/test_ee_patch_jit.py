@@ -237,6 +237,34 @@ class PatchJitTest(unittest.TestCase):
         inventory[2][0x1010] = {0x1000, 0x3000}
         self.assertEqual(bounded_absolute_tables(data, segments, 0x1000, inventory), [])
 
+    def test_select_table_by_lifted_coverage_not_proximity(self):
+        from prepare_ee_patch_jit import select_covering_table
+        nearby = {"guard": 0x1000, "unowned_targets": [0x3000]}
+        covering = {"guard": 0x2000, "unowned_targets": [0x3100, 0x3200]}
+        missing = {0x3300, 0x3304}
+        lifts = {
+            0x3000: {"entry": 0x3000, "blocks": [0x3000], "words": [(0x3000, 0)]},
+            0x3100: {"entry": 0x3100, "blocks": [0x3100],
+                     "words": [(0x3100, 0), (0x3300, 1)]},
+            0x3200: {"entry": 0x3200, "blocks": [0x3200],
+                     "words": [(0x3200, 0), (0x3304, 2)]},
+        }
+        lift = lifts.__getitem__
+        self.assertIs(select_covering_table([nearby, covering], missing, lift), covering)
+        self.assertIs(select_covering_table([covering, nearby], missing, lift), covering)
+        with self.assertRaisesRegex(ValueError, "1 candidates, 0 covering"):
+            select_covering_table([nearby], missing, lift)
+        with self.assertRaisesRegex(ValueError, "complete original coverage"):
+            select_covering_table([covering], missing | {0x3308}, lift)
+        lifts[0x3000]["words"].append((0x3300, 1))
+        with self.assertRaisesRegex(ValueError, "2 candidates, 2 covering"):
+            select_covering_table([nearby, covering], missing, lift)
+        with self.assertRaisesRegex(ValueError, "probe budget"):
+            select_covering_table([nearby] * 17, missing, lift)
+        lifts[0x3000]["blocks"] = []
+        with self.assertRaisesRegex(ValueError, "invalid original table case"):
+            select_covering_table([nearby, covering], missing, lift)
+
     def test_paired_case_certificate_refuses_ownership_or_word_drift(self):
         from prepare_ee_patch_jit import certify_case_pair, owner_inventory
         metadata = {"function_count": 2, "functions": [
