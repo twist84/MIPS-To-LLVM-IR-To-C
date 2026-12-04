@@ -179,6 +179,7 @@ def verify_patch_jit(build, bridge):
     verify_paired_jump_table_jit(build, bridge)
     verify_patch_jit_idle(build, bridge)
     verify_combined_patch_jit_data(build, bridge)
+    verify_combined_patch_jit_data(build, bridge, toggle=True)
     verify_patch_jit_discovery(build, bridge)
     verify_patch_jit_toggle(build, bridge)
 
@@ -484,7 +485,7 @@ def verify_patch_jit_idle(build, bridge):
     print("PASS: patch-JIT unaffected permanent AOT polling loop idle acceleration and exact parity")
 
 
-def verify_combined_patch_jit_data(build, bridge):
+def verify_combined_patch_jit_data(build, bridge, toggle=False):
     """Both plans commit at VBlank, releasing a RAM poll into patched code."""
     from prepare_ee_patch_jit import combined_data_plan
     import re
@@ -507,9 +508,28 @@ def verify_combined_patch_jit_data(build, bridge):
 
         original = root / "original.elf"
         make_elf(original, 1, poll=True)
+        if toggle:
+            image = bytearray(original.read_bytes())
+            image[0x100:] = bytes(0x70)
+            struct.pack_into("<I", image, 52 + 16, 0x70)
+            # Original callee, RAM poll, legitimate guest store, long loop,
+            # patched callee and final RAM observation in v1.
+            for offset, word in {
+                8: 0x0c040018, 12: 0x3c090010,
+                16: 0x8d280080, 20: 0x1100fffe, 24: 0,
+                28: 0x3c0a3456, 32: 0x354a789a, 36: 0xad2a0080,
+                40: 0x3c080040, 44: 0x2508ffff, 48: 0x1500fffe, 52: 0,
+                56: 0x0c040018, 60: 0, 64: 0x02001021,
+                68: 8, 72: 0x8d230080,
+                96: 0x26100001, 100: 0x03e00008, 104: 0,
+            }.items():
+                struct.pack_into("<I", image, 0x100 + offset, word)
+            original.write_bytes(image)
         data = original.read_bytes()
-        patch_file = parse_pnach(b"[code]\npatch=1,EE,20100040,extended,26100002\n"
-                                 b"[ram]\npatch=1,EE,20100080,extended,12345678\n")
+        code_pc = 0x100060 if toggle else 0x100040
+        patch_file = parse_pnach(
+            (f"[code]\npatch=1,EE,{0x20000000 | code_pc:08x},extended,26100002\n"
+             "[ram]\npatch=1,EE,20100080,extended,12345678\n").encode("ascii"))
         receipt, projected = projection_report(data, patch_file, ["code"], normalize=True, project=True)
         patched_elf = root / "patched.elf"
         patched_elf.write_bytes(projected)
@@ -538,6 +558,53 @@ def verify_combined_patch_jit_data(build, bridge):
             ("jit", [f"--patch-vsync-jit={stage}"], dict(env, PS2_EE_JIT_LIBRARY=str(bridge))),
             ("jit-idle", [f"--patch-vsync-jit={stage}"],
              dict(env, PS2_EE_JIT_LIBRARY=str(bridge), PS2_IDLE_SKIP="1"))]
+        if toggle:
+            assert len(records) == 1 and records[0]["entry"] == code_pc, records
+            metadata_path = root / "original-ir/ee_functions.json"
+            before = {path: hashlib.sha256(path.read_bytes()).hexdigest()
+                      for path in (original, metadata_path, libraries["original"])}
+            for fields, expected, active in (([2], 0x3456789a, 0),
+                                             ([2, 3], 0x12345678, 1)):
+                schedule = [f"--patch-data-toggle-field={field}" for field in fields]
+                states, traces = [], []
+                for name, options, settings in arms:
+                    for ack in stage.glob("*/accepted.txt"):
+                        ack.unlink()
+                    report = root / f"{name}-{active}.json"
+                    result = run(base + options + schedule + [f"--report={report}"], 3, settings)
+                    state = architectural_report(report)
+                    field_count = state["gs_fields_started"]
+                    assert field_count >= 3 and state["final_pc"] == 0, state
+                    assert state["gpr_lo"][16] == 3 and state["gpr_lo"][2] == 3, state
+                    assert state["gpr_lo"][3] == expected, state
+                    assert "EE data patch toggle: field=2 active=0" in result.stdout
+                    assert ("EE data patch toggle: field=3 active=1" in result.stdout) == bool(active)
+                    assert (f"EE data patch toggle summary: completed={len(fields)} requested={len(fields)}"
+                            in result.stdout), result.stdout
+                    assert f"EE patch VSync summary: active=1 fields={field_count} words=1" in result.stdout
+                    writes = field_count - 1 if active else 1
+                    assert f"EE data patch VSync summary: fields={writes} writes=1" in result.stdout
+                    assert result.stdout.count("EE patch VSync: activated") == 1
+                    assert result.stdout.count("EE data patch VSync: activated") == 1
+                    states.append(state)
+                    traces.append([line for line in result.stdout.splitlines() if line.startswith("dispatch=")])
+                    if name == "jit-idle":
+                        counts = re.search(r"EE idle skip: slices=(\d+) charged_instructions=(\d+) mispredictions=(\d+)",
+                                           result.stderr)
+                        assert counts and int(counts[1]) > 0 and int(counts[2]) > 0 and int(counts[3]) == 0
+                assert traces[0] and traces[0] == traces[1] == traces[2]
+                for state in states[1:]:
+                    differences = list(report_differences(states[0], state))
+                    assert not differences, differences
+            for invalid in (["--patch-data-toggle-field=1"],
+                            ["--patch-data-toggle-field=2", "--patch-data-toggle-field=2"],
+                            ["--patch-data-toggle-field=2", "--patch-jit-toggle-field=3"]):
+                result = run(base + arms[1][1] + invalid, 2, arms[1][2])
+                assert "EE patch VSync: activated" not in result.stdout
+            assert all(hashlib.sha256(path.read_bytes()).hexdigest() == digest
+                       for path, digest in before.items())
+            print("PASS: combined RAM toggle and sparse executable JIT, guest-store preservation, idle and AOT parity")
+            return
         states, traces = [], []
         for name, options, settings in arms:
             for ack in stage.glob("*/accepted.txt"):
