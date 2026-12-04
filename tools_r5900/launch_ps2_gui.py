@@ -835,8 +835,8 @@ def write_display_aspect(path, selection):
     write_presentation_setting(path, DISPLAY_ASPECTS[selection])
 
 
-def fullscreen_key_reader(window):
-    """Read F11 only while the launcher or its native child owns foreground focus."""
+def fullscreen_key_reader(window, virtual_key=0x7A):
+    """Read a key only while the launcher or native child owns foreground focus."""
     if os.name != "nt":
         return lambda: False
     import ctypes
@@ -858,7 +858,7 @@ def fullscreen_key_reader(window):
         # GA_ROOT includes the Tk Win32 wrapper and the embedded raylib HWND.
         if not active or ancestor(active, 2) != ancestor(window.winfo_id(), 2):
             return False
-        return bool(key_state(0x7A) & 0x8000)  # VK_F11
+        return bool(key_state(virtual_key) & 0x8000)
 
     return pressed
 
@@ -999,8 +999,13 @@ class Launcher(ttk.Frame):
         self.log = None
         self.embedded_running = False
         self.fullscreen_active = False
+        self.fullscreen_pending = False
+        self.compile_paused = False
+        self.output_line_tail = ""
         self.fullscreen_key_down = False
+        self.escape_key_down = False
         self.read_fullscreen_key = fullscreen_key_reader(window)
+        self.read_escape_key = fullscreen_key_reader(window, 0x1B)
         self.previous_mode = self.mode.get()
         self.numeric = {
             label: tk.StringVar(value=settings["numeric"][key])
@@ -1029,17 +1034,17 @@ class Launcher(ttk.Frame):
         # occupies the full width of this tab.
         self.game_view.columnconfigure(1, weight=0)
         self.game_view.columnconfigure(0, weight=1)
-        self.game_view.rowconfigure(0, weight=1)
+        self.game_view.rowconfigure(0, weight=1, minsize=450)
         # A real Win32 child HWND is parented to this black Tk viewport.
         # tk.Frame, rather than a canvas image, keeps controller input and
         # native WebGPU presentation in the game's own process.
-        # Parent to the launcher itself so geometry can move between the
-        # notebook page and the full client area without replacing the HWND.
+        # Parent to the launcher itself. Use the same geometry manager
+        # in both modes: never explicitly unmap the native child viewport.
         self.game_host = tk.Frame(
             self, background="black", width=800, height=450,
             highlightthickness=0, borderwidth=0,
         )
-        self.game_host.grid(in_=self.game_view, row=0, column=0, sticky="nsew")
+        self.game_host.place(in_=self.game_view, x=0, y=0, relwidth=1, relheight=1)
         self.game_host.tkraise()
         self.context_pressed = False
         self.context_armed = False
@@ -1237,6 +1242,7 @@ class Launcher(ttk.Frame):
         self.precompile_all.trace_add("write", self.update_fields)
         self.fast_overlays.trace_add("write", self.update_fields)
         window.protocol("WM_DELETE_WINDOW", self.close)
+        window.bind("<Escape>", self.cancel_fullscreen, add="+")
         self.pad.trace_add("write", self.update_fields)
         self.fields["deinterlace"].trace_add("write", self.change_deinterlace)
         self.fields["display_aspect"].trace_add("write", self.change_display_aspect)
@@ -1614,42 +1620,44 @@ class Launcher(ttk.Frame):
         if pressed and not self.fullscreen_key_down:
             self.toggle_fullscreen()
         self.fullscreen_key_down = pressed
+        escape = self.read_escape_key() if self.fullscreen_active or self.fullscreen_pending else False
+        if escape and not self.escape_key_down:
+            self.cancel_fullscreen()
+        self.escape_key_down = escape
         self.after(25, self.poll_fullscreen_hotkey)
 
-    def toggle_fullscreen(self):
-        if self.fullscreen_active:
+    def cancel_fullscreen(self, _event=None):
+        if self.fullscreen_pending or self.fullscreen_active:
+            self.fullscreen_pending = False
             self.set_fullscreen(False)
+            return "break"
+        return None
+
+    def toggle_fullscreen(self):
+        if self.fullscreen_active or self.fullscreen_pending:
+            self.cancel_fullscreen()
         elif self.embedded_running and self.tabs.select() == str(self.game_view):
-            self.set_fullscreen(True)
+            if self.compile_paused:
+                self.fullscreen_pending = True
+                self.status.set("Fullscreen queued until guest execution resumes; F11/Escape cancels")
+            else:
+                self.set_fullscreen(True)
 
     def set_fullscreen(self, enabled):
         if self.fullscreen_active == enabled:
             return
         window = self.winfo_toplevel()
-        if enabled:
-            self.game_host.grid_remove()
-            # Hiding the entire notebook eliminates its native theme border,
-            # not merely the tab headers. Keep the renderer's HWND alive.
-            self.tabs.grid_remove()
-            for widget in (self.action_bar, self.status_label, self.output, self.scrollbar):
-                widget.grid_remove()
-            self.configure(padding=0)
-            self.rowconfigure(4, weight=0)
-            self.game_host.grid(in_=self, row=0, column=0, columnspan=3, sticky="nsew")
-        else:
-            self.game_host.grid_remove()
-            self.tabs.grid()
-            for widget in (self.action_bar, self.status_label, self.output, self.scrollbar):
-                widget.grid()
-            self.configure(padding=18)
-            self.rowconfigure(4, weight=1)
-            self.game_host.grid(in_=self.game_view, row=0, column=0, columnspan=1, sticky="nsew")
+        # The viewport is a sibling of the notebook, not its native child.
+        # Keep the notebook and all controls mapped underneath the viewport.
+        # Reconfigure placement directly instead of unmapping/regridding.
+        self.configure(padding=0 if enabled else 18)
+        self.game_host.place_configure(in_=self if enabled else self.game_view,
+                                       x=0, y=0, relwidth=1, relheight=1)
         self.game_host.tkraise()
         window.attributes("-fullscreen", enabled)
         self.fullscreen_active = enabled
         self.update_fullscreen_button()
-        # Keep the original game_host HWND: the native child automatically
-        # follows its size, without recreating a WebGPU surface or guest state.
+        # The HWND is unchanged; the runner follows the new parent size.
 
     def show_tool(self, *_):
         for tool, form in self.tool_forms.items():
@@ -1788,6 +1796,21 @@ class Launcher(ttk.Frame):
         self.clear_deinterlace_file()
         self.clear_aspect_file()
         self.winfo_toplevel().destroy()
+
+    def interrupt_shutdown(self):
+        try:
+            if self.process is not None and self.process.poll() is None:
+                killer = self.stop_process or stop_process_tree(self.process)
+                if killer is not None and killer.wait(timeout=5) != 0:
+                    print("Launcher: could not stop the process tree", file=sys.stderr)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print(f"Launcher: process tree shutdown failed: {error}", file=sys.stderr)
+        finally:
+            if self.log is not None:
+                self.log.close()
+                self.log = None
+            self.clear_deinterlace_file()
+            self.clear_aspect_file()
 
     def update_fields(self, *_):
         mode = self.mode.get()
@@ -1955,6 +1978,7 @@ class Launcher(ttk.Frame):
             self.close_session()
 
     def close_session(self):
+        self.fullscreen_pending = False
         if self.process is None or self.process.poll() is not None or self.stop_process is not None:
             return
         if self.close_requested:
@@ -2127,7 +2151,8 @@ class Launcher(ttk.Frame):
                     stdin=subprocess.DEVNULL,
                     stdout=output,
                     stderr=subprocess.STDOUT,
-                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    creationflags=(subprocess.CREATE_NO_WINDOW |
+                                   subprocess.CREATE_NEW_PROCESS_GROUP),
                 )
             self.log = LOG_PATH.open(encoding="utf-8", errors="replace")
             self.embedded_running = embed_game
@@ -2151,6 +2176,9 @@ class Launcher(ttk.Frame):
         self.play.state(["!disabled"])
         self.help_button.state(["disabled"])
         self.speed_status.set("")
+        self.fullscreen_pending = False
+        self.compile_paused = False
+        self.output_line_tail = ""
         self.status.set("Running command")
         self.read_output()
 
@@ -2159,18 +2187,34 @@ class Launcher(ttk.Frame):
             self.poll_live_patch()
         chunk = self.log.read(32768)
         if chunk:
-            for line in chunk.splitlines():
+            # Preserve split lines and process status transitions in order.
+            # A resumed and a subsequent paused event can share one read.
+            lines = (self.output_line_tail + chunk).split("\n")
+            self.output_line_tail = lines.pop()
+            for line in lines:
                 if line.startswith("EE speed: "):
                     self.speed_status.set(line.removeprefix("EE speed: "))
-            if not self.close_requested and "Preparing sparse patch selection" in chunk:
-                self.status.set("Authenticating and preparing sparse patch cache")
-            if not self.close_requested and ("live cache-miss: PC=" in chunk or
-                    "EE ordinary discovery preparing:" in chunk or
-                    "EE hot-expand: paused at missing guest pc=" in chunk):
-                self.status.set("Compiling missing EE code; game state paused")
-            if not self.close_requested and ("EE hot-expand: resumed guest pc=" in chunk or
-                    "EE JIT: resumed guest pc=" in chunk or "EE patch VSync: activated" in chunk):
-                self.status.set("Guest execution running")
+                if self.close_requested:
+                    continue
+                if "Preparing sparse patch selection" in line:
+                    self.compile_paused = True
+                    self.status.set("Authenticating and preparing sparse patch cache")
+                elif ("live cache-miss: PC=" in line or
+                        "EE ordinary discovery preparing:" in line or
+                        "EE hot-expand: paused at missing guest pc=" in line or
+                        "EE JIT admission begin:" in line):
+                    self.compile_paused = True
+                    self.status.set("Compiling missing EE code; game state paused")
+                elif ("EE hot-expand: resumed guest pc=" in line or
+                        "EE JIT: resumed guest pc=" in line or
+                        "EE patch VSync: activated" in line):
+                    self.compile_paused = False
+                    self.status.set("Guest execution running")
+            if (self.fullscreen_pending and not self.compile_paused and
+                    not self.close_requested and self.embedded_running):
+                self.fullscreen_pending = False
+                if self.tabs.select() == str(self.game_view) and self.process.poll() is None:
+                    self.set_fullscreen(True)
             self.output.configure(state="normal")
             self.output.insert(tk.END, chunk)
             lines = int(self.output.index("end-1c").split(".")[0])
@@ -2198,6 +2242,8 @@ class Launcher(ttk.Frame):
             self.clear_deinterlace_file()
             self.clear_aspect_file()
             self.embedded_running = False
+            self.fullscreen_pending = False
+            self.compile_paused = False
             self.set_fullscreen(False)
             self.update_fullscreen_button()
             self.close_requested = False
@@ -2215,8 +2261,16 @@ def main():
     window.minsize(800, 650)
     window.columnconfigure(0, weight=1)
     window.rowconfigure(0, weight=1)
-    Launcher(window)
-    window.mainloop()
+    launcher = Launcher(window)
+    try:
+        window.mainloop()
+    except KeyboardInterrupt:
+        # Ctrl+C is an explicit request to stop the launcher. Do not
+        # leave a detached native runner or compilation supervisor alive.
+        try:
+            launcher.interrupt_shutdown()
+        finally:
+            window.destroy()
 
 
 if __name__ == "__main__":

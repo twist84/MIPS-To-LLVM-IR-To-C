@@ -489,7 +489,8 @@ def test_fullscreen_controls():
     button.winfo_manager.return_value = ""
     instance = SimpleNamespace(
         tabs=tabs, game_view=game_view, fullscreen_button=button,
-        embedded_running=False, fullscreen_active=False, set_fullscreen=Mock(),
+        embedded_running=False, fullscreen_active=False, fullscreen_pending=False,
+        compile_paused=False, set_fullscreen=Mock(), status=Mock(),
     )
     tabs.select.return_value = "setup"
     GUI.Launcher.update_fullscreen_button(instance)
@@ -506,14 +507,26 @@ def test_fullscreen_controls():
     button.state.assert_called_with(["!disabled"])
     GUI.Launcher.toggle_fullscreen(instance)
     instance.set_fullscreen.assert_called_with(True)
+    instance.cancel_fullscreen = lambda: GUI.Launcher.cancel_fullscreen(instance)
     instance.fullscreen_active = True
     GUI.Launcher.toggle_fullscreen(instance)
     instance.set_fullscreen.assert_called_with(False)
+    instance.fullscreen_active = False
+    instance.compile_paused = True
+    instance.set_fullscreen.reset_mock()
+    GUI.Launcher.toggle_fullscreen(instance)
+    assert instance.fullscreen_pending
+    instance.set_fullscreen.assert_not_called()
+    GUI.Launcher.toggle_fullscreen(instance)
+    assert not instance.fullscreen_pending
+    instance.set_fullscreen.assert_called_once_with(False)
+    instance.compile_paused = False
 
     # Held F11 must not repeatedly toggle fullscreen.
     hotkey = SimpleNamespace(
         read_fullscreen_key=Mock(side_effect=[False, True, True, False, True]),
         fullscreen_key_down=False, toggle_fullscreen=Mock(), after=Mock(),
+        fullscreen_active=False, fullscreen_pending=False, escape_key_down=False,
     )
     hotkey.poll_fullscreen_hotkey = lambda: GUI.Launcher.poll_fullscreen_hotkey(hotkey)
     for _ in range(5):
@@ -532,16 +545,19 @@ def test_fullscreen_controls():
     GUI.Launcher.set_fullscreen(instance, True)
     assert instance.fullscreen_active
     instance.winfo_toplevel.return_value.attributes.assert_called_with("-fullscreen", True)
-    instance.tabs.grid_remove.assert_called_once_with()
-    instance.game_host.grid.assert_called_with(in_=instance, row=0, column=0, columnspan=3, sticky="nsew")
-    instance.output.grid_remove.assert_called_once_with()
+    instance.tabs.grid_remove.assert_not_called()
+    instance.game_host.place_configure.assert_called_with(
+        in_=instance, x=0, y=0, relwidth=1, relheight=1)
+    instance.output.grid_remove.assert_not_called()
     GUI.Launcher.set_fullscreen(instance, False)
     assert not instance.fullscreen_active
     instance.winfo_toplevel.return_value.attributes.assert_called_with("-fullscreen", False)
-    instance.tabs.grid.assert_called_once_with()
-    instance.output.grid.assert_called_once_with()
-    instance.game_host.grid.assert_called_with(in_=instance.game_view, row=0, column=0, columnspan=1, sticky="nsew")
-    assert instance.game_host.grid_remove.call_count == 2
+    instance.tabs.grid.assert_not_called()
+    instance.output.grid.assert_not_called()
+    instance.game_host.place_configure.assert_called_with(
+        in_=instance.game_view, x=0, y=0, relwidth=1, relheight=1)
+    instance.game_host.grid_remove.assert_not_called()
+    instance.game_host.place_forget.assert_not_called()
     assert instance.game_host.tkraise.call_count == 2
     instance.game_host.destroy.assert_not_called()
 
