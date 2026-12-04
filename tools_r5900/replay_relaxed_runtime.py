@@ -112,7 +112,7 @@ def read_p4(path):
     return receipt, rows[0]["raw_sha256"]
 
 
-def validate_retained_pair(pair, elf, patches, accepted):
+def validate_retained_pair(pair, elf, patches, accepted, *, archived_auth=None):
     """Read-only experiment admission: the accepted archive pins the old pair.
 
     Never substitute the old link source map into ordinary launcher validation.
@@ -135,12 +135,24 @@ def validate_retained_pair(pair, elf, patches, accepted):
             "retained runtime pair identity or projection differs")
     require(inputs["target"] == pub.native_identity(inputs["opt"]),
             "retained guest native target differs")
-    current = pub.link_identity()
     recorded = inputs["link"]
-    require(isinstance(recorded.get("sources"), dict) and isinstance(current.get("sources"), dict) and
-            runtime_pair.link_identity_matches(dict(recorded, sources=current["sources"]),
-                                               current, runtime=True),
-            "retained guest link tooling or toolchain differs (excluding historical source map)")
+    if archived_auth is None:
+        current = pub.link_identity()
+        require(isinstance(recorded.get("sources"), dict) and isinstance(current.get("sources"), dict) and
+                runtime_pair.link_identity_matches(dict(recorded, sources=current["sources"]),
+                                                   current, runtime=True),
+                "retained guest link tooling or toolchain differs (excluding historical source map)")
+    else:
+        # Only the retained-P20 binary experiment supplies this independent
+        # authentication from its SHA-256-pinned archive. No compiler or
+        # linker is invoked, so current tool availability is irrelevant.
+        require(host.without_runner(archived_auth) ==
+                host.without_runner(accepted["authentication"]) and
+                archived_auth["pair_receipt_sha256"] == expected and
+                archived_auth["pair"] == record["key"] and
+                isinstance(recorded.get("sources"), dict) and
+                isinstance(recorded.get("toolchain"), dict),
+                "archived P20 pair provenance differs")
     require(record["files"] == {name: pub.digest(pair, name) for name in runtime_pair.FILES} and
             record["files"]["original.elf"] == projection["original_elf"]["sha256"] and
             record["files"]["patched.elf"] == projection["projected_elf"]["sha256"] and
@@ -431,7 +443,9 @@ def main():
         env.update(PS2_GS_PRESENT_INTERVAL="1", PS2_GS_ADAPTIVE_PRESENT="0",
                    PS2_VU1_BACKGROUND_POLL_BACKOFF="1")
         groups = accepted["authentication"]["groups"]
-        validator = lambda pair, elf, patches: validate_retained_pair(pair, elf, patches, accepted)
+        validator = lambda pair, elf, patches: validate_retained_pair(
+            pair, elf, patches, accepted,
+            archived_auth=p20_data["authentication"] if p28 else None)
         # Validate the complete historical patch pair and data plan before any
         # expensive build. The old host is verified but is never executed.
         retained_runner, retained_libraries = optimized.retained_paths(
@@ -456,7 +470,8 @@ def main():
                            environment=host.comparable_environment(env), build_commands={},
                            disc_contents_hashed=False, diagnostic_only=True,
                            decision_p27_sha256=ee_late.P27_SHA,
-                           retained_runner_source=p20_data["source"])
+                           retained_runner_source=p20_data["source"],
+                           pair_admission="sha256-pinned-P20-and-P6e4h-retained-binaries")
             if args.preflight_only:
                 print("P28 retained workload preflight passed", flush=True)
                 return 0

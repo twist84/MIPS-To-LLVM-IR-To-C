@@ -378,6 +378,18 @@ extern "C" EE_GAME_EXPORT std::uint32_t ee_game_resolve_owner(
                 with patch.object(pub, "link_identity", return_value=dict(current, linker="changed")):
                     with self.assertRaisesRegex(ValueError, "tooling or toolchain"):
                         validate_retained_pair(pair, root / "elf", root, accepted)
+                archived_auth = dict(accepted["authentication"], runner_sha256="old-runner")
+                with patch.object(pub, "link_identity", side_effect=AssertionError("must not inspect current link tools")):
+                    self.assertEqual(validate_retained_pair(pair, root / "elf", root, accepted,
+                                     archived_auth=archived_auth), record)
+                    with self.assertRaisesRegex(ValueError, "archived P20 pair provenance"):
+                        validate_retained_pair(pair, root / "elf", root, accepted,
+                                               archived_auth=dict(archived_auth, pair="wrong"))
+                    (pair / "original.elf").write_bytes(b"tampered")
+                    with self.assertRaisesRegex(ValueError, "file or plan"):
+                        validate_retained_pair(pair, root / "elf", root, accepted,
+                                               archived_auth=archived_auth)
+                    (pair / "original.elf").write_bytes(original)
                 (pair / "original.elf").write_bytes(b"tampered")
                 with self.assertRaisesRegex(ValueError, "file or plan"):
                     validate_retained_pair(pair, root / "elf", root, accepted)
