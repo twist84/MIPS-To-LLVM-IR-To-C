@@ -88,3 +88,5 @@ This initial path stops on refused admission, rather than mixing live
 overlays and JIT entries. Do not enable it for patched or dynamically
 modified code. It remains experimental until the synthetic and retail gates
 pass.
+
+Windows SDK relocation: LLVM's imported PDB target may reference an absolute VS 2022 DIA GUID library on the original build machine. The ORC CMake configuration remaps a missing absolute diaguids.lib dependency to the active x64 VS DIA SDK (or explicit EE_ORC_DIA_GUIDS_LIBRARY). The installed LLVM SDK files remain unchanged.
