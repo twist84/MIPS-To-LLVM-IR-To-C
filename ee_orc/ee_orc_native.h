@@ -29,6 +29,10 @@ typedef struct s_ee_orc_import
 EE_ORC_API s_ee_orc_session* ee_orc_create(
     unsigned opt, const s_ee_orc_import* imports, size_t count,
     char* error, size_t error_size);
+// Explicit trusted local cache directory; nullptr disables disk caching.
+EE_ORC_API s_ee_orc_session* ee_orc_create_cached(
+    unsigned opt, const s_ee_orc_import* imports, size_t count, const char* directory,
+    char* error, size_t error_size);
 EE_ORC_API uintptr_t ee_orc_compile(
     s_ee_orc_session* session, uint32_t pc, const char* symbol,
     const char* ir, size_t ir_size, char* error, size_t error_size);
