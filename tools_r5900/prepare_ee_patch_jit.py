@@ -403,7 +403,11 @@ def certify_boot_owners(receipt, records):
         if not boot_words:
             continue
         if words != boot_words:
-            raise ValueError("boot and VSync changes share a compiled owner")
+            boot_pcs = ", ".join(f"0x{pc:08X}" for pc in sorted(boot_words))
+            vsync_pcs = ", ".join(f"0x{pc:08X}" for pc in sorted(words - boot_words))
+            raise ValueError(
+                f"boot and VSync changes share a compiled owner 0x{record['entry']:08X}: "
+                f"boot=[{boot_pcs}], VSync=[{vsync_pcs}]")
         if (record["original_owner"] != record["entry"] or record["new_blocks"] or
                 "original_pair" in record):
             raise ValueError("boot patches require unchanged dispatch ownership")
