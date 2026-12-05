@@ -430,6 +430,12 @@ namespace ps2_backend
 
     namespace
     {
+        struct s_code_word
+        {
+            std::uint32_t original{}, projected{};
+            unsigned timing{};
+        };
+
         struct s_code_patch
         {
             t_json receipt;
@@ -437,6 +443,8 @@ namespace ps2_backend
             std::set<std::uint32_t> changed;
             std::set<std::uint32_t> boot_changed;
             bool immediate_alu_only{};
+            bool allow_injected{};
+            std::map<std::uint32_t, s_code_word> rows;
         };
 
         std::string hash_bytes(std::span<const std::uint8_t> bytes)
@@ -499,7 +507,7 @@ namespace ps2_backend
 
         s_code_patch prepare_code_patch(const std::filesystem::path& elf,
             const std::filesystem::path& metadata, const s_data_patch_selection& selection,
-            bool allow_boot)
+            bool allow_boot, bool allow_injected)
         {
             require(!selection.groups.empty() && valid_sha256(selection.sha256), "explicit executable patch required");
             const auto catalogue = inspect_catalogue(elf, selection.directory);
@@ -529,7 +537,7 @@ namespace ps2_backend
             for (const auto& span : spans)
             {
                 require((span.write.timing == 1 || (allow_boot && span.write.timing == 0)) &&
-                    owners.contains(span.write.address),
+                    (owners.contains(span.write.address) || (allow_injected && span.write.timing == 1)),
                     "executable patch requires owned instructions with supported timing");
                 timed = timed || span.write.timing == 0;
                 words.push_back(span.write);
@@ -539,11 +547,16 @@ namespace ps2_backend
             plan += std::to_string(rows.size()) + "\n";
             std::set<std::uint32_t> changed, boot_changed;
             bool immediate_alu_only = true;
+            std::map<std::uint32_t, s_code_word> patch_rows;
             for (std::size_t i = 0; i < rows.size(); ++i)
             {
                 const auto& row = rows[i];
                 require(row.status == "file_backed" && row.executable &&
                     spans[i].byte_mask != 0, "invalid executable patch projection");
+                require(owners.contains(row.write.address) || (allow_injected && row.old_word == 0 &&
+                    row.write.timing == 1), "injected word is not originally zero and unowned");
+                require(patch_rows.emplace(row.write.address, s_code_word{row.old_word,
+                    row.write.value, row.write.timing}).second, "duplicate patch word");
                 if (row.old_word != row.write.value)
                 {
                     changed.insert(row.write.address);
@@ -575,13 +588,172 @@ namespace ps2_backend
                 {"metadata_sha256", meta_hash}, {"patch_sha256", selection.sha256},
                 {"groups", preview.groups}, {"words", rows.size()}, {"plan", plan},
                 {"plan_sha256", plan_hash}, {"projected_elf_sha256", hash_bytes(image)}},
-                std::move(image), std::move(changed), std::move(boot_changed), immediate_alu_only};
+                std::move(image), std::move(changed), std::move(boot_changed), immediate_alu_only,
+                allow_injected, std::move(patch_rows)};
+        }
+
+        std::optional<std::uint32_t> direct_jump_target(std::uint32_t pc, std::uint32_t word)
+        {
+            std::optional<std::uint32_t> result;
+            if ((word >> 26) == 2u)
+            {
+                result = ((pc + 4u) & 0xf0000000u) | ((word & 0x03ffffffu) << 2);
+            }
+            return result;
+        }
+
+        // Match the existing Python straight-line trampoline certificate.
+        bool straight_injected_word(std::uint32_t word)
+        {
+            const auto opcode = word >> 26;
+            bool supported = false;
+            switch (opcode)
+            {
+                case 9u:
+                case 13u:
+                case 15u:
+                    supported = ((word >> 16) & 31u) != 31u;
+                    break;
+                case 0u:
+                {
+                    const auto function = word & 63u;
+                    supported = ((word >> 11) & 31u) != 31u &&
+                        (function == 0u || function == 2u || function == 3u || function == 18u ||
+                         function == 24u || function == 26u || function == 33u || function == 35u);
+                    break;
+                }
+                case 49u:
+                    supported = true;
+                    break;
+                case 17u:
+                    supported = ((word >> 21) & 31u) == 4u ||
+                        (((word >> 21) & 31u) == 16u && (word & 63u) <= 2u);
+                    break;
+                default:
+                    break;
+            }
+            return supported;
+        }
+
+        std::set<std::uint32_t> instruction_set(const t_json& fn, const char* key)
+        {
+            std::set<std::uint32_t> result;
+            for (const auto& item : json_array(fn.at(key)))
+            {
+                const auto pc = patch_pc(item);
+                require(pc != 0 && result.insert(pc).second, "invalid patch owner inventory");
+            }
+            return result;
+        }
+
+        std::set<std::uint32_t> certify_trampoline(const s_code_patch& patch,
+            const t_json& original, const t_json& projected,
+            const std::set<std::uint32_t>& all_words, const std::set<std::uint32_t>& all_blocks)
+        {
+            const auto words = instruction_set(original, "owned_instruction_pcs");
+            const auto blocks = instruction_set(original, "block_pcs");
+            const auto actual_words = instruction_set(projected, "owned_instruction_pcs");
+            const auto actual_blocks = instruction_set(projected, "block_pcs");
+            require(json_unsigned(projected.at("insn_count")) == actual_words.size() &&
+                std::includes(actual_words.begin(), actual_words.end(), words.begin(), words.end()) &&
+                std::includes(actual_blocks.begin(), actual_blocks.end(), blocks.begin(), blocks.end()) &&
+                std::includes(actual_words.begin(), actual_words.end(), actual_blocks.begin(), actual_blocks.end()),
+                "projected trampoline loses original ownership");
+            std::set<std::uint32_t> extra, new_blocks;
+            for (const auto pc : actual_words)
+            {
+                if (!words.contains(pc))
+                {
+                    extra.insert(pc);
+                }
+            }
+            for (const auto pc : actual_blocks)
+            {
+                if (!blocks.contains(pc))
+                {
+                    new_blocks.insert(pc);
+                }
+            }
+            std::optional<std::uint32_t> source;
+            std::optional<std::uint32_t> target;
+            for (const auto pc : words)
+            {
+                if (patch.changed.contains(pc))
+                {
+                    const auto& row = patch.rows.at(pc);
+                    if (!immediate_alu_replacement(row.original, row.projected))
+                    {
+                        require(!source && row.timing == 1, "trampoline requires one timing-1 hook");
+                        source = pc;
+                        target = direct_jump_target(pc, row.projected);
+                        require(target && extra.contains(*target), "trampoline hook must redirect to new instructions");
+                    }
+                }
+            }
+            if (!extra.empty() || !new_blocks.empty() || source)
+            {
+                require(patch.allow_injected && patch.boot_changed.empty() && source && target &&
+                    *source <= 0xfffffff4u && extra.size() >= 3 && extra.size() <= 64 &&
+                    *extra.begin() == *target, "invalid trampoline span or timing");
+                const auto resume = *source + 8u;
+                const auto tail = *extra.rbegin() - 4u;
+                require(words.contains(resume) && new_blocks == std::set<std::uint32_t>{*target, resume},
+                    "trampoline dispatch delta differs");
+                for (const auto pc : new_blocks)
+                {
+                    require(!all_blocks.contains(pc), "trampoline overlaps original dispatch");
+                }
+                std::uint64_t expected = *target;
+                for (const auto pc : extra)
+                {
+                    require(pc == expected && !all_words.contains(pc) && patch.rows.contains(pc),
+                        "trampoline is not an explicit unowned contiguous span");
+                    const auto& row = patch.rows.at(pc);
+                    require(row.timing == 1 && row.original == 0, "trampoline cave is not originally zero");
+                    if (pc < tail)
+                    {
+                        require(straight_injected_word(row.projected), "unsupported trampoline prefix");
+                    }
+                    else if (pc == tail)
+                    {
+                        require(direct_jump_target(pc, row.projected) == resume, "trampoline J tail differs");
+                    }
+                    else
+                    {
+                        require(row.projected == 0 || straight_injected_word(row.projected),
+                            "unsupported trampoline delay slot");
+                    }
+                    expected += 4u;
+                }
+                const auto displaced = patch.rows.at(*source).original;
+                const auto replacement = patch.rows.at(*target).projected;
+                require(displaced == replacement || ((displaced >> 26) == 15u &&
+                    (displaced >> 16) == (replacement >> 16)), "trampoline loses displaced instruction");
+            }
+            return new_blocks;
         }
 
         std::set<std::uint32_t> sparse_patch_owners(const s_code_patch& patch, const t_json& original)
         {
-            require(patch.immediate_alu_only && !patch.changed.empty(),
+            require((patch.immediate_alu_only || patch.allow_injected) && !patch.changed.empty(),
                 "sparse patch requires supported immediate ALU replacements with unchanged registers");
+            std::set<std::uint32_t> all_words;
+            for (const auto& fn : json_array(original.at("functions")))
+            {
+                const auto words = instruction_set(fn, "owned_instruction_pcs");
+                all_words.insert(words.begin(), words.end());
+            }
+            for (const auto pc : patch.changed)
+            {
+                const auto& row = patch.rows.at(pc);
+                if (!immediate_alu_replacement(row.original, row.projected))
+                {
+                    const auto target = direct_jump_target(pc, row.projected);
+                    require(patch.allow_injected && patch.boot_changed.empty() && row.timing == 1 &&
+                        (!all_words.contains(pc) || (target && !all_words.contains(*target) &&
+                         patch.changed.contains(*target))), "unsupported sparse replacement or trampoline hook");
+                }
+            }
             std::map<std::uint32_t, std::size_t> block_owners;
             std::set<std::uint32_t> covered, affected;
             const auto& functions = json_array(original.at("functions"));
@@ -613,8 +785,13 @@ namespace ps2_backend
                         "unsupported or duplicate sparse patch owner");
                 }
             }
-            require(covered == patch.changed && !affected.empty() && affected.size() <= 128,
+            require(!affected.empty() && affected.size() <= 128,
                 "sparse patch owner coverage or budget differs");
+            for (const auto pc : patch.changed)
+            {
+                require(covered.contains(pc) || (patch.allow_injected && !all_words.contains(pc)),
+                    "sparse patch owner coverage differs");
+            }
             for (const auto& fn : functions)
             {
                 if (affected.contains(patch_pc(fn.at("vaddr"))))
@@ -681,6 +858,18 @@ namespace ps2_backend
             {
                 require(by_entry.emplace(patch_pc(fn.at("vaddr")), &fn).second, "duplicate projected function entry");
             }
+            std::set<std::uint32_t> all_words, all_blocks, covered_words, published_blocks;
+            std::map<std::uint32_t, std::set<std::uint32_t>> dispatch_additions;
+            if (patch.allow_injected)
+            {
+                for (const auto& fn : old)
+                {
+                    const auto words = instruction_set(fn, "owned_instruction_pcs");
+                    const auto blocks = instruction_set(fn, "block_pcs");
+                    all_words.insert(words.begin(), words.end());
+                    all_blocks.insert(blocks.begin(), blocks.end());
+                }
+            }
             t_json ordered = t_json::array();
             t_json modules = t_json::array();
             t_ir_paths paths;
@@ -712,9 +901,27 @@ namespace ps2_backend
                     require(json_unsigned(candidate.at("unsupported_count")) == 0,
                         "projected sparse patch owner contains unsupported instructions");
                 }
-                for (const char* key : {"vaddr", "host_symbol", "block_pcs", "owned_instruction_pcs", "insn_count"})
+                if (patch.allow_injected)
                 {
-                    require(candidate.at(key) == fn.at(key), "projected function ownership differs");
+                    require(candidate.at("vaddr") == fn.at("vaddr") &&
+                        candidate.at("host_symbol") == fn.at("host_symbol"),
+                        "projected trampoline entry identity differs");
+                    const auto added = certify_trampoline(patch, fn, candidate, all_words, all_blocks);
+                    dispatch_additions.emplace(entry, added);
+                    const auto words = instruction_set(candidate, "owned_instruction_pcs");
+                    const auto blocks = instruction_set(candidate, "block_pcs");
+                    covered_words.insert(words.begin(), words.end());
+                    for (const auto pc : blocks)
+                    {
+                        require(published_blocks.insert(pc).second, "patch dispatch additions overlap");
+                    }
+                }
+                else
+                {
+                    for (const char* key : {"vaddr", "host_symbol", "block_pcs", "owned_instruction_pcs", "insn_count"})
+                    {
+                        require(candidate.at(key) == fn.at(key), "projected function ownership differs");
+                    }
                 }
                 const auto raw = from_utf8(json_text(candidate.at("ir_path")));
                 const auto path = (raw.is_absolute() ? raw : ir / raw).lexically_normal();
@@ -725,6 +932,14 @@ namespace ps2_backend
                 require(paths.emplace(filename, path).second, "duplicate projected patch module");
                 modules.push_back(utf8(path));
                 ordered.push_back(std::move(candidate));
+            }
+            if (patch.allow_injected)
+            {
+                for (const auto& [pc, row] : patch.rows)
+                {
+                    require((row.original == row.projected && all_words.contains(pc)) ||
+                        covered_words.contains(pc), "patch includes uncovered instruction words");
+                }
             }
             if (sparse)
             {
@@ -753,7 +968,13 @@ namespace ps2_backend
             {
                 const auto stage = dest / "admission";
                 require(std::filesystem::create_directory(stage), "cannot reserve patch admission directory");
-                std::string inventory = "EE_PATCH_JIT_V1\n" + std::to_string(affected.size()) + "\n";
+                const bool expanded = std::any_of(dispatch_additions.begin(), dispatch_additions.end(),
+                    [](const auto& item)
+                    {
+                        return !item.second.empty();
+                    });
+                std::string inventory = expanded ? "EE_PATCH_JIT_V2\n" : "EE_PATCH_JIT_V1\n";
+                inventory += std::to_string(affected.size()) + "\n";
                 t_json plans = t_json::object();
                 // The original recompiler JSON has been replaced by this
                 // point. Use an owning index of the validated ordered rows.
@@ -765,7 +986,17 @@ namespace ps2_backend
                 }
                 for (const auto entry : affected)
                 {
-                    inventory += std::to_string(entry) + "\n";
+                    inventory += std::to_string(entry);
+                    if (expanded)
+                    {
+                        const auto& added = dispatch_additions.at(entry);
+                        inventory += " " + std::to_string(entry) + " " + std::to_string(added.size());
+                        for (const auto pc : added)
+                        {
+                            inventory += " " + std::to_string(pc);
+                        }
+                    }
+                    inventory += "\n";
                     const auto& fn = *admitted.at(entry);
                     std::set<std::uint32_t> words, blocks;
                     for (const auto& value : json_array(fn.at("owned_instruction_pcs")))
@@ -931,7 +1162,8 @@ namespace ps2_backend
         const auto ram_patch = combined_ram ?
             prepare_data_patch(executable_elf, metadata, *combined_ram) : t_json(nullptr);
         const auto code = executable_patch ? std::optional<s_code_patch>(
-            prepare_code_patch(executable_elf, metadata, *data_patch, overlay_patch || orc_bridge.has_value())) : std::nullopt;
+            prepare_code_patch(executable_elf, metadata, *data_patch,
+                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value())) : std::nullopt;
         if (sparse_patch)
         {
             (void)sparse_patch_owners(*code, read_manifest(metadata));
@@ -976,7 +1208,8 @@ namespace ps2_backend
             plan.close();
             require(static_cast<bool>(plan) &&
                 patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
-                (code ? prepare_code_patch(executable_elf, metadata, *data_patch, overlay_patch || orc_bridge.has_value()).receipt :
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch,
+                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value()).receipt :
                     prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "RAM patch plan changed");
             request.arguments.insert(request.arguments.end(),
@@ -989,7 +1222,8 @@ namespace ps2_backend
                     base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value());
                 require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                     compiler, emitter, cache, profile, {}) == selection &&
-                    prepare_code_patch(executable_elf, metadata, *data_patch, overlay_patch || orc_bridge.has_value()).receipt == patch,
+                    prepare_code_patch(executable_elf, metadata, *data_patch,
+                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value()).receipt == patch,
                     "original or projected patch inputs changed");
                 if (overlay_patch || orc_bridge)
                 {
@@ -1189,7 +1423,8 @@ namespace ps2_backend
         if (data_patch)
         {
             require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
-                (code ? prepare_code_patch(executable_elf, metadata, *data_patch, overlay_patch || orc_bridge.has_value()).receipt :
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch,
+                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value()).receipt :
                     prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "patch inputs changed during execution");
             if (combined_ram)

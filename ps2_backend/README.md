@@ -543,3 +543,20 @@ Full-library paths remain timing-1-only. Boot controls remain restart-only.
 The integration fixture exercises boot-only AOT and ORC, independent
 mixed timing owners, actual pre-VBlank arithmetic, and refusal of shared
 owners and no-op boot selections.
+
+
+### B7d-c3b: direct-J trampoline increment
+
+ORC preparation additionally certifies direct-J trampolines to explicitly
+patched, originally zero, unowned contiguous code caves. The existing
+Python straight-line instruction and J-tail rules are retained. Original
+instruction/dispatch ownership must be preserved, the displaced
+instruction retained, and exactly the cave entry and original resume PC
+added to dispatch. All changed and unowned words must be covered; new
+dispatch must be disjoint from all original and other published blocks.
+Expanded inventories use EE_PATCH_JIT_V2. Boot/injection combinations,
+JAL wrappers, borrowed caves, paired additions and other structural cases
+remain outside this increment. Sparse AOT and full-link paths retain their
+previous eligibility. The fixture compares the Python certificate, plan
+and IR hash and checks runner admission; it does not qualify sustained
+active trampoline execution.

@@ -18,6 +18,7 @@ import shared_ee_ir
 import audit_ps2_patch_spans as audit
 import project_ps2_patches as project
 import prepare_ps2_patch_runtime as patch_runtime
+from prepare_ee_patch_jit import stage_replacements
 from common.ps2_patches import parse_pnach, select_groups
 from r5900_layout import game_identity
 
@@ -48,7 +49,8 @@ def main():
         for offset, word in ((0x108, 0x03e08021), (0x10c, 0x0c040010),
                              (0x110, 0x24840001), (0x114, 0x00441021),
                              (0x118, 0x0200f821), (0x11c, 0x03e00008),
-                             (0x120, 0x24420001)):
+                             (0x120, 0x24420001), (0x144, 0),
+                             (0x148, 0x03e00008), (0x14c, 0)):
             struct.pack_into("<I", image, offset, word)
         elf.write_bytes(image)
         work = root / "ee"
@@ -452,6 +454,58 @@ def main():
                     patches, digest(pnach), bridge, digest(bridge), group]], capture_output=True)
                 assert result.returncode != 0 and not denied.exists()
                 assert reason in result.stderr, result
+        finally:
+            pnach.write_bytes(old_pnach)
+        # Direct J trampoline: compare native V2 admission against the
+        # existing Python certificate and independently lifted IR.
+        try:
+            jump = lambda pc: 0x08000000 | (pc >> 2)
+            changes = {0x100040: jump(0x100080), 0x100080: 0x24020007,
+                       0x100084: 0x24420002, 0x100088: jump(0x100048),
+                       0x10008c: 0}
+            raw = ("[Trampoline]\n" + "".join(
+                f"patch=1,EE,{pc:08X},word,{word:08X}\n"
+                for pc, word in changes.items())).encode("ascii")
+            pnach.write_bytes(old_pnach + raw)
+            injection_receipt, injection_image = project.projection_report(
+                elf.read_bytes(), parse_pnach(pnach.read_bytes()), ["Trampoline"],
+                normalize=True, project=True)
+            reference_stage = root / "python-trampoline"
+            records = stage_replacements(reference_stage, injection_image,
+                injection_receipt, metadata, recomp, run, allow_injected=True,
+                original=elf.read_bytes())
+            assert len(records) == 1 and records[0]["entry"] == 0x100040
+            assert records[0]["new_blocks"] == [0x100048, 0x100080], records
+            injection_session = root / "native-trampoline"
+            injected = json.loads(run([*jit_args, injection_session, 16, 120000,
+                patches, digest(pnach), bridge, digest(bridge), "Trampoline"]))
+            injection_stage = injection_session / "projected/admission"
+            assert (injection_session / "projected/patched.elf").read_bytes() == injection_image
+            assert (injection_session / "code-vsync.txt").read_bytes() == (reference_stage / "vsync.txt").read_bytes()
+            assert (injection_stage / "inventory.txt").read_bytes() == (reference_stage / "inventory.txt").read_bytes()
+            assert (injection_stage / owner / "plan.txt").read_bytes().split() == (
+                reference_stage / owner / "plan.txt").read_bytes().split()
+            assert digest(injection_stage / owner / "module.ll") == records[0]["ir_sha256"]
+            assert (injection_stage / owner / "accepted.txt").read_bytes() == b"1048640\n"
+            assert injected["projected_link"]["linked_functions"] == 0
+            assert not injected["timed_out"] and injected["exit_code"] == jit["exit_code"]
+            assert "EE patch JIT: 1 replacement owners prepared" in (
+                injection_session / "runner.log").read_text(errors="replace")
+            denied = root / "trampoline-overlay-denied"
+            result = subprocess.run([str(x) for x in [*overlay_args, denied, 16, 120000,
+                patches, digest(pnach), "Trampoline"]], capture_output=True)
+            assert result.returncode != 0 and not denied.exists()
+            for label, modified in (
+                    ("tail", raw.replace(f"{jump(0x100048):08X}".encode(),
+                                         f"{jump(0x10004c):08X}".encode())),
+                    ("displaced", raw.replace(b"24020007", b"24020006")),
+                    ("prefix", raw.replace(b"24420002", b"241f0002"))):
+                pnach.write_bytes(old_pnach + modified)
+                refused = root / ("trampoline-denied-" + label)
+                result = subprocess.run([str(x) for x in [*jit_args, refused, 16, 120000,
+                    patches, digest(pnach), bridge, digest(bridge), "Trampoline"]], capture_output=True)
+                assert result.returncode != 0, result
+                assert not (refused / "runner.log").exists()
         finally:
             pnach.write_bytes(old_pnach)
         combined_args = list(patch_args)
