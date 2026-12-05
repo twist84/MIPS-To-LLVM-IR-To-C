@@ -100,15 +100,14 @@ class PatchTests(unittest.TestCase):
         path = ROOT / "tests_r5900/fixtures/pcsx2/SLUS-21442_DE2DF62D.pnach"
         patch = parse_pnach(path.read_bytes())
         baseline = parse_pnach(FIXTURE.read_bytes())
-        self.assertEqual([g.name for g in patch.groups], [g.name for g in baseline.groups])
-        self.assertEqual([len(g.writes) for g in patch.groups], [178, 180, 184, 9])
+        self.assertEqual([len(g.writes) for g in patch.groups[:4]], [9, 187, 189, 193])
         for ratio, count, health, sprite_offset, frame_jump in (
                 ("16:9", 178, 0x0166FFD0, 0x3C09C280, 0x0810A91A),
                 ("21:9", 180, 0x01B6FF80, 0x3C09C310, 0x080B40B5),
                 ("32:9", 184, 0x0266FED0, 0x3C09C3A0, 0x0810A91A)):
             with self.subTest(ratio=ratio):
                 name = "Widescreen " + ratio
-                writes = select_groups(patch, [name, "Native progressive 480p"])
+                writes = select_groups(patch, ["Native progressive 512x448 - " + ratio])
                 actual = {w.address: (w.value, w.timing, w.width) for w in writes}
                 self.assertEqual(len(actual), count + 9)
                 for w in select_groups(baseline, [name, "Native progressive 480p"]):
@@ -158,12 +157,14 @@ class PatchTests(unittest.TestCase):
                     self.assertEqual(actual[0x0042A468], (0xC480027C, 1, 4))
                 if ratio != "16:9":
                     with self.assertRaisesRegex(ValueError, "conflicting aspect"):
-                        select_groups(patch, [name, "Widescreen 16:9"])
+                        select_groups(patch, ["Native progressive 512x448 - " + ratio,
+                                              "Native progressive 512x448 - 16:9"])
 
     def test_pcsx2_consolidated_progressive_fixture(self):
-        path = ROOT / "tests_r5900/fixtures/pcsx2/progressive/SLUS-21442_DE2DF62D.pnach"
+        path = ROOT / "tests_r5900/fixtures/pcsx2/SLUS-21442_DE2DF62D.pnach"
         data = path.read_bytes()
-        self.assertEqual(hashlib.sha256(data).hexdigest(),
+        # Git checkout may use CRLF on Windows. Hash canonical LF bytes.
+        self.assertEqual(hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest(),
                          "09510c3915cbad80f95cecbb20c0dec33a219f6fe76ed366c3d89ea778df52f3")
         patch = parse_pnach(data)
         expected = (
@@ -179,7 +180,7 @@ class PatchTests(unittest.TestCase):
         names = [f"Native progressive {resolution} - {ratio}"
                  for resolution, ratio, _, _, _ in expected]
         self.assertEqual([g.name for g in patch.groups], names)
-        previous = parse_pnach((ROOT / "tests_r5900/fixtures/pcsx2/SLUS-21442_DE2DF62D.pnach").read_bytes())
+        self.assertEqual(list(path.parent.rglob("*.pnach")), [path])
         for group, (resolution, ratio, count, boot_count, digest) in zip(patch.groups, expected):
             with self.subTest(resolution=resolution, ratio=ratio):
                 self.assertEqual(group.metadata["gsaspectratio"], ratio)
@@ -191,13 +192,6 @@ class PatchTests(unittest.TestCase):
                                  for w in writes)
                 self.assertEqual(hashlib.sha256(rows.encode("ascii")).hexdigest(), digest)
                 self.assertFalse(any(w.address in (0x00105D54, 0x00105D60) for w in writes))
-                if resolution == "512x448":
-                    selected = ["Native progressive 480p"]
-                    if ratio != "4:3":
-                        selected.append("Widescreen " + ratio)
-                    def words(items):
-                        return {(w.address, w.timing, w.width, w.value) for w in items}
-                    self.assertEqual(words(writes), words(select_groups(previous, selected)))
         self.assertEqual(sum(len(group.writes) for group in patch.groups), 1214)
         for i, first in enumerate(names):
             for second in names[i + 1:]:
