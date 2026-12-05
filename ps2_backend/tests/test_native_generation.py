@@ -359,6 +359,34 @@ def generation(cli, recomp, compiler, runner, bridge):
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert actual_jit[key] == actual_overlay[key], key
+        # A warm exact selection restores only the runner inputs and
+        # re-admits them. A corrupt cached file must fail closed.
+        assert not jit["patch_stage_cache"]["hit"]
+        cache_key = jit["patch_stage_cache"]["key"]
+        cached_stage = root / "patch-orc-stages" / cache_key
+        assert not list(cached_stage.rglob("accepted.txt"))
+        assert not (cached_stage / "recompiler.log").exists()
+        warm_session = root / "jit-warm-session"
+        warm = json.loads(run([*jit_args, warm_session, 16, 120000, patches,
+                              digest(pnach), bridge, digest(bridge), "Code"]))
+        assert warm["patch_stage_cache"] == {"key": cache_key, "hit": True}
+        assert warm["projected_link"] == jit["projected_link"]
+        assert not (warm_session / "projected/recompiler.log").exists()
+        assert (warm_session / "projected/admission" / owner / "accepted.txt").read_bytes() == b"1048640\n"
+        warm_report = json.loads((warm_session / "runner-report.json").read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert warm_report[key] == actual_jit[key], key
+        cached_module = cached_stage / "admission" / owner / "module.ll"
+        saved_module = cached_module.read_bytes()
+        try:
+            cached_module.write_bytes(saved_module + b"\n; altered cache\n")
+            denied_cache = root / "bad-stage-cache"
+            result = subprocess.run([str(x) for x in [*jit_args, denied_cache, 16, 120000,
+                patches, digest(pnach), bridge, digest(bridge), "Code"]], capture_output=True)
+            assert result.returncode != 0 and not (denied_cache / "runner.log").exists(), result
+        finally:
+            cached_module.write_bytes(saved_module)
         denied_bridge = root / "bad-bridge"
         result = subprocess.run([str(x) for x in [*jit_args, denied_bridge, 16, 120000,
             patches, digest(pnach), bridge, "0" * 64, "Code"]], capture_output=True)
@@ -1290,6 +1318,7 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
             discovery_session = discovery_root / f"session-{index}"
             discovery = json.loads(run([*discovery_args, discovery_session, 16, 120000,
                 discovery_patches, digest(discovery_pnach), bridge, digest(bridge), 1, "Code"]))
+            assert discovery["patch_stage_cache"]["hit"] == (index == 1)
             assert discovery["replacement_responses"] == 0 and not discovery["timed_out"]
             assert discovery["exit_code"] not in (1, 2)
             assert len(discovery["ordinary_discovery_admissions"]) == 1
@@ -1323,8 +1352,10 @@ def main():
     parser.add_argument("--fixture", choices=tuple(FIXTURES),
                         help="Run one fixture for diagnosis; default runs every fixture")
     args = parser.parse_args()
-    paths = tuple(getattr(args, name).resolve() for name in
-                  ("cli", "recomp", "compiler", "runner", "bridge"))
+    # Clang's driver mode depends on argv[0]: resolving clang++ to
+    # clang silently removes automatic C++ runtime linkage on Linux.
+    paths = tuple(getattr(args, name).absolute() if name == "compiler" else getattr(args, name).resolve()
+                  for name in ("cli", "recomp", "compiler", "runner", "bridge"))
     if args.fixture:
         started = time.monotonic()
         print(f"START {args.fixture}", flush=True)

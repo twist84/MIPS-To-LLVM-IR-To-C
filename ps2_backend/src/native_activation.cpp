@@ -1685,6 +1685,156 @@ namespace ps2_backend
             return result;
         }
 
+        std::string patch_cache_key(const t_json& inputs)
+        {
+            const auto bytes = canonical_json(inputs);
+            return hash_bytes(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()));
+        }
+
+        void require_patch_cache_directory(const std::filesystem::path& directory)
+        {
+            require(std::filesystem::is_directory(directory) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(directory)) &&
+                std::filesystem::canonical(directory) == directory,
+                "redirected patch stage cache directory");
+        }
+
+        // Only private runner inputs are cached. Never restore acknowledgements,
+        // temporary recompiler output, executable libraries or session logs.
+        t_json patch_stage_files(const std::filesystem::path& folder, const t_json& inputs,
+            const t_json& receipt)
+        {
+            require_patch_cache_directory(folder);
+            require(json_boolean(receipt.at("jit")) && json_boolean(receipt.at("sparse_lowering")) &&
+                !json_boolean(receipt.at("overlay")) && receipt.at("library").is_null() &&
+                json_unsigned(receipt.at("linked_functions")) == 0 &&
+                json_unsigned(receipt.at("lowered_functions")) > 0 &&
+                json_unsigned(receipt.at("lowered_functions")) <= 128u, "invalid cached patch stage receipt");
+            const auto& admission = receipt.at("admission");
+            const auto& plans = json_object(admission.at("plans"));
+            require(!plans.empty() && plans.size() <= 256u, "invalid cached patch owner count");
+            t_json result = t_json::object();
+            const auto add = [&](const std::string& name, const t_json& expected)
+            {
+                const auto path = folder / from_utf8(name);
+                require_patch_cache_directory(path.parent_path());
+                const auto digest = digest_regular_file(path);
+                require(digest.size != 0 && expected == digest.sha256, "cached patch stage file differs");
+                result[name] = t_json{{"sha256", digest.sha256}, {"size", digest.size}};
+            };
+            add("patched.elf", inputs.at("patch").at("projected_elf_sha256"));
+            add("ir/matched-metadata.json", receipt.at("metadata_sha256"));
+            add("admission/inventory.txt", admission.at("inventory_sha256"));
+            std::set<std::uint32_t> entries;
+            for (const auto& [name, plan] : plans)
+            {
+                const auto entry = patch_pc(plan.at("entry"));
+                const auto owner = "owner-" + hex_word(entry);
+                const auto original = "original-" + hex_word(entry);
+                require(entry != 0 && (name == owner || name == original) &&
+                    plans.contains(owner), "invalid cached patch owner path");
+                if (name == owner)
+                {
+                    require(entries.insert(entry).second, "duplicate cached patch owner");
+                }
+                const auto prefix = "admission/" + name + "/";
+                add(prefix + "plan.txt", plan.at("sha256"));
+                add(prefix + "module.ll", plan.at("ir_sha256"));
+                require(result.at(prefix + "module.ll").at("size") == plan.at("ir_size") &&
+                    json_unsigned(plan.at("ir_size")) <= 16u * 1024u * 1024u,
+                    "cached patch IR size differs");
+            }
+            require(entries.size() == json_unsigned(receipt.at("lowered_functions")),
+                "cached patch owner count differs");
+            const auto meta = read_manifest(folder / "ir/matched-metadata.json");
+            const auto& functions = json_array(meta.at("functions"));
+            require(functions.size() == entries.size() &&
+                json_unsigned(meta.at("function_count")) == entries.size(),
+                "cached patch metadata count differs");
+            for (const auto& fn : functions)
+            {
+                require(entries.erase(patch_pc(fn.at("vaddr"))) == 1 &&
+                    json_unsigned(fn.at("unsupported_count")) == 0,
+                    "cached patch metadata owner differs");
+            }
+            require(entries.empty(), "cached patch metadata incomplete");
+            return result;
+        }
+
+        void copy_patch_stage(const std::filesystem::path& source, const std::filesystem::path& target,
+            const t_json& files)
+        {
+            require(std::filesystem::create_directory(target), "patch stage destination exists");
+            for (const auto& [name, record] : json_object(files))
+            {
+                const auto path = target / from_utf8(name);
+                std::filesystem::create_directories(path.parent_path());
+                require_patch_cache_directory(path.parent_path());
+                require(std::filesystem::copy_file(source / from_utf8(name), path), "patch stage copy failed");
+                verify_digest(path, record.at("sha256"), record.at("size"));
+            }
+        }
+
+        std::optional<t_json> restore_patch_stage(const std::filesystem::path& cache,
+            const std::filesystem::path& target, const t_json& inputs)
+        {
+            if (!std::filesystem::exists(cache) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(cache)))
+            {
+                return std::nullopt;
+            }
+            require_patch_cache_directory(cache);
+            const auto marker = cache / "manifest.json";
+            const auto digest = digest_regular_file(marker);
+            const auto manifest = read_manifest(marker);
+            require(manifest.at("schema") == "ps2-native-orc-stage-cache-v1" &&
+                manifest.at("inputs") == inputs && manifest.at("key") == patch_cache_key(inputs) &&
+                utf8(cache.filename()) == patch_cache_key(inputs), "patch stage cache identity differs");
+            const auto& receipt = manifest.at("receipt");
+            const auto files = patch_stage_files(cache, inputs, receipt);
+            require(files == manifest.at("files"), "patch stage cache inventory differs");
+            copy_patch_stage(cache, target, files);
+            require(patch_stage_files(target, inputs, receipt) == files &&
+                patch_stage_files(cache, inputs, receipt) == files &&
+                digest_regular_file(marker).sha256 == digest.sha256, "patch stage cache changed during restore");
+            return receipt;
+        }
+
+        void publish_patch_stage(const std::filesystem::path& cache,
+            const std::filesystem::path& source, const t_json& inputs, const t_json& receipt)
+        {
+            const auto files = patch_stage_files(source, inputs, receipt);
+            require_patch_cache_directory(cache.parent_path());
+            require(!std::filesystem::exists(cache) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(cache)),
+                "patch stage cache publication collision");
+            const auto pending = cache.parent_path() / (".pending-" + utf8(cache.filename()));
+            require(std::filesystem::create_directory(pending), "patch stage publication pending");
+            try
+            {
+                const auto candidate = pending / "stage";
+                copy_patch_stage(source, candidate, files);
+                require(patch_stage_files(candidate, inputs, receipt) == files &&
+                    patch_stage_files(source, inputs, receipt) == files,
+                    "patch stage changed during publication");
+                const t_json manifest{{"schema", "ps2-native-orc-stage-cache-v1"},
+                    {"key", patch_cache_key(inputs)}, {"inputs", inputs}, {"receipt", receipt}, {"files", files}};
+                std::ofstream output(candidate / "manifest.json", std::ios::binary);
+                output << manifest.dump(2) << '\n';
+                output.close();
+                require(static_cast<bool>(output), "patch stage manifest write failed");
+                std::filesystem::rename(candidate, cache);
+            }
+            catch (...)
+            {
+                std::error_code ignored;
+                std::filesystem::remove_all(pending, ignored);
+                throw;
+            }
+            std::filesystem::remove(pending);
+        }
+
         t_json link_code_patch(const s_code_patch& patch, const std::filesystem::path& original_elf,
             const std::filesystem::path& metadata,
             const std::filesystem::path& recompiler, const std::filesystem::path& source,
@@ -2322,6 +2472,9 @@ namespace ps2_backend
             "--report=" + utf8(report)};
         const auto patch_plan = dest / (code ? "code-vsync.txt" : "data-vsync.txt");
         t_json projected_link = nullptr;
+        t_json stage_inputs = nullptr;
+        std::filesystem::path stage_cache;
+        bool stage_cache_hit = false;
         const auto ram_plan = dest / "data-vsync.txt";
         const auto validate_combined = [&]()
         {
@@ -2359,8 +2512,30 @@ namespace ps2_backend
             if (code)
             {
                 const auto base = cache / from_utf8(json_text(selection.at("pointer").at("generation")));
-                projected_link = link_code_patch(*code, executable_elf, metadata, recompiler, source, compiler, emitter,
-                    base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value());
+                if (orc_bridge)
+                {
+                    const auto stage_root = cache / "patch-orc-stages";
+                    std::filesystem::create_directory(stage_root);
+                    require_patch_cache_directory(stage_root);
+                    const auto policy = tools.parent_path() / "common";
+                    stage_inputs = t_json{{"schema", "ps2-native-orc-stage-inputs-v1"},
+                        {"patch", patch}, {"selection", selection}, {"recompiler", digest_regular_file(recompiler).sha256},
+                        {"emitter", digest_regular_file(emitter).sha256}, {"bridge", orc_bridge->sha256},
+                        {"runner", runner_sha256}, {"data_policy", digest_regular_file(policy / "ps2_patch_data_words.json").sha256},
+                        {"structure_policy", digest_regular_file(policy / "ps2_patch_structural_rewrites.json").sha256}};
+                    stage_cache = stage_root / patch_cache_key(stage_inputs);
+                    const auto restored = restore_patch_stage(stage_cache, dest / "projected", stage_inputs);
+                    if (restored)
+                    {
+                        projected_link = *restored;
+                        stage_cache_hit = true;
+                    }
+                }
+                if (!stage_cache_hit)
+                {
+                    projected_link = link_code_patch(*code, executable_elf, metadata, recompiler, source, compiler, emitter,
+                        base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value());
+                }
                 require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                     compiler, emitter, cache, profile, {}) == selection &&
                     prepare_code_patch(executable_elf, metadata, *data_patch, tools,
@@ -2880,6 +3055,20 @@ namespace ps2_backend
             }
         }
         validate_overlay(!result.timed_out && result.exit_code != 1 && result.exit_code != 2);
+        if (orc_bridge)
+        {
+            const auto policy = tools.parent_path() / "common";
+            require(stage_inputs.at("recompiler") == digest_regular_file(recompiler).sha256 &&
+                stage_inputs.at("emitter") == digest_regular_file(emitter).sha256 &&
+                stage_inputs.at("data_policy") == digest_regular_file(policy / "ps2_patch_data_words.json").sha256 &&
+                stage_inputs.at("structure_policy") == digest_regular_file(policy / "ps2_patch_structural_rewrites.json").sha256 &&
+                select_native_generation_locked(elf, metadata, recompiler, source, tools,
+                    compiler, emitter, cache, profile, {}) == selection, "patch stage inputs changed");
+            if (!result.timed_out && result.exit_code != 1 && result.exit_code != 2 && !stage_cache_hit)
+            {
+                publish_patch_stage(stage_cache, dest / "projected", stage_inputs, projected_link);
+            }
+        }
         t_json replacement_chain = t_json::array();
         if (!chain.empty())
         {
@@ -3000,6 +3189,8 @@ namespace ps2_backend
             {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? ram_patch : patch},
             {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},
             {"orc_bridge_sha256", orc_bridge ? t_json(orc_bridge->sha256) : t_json(nullptr)},
+            {"patch_stage_cache", orc_bridge ? t_json{{"key", patch_cache_key(stage_inputs)},
+                {"hit", stage_cache_hit}} : t_json(nullptr)},
             {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
             {"runtime_launch_allowed", false}};
         const auto temporary = dest / "session.json.tmp";

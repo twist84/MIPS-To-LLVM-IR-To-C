@@ -714,3 +714,22 @@ and Python reference globals. All fixtures run even if one fails; the
 parent returns failure if any fails. The previous assertions are retained
 and timing is reported per fixture. LLVM emitter builds use four jobs;
 R5900 cold builds use up to four jobs. No guest execution tests are cached.
+
+
+### Native ORC patch stage cache
+
+Under the existing original IR and native active-pointer locks, ORC
+sessions reuse immutable exact-selection preparation in patch-orc-stages.
+Identity binds the authenticated generation, normalized patch receipt,
+recompiler, backend CLI, bridge, runner and both audited policy hashes.
+Only the projected ELF, matched metadata, inventory, and both arms'
+plan/module inputs are copied into a fresh session. Cached files, counts,
+paths and digests are checked before and after restore. No accepted.txt,
+runner report, logs or generated native libraries are restored. The runner
+still performs fresh exact-word admission on every launch; only successful
+acknowledged sessions publish a new stage atomically. Session receipts
+report the exact key and hit status. Cold/warm execution parity, corruption
+refusal and warm patched-discovery reuse are covered by integration tests.
+Selection-independent raw lifts, native ORC objects and sparse AOT patch
+library caching remain separate follow-up work. Cache publication is
+cooperatively locked, not power-loss durable.
