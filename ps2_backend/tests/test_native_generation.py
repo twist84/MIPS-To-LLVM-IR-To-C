@@ -1,6 +1,7 @@
 """Real ELF lowering and dispatch through the source-bound native generation."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -21,6 +22,7 @@ def digest(path):
 def main():
     cli, recomp = (Path(p).resolve() for p in sys.argv[1:3])
     compiler = Path(sys.argv[3]).absolute()
+    runner = Path(sys.argv[4]).resolve()
     source = ROOT / "r5900"
     tools = ROOT / "tools_r5900"
 
@@ -105,6 +107,43 @@ def main():
         library.write_bytes(original)
         select("activate-generation", 0, first.name, digest(first / "generation.json"))
         assert select("check-active", 0)["pointer"]["generation"] == first.name
+        # Exercise the existing runner, not just the ABI driver.
+        session = root / "supervised session"
+        direct = root / "direct session"
+        direct.mkdir()
+        report = direct / "runner-report.json"
+        env = {k: v for k, v in os.environ.items()
+               if not k.upper().startswith(("PS2_", "EE_WEBGPU_")) and k.upper() != "LLVM_PROFILE_FILE"}
+        env["PS2_HOST_AUDIO"] = "0"
+        direct_run = subprocess.run([str(runner), str(elf), str(library),
+            "--max-dispatches=16", "--loop-budget=0", "--loop-yield-resumes=0",
+            "--memcard-discard-writes", f"--report={report}"], cwd=direct, env=env,
+            capture_output=True, timeout=120)
+        assert report.is_file(), direct_run.stderr
+        launch = [cli, "run-active", elf, meta, recomp, source, tools, compiler,
+                  root, 0, runner, digest(runner)]
+        def execute(path, args=launch, ok=True):
+            result = subprocess.run([str(a) for a in [*args, path, 16, 120000]],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+        with shared_ee_ir.ir_lock(work):
+            execute(root / "blocked launch", ok=False)
+        assert not (root / "blocked launch").exists()
+        execute(root / "wrong runner", [*launch[:-1], "0" * 64], ok=False)
+        assert not (root / "wrong runner").exists()
+        session_receipt = execute(session)
+        assert session_receipt == json.loads((session / "session.json").read_text())
+        assert not session_receipt["timed_out"]
+        assert session_receipt["exit_code"] == direct_run.returncode
+        assert session_receipt["report"]["sha256"] == digest(session / "runner-report.json")
+        assert session_receipt["log_sha256"] == digest(session / "runner.log")
+        actual = json.loads((session / "runner-report.json").read_text())
+        expected = json.loads(report.read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        execute(session, ok=False)
         # Corrupt provenance history without changing the ELF or IR.
         stale = json.loads(original_provenance)
         stale["history"][stale["metadata_sha256"]]["map"] = "0" * 64

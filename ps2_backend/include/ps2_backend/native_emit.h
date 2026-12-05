@@ -3,6 +3,7 @@
 #include "ps2_backend/json.h"
 
 #include <filesystem>
+#include <cstdint>
 #include <optional>
 
 namespace ps2_backend
@@ -47,6 +48,15 @@ namespace ps2_backend
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& directory, unsigned profile,
         const std::optional<s_previous_batch>& candidate = {});
+
+    // Bounded, unpatched, headless execution under both generation locks.
+    t_json run_active_generation(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile,
+        const std::filesystem::path& runner, std::string_view runner_sha256,
+        const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms);
 
     t_json emit_native_module(const std::filesystem::path& input,
                               const std::filesystem::path& output, unsigned profile);

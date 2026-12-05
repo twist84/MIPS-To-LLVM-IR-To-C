@@ -300,3 +300,19 @@ primitive, not game-cache admission. Linux process groups do not contain
 children that deliberately change groups, and abrupt Linux supervisor death
 is not yet guaranteed to terminate descendants. Nonblocking launcher controls,
 actual runner admission, and live cache-miss handling are subsequent stages.
+
+## B7b: authenticated bounded headless runner
+
+`run-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS`
+validates the selected generation while holding both the shared IR and native
+active-pointer locks, and retains ownership until the child exits. The caller
+must provide an independently trusted runner hash; the backend does not yet
+prove its build provenance. The runner receives fixed bounded unpatched
+headless arguments, no inherited PS2 settings, no memory-card writes, and a
+fresh session-local report/log. The receipt records child exit status, timeout,
+report identity and stopped state when available. Failed launches preserve
+diagnostic output if a session was already reserved. Tests compare the real
+runner's direct and supervised reports for the same synthetic ELF and library.
+This does not authorize arbitrary production sessions, live expansion,
+patches, disc/IOP setup or graphical launch; runtime_launch_allowed remains
+false as a production-admission indicator.
