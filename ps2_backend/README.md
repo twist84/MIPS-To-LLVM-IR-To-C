@@ -654,3 +654,20 @@ same V3 inventory and acknowledgement protocol as ORC. The receipt binds
 both library digests and original partition metadata/batch/link receipts.
 The fixture compares both arms' admission plans and bounded reports with
 ORC; sustained VBlank execution and retail qualification remain pending.
+
+
+### B7d-c3b: authenticated structural split and borrowed tail
+
+ORC reads the existing trusted-source structural rewrite manifest and
+requires exact original ELF and original/projected region hashes, unique
+original instruction/dispatch ownership, and explicit full-word timing-1
+writes with the certified hook identity. The original and helper lifts
+must partition the active rewritten routine exactly. Borrowed trampoline
+storage must match the complete certified tail, with the ordinary J-tail
+and displaced-instruction checks. Explicit NOP padding and retired old
+dispatch are declared in V5; overlapping or still-executable padding is
+refused. The manifest digest is retained in the patch receipt and checked
+again before launch and after execution. Structural rewrites remain
+restart-only ORC, not sparse AOT or live group controls. A separate
+synthetic manifest fixture compares Python plans, IR hashes and admission
+and tests rejection of uncertified region/hook and partial-word writes.

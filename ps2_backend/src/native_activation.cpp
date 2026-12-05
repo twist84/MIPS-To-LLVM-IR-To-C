@@ -434,6 +434,7 @@ namespace ps2_backend
         {
             std::uint32_t original{}, projected{};
             unsigned timing{};
+            std::uint32_t mask{};
         };
 
         struct s_guarded_table
@@ -443,6 +444,13 @@ namespace ps2_backend
             std::set<std::uint32_t> roots;
 
             bool operator==(const s_guarded_table&) const = default;
+        };
+
+        struct s_structural_rewrite
+        {
+            std::uint32_t owner{}, helper{}, hook_owner{}, hook_pc{};
+            std::map<std::uint32_t, std::set<std::uint32_t>> roots;
+            std::set<std::uint32_t> original_blocks, borrowed, padding, words;
         };
 
         struct s_code_patch
@@ -457,6 +465,7 @@ namespace ps2_backend
             std::set<std::uint32_t> file_data;
             std::set<std::uint32_t> missing_original;
             std::vector<s_guarded_table> tables;
+            std::optional<s_structural_rewrite> structure;
         };
 
         std::string hash_bytes(std::span<const std::uint8_t> bytes)
@@ -741,6 +750,169 @@ namespace ps2_backend
             return result;
         }
 
+        std::set<std::uint32_t> pc_range(std::uint32_t begin, std::uint32_t end)
+        {
+            std::set<std::uint32_t> result;
+            for (auto pc = begin; pc < end; pc += 4u)
+            {
+                result.insert(pc);
+            }
+            return result;
+        }
+
+        std::vector<std::uint8_t> structural_region(std::span<const std::uint8_t> image,
+            std::uint32_t start, std::uint32_t end)
+        {
+            const auto mapping = load_segments(image);
+            const s_load_segment* found = nullptr;
+            for (const auto& segment : mapping.segments)
+            {
+                if ((segment.flags & 1u) != 0 && segment.address <= start &&
+                    static_cast<std::uint64_t>(end) <= static_cast<std::uint64_t>(segment.address) + segment.filesz)
+                {
+                    require(found == nullptr, "ambiguous structural rewrite region");
+                    found = &segment;
+                }
+            }
+            require(found != nullptr && start < end, "structural rewrite is not executable file storage");
+            const auto offset = static_cast<std::size_t>(found->offset) + start - found->address;
+            require(offset <= image.size() && end - start <= image.size() - offset,
+                "structural rewrite region outside ELF");
+            const auto region = image.subspan(offset, end - start);
+            return {region.begin(), region.end()};
+        }
+
+        std::optional<s_structural_rewrite> certified_structure(const t_json& manifest,
+            const std::string& elf_sha256, std::span<const std::uint8_t> original,
+            std::span<const std::uint8_t> projected, const t_json& meta,
+            const std::map<std::uint32_t, s_code_word>& rows)
+        {
+            require(manifest.at("schema") == "ps2-structural-rewrites-v1", "invalid structural rewrite manifest");
+            const auto& images = json_object(manifest.at("images"));
+            std::optional<s_structural_rewrite> result;
+            if (images.contains(elf_sha256))
+            {
+                const auto inventory = patch_inventory(meta);
+                const auto old_mapping = load_segments(original);
+                const auto new_mapping = load_segments(projected);
+                for (const auto& spec : json_array(images.at(elf_sha256)))
+                {
+                    const auto owner = patch_pc(spec.at("owner"));
+                    const auto helper = patch_pc(spec.at("helper"));
+                    const auto tail = patch_pc(spec.at("tail"));
+                    const auto tail_end = patch_pc(spec.at("tail_end"));
+                    const auto end = patch_pc(spec.at("end"));
+                    const auto hook_owner = patch_pc(spec.at("hook_owner"));
+                    const auto hook_pc = patch_pc(spec.at("hook_pc"));
+                    require(owner > 0 && owner < helper && helper < tail && tail < tail_end &&
+                        tail_end <= end && end <= ee_ram_size && end - owner <= 4096u &&
+                        hook_owner != owner && hook_pc > 0, "invalid structural rewrite range");
+                    auto words = pc_range(owner, end);
+                    bool hit = false;
+                    for (const auto pc : words)
+                    {
+                        hit = hit || rows.contains(pc);
+                    }
+                    if (!hit)
+                    {
+                        continue;
+                    }
+                    require(!result, "multiple structural rewrite candidates");
+                    std::set<std::uint32_t> blocks;
+                    for (const auto& item : json_array(spec.at("original_blocks")))
+                    {
+                        require(blocks.insert(patch_pc(item)).second, "duplicate structural block");
+                    }
+                    const t_json* original_owner = nullptr;
+                    for (const auto& fn : json_array(meta.at("functions")))
+                    {
+                        if (patch_pc(fn.at("vaddr")) == owner)
+                        {
+                            original_owner = &fn;
+                            break;
+                        }
+                    }
+                    require(original_owner && json_unsigned(original_owner->at("unsupported_count")) == 0,
+                        "structural owner missing or unsupported");
+                    std::set<std::uint32_t> actual_words, actual_blocks;
+                    for (const auto& pc : json_array(original_owner->at("owned_instruction_pcs")))
+                    {
+                        actual_words.insert(patch_pc(pc));
+                    }
+                    for (const auto& pc : json_array(original_owner->at("block_pcs")))
+                    {
+                        actual_blocks.insert(patch_pc(pc));
+                    }
+                    require(actual_words == words && actual_blocks == blocks &&
+                        inventory.words.contains(hook_pc) &&
+                        inventory.words.at(hook_pc) == std::set<std::uint32_t>{hook_owner},
+                        "structural rewrite original ownership differs");
+                    for (const auto pc : words)
+                    {
+                        require(inventory.words.at(pc) == std::set<std::uint32_t>{owner},
+                            "structural rewrite shared instruction");
+                    }
+                    for (const auto pc : blocks)
+                    {
+                        require(inventory.blocks.at(pc) == std::set<std::uint32_t>{owner},
+                            "structural rewrite shared dispatch");
+                    }
+                    require(hash_bytes(structural_region(original, owner, end)) ==
+                        json_text(spec.at("original_sha256")), "structural original bytes differ");
+                    const auto projected_hash = hash_bytes(structural_region(projected, owner, end));
+                    const auto& variants = json_object(spec.at("variants"));
+                    require(variants.contains(projected_hash), "structural projected bytes are not certified");
+                    const auto& variant = variants.at(projected_hash);
+                    auto checked = words;
+                    checked.insert(hook_pc);
+                    for (const auto pc : checked)
+                    {
+                        if (pc != hook_pc && !rows.contains(pc))
+                        {
+                            continue;
+                        }
+                        require(rows.contains(pc) && rows.at(pc).timing == 1 && rows.at(pc).mask == 0xffffffffu,
+                            "structural rewrite requires explicit timing-1 word writes");
+                        const auto& row = rows.at(pc);
+                        require(mapped_word(original, old_mapping, pc, true) == row.original &&
+                            mapped_word(projected, new_mapping, pc, true) == row.projected,
+                            "structural rewrite projection differs");
+                    }
+                    const auto parse_word = [](const t_json& value)
+                    {
+                        const auto& raw = json_text(value);
+                        std::uint32_t word{};
+                        require(raw.size() == 10 && (raw.starts_with("0x") || raw.starts_with("0X")),
+                            "invalid structural hook word");
+                        const auto parsed = std::from_chars(raw.data() + 2, raw.data() + raw.size(), word, 16);
+                        require(parsed.ec == std::errc{} && parsed.ptr == raw.data() + raw.size(),
+                            "invalid structural hook word");
+                        return word;
+                    };
+                    require(rows.at(hook_pc).original == parse_word(spec.at("hook_old_word")) &&
+                        rows.at(hook_pc).projected == parse_word(variant.at("hook_word")),
+                        "structural hook identity differs");
+                    const bool borrow = json_boolean(variant.at("borrow_tail"));
+                    auto borrowed = borrow ? pc_range(tail, tail_end) : std::set<std::uint32_t>{};
+                    auto padding = pc_range(borrow ? tail_end : tail, end);
+                    for (const auto pc : padding)
+                    {
+                        require(!inventory.blocks.contains(pc) && rows.contains(pc) && rows.at(pc).projected == 0,
+                            "structural padding is not explicit non-entry storage");
+                    }
+                    for (const auto pc : borrowed)
+                    {
+                        require(!inventory.blocks.contains(pc) && rows.contains(pc),
+                            "structural borrowed tail is not explicit non-entry storage");
+                    }
+                    result = s_structural_rewrite{owner, helper, hook_owner, hook_pc,
+                        {{owner, pc_range(owner, helper)}, {helper, pc_range(helper, tail)}},
+                        std::move(blocks), std::move(borrowed), std::move(padding), std::move(words)};
+                }
+            }
+            return result;
+        }
+
         s_code_patch prepare_code_patch(const std::filesystem::path& elf,
             const std::filesystem::path& metadata, const s_data_patch_selection& selection,
             const std::filesystem::path& tools, bool allow_boot, bool allow_injected, bool allow_pairs)
@@ -817,7 +989,7 @@ namespace ps2_backend
                     missing_original.insert(row.write.address);
                 }
                 require(patch_rows.emplace(row.write.address, s_code_word{row.old_word,
-                    row.write.value, row.write.timing}).second, "duplicate patch word");
+                    row.write.value, row.write.timing, spans[i].byte_mask}).second, "duplicate patch word");
                 if (row.old_word != row.write.value && !file_data.contains(row.write.address))
                 {
                     changed.insert(row.write.address);
@@ -840,6 +1012,19 @@ namespace ps2_backend
             require(file_data.empty() || (!timed && !changed.empty()),
                 "file-backed data requires a timing-1 executable replacement selection");
             auto image = project_words(data, words);
+            std::optional<s_structural_rewrite> structure;
+            std::string structure_hash;
+            if (allow_injected)
+            {
+                const auto structure_manifest = tools.parent_path() / "common/ps2_patch_structural_rewrites.json";
+                structure_hash = digest_regular_file(structure_manifest).sha256;
+                structure = certified_structure(read_manifest(structure_manifest), catalogue->identity.sha256,
+                    data, image, meta, patch_rows);
+                require(digest_regular_file(structure_manifest).sha256 == structure_hash,
+                    "structural rewrite manifest changed");
+                require(!structure || (!timed && missing_original.empty()),
+                    "structural rewrite requires timing-1 and no paired table expansion");
+            }
             std::vector<s_guarded_table> tables;
             if (!missing_original.empty())
             {
@@ -867,9 +1052,14 @@ namespace ps2_backend
                 receipt["file_data_manifest_sha256"] = data_manifest_hash;
                 receipt["file_backed_data_words"] = file_data;
             }
+            if (structure)
+            {
+                receipt["structural_manifest_sha256"] = structure_hash;
+                receipt["structural_owner"] = structure->owner;
+            }
             return {std::move(receipt), std::move(image), std::move(changed), std::move(boot_changed),
                 immediate_alu_only, allow_injected, std::move(patch_rows), std::move(file_data),
-                std::move(missing_original), std::move(tables)};
+                std::move(missing_original), std::move(tables), std::move(structure)};
         }
 
         std::optional<std::uint32_t> direct_jump_target(std::uint32_t pc, std::uint32_t word, unsigned opcode = 2u)
@@ -1129,6 +1319,31 @@ namespace ps2_backend
             return published;
         }
 
+        std::set<std::uint32_t> certify_split_record(const s_structural_rewrite& structure,
+            std::uint32_t entry, const t_json& fn, const std::set<std::uint32_t>& all_blocks)
+        {
+            const auto words = instruction_set(fn, "owned_instruction_pcs");
+            const auto blocks = instruction_set(fn, "block_pcs");
+            require(patch_pc(fn.at("vaddr")) == entry && fn.at("host_symbol") == "ee_fn_" + hex_word(entry) &&
+                json_unsigned(fn.at("unsupported_count")) == 0 &&
+                json_unsigned(fn.at("insn_count")) == words.size() && words == structure.roots.at(entry) &&
+                blocks.contains(entry) && std::includes(words.begin(), words.end(), blocks.begin(), blocks.end()),
+                "structural split lift coverage differs");
+            std::set<std::uint32_t> added;
+            for (const auto pc : blocks)
+            {
+                if (!all_blocks.contains(pc))
+                {
+                    added.insert(pc);
+                }
+                else
+                {
+                    require(structure.original_blocks.contains(pc), "structural split overlaps unrelated dispatch");
+                }
+            }
+            return added;
+        }
+
         std::set<std::uint32_t> certify_trampoline(const s_code_patch& patch,
             const t_json& original, const t_json& projected,
             const std::set<std::uint32_t>& all_words, const std::set<std::uint32_t>& all_blocks,
@@ -1169,6 +1384,12 @@ namespace ps2_backend
                     const auto new_call = direct_jump_target(pc, row.projected, 3u);
                     const bool wrapper_call = old_call && new_call && wrappers.contains(*new_call) &&
                         wrappers.at(*new_call).contains(pc) && wrappers.at(*new_call).at(pc) == *old_call;
+                    const bool structural_hook = patch.structure && pc == patch.structure->hook_pc &&
+                        patch_pc(original.at("vaddr")) == patch.structure->hook_owner;
+                    if (structural_hook && patch.structure->borrowed.empty() && extra.empty() && new_blocks.empty())
+                    {
+                        continue;
+                    }
                     if (!immediate_alu_replacement(row.original, row.projected) && !wrapper_call)
                     {
                         require(!source && row.timing == 1, "trampoline requires one timing-1 hook");
@@ -1191,13 +1412,17 @@ namespace ps2_backend
                 {
                     require(!all_blocks.contains(pc), "trampoline overlaps original dispatch");
                 }
+                const bool borrowed = patch.structure && patch_pc(original.at("vaddr")) == patch.structure->hook_owner &&
+                    *source == patch.structure->hook_pc && !patch.structure->borrowed.empty();
+                require(!borrowed || extra == patch.structure->borrowed, "borrowed trampoline span differs");
                 std::uint64_t expected = *target;
                 for (const auto pc : extra)
                 {
-                    require(pc == expected && !all_words.contains(pc) && patch.rows.contains(pc),
-                        "trampoline is not an explicit unowned contiguous span");
+                    require(pc == expected && (borrowed || !all_words.contains(pc)) && patch.rows.contains(pc),
+                        "trampoline is not an explicit certified contiguous span");
                     const auto& row = patch.rows.at(pc);
-                    require(row.timing == 1 && row.original == 0, "trampoline cave is not originally zero");
+                    require(row.timing == 1 && (borrowed || row.original == 0),
+                        "trampoline cave is not originally zero or certified borrowed storage");
                     if (pc < tail)
                     {
                         require(straight_injected_word(row.projected), "unsupported trampoline prefix");
@@ -1235,6 +1460,10 @@ namespace ps2_backend
             for (const auto pc : patch.changed)
             {
                 const auto& row = patch.rows.at(pc);
+                if (patch.structure && (patch.structure->words.contains(pc) || pc == patch.structure->hook_pc))
+                {
+                    continue;
+                }
                 if (!immediate_alu_replacement(row.original, row.projected))
                 {
                     const auto target = direct_jump_target(pc, row.projected);
@@ -1305,6 +1534,12 @@ namespace ps2_backend
                     require(!affected.contains(callee), "wrapper original callee overlaps affected owners");
                 }
                 require(affected.insert(entry).second, "wrapper root overlaps affected owners");
+            }
+            if (patch.structure)
+            {
+                require(affected.contains(patch.structure->owner) && affected.contains(patch.structure->hook_owner) &&
+                    affected.insert(patch.structure->helper).second && affected.size() <= 128u,
+                    "invalid structural split owner inventory");
             }
             return affected;
         }
@@ -1566,7 +1801,9 @@ namespace ps2_backend
                     require(candidate.at("vaddr") == fn.at("vaddr") &&
                         candidate.at("host_symbol") == fn.at("host_symbol"),
                         "projected trampoline entry identity differs");
-                    const auto added = certify_trampoline(patch, fn, candidate, all_words, all_blocks, wrappers);
+                    const auto added = patch.structure && entry == patch.structure->owner ?
+                        certify_split_record(*patch.structure, entry, candidate, all_blocks) :
+                        certify_trampoline(patch, fn, candidate, all_words, all_blocks, wrappers);
                     dispatch_additions.emplace(entry, added);
                     const auto words = instruction_set(candidate, "owned_instruction_pcs");
                     const auto blocks = instruction_set(candidate, "block_pcs");
@@ -1601,6 +1838,33 @@ namespace ps2_backend
                 (void)digest_regular_file(path);
                 candidate["ir_path"] = utf8(path.filename());
                 require(paths.emplace(filename, path).second, "duplicate projected patch module");
+                modules.push_back(utf8(path));
+                ordered.push_back(std::move(candidate));
+            }
+            if (patch.structure)
+            {
+                const auto entry = patch.structure->helper;
+                auto candidate = *by_entry.at(entry);
+                const auto added = certify_split_record(*patch.structure, entry, candidate, all_blocks);
+                require(added.contains(entry), "structural helper is not a new dispatch entry");
+                dispatch_additions.emplace(entry, added);
+                const auto words = instruction_set(candidate, "owned_instruction_pcs");
+                const auto blocks = instruction_set(candidate, "block_pcs");
+                for (const auto pc : words)
+                {
+                    require(covered_words.insert(pc).second, "structural helper instruction overlaps");
+                }
+                for (const auto pc : blocks)
+                {
+                    require(published_blocks.insert(pc).second, "structural helper dispatch overlaps");
+                }
+                const auto raw = from_utf8(json_text(candidate.at("ir_path")));
+                const auto path = (raw.is_absolute() ? raw : ir / raw).lexically_normal();
+                require(path.parent_path() == ir && path.extension() == ".ll", "invalid structural helper IR path");
+                (void)digest_regular_file(path);
+                const auto filename = utf8(path.filename());
+                candidate["ir_path"] = filename;
+                require(paths.emplace(filename, path).second, "duplicate structural helper module");
                 modules.push_back(utf8(path));
                 ordered.push_back(std::move(candidate));
             }
@@ -1646,6 +1910,28 @@ namespace ps2_backend
                 modules.push_back(utf8(pair.projected.module));
                 ordered.push_back(std::move(candidate));
             }
+            std::map<std::uint32_t, std::uint32_t> retired;
+            if (patch.structure)
+            {
+                for (const auto pc : patch.structure->borrowed)
+                {
+                    require(covered_words.contains(pc), "structural borrowed tail was not lifted");
+                }
+                for (const auto pc : patch.structure->padding)
+                {
+                    require(!covered_words.contains(pc) && !published_blocks.contains(pc),
+                        "structural padding is still executable");
+                    covered_words.insert(pc);
+                }
+                for (const auto pc : patch.structure->original_blocks)
+                {
+                    if (!published_blocks.contains(pc))
+                    {
+                        require(pc != patch.structure->owner, "structural rewrite retires original entry");
+                        retired.emplace(pc, patch.structure->owner);
+                    }
+                }
+            }
             if (patch.allow_injected || !pairs.empty())
             {
                 for (const auto& [pc, row] : patch.rows)
@@ -1690,14 +1976,16 @@ namespace ps2_backend
             {
                 const auto stage = dest / "admission";
                 require(std::filesystem::create_directory(stage), "cannot reserve patch admission directory");
+                const bool structural = patch.structure.has_value();
                 const bool file_data = !patch.file_data.empty();
                 const bool paired = !pairs.empty();
-                const bool expanded = file_data || paired || std::any_of(dispatch_additions.begin(), dispatch_additions.end(),
+                const bool expanded = structural || file_data || paired || std::any_of(dispatch_additions.begin(), dispatch_additions.end(),
                     [](const auto& item)
                     {
                         return !item.second.empty();
                     });
-                std::string inventory = file_data ? "EE_PATCH_JIT_V4\n" : paired ? "EE_PATCH_JIT_V3\n" :
+                std::string inventory = structural ? "EE_PATCH_JIT_V5\n" :
+                    file_data ? "EE_PATCH_JIT_V4\n" : paired ? "EE_PATCH_JIT_V3\n" :
                     expanded ? "EE_PATCH_JIT_V2\n" : "EE_PATCH_JIT_V1\n";
                 inventory += std::to_string(affected.size()) + "\n";
                 t_json plans = t_json::object();
@@ -1715,14 +2003,15 @@ namespace ps2_backend
                     if (expanded)
                     {
                         const auto& added = dispatch_additions.at(entry);
-                        inventory += " " + std::to_string((wrappers.contains(entry) || pairs.contains(entry)) ? 0u : entry) +
-                            " " + std::to_string(added.size());
+                        const auto original_owner = wrappers.contains(entry) || pairs.contains(entry) ? 0u :
+                            patch.structure && entry == patch.structure->helper ? patch.structure->owner : entry;
+                        inventory += " " + std::to_string(original_owner) + " " + std::to_string(added.size());
                         for (const auto pc : added)
                         {
                             inventory += " " + std::to_string(pc);
                         }
                     }
-                    if (file_data || paired)
+                    if (file_data || paired || structural)
                     {
                         inventory += pairs.contains(entry) ? " 1" : " 0";
                     }
@@ -1818,10 +2107,23 @@ namespace ps2_backend
                             {"ir_sha256", digest.sha256}, {"ir_size", digest.size}};
                     }
                 }
-                if (file_data)
+                if (file_data || structural)
                 {
                     inventory += std::to_string(patch.file_data.size()) + "\n";
                     for (const auto pc : patch.file_data)
+                    {
+                        inventory += std::to_string(pc) + "\n";
+                    }
+                }
+                if (structural)
+                {
+                    inventory += std::to_string(retired.size()) + "\n";
+                    for (const auto& [pc, owner] : retired)
+                    {
+                        inventory += std::to_string(pc) + " " + std::to_string(owner) + "\n";
+                    }
+                    inventory += std::to_string(patch.structure->padding.size()) + "\n";
+                    for (const auto pc : patch.structure->padding)
                     {
                         inventory += std::to_string(pc) + "\n";
                     }

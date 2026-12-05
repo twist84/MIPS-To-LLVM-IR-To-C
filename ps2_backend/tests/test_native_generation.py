@@ -626,6 +626,8 @@ def main():
             shutil.copyfile(tools / name, data_tools / name)
         data_manifest = data_workspace / "common/ps2_patch_data_words.json"
         data_manifest.parent.mkdir()
+        shutil.copyfile(ROOT / "common/ps2_patch_structural_rewrites.json",
+                        data_manifest.parent / "ps2_patch_structural_rewrites.json")
         data_manifest.write_text(json.dumps({"schema": "ps2-file-data-words-v1",
             "images": {digest(elf): {"original_words": {"0x001000E0": "0x3f800000"}}}}),
             encoding="utf-8")
@@ -842,6 +844,105 @@ def main():
             assert result.returncode != 0, result
             assert not (refused / "runner.log").exists()
         table_pnach.write_bytes(table_raw)
+        # Manifest-bound structural split with a borrowed trampoline.
+        # Use an independent source fixture; do not add synthetic entries
+        # to the retail certificate inventory.
+        import ee_patch_structure
+        structure_root = root / "structural"
+        structure_root.mkdir()
+        structure_elf = structure_root / "original.elf"
+        make_elf(structure_elf)
+        structure_image = bytearray(structure_elf.read_bytes())
+        structure_words = {
+            8: 0x03e08021, 12: 0x0c040010, 16: 0,
+            20: 0x0c04001c, 24: 0, 28: 0x0200f821, 32: 0x03e00008, 36: 0,
+            64: 0x24020007, 68: 0x24420001, 72: 0x24420001, 76: 0x24420001,
+            80: 0x24420001, 84: 0x24420001, 88: 0x03e00008, 92: 0,
+            112: 0x24420001, 116: 0, 120: 0x03e00008, 124: 0,
+        }
+        for offset, word in structure_words.items():
+            struct.pack_into("<I", structure_image, 0x100 + offset, word)
+        structure_elf.write_bytes(structure_image)
+        structure_ir = structure_root / "ee/ir"
+        run([recomp, structure_elf, structure_ir])
+        structure_meta = structure_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(structure_meta, structure_elf)
+        structure_metadata = json.loads(structure_meta.read_text(encoding="utf-8"))
+        structure_hashes = {fn["ir_path"]: digest(structure_ir / fn["ir_path"])
+                            for fn in structure_metadata["functions"]}
+        shared_ee_ir.publish(structure_meta, run_game.ir_generation_inputs(structure_elf, source),
+                             structure_hashes)
+        structure_cache = structure_root / "cache"
+        structure_cache.mkdir()
+        structure_generation = structure_cache / "generation-base"
+        run([cli, "prepare-generation", structure_elf, structure_meta, recomp, source, tools, compiler,
+             structure_generation, 0, 2])
+        run([cli, "activate-generation", structure_elf, structure_meta, recomp, source, tools, compiler,
+             structure_cache, 0, structure_generation.name, digest(structure_generation / "generation.json")])
+        structure_patches = structure_root / "patches"
+        structure_patches.mkdir()
+        _, structure_identity = game_identity(structure_elf)
+        structure_pnach = structure_patches / (structure_identity["crc"] + ".pnach")
+        structure_changes = {0x100040: 0x03e00008, 0x100044: 0x24020007,
+                             0x100048: 0x03e00008, 0x10004c: 0x24420002,
+                             0x100050: 0x24420001, 0x100054: 0x0804001e,
+                             0x100058: 0, 0x10005c: 0, 0x100070: 0x08040014}
+        structure_raw = ("[split]\n" + "".join(
+            f"patch=1,EE,{pc:08X},word,{word:08X}\n" for pc, word in sorted(structure_changes.items())
+        )).encode("ascii")
+        structure_pnach.write_bytes(structure_raw)
+        structure_projection, structure_projected = project.projection_report(
+            bytes(structure_image), parse_pnach(structure_raw), ["split"], normalize=True, project=True)
+        structure_manifest = data_manifest.parent / "ps2_patch_structural_rewrites.json"
+        retail_manifest = structure_manifest.read_bytes()
+        manifest = {"schema": "ps2-structural-rewrites-v1", "images": {digest(structure_elf): [{
+            "owner": "0x00100040", "helper": "0x00100048", "tail": "0x00100050",
+            "tail_end": "0x0010005c", "end": "0x00100060", "hook_owner": "0x00100070",
+            "hook_pc": "0x00100070", "hook_old_word": "0x24420001",
+            "original_blocks": ["0x00100040"],
+            "original_sha256": hashlib.sha256(structure_image[0x140:0x160]).hexdigest(),
+            "variants": {hashlib.sha256(structure_projected[0x140:0x160]).hexdigest(): {
+                "hook_word": "0x08040014", "borrow_tail": True}}
+        }]}}
+        structure_manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        structure_reference = structure_root / "python-structure"
+        old_workspace = ee_patch_structure.WORKSPACE_DIR
+        try:
+            ee_patch_structure.WORKSPACE_DIR = data_workspace
+            structure_records = stage_replacements(structure_reference, structure_projected,
+                structure_projection, structure_metadata, recomp, run, original=bytes(structure_image),
+                allow_injected=True)
+        finally:
+            ee_patch_structure.WORKSPACE_DIR = old_workspace
+        assert [r["entry"] for r in structure_records] == [0x100040, 0x100048, 0x100070]
+        structure_args = [cli, "run-active-jit", structure_elf, structure_meta, recomp, source, data_tools,
+                          compiler, structure_cache, 0, runner, digest(runner)]
+        structure_session = structure_root / "native-structure"
+        structural = json.loads(run([*structure_args, structure_session, 16, 120000,
+            structure_patches, digest(structure_pnach), bridge, digest(bridge), "split"]))
+        structural_stage = structure_session / "projected/admission"
+        assert structural["code_patch"]["structural_manifest_sha256"] == digest(structure_manifest)
+        assert structural["projected_link"]["lowered_functions"] == 3
+        assert structural["projected_link"]["linked_functions"] == 0
+        assert not structural["timed_out"] and structural["exit_code"] not in (1, 2)
+        assert (structural_stage / "inventory.txt").read_bytes() == (structure_reference / "inventory.txt").read_bytes()
+        assert (structure_session / "code-vsync.txt").read_bytes() == (structure_reference / "vsync.txt").read_bytes()
+        for record in structure_records:
+            name = f"owner-{record['entry']:08x}"
+            assert digest(structural_stage / name / "module.ll") == record["ir_sha256"]
+            assert (structural_stage / name / "plan.txt").read_bytes().split() == (
+                structure_reference / name / "plan.txt").read_bytes().split()
+            assert (structural_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
+        for label, raw in (("unknown-variant", structure_raw.replace(b"24420002", b"24420003")),
+                           ("wrong-hook", structure_raw.replace(b"08040014", b"08040015")),
+                           ("partial-mask", structure_raw.replace(b"0010005C,word,00000000",
+                                                                  b"0010005C,byte,00000000"))):
+            structure_pnach.write_bytes(raw)
+            refused = structure_root / ("denied-" + label)
+            result = subprocess.run([str(x) for x in [*structure_args, refused, 16, 120000,
+                structure_patches, digest(structure_pnach), bridge, digest(bridge), "split"]], capture_output=True)
+            assert result.returncode != 0 and not refused.exists(), result
+        structure_manifest.write_bytes(retail_manifest)
         execute(session, ok=False)
         # Corrupt provenance history without changing the ELF or IR.
         stale = json.loads(original_provenance)
