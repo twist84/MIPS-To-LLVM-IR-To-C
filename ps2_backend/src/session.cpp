@@ -21,6 +21,17 @@ namespace ps2_backend
             return std::string(reinterpret_cast<const char*>(value.data()), value.size());
         }
 
+        std::filesystem::path from_utf8(std::string_view raw)
+        {
+            std::u8string value;
+            value.reserve(raw.size());
+            for (unsigned char ch : raw)
+            {
+                value.push_back(static_cast<char8_t>(ch));
+            }
+            return std::filesystem::path(value);
+        }
+
         std::string_view trim(std::string_view value)
         {
             const auto first = value.find_first_not_of(" \t\r\n\v\f");
@@ -59,7 +70,7 @@ namespace ps2_backend
             {
                 throw std::runtime_error("required path is empty");
             }
-            auto path = std::filesystem::u8path(raw);
+            auto path = from_utf8(raw);
             if (raw.front() == '~')
             {
                 if (raw.size() == 1)
@@ -72,7 +83,7 @@ namespace ps2_backend
 #endif
                 )
                 {
-                    path = home_directory() / std::filesystem::u8path(raw.substr(2));
+                    path = home_directory() / from_utf8(raw.substr(2));
                 }
                 else
                 {
@@ -208,7 +219,7 @@ namespace ps2_backend
         {
             const auto& raw = get(key);
             const auto& initial = defaults.at(key);
-            if (raw == initial || raw == utf8_path(root / std::filesystem::u8path(initial)))
+            if (raw == initial || raw == utf8_path(root / from_utf8(initial)))
             {
                 return std::filesystem::weakly_canonical(canonical);
             }
