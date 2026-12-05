@@ -264,6 +264,42 @@ class PatchJitTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unowned"):
             replacement_owners(metadata, modified, allow_injected=True)
 
+    def test_structural_split_and_borrowed_trampoline(self):
+        from ee_patch_structure import certify_split_record
+        from prepare_ee_patch_jit import (owner_inventory, certify_replacement,
+                                          patch_reserved_words)
+        inventory = owner_inventory({"function_count": 2, "functions": [
+            function(0x1000, [0x1000, 0x1004, 0x1008, 0x100c], [0x1000]),
+            function(0x2000, list(range(0x2000, 0x2020, 4)), [0x2000, 0x2010])]})
+        structure = {"owner": 0x2000, "roots": {0x2000: {0x2000, 0x2004},
+                                               0x2008: {0x2008, 0x200c}},
+                     "hook_owner": 0x1000, "hook_pc": 0x1000,
+                     "borrowed": {0x2014, 0x2018, 0x201c}, "padding": set(),
+                     "original_blocks": {0x2000, 0x2010}}
+        helper = {"entry": 0x2008, "words": [(0x2008, 1), (0x200c, 2)],
+                  "blocks": [0x2008]}
+        self.assertEqual(certify_split_record(helper, 0x2008, structure, inventory), {0x2008})
+        with self.assertRaisesRegex(ValueError, "coverage differs"):
+            certify_split_record(dict(helper, words=helper["words"] + [(0x2010, 0)]),
+                                 0x2008, structure, inventory)
+        def row(old, new):
+            return {"old_word": hex(old), "new_word": hex(new), "timing": 1}
+        rows = {0x1000: row(0x3c044380, 0x08000805),
+                0x2014: row(1, 0x3c044380), 0x2018: row(2, 0x08000402),
+                0x201c: row(3, 0)}
+        original = {0x1000, 0x1004, 0x1008, 0x100c}
+        record = {"words": [(pc, 0) for pc in sorted(original | structure["borrowed"])],
+                  "blocks": [0x1000, 0x1008, 0x2014]}
+        self.assertEqual(certify_replacement(0x1000, record, original, {0x1000},
+                                             rows, inventory, allow_injected=True,
+                                             structure=structure), {0x1008, 0x2014})
+        with self.assertRaisesRegex(ValueError, "zero span"):
+            certify_replacement(0x1000, record, original, {0x1000},
+                                rows, inventory, allow_injected=True)
+        self.assertEqual(patch_reserved_words([dict(helper, retired_blocks=[0x2010],
+                                                     retired_padding=[0x201c])]),
+                         {0x2008, 0x200c, 0x2010, 0x201c})
+
     def test_certified_file_backed_data(self):
         from prepare_ee_patch_jit import (certified_file_data, owner_inventory,
                                           known_file_data_words)

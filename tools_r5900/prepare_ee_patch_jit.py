@@ -24,6 +24,7 @@ from project_ps2_patches import identity, projection_report
 from r5900_layout import RUNTIME_DIR, WORKSPACE_DIR, canonical_ee, game_identity
 from common.ps2_patches import discover_pnach, parse_pnach
 from ps2_patch_catalogue import partition_mixed_selection
+from ee_patch_structure import certified_structure, certify_split_record
 
 
 def pcs(function, key):
@@ -237,17 +238,21 @@ def straight_injected_word(value, *, wrapper=False):
     return False
 
 
-def validate_zero_span(rows, extra, all_words, target):
+def validate_zero_span(rows, extra, all_words, target, *, borrowed=()):
+    borrowed = set(borrowed)
+    if borrowed and extra != borrowed:
+        raise ValueError("borrowed trampoline does not cover the certified span")
     if (not extra or target != min(extra) or len(extra) < 3 or len(extra) > 64 or
             extra != set(range(target, max(extra) + 4, 4)) or
-            any(pc in all_words or pc not in rows or
-                int(rows[pc]["old_word"], 0) != 0 or rows[pc]["timing"] != 1 for pc in extra)):
+            any(pc not in rows or rows[pc]["timing"] != 1 or
+                (pc not in borrowed and (pc in all_words or int(rows[pc]["old_word"], 0) != 0))
+                for pc in extra)):
         raise ValueError("injected code is not an explicitly patched unowned zero span")
 
 
-def injected_span(rows, extra, all_words, target, resume, *, wrapper=False):
+def injected_span(rows, extra, all_words, target, resume, *, wrapper=False, borrowed=()):
     """Explicit bounded, originally zero, straight-line J-tail caves."""
-    validate_zero_span(rows, extra, all_words, target)
+    validate_zero_span(rows, extra, all_words, target, borrowed=borrowed)
     tail = max(extra) - 4
     word = lambda pc: int(rows[pc]["new_word"], 0)
     if direct_target(tail, word(tail), 2) != resume or (
@@ -316,7 +321,7 @@ def certify_conditional_wrapper(record, entry, calls, rows, inventory):
 
 
 def certify_replacement(entry, record, original_words, original_blocks, rows, inventory,
-                        *, allow_injected):
+                        *, allow_injected, structure=None):
     _, all_blocks, all_words = inventory
     actual_words = {pc for pc, _ in record["words"]}
     actual_blocks = set(record["blocks"])
@@ -338,7 +343,9 @@ def certify_replacement(entry, record, original_words, original_blocks, rows, in
         raise ValueError("expanded owner requires one direct injection redirection")
     source, target = candidates[0]
     resume = source + 8
-    injected_span(rows, extra, all_words, target, resume)
+    borrowed = (structure["borrowed"] if structure and
+                entry == structure["hook_owner"] and source == structure["hook_pc"] else set())
+    injected_span(rows, extra, all_words, target, resume, borrowed=borrowed)
     displaced = int(rows[source]["old_word"], 0)
     replacement = int(rows[target]["new_word"], 0)
     # A fade hook may replace the displaced LUI's immediate rather than
@@ -573,6 +580,9 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
                                        if int(row["address"], 0) not in file_data])
     rows = {int(row["address"], 0): row for row in code_receipt["writes"]}
     changed = {pc for pc, row in rows.items() if int(row["old_word"], 0) != int(row["new_word"], 0)}
+    structure = certified_structure(original, projected, code_receipt, inventory)
+    if structure and not allow_injected:
+        raise ValueError("structural rewrite requires restart-only Hybrid JIT")
     wrappers = wrapper_candidates(rows, inventory, changed) if allow_injected else {}
     folder.mkdir()
     image = folder / "projected.elf"
@@ -583,7 +593,8 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
                         if allow_jump_tables else ([], set()))
     owners = replacement_owners(metadata, code_receipt, inventory=inventory, allow_injected=allow_injected,
                                 certified_missing=certified)
-    if len(owners) + len(wrappers) + len(pairs) > 128:
+    split_helpers = len(structure["roots"]) - 1 if structure else 0
+    if len(owners) + len(wrappers) + len(pairs) + split_helpers > 128:
         raise ValueError("replacement owner budget exceeded")
     # Local word reader only; never persist these patched words in the
     # original discovery journal. The dummy metadata path has no cache.
@@ -619,26 +630,52 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
 
     for function, original_words, original_blocks in owners:
         entry = int(function["vaddr"], 0)
+        if structure and entry == structure["owner"]:
+            for root in sorted(structure["roots"]):
+                record = lift(root)
+                new_blocks = certify_split_record(record, root, structure, inventory)
+                append(record, entry, new_blocks)
+            continue
         record = lift(entry)
         new_blocks = certify_replacement(entry, record, original_words, original_blocks, rows,
-                                         inventory, allow_injected=allow_injected)
+                                         inventory, allow_injected=allow_injected, structure=structure)
         append(record, entry, new_blocks)
     for entry, old_target in sorted(wrappers.items()):
         record = lift(entry)
         new_blocks = certify_wrapper(record, entry, old_target, rows, inventory)
         restrict_plan(record, new_blocks)
         append(record, 0, new_blocks)
+    retired, padding = {}, set()
+    if structure:
+        owner = structure["owner"]
+        split = [r for r in records if r["original_owner"] == owner]
+        if {r["entry"] for r in split} != structure["roots"].keys():
+            raise ValueError("structural rewrite split roots differ")
+        if structure["borrowed"]:
+            hooks = [r for r in records if r["entry"] == structure["hook_owner"]]
+            if len(hooks) != 1 or not structure["borrowed"] <= {pc for pc, _ in hooks[0]["words"]}:
+                raise ValueError("structural rewrite borrowed tail was not lifted")
+        padding = structure["padding"]
+        if padding & patch_reserved_words(records):
+            raise ValueError("structural rewrite padding is still executable")
+        retired = {pc: owner for pc in structure["original_blocks"] - published}
+        if owner in retired:
+            raise ValueError("structural rewrite retires the original function entry")
+        primary = next(r for r in split if r["entry"] == owner)
+        primary["retired_blocks"] = sorted(retired)
+        primary["retired_padding"] = sorted(padding)
+        covered.update(padding & changed)
     if covered != changed:
         raise ValueError("patch includes uncovered changed instruction words: " +
                          ", ".join(f"0x{pc:08x}" for pc in sorted(changed - covered)))
     records.sort(key=lambda record: record["entry"])
     certify_boot_owners(receipt, records)
-    expanded = bool(file_data) or any(record["new_blocks"] for record in records)
+    expanded = bool(file_data or structure) or any(record["new_blocks"] for record in records)
     # V1 retains exact owners; V2/V3 carry new/paired dispatch entries.
     # V4 also declares disjoint authenticated file-backed data words.
     paired = any("original_pair" in record for record in records)
-    magic = ("EE_PATCH_JIT_V4" if file_data else "EE_PATCH_JIT_V3" if paired else
-             "EE_PATCH_JIT_V2" if expanded else "EE_PATCH_JIT_V1")
+    magic = ("EE_PATCH_JIT_V5" if structure else "EE_PATCH_JIT_V4" if file_data else
+             "EE_PATCH_JIT_V3" if paired else "EE_PATCH_JIT_V2" if expanded else "EE_PATCH_JIT_V1")
     body = magic + "\n" + str(len(records)) + "\n"
     for record in records:
         body += str(record["entry"])
@@ -646,11 +683,14 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
             new = record["new_blocks"]
             body += f" {record['original_owner']} {len(new)}"
             body += "".join(f" {pc}" for pc in new)
-            if paired or file_data:
+            if paired or file_data or structure:
                 body += f" {int('original_pair' in record)}"
         body += "\n"
-    if file_data:
+    if file_data or structure:
         body += str(len(file_data)) + "\n" + "".join(f"{pc}\n" for pc in sorted(file_data))
+    if structure:
+        body += str(len(retired)) + "\n" + "".join(f"{pc} {owner}\n" for pc, owner in sorted(retired.items()))
+        body += str(len(padding)) + "\n" + "".join(f"{pc}\n" for pc in sorted(padding))
     (folder / "inventory.txt").write_text(body, encoding="ascii", newline="\n")
     masks = {int(span["address"], 0): int(span["byte_mask"], 0)
              for span in receipt["executable_spans"]}
@@ -694,6 +734,8 @@ STAGE_TOOLING = (
     "tools_r5900/probe_ee_patch_jit.py",
     "tools_r5900/project_ps2_patches.py",
     "tools_r5900/ps2_patch_catalogue.py",
+    "tools_r5900/ee_patch_structure.py",
+    "common/ps2_patch_structural_rewrites.json",
     "tools_r5900/audit_ps2_patch_gameplay.py",
     "tools_r5900/audit_ps2_patch_ir.py",
     "tools_r5900/compare_ps2_patch_ir.py",
@@ -938,8 +980,10 @@ def authenticate_native(elf, work, recomp, runner, bridge):
 
 
 def patch_reserved_words(records):
-    return {pc for record in records for arm in (record, record.get("original_pair", {}))
-            for pc, _ in arm.get("words", ())}
+    return ({pc for record in records for arm in (record, record.get("original_pair", {}))
+             for pc, _ in arm.get("words", ())} |
+            {pc for record in records for key in ("retired_blocks", "retired_padding")
+             for pc in record.get(key, ())})
 
 
 def ordinary_discovery_record(record, reserved):
@@ -1374,10 +1418,12 @@ def main():
             recomp_hash = shared_ir.digest(recomp)
             addresses = [row["address"] for row in receipt["writes"]]
             metadata, hashes, _ = production_inventory(elf, game, sources, recomp_hash, addresses)
-            file_data = certified_file_data(receipt, owner_inventory(metadata))
-            if file_data and (not args.allow_injected or args.use_overlay or args.build_overlay or
-                              args.live_control_kind or args.toggle_field or args.data_toggle_field):
-                raise ValueError("file-backed data selections require restart-only Hybrid JIT")
+            inventory = owner_inventory(metadata)
+            file_data = certified_file_data(receipt, inventory)
+            structure = certified_structure(data, projected, receipt, inventory)
+            if (file_data or structure) and (not args.allow_injected or args.use_overlay or args.build_overlay or
+                                           args.live_control_kind or args.toggle_field or args.data_toggle_field):
+                raise ValueError("file-backed data or structural selections require restart-only Hybrid JIT")
             # Refuse unsafe RAM groups before any expensive case lifting.
             initial_data_plan = combined_data_plan(data, patch, args.group, args.data_group,
                                                    metadata, [], partition_mixed=args.partition_mixed)
@@ -1512,7 +1558,8 @@ def main():
                 print(json.dumps({"schema": "ee-patch-jit-preflight-v1", "projection": receipt,
                                   "recompiler_sha256": recomp_hash, "ir_sources": sources,
                                   "aot_modules": len(hashes), "replacement_count": len(records),
-                                  "untouched_modules": len(hashes) - sum(r["original_owner"] != 0 for r in records),
+                                  "untouched_modules": len(hashes) - len({r["original_owner"] for r in records
+                                                                            if r["original_owner"] != 0}),
                                   "injected_entry_count": sum(r["original_owner"] == 0 and "original_pair" not in r for r in records),
                                   "paired_case_count": sum("original_pair" in r for r in records),
                                   "replacements": records, "staging_bytes": staging_bytes,
@@ -1526,6 +1573,7 @@ def main():
                                   "data_groups": args.data_group,
                                   "mixed_groups": mixed_groups,
                                   "file_backed_data_words": [f"0x{pc:08X}" for pc in sorted(file_data)],
+                                  "structural_rewrite": bool(structure),
                                   "data_plan_sha256": hashlib.sha256(data_plan).hexdigest() if data_plan else None,
                                   "ordinary_discovery_budget": args.discover_misses,
                                   "live_control_kind": args.live_control_kind,
