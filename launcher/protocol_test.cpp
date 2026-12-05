@@ -1,6 +1,7 @@
 #include "protocol.h"
 #include "settings.h"
 #include "log_buffer.h"
+#include "live_patch_control.h"
 
 #include <iostream>
 
@@ -8,13 +9,13 @@ int main()
 {
     using namespace launcher;
     const std::string key = std::string(64, 'a') + ":" + std::string(64, 'b');
-    const std::string header = "MIPS_PATCH_CATALOGUE_V2\n" + key + "\n";
-    const std::string row = "54657374\tmixed\t198\t21:9\t414243\t1\t353a4f74686572\n";
+    const std::string header = "MIPS_PATCH_CATALOGUE_V3\n" + key + "\n";
+    const std::string row = "54657374\tmixed\t198\t21:9\t414243\t1\t353a4f74686572\t1\n";
     std::istringstream valid(header + row + "END\n");
     const auto catalogue = parse_catalogue(valid);
     if (!catalogue || catalogue->key != key || catalogue->groups.size() != 1 ||
         catalogue->groups[0].name != "Test" || catalogue->groups[0].writes != 198 ||
-        catalogue->groups[0].description != "ABC" || !catalogue->groups[0].boot ||
+        catalogue->groups[0].description != "ABC" || !catalogue->groups[0].boot || !catalogue->groups[0].restart_only ||
         !contains_name(catalogue->groups[0].incompatible, "Other") ||
         quote_argument(L"") != L"\"\"" ||
         quote_argument(L"a b") != L"\"a b\"" ||
@@ -41,6 +42,27 @@ int main()
         unpack_names("4:abc") || unpack_names("0:") || unpack_names("x:a"))
     {
         return 1;
+    }
+    const std::string live_header = "MIPS_LIVE_GROUPS_V1\n3\n";
+    const std::string live_rows = "41\t1\texecutable\t4f4b\n42\t2\tram\t\n43\t0\tram\t\n";
+    std::istringstream live(live_header + live_rows + "END\n");
+    const auto live_catalogue = parse_live_catalogue(live, {"A", "B", "C"});
+    std::istringstream ack("3\n"), bad_ack("3"), too_large("4294967296\n");
+    if (!live_catalogue || live_catalogue->allowed != 3 ||
+        live_catalogue->groups.at("C").bit != 0 || read_live_ack(ack) != 3 ||
+        read_live_ack(bad_ack) || read_live_ack(too_large))
+    {
+        return 1;
+    }
+    for (const auto& bad : {live_header + "41\t1\texecutable\t\n42\t1\tram\t\n43\t0\tram\t\nEND\n",
+                            live_header + live_rows + "END\nextra\n",
+                            live_header + live_rows + "44\t0\tram\t\nEND\n"})
+    {
+        std::istringstream input(bad);
+        if (parse_live_catalogue(input, {"A", "B", "C"}))
+        {
+            return 1;
+        }
     }
     const t_settings saved{{"disc", "C:\\Games\\Test"}, {"scale", "4"}, {"empty", ""}};
     std::stringstream settings;

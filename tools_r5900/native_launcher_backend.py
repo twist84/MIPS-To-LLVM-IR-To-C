@@ -10,8 +10,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
-from ps2_patch_catalogue import inspect_catalogue, preview_selection, incompatible_video_groups
+from ps2_patch_catalogue import (CONSOLIDATED_VIDEO_GROUPS, inspect_catalogue,
+                                 preview_selection, incompatible_video_groups)
+from ps2_live_group_control import c_live_group_control
 from resolve_ps2_boot import resolve_boot_elf
 from r5900_layout import WORKSPACE_DIR
 
@@ -35,7 +38,7 @@ PATCH_MODES = {
 def catalogue_lines(catalogue):
     boot_groups = {group.name for group in catalogue.patch.groups
                    if any(write.timing == 0 for write in group.writes)}
-    yield "MIPS_PATCH_CATALOGUE_V2"
+    yield "MIPS_PATCH_CATALOGUE_V3"
     yield catalogue.key
     for row in catalogue.groups:
         meta = row["metadata"]
@@ -46,7 +49,8 @@ def catalogue_lines(catalogue):
                               for ch in meta.get("description", ""))
         yield "\t".join((field(name), row["kind"], str(row["write_count"]),
                          meta.get("gsaspectratio", ""), field(description),
-                         str(int(name in boot_groups)), field(pack_names(incompatible_video_groups(name)))))
+                         str(int(name in boot_groups)), field(pack_names(incompatible_video_groups(name))),
+                         str(int(row["kind"] == "mixed" or name in CONSOLIDATED_VIDEO_GROUPS))))
     yield "END"
 
 
@@ -81,7 +85,8 @@ def legacy_settings_lines(saved):
     values["idle_skip"] = str(int(saved.get("hybrid_idle", True) is True))
     values["embed"] = str(int(saved.get("embed_game_window", True) is True))
     # Preserve the exact authenticated selection and its launch mode.
-    mode = PATCH_MODES.get(saved.get("patch_launch_mode"))
+    legacy_mode = saved.get("patch_launch_mode")
+    mode = PATCH_MODES.get(legacy_mode) if isinstance(legacy_mode, str) else None
     if mode:
         values["patch_mode"] = mode
         values["prepare_missing"] = str(int(saved.get("patch_prepare_missing") is True))
@@ -124,10 +129,58 @@ def patched_command(args, catalogue, disc, env):
         if args.patch_mode != "authenticated":
             raise ValueError("Only Authenticated mode prepares missing full pairs")
         command.append("--prepare-missing")
+    if getattr(args, "live_session", None):
+        if (args.patch_mode not in ("hybrid-jit", "sparse-aot") or args.discover_misses or
+                any(row["name"] in selected["groups"] and
+                    (row["kind"] == "mixed" or row["name"] in CONSOLIDATED_VIDEO_GROUPS)
+                    for row in catalogue.groups)):
+            raise ValueError("Live controls require isolated, non-structural groups and zero discovery")
+        root = args.live_session.absolute()
+        folder = root / "control"
+        if (root.resolve(strict=True) != root or folder.resolve(strict=True) != folder or
+                not folder.is_dir() or any(folder.iterdir()) or set(root.iterdir()) != {folder}):
+            raise ValueError("Live control requires a fresh session directory")
+        command += ["--live-control-kind", "groups", "--live-control-dir", str(folder)]
     command.extend("--group=" + name for name in selected["groups"])
     if args.memcard:
         command += ["--memcard", env["PS2_MEMCARD"]]
     return command
+
+
+def live_catalogue_lines(control):
+    if control.pending or control.active != control.allowed:
+        raise ValueError("Initial live group state has not been acknowledged")
+    yield "MIPS_LIVE_GROUPS_V1"
+    yield str(control.allowed)
+    for name, row in control.groups.items():
+        reason = "".join(ch if ord(ch) >= 32 and ord(ch) != 127 else " " for ch in row["reason"])
+        yield "\t".join((field(name), str(row["bit"]), row["kind"], field(reason)))
+    yield "END"
+
+
+def run_live_supervisor(command, env, session, names):
+    root = session.absolute()
+    control = c_live_group_control(root / "control", names)
+    target = root / "native-groups.txt"
+    temporary = root / "native-groups.tmp"
+    with subprocess.Popen(command, cwd=WORKSPACE_DIR, env=env) as process:
+        while process.poll() is None:
+            try:
+                if control.poll():
+                    payload = "\n".join(live_catalogue_lines(control)) + "\n"
+                    temporary.write_text(payload, encoding="utf-8", newline="\n")
+                    temporary.rename(target)
+                    break
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                print("Native live controls disabled:", error, flush=True)
+                try:
+                    temporary.write_text("REFUSED\n", encoding="utf-8", newline="\n")
+                    temporary.rename(target)
+                except OSError:
+                    pass
+                break
+            time.sleep(0.05)
+        return process.wait()
 
 
 def main():
@@ -142,6 +195,7 @@ def main():
     parser.add_argument("--group", action="append", default=[])
     parser.add_argument("--patch-mode", choices=tuple(PATCH_MODES.values()), default="hybrid-jit")
     parser.add_argument("--prepare-missing", action="store_true")
+    parser.add_argument("--live-session", type=Path)
     parser.add_argument("--catalogue-key")
     parser.add_argument("--aspect", choices=("4:3", "16:9", "21:9", "32:9", "native", "1:1"), default="4:3")
     parser.add_argument("--scale", choices=("1", "2", "3", "4"), default="1")
@@ -189,7 +243,7 @@ def main():
                 raise ValueError("ELF or PNACH changed; refresh the patch catalogue")
             command = patched_command(args, catalogue, disc, env)
         else:
-            if args.catalogue_key or args.prepare_missing:
+            if args.catalogue_key or args.prepare_missing or args.live_session:
                 raise ValueError("Patched launch requires selected groups")
             # Fixed batch arguments only; user paths travel through the
             # existing environment protocol, not a generated shell command.
@@ -197,7 +251,10 @@ def main():
                        PS2_SPEED_PERCENT=args.speed, PRECOMPILE_ALL="1",
                        MAX_REPLAY_DISPATCHES="4294967295", BOOT_TIMEOUT_SECONDS="86400")
             command = ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", "--full", "--neutral"]
-        result = subprocess.call(command, cwd=WORKSPACE_DIR, env=env)
+        if args.live_session:
+            result = run_live_supervisor(command, env, args.live_session, args.group)
+        else:
+            result = subprocess.call(command, cwd=WORKSPACE_DIR, env=env)
         print(f"Native launcher: supervisor exited {result} (0x{result & 0xffffffff:08X})", flush=True)
         return result
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:

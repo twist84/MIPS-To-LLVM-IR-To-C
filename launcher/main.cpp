@@ -9,6 +9,7 @@
 #include "viewport_win32.h"
 #include "live_resize_win32.h"
 #include "log_buffer.h"
+#include "live_patch_control.h"
 
 #include <algorithm>
 #include <array>
@@ -232,8 +233,19 @@ namespace
                 else
                 {
                     m_running = false;
+                    m_live.reset();
+                    m_live_requested.clear();
                     m_viewport.reset();
                     m_status = "Session exited: " + std::to_string(*code);
+                }
+            }
+            if (m_running)
+            {
+                m_live.poll();
+                if (!m_live_requested.empty())
+                {
+                    m_live.request(m_live_requested);
+                    m_live_requested.clear();
                 }
             }
             if (m_running && m_embed)
@@ -373,6 +385,8 @@ namespace
         {
             if (m_running && m_embed && m_viewport.request_close(m_process))
             {
+                m_live.suspend();
+                m_live_requested.clear();
                 m_status = "Requested graceful game close.";
             }
             else
@@ -475,6 +489,22 @@ namespace
                 return "Retained optimized mode requires executable and RAM groups and a memory card.";
             }
             return {};
+        }
+
+        bool live_eligible() const
+        {
+            if (m_saved_groups.empty() || m_patch_mode > 1 || m_discovery != 0)
+            {
+                return false;
+            }
+            for (const auto& group : m_catalogue.groups)
+            {
+                if (is_selected(group.name) && group.restart_only)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         void toggle_group(const launcher::s_patch_group& group)
@@ -608,9 +638,11 @@ namespace
                 m_prepare_missing = !m_prepare_missing;
             }
             const auto error = selection_error();
-            const auto summary = m_saved_groups.empty() ? std::string("Unpatched launch") :
+            const auto summary = m_running && m_live.active() ? m_live.status() :
+                m_saved_groups.empty() ? std::string("Unpatched launch") :
                 std::to_string(m_saved_groups.size()) + " selected | " + patch_mode_labels[m_patch_mode] +
-                " | " + (error.empty() ? "Authentication at launch; restart required" : error);
+                " | " + (error.empty() ? (live_eligible() ? "Live capability verified at launch" :
+                    "Authentication at launch; restart required") : error);
             clipped_text(summary, 20, 168, width - 40, 26, 16, muted);
             const int top = 202;
             const int count = static_cast<int>(m_catalogue.groups.size());
@@ -628,16 +660,17 @@ namespace
             draw_text("Group", 28, top + 6, 16, muted);
             draw_text("Kind / writes", kind_x, top + 6, 16, muted);
             draw_text("Aspect", aspect_x, top + 6, 16, muted);
-            draw_text("Description", description_x, top + 6, 16, muted);
+            draw_text(m_running ? "Live status" : "Description", description_x, top + 6, 16, muted);
             for (int i = m_scroll; i < std::min(count, m_scroll + visible); ++i)
             {
                 const auto& group = m_catalogue.groups[static_cast<std::size_t>(i)];
                 const int row_y = top + 30 + (i - m_scroll) * 29;
                 const Rectangle rect{20, static_cast<float>(row_y), static_cast<float>(width - 40), 29};
                 const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
-                const bool available = supported(group);
-                const bool checked = m_saved_key == m_catalogue.key && is_selected(group.name);
-                if (checked || (hover && available && idle))
+                const bool available = idle ? supported(group) : m_running && m_live.can_toggle(group.name);
+                const bool checked = m_running && m_live.active() ? m_live.checked(group.name) :
+                    m_saved_key == m_catalogue.key && is_selected(group.name);
+                if (checked || (hover && available))
                 {
                     DrawRectangleRec(rect, accent);
                 }
@@ -656,12 +689,21 @@ namespace
                 clipped_text(group.kind + " / " + std::to_string(group.writes), kind_x,
                              row_y + 5, 145, 24, 16, color);
                 clipped_text(group.aspect, aspect_x, row_y + 5, 75, 24, 16, color);
-                clipped_text(group.description, description_x, row_y + 5, width - description_x - 25,
-                             24, 16, color);
-                if (accept_ui_input && hover && available && idle && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                const auto description = m_running ? (m_live.active() ? m_live.reason(group.name) :
+                    std::string("Restart required")) : group.description;
+                clipped_text(description, description_x, row_y + 5, width - description_x - 25,
+                              24, 16, color);
+                if (accept_ui_input && hover && available && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
                 {
                     m_selected = i;
-                    toggle_group(group);
+                    if (idle)
+                    {
+                        toggle_group(group);
+                    }
+                    else
+                    {
+                        m_live_requested = group.name;
+                    }
                 }
             }
             const int details_y = top + table_height + 12;
@@ -1000,6 +1042,19 @@ namespace
                 args.insert(args.end(), {"--parent-hwnd", m_viewport.handle_string()});
                 trace("Embedded viewport prepared; HWND=" + m_viewport.handle_string());
             }
+            m_live.reset();
+            m_live_requested.clear();
+            if (live_eligible())
+            {
+                if (!m_live.begin(m_session_dir, m_saved_groups))
+                {
+                    m_viewport.reset();
+                    m_status = "Could not prepare a fresh live patch session.";
+                    return;
+                }
+                const auto path = m_live.path().u8string();
+                args.insert(args.end(), {"--live-session", std::string(path.begin(), path.end())});
+            }
             open_log(m_session_dir / "session.log");
             trace(m_embed ? "Starting embedded session." : "Starting separate-window session.");
             if (m_process.start(args, m_log, m_status))
@@ -1012,6 +1067,7 @@ namespace
             else
             {
                 trace(m_status);
+                m_live.reset();
             }
         }
 
@@ -1228,6 +1284,8 @@ namespace
 
         launcher::c_viewport m_viewport;
         launcher::c_process m_process;
+        launcher::c_live_patch_control m_live;
+        std::string m_live_requested;
         launcher::s_catalogue m_catalogue;
         std::string m_python = "python.exe";
         std::string m_disc = "PS2_GAME";

@@ -8,6 +8,9 @@ sys.path.insert(0, str(ROOT / "tools_r5900"))
 from native_launcher_backend import catalogue_lines, legacy_settings_lines, pack_names, patched_command
 from unittest.mock import patch
 import tempfile
+import json
+from ps2_live_group_control import c_live_group_control
+from native_launcher_backend import live_catalogue_lines
 
 
 class NativeLauncherBackendTests(unittest.TestCase):
@@ -18,8 +21,8 @@ class NativeLauncherBackendTests(unittest.TestCase):
         ], patch=SimpleNamespace(groups=[SimpleNamespace(name="Video 21:9",
                      writes=[SimpleNamespace(timing=0)])]))
         self.assertEqual(list(catalogue_lines(catalogue)), [
-            "MIPS_PATCH_CATALOGUE_V2", catalogue.key,
-            "566964656f2032313a39\tmixed\t198\t21:9\t412042\t1\t", "END",
+            "MIPS_PATCH_CATALOGUE_V3", catalogue.key,
+            "566964656f2032313a39\tmixed\t198\t21:9\t412042\t1\t\t1", "END",
         ])
         catalogue.groups[0]["name"] = "invalid\nname"
         with self.assertRaises(ValueError):
@@ -53,6 +56,32 @@ class NativeLauncherBackendTests(unittest.TestCase):
                     self.assertEqual("--prepare-missing" in command, mode == "authenticated")
                     self.assertEqual(env["EE_WEBGPU_ASPECT"], "16:9")
                 self.assertEqual(preview.call_count, 4)
+
+    def test_live_metadata_requires_exact_initial_ack(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            control = c_live_group_control(root, ["A", "B"])
+            with self.assertRaises(ValueError):
+                list(live_catalogue_lines(control))
+            (root / "groups.json").write_text(json.dumps({
+                "schema": "ee-patch-groups-v1", "allowed": 1,
+                "groups": [{"name": "A", "bit": 1, "kind": "executable", "reason": "OK"},
+                           {"name": "B", "bit": 0, "kind": "ram", "reason": "Restart"}],
+            }), encoding="utf-8")
+            (root / "ack-0.txt").write_bytes(b"0\n")
+            with self.assertRaises(ValueError):
+                control.poll()
+            (root / "ack-0.txt").write_bytes(b"1\n")
+            self.assertTrue(control.poll())
+            self.assertEqual(list(live_catalogue_lines(control)), [
+                "MIPS_LIVE_GROUPS_V1", "1", "41\t1\texecutable\t4f4b",
+                "42\t0\tram\t52657374617274", "END"])
+            control.request("A", False)
+            self.assertEqual((root / "request-1.txt").read_bytes(), b"0\n")
+            with self.assertRaises(ValueError):
+                control.request("A", True)
+            (root / "ack-1.txt").write_bytes(b"0\n")
+            self.assertTrue(control.poll())
 
     def test_legacy_settings_migration(self):
         lines = list(legacy_settings_lines({

@@ -52,4 +52,9 @@ Optimized (retained). Authenticated mode optionally prepares a missing full pair
 Unpatched clears the selection. All patched sessions re-inspect the exact ELF and
 PNACH, validate the complete selection, and use the existing authenticated
 supervisor. Optimized mode still requires its retained evidence and memory card.
-Live patch toggles are not yet available in this frontend.
+When ordinary discovery is zero and the selection is eligible for Hybrid JIT or
+Sparse AOT live control, a fresh session directory is created. The Patches tab
+shows the certified group capability and acknowledged active mask. Mixed groups
+and consolidated video presets remain restart-only. Only one mask request is
+outstanding; checkboxes do not change until the runner acknowledges the exact
+requested mask at VBlank. Live toggles never change the saved boot selection.

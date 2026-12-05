@@ -19,6 +19,7 @@ namespace launcher
         std::string description;
         unsigned writes{};
         bool boot{};
+        bool restart_only{};
         std::vector<std::string> incompatible;
     };
 
@@ -143,7 +144,7 @@ namespace launcher
             }
             return true;
         };
-        if (!read_line() || line != "MIPS_PATCH_CATALOGUE_V2" || !read_line())
+        if (!read_line() || line != "MIPS_PATCH_CATALOGUE_V3" || !read_line())
         {
             return std::nullopt;
         }
@@ -182,7 +183,7 @@ namespace launcher
                 }
                 rest.remove_prefix(tab + 1);
             }
-            if (fields.size() != 7 || result.groups.size() >= 4096)
+            if (fields.size() != 8 || result.groups.size() >= 4096)
             {
                 return std::nullopt;
             }
@@ -193,7 +194,8 @@ namespace launcher
             unsigned writes = 0;
             const auto count = std::from_chars(fields[2].data(), fields[2].data() + fields[2].size(), writes);
             if (!name || name->empty() || !description || !incompatible ||
-                (fields[5] != "0" && fields[5] != "1") || contains_name(*incompatible, *name) ||
+                (fields[5] != "0" && fields[5] != "1") ||
+                (fields[7] != "0" && fields[7] != "1") || contains_name(*incompatible, *name) ||
                 count.ec != std::errc{} ||
                 count.ptr != fields[2].data() + fields[2].size() ||
                 (fields[1] != "executable" && fields[1] != "ram" && fields[1] != "mixed" &&
@@ -211,7 +213,7 @@ namespace launcher
                 }
             }
             result.groups.push_back({*name, std::string(fields[1]), std::string(fields[3]),
-                                     *description, writes, fields[5] == "1", *incompatible});
+                                     *description, writes, fields[5] == "1", fields[7] == "1", *incompatible});
         }
         return std::nullopt; // Truncated catalogue.
     }
