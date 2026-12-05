@@ -30,6 +30,7 @@ def main():
     cli, recomp = (Path(p).resolve() for p in sys.argv[1:3])
     compiler = Path(sys.argv[3]).absolute()
     runner = Path(sys.argv[4]).resolve()
+    bridge = Path(sys.argv[5]).resolve()
     source = ROOT / "r5900"
     tools = ROOT / "tools_r5900"
 
@@ -307,6 +308,34 @@ def main():
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert actual_overlay[key] == expected_overlay[key], key
+        # ORC consumes the same owner inventory and exact-word plans,
+        # materializing only the changed IR through the native bridge.
+        jit_session = root / "jit-session"
+        jit_args = list(code_args)
+        jit_args[1] = "run-active-jit"
+        jit = json.loads(run([*jit_args, jit_session, 16, 120000, patches,
+                              digest(pnach), bridge, digest(bridge), "Code"]))
+        assert jit["code_patch"] == overlay["code_patch"]
+        assert jit["orc_bridge_sha256"] == digest(bridge)
+        assert jit["projected_link"]["jit"] and jit["projected_link"]["linked_functions"] == 0
+        assert not (jit_session / "projected/batch").exists()
+        assert not (jit_session / "projected/link").exists()
+        jit_stage = jit_session / "projected/admission"
+        assert (jit_stage / "inventory.txt").read_bytes() == (stage / "inventory.txt").read_bytes()
+        owner = "owner-00100040"
+        assert (jit_stage / owner / "plan.txt").read_bytes() == (stage / owner / "plan.txt").read_bytes()
+        assert (jit_stage / owner / "accepted.txt").read_bytes() == b"1048640\n"
+        assert digest(jit_stage / owner / "module.ll") == batch_hashes(overlay_session)["ee_fn_00100040"]
+        assert "EE patch JIT: 1 replacement owners prepared" in (jit_session / "runner.log").read_text(errors="replace")
+        assert not jit["timed_out"] and jit["exit_code"] == overlay["exit_code"]
+        actual_jit = json.loads((jit_session / "runner-report.json").read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual_jit[key] == actual_overlay[key], key
+        denied_bridge = root / "bad-bridge"
+        result = subprocess.run([str(x) for x in [*jit_args, denied_bridge, 16, 120000,
+            patches, digest(pnach), bridge, "0" * 64, "Code"]], capture_output=True)
+        assert result.returncode != 0 and not denied_bridge.exists()
         # A same-ownership edit outside the pilot's allowed opcode gate
         # must not enter sparse compilation.
         old_pnach = pnach.read_bytes()

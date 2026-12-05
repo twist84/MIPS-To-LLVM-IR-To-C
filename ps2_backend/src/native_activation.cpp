@@ -598,8 +598,9 @@ namespace ps2_backend
             const std::filesystem::path& recompiler, const std::filesystem::path& source,
             const std::filesystem::path& compiler, const std::filesystem::path& emitter,
             const std::filesystem::path& base, const std::filesystem::path& dest, unsigned profile, unsigned workers,
-            bool sparse, bool overlay)
+            bool sparse, bool overlay, bool jit)
         {
+            const bool partition = overlay || jit;
             const auto before = read_manifest(metadata);
             const auto& old = json_array(before.at("functions"));
             const auto affected = sparse ? sparse_patch_owners(patch, before) : std::set<std::uint32_t>{};
@@ -655,7 +656,7 @@ namespace ps2_backend
                 const auto& filename = json_text(fn.at("ir_path"));
                 if (sparse && !affected.contains(entry))
                 {
-                    if (overlay)
+                    if (partition)
                     {
                         continue;
                     }
@@ -691,7 +692,7 @@ namespace ps2_backend
                 next["elf"] = "../patched.elf";
             }
             next["functions"] = ordered;
-            if (overlay)
+            if (partition)
             {
                 next["entry_point"] = *affected.begin();
                 next["function_count"] = ordered.size();
@@ -707,36 +708,25 @@ namespace ps2_backend
             inputs << modules.dump(2) << '\n';
             inputs.close();
             require(static_cast<bool>(inputs), "projected input list write failed");
-            const auto batch_dir = dest / "batch";
-            const auto batch = emit_native_batch(manifest, batch_dir, emitter, profile, workers,
-                s_previous_batch{base / "batch", json_text(previous.at("batch_sha256"))});
-            const auto batch_hash = digest_regular_file(batch_dir / "native-batch.json").sha256;
-            require(!sparse || overlay || json_unsigned(batch.at("reused_objects")) >= old.size() - lowered,
-                "sparse patch did not reuse unchanged guest objects");
-            const auto linked = execute_data_link(normalized, batch_dir, batch_hash, source, compiler,
-                dest / "link", s_previous_batch{base / "link", json_text(previous.at("link_sha256"))}, paths);
-            require(patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256 &&
-                patch.receipt.at("metadata_sha256") == digest_regular_file(metadata).sha256 &&
-                linked.at("metadata_sha256") == digest_regular_file(normalized).sha256,
-                "projected link inputs changed");
-            const auto library = dest / "link" / from_utf8(json_text(linked.at("library")));
-            verify_digest(library, linked.at("library_sha256"), linked.at("library_size"));
             t_json admission = nullptr;
-            if (overlay)
+            if (partition)
             {
                 const auto stage = dest / "admission";
-                const auto native = dest / "native-overlay";
-                require(std::filesystem::create_directory(stage) &&
-                    std::filesystem::create_directory(native), "cannot reserve overlay directories");
-                const auto overlay_library = native / (std::string("projected") + utf8(library.extension()));
-                require(std::filesystem::copy_file(library, overlay_library), "overlay library copy failed");
-                verify_digest(overlay_library, linked.at("library_sha256"), linked.at("library_size"));
+                require(std::filesystem::create_directory(stage), "cannot reserve patch admission directory");
                 std::string inventory = "EE_PATCH_JIT_V1\n" + std::to_string(affected.size()) + "\n";
                 t_json plans = t_json::object();
+                // The original recompiler JSON has been replaced by this
+                // point. Use an owning index of the validated ordered rows.
+                std::map<std::uint32_t, const t_json*> admitted;
+                for (const auto& fn : ordered)
+                {
+                    require(admitted.emplace(patch_pc(fn.at("vaddr")), &fn).second,
+                        "duplicate admission entry");
+                }
                 for (const auto entry : affected)
                 {
                     inventory += std::to_string(entry) + "\n";
-                    const auto& fn = *by_entry.at(entry);
+                    const auto& fn = *admitted.at(entry);
                     std::set<std::uint32_t> words, blocks;
                     for (const auto& value : json_array(fn.at("owned_instruction_pcs")))
                     {
@@ -775,6 +765,18 @@ namespace ps2_backend
                     output.close();
                     require(static_cast<bool>(output), "overlay plan write failed");
                     plans[owner] = t_json{{"entry", entry}, {"sha256", digest_regular_file(plan).sha256}};
+                    if (jit)
+                    {
+                        const auto& module = paths.at(json_text(fn.at("ir_path")));
+                        const auto digest = digest_regular_file(module);
+                        require(digest.size > 0 && digest.size <= 16u * 1024u * 1024u,
+                            "JIT owner IR size exceeds bridge limits");
+                        const auto target = stage / owner / "module.ll";
+                        require(std::filesystem::copy_file(module, target), "JIT owner IR copy failed");
+                        verify_digest(target, t_json(digest.sha256), t_json(digest.size));
+                        plans[owner]["ir_sha256"] = digest.sha256;
+                        plans[owner]["ir_size"] = digest.size;
+                    }
                 }
                 const auto file = stage / "inventory.txt";
                 std::ofstream output(file, std::ios::binary);
@@ -782,13 +784,45 @@ namespace ps2_backend
                 output.close();
                 require(static_cast<bool>(output), "overlay inventory write failed");
                 admission = t_json{{"inventory_sha256", digest_regular_file(file).sha256},
-                    {"plans", plans}, {"library", utf8(overlay_library)}};
+                    {"plans", plans}};
+            }
+            if (jit)
+            {
+                require(patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256 &&
+                    patch.receipt.at("metadata_sha256") == digest_regular_file(metadata).sha256,
+                    "JIT patch inputs changed");
+                return t_json{{"library", nullptr}, {"metadata_sha256", digest_regular_file(normalized).sha256},
+                    {"sparse_lowering", true}, {"lowered_functions", lowered}, {"total_functions", old.size()},
+                    {"overlay", false}, {"jit", true}, {"linked_functions", 0}, {"admission", admission}};
+            }
+            const auto batch_dir = dest / "batch";
+            const auto batch = emit_native_batch(manifest, batch_dir, emitter, profile, workers,
+                s_previous_batch{base / "batch", json_text(previous.at("batch_sha256"))});
+            const auto batch_hash = digest_regular_file(batch_dir / "native-batch.json").sha256;
+            require(!sparse || overlay || json_unsigned(batch.at("reused_objects")) >= old.size() - lowered,
+                "sparse patch did not reuse unchanged guest objects");
+            const auto linked = execute_data_link(normalized, batch_dir, batch_hash, source, compiler,
+                dest / "link", s_previous_batch{base / "link", json_text(previous.at("link_sha256"))}, paths);
+            require(patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256 &&
+                patch.receipt.at("metadata_sha256") == digest_regular_file(metadata).sha256 &&
+                linked.at("metadata_sha256") == digest_regular_file(normalized).sha256,
+                "projected link inputs changed");
+            const auto library = dest / "link" / from_utf8(json_text(linked.at("library")));
+            verify_digest(library, linked.at("library_sha256"), linked.at("library_size"));
+            if (overlay)
+            {
+                const auto native = dest / "native-overlay";
+                require(std::filesystem::create_directory(native), "cannot reserve overlay library directory");
+                const auto overlay_library = native / (std::string("projected") + utf8(library.extension()));
+                require(std::filesystem::copy_file(library, overlay_library), "overlay library copy failed");
+                verify_digest(overlay_library, linked.at("library_sha256"), linked.at("library_size"));
+                admission["library"] = utf8(overlay_library);
             }
             return t_json{{"library", utf8(library)}, {"library_sha256", linked.at("library_sha256")},
                 {"library_size", linked.at("library_size")}, {"batch_sha256", batch_hash},
                 {"metadata_sha256", linked.at("metadata_sha256")},
                 {"sparse_lowering", sparse}, {"lowered_functions", lowered}, {"total_functions", old.size()},
-                {"overlay", overlay}, {"linked_functions", ordered.size()}, {"admission", admission},
+                {"overlay", overlay}, {"jit", false}, {"linked_functions", ordered.size()}, {"admission", admission},
                 {"link_sha256", digest_regular_file(dest / "link/native-link.json").sha256},
                 {"reused_guest_objects", batch.at("reused_objects")},
                 {"reused_runtime_objects", linked.at("reused_runtime_objects")}};
@@ -804,8 +838,16 @@ namespace ps2_backend
         const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
         unsigned miss_budget, unsigned workers, bool persist_discovery,
         const std::optional<s_data_patch_selection>& data_patch, bool executable_patch,
-        const std::optional<s_data_patch_selection>& combined_ram, bool sparse_patch, bool overlay_patch)
+        const std::optional<s_data_patch_selection>& combined_ram, bool sparse_patch, bool overlay_patch,
+        const std::optional<s_orc_bridge>& orc_bridge)
     {
+        require(!orc_bridge || (sparse_patch && !overlay_patch), "ORC requires isolated sparse patch preparation");
+        const auto bridge = orc_bridge ? std::filesystem::absolute(orc_bridge->library).lexically_normal() : std::filesystem::path{};
+        if (orc_bridge)
+        {
+            require(valid_sha256(orc_bridge->sha256) && digest_regular_file(bridge).sha256 == orc_bridge->sha256,
+                "ORC bridge digest differs");
+        }
         require(!overlay_patch || sparse_patch, "overlay requires sparse lowering");
         require(!sparse_patch || (executable_patch && !combined_ram), "sparse pilot is executable-only");
         require(!data_patch || (miss_budget == 0 && !persist_discovery), "patch session requires fixed generation");
@@ -904,15 +946,18 @@ namespace ps2_backend
             {
                 const auto base = cache / from_utf8(json_text(selection.at("pointer").at("generation")));
                 projected_link = link_code_patch(*code, metadata, recompiler, source, compiler, emitter,
-                    base, dest / "projected", profile, workers, sparse_patch, overlay_patch);
+                    base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value());
                 require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                     compiler, emitter, cache, profile, {}) == selection &&
                     prepare_code_patch(executable_elf, metadata, *data_patch).receipt == patch,
                     "original or projected patch inputs changed");
-                if (overlay_patch)
+                if (overlay_patch || orc_bridge)
                 {
                     request.arguments.push_back("--patch-vsync-jit=" + utf8(dest / "projected/admission"));
-                    request.arguments.push_back("--patch-aot-overlay=" + utf8(dest / "projected/native-overlay"));
+                    if (overlay_patch)
+                    {
+                        request.arguments.push_back("--patch-aot-overlay=" + utf8(dest / "projected/native-overlay"));
+                    }
                 }
                 else
                 {
@@ -931,25 +976,41 @@ namespace ps2_backend
             }
         }
         request.environment = {{"PS2_HOST_AUDIO", "0"}};
-        if (overlay_patch)
+        if (overlay_patch || orc_bridge)
         {
             request.environment["PS2_EE_DIRECT_DISPATCH"] = "1";
         }
+        if (orc_bridge)
+        {
+            request.environment["PS2_EE_JIT_LIBRARY"] = utf8(bridge);
+        }
         const auto validate_overlay = [&](bool acknowledged)
         {
-            if (overlay_patch)
+            if (overlay_patch || orc_bridge)
             {
                 const auto& admission = projected_link.at("admission");
                 const auto stage = dest / "projected/admission";
                 require(admission.at("inventory_sha256") == digest_regular_file(stage / "inventory.txt").sha256,
                     "overlay inventory changed");
-                verify_digest(from_utf8(json_text(admission.at("library"))),
-                    projected_link.at("library_sha256"), projected_link.at("library_size"));
+                if (overlay_patch)
+                {
+                    verify_digest(from_utf8(json_text(admission.at("library"))),
+                        projected_link.at("library_sha256"), projected_link.at("library_size"));
+                }
+                else
+                {
+                    require(digest_regular_file(bridge).sha256 == orc_bridge->sha256,
+                        "ORC bridge changed");
+                }
                 for (const auto& [name, record] : json_object(admission.at("plans")))
                 {
                     const auto folder = stage / from_utf8(name);
                     require(record.at("sha256") == digest_regular_file(folder / "plan.txt").sha256,
                         "overlay admission plan changed");
+                    if (orc_bridge)
+                    {
+                        verify_digest(folder / "module.ll", record.at("ir_sha256"), record.at("ir_size"));
+                    }
                     if (acknowledged)
                     {
                         const auto accepted = folder / "accepted.txt";
@@ -1099,15 +1160,19 @@ namespace ps2_backend
             }
             if (code)
             {
-                verify_digest(from_utf8(json_text(projected_link.at("library"))),
-                    projected_link.at("library_sha256"), projected_link.at("library_size"));
                 require(patch.at("projected_elf_sha256") == digest_regular_file(dest / "projected/patched.elf").sha256 &&
-                    projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256 &&
-                    projected_link.at("link_sha256") ==
-                    digest_regular_file(dest / "projected/link/native-link.json").sha256 &&
-                    projected_link.at("batch_sha256") ==
-                    digest_regular_file(dest / "projected/batch/native-batch.json").sha256,
-                    "projected patch receipts changed");
+                    projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256,
+                    "projected patch inputs changed");
+                if (!orc_bridge)
+                {
+                    verify_digest(from_utf8(json_text(projected_link.at("library"))),
+                        projected_link.at("library_sha256"), projected_link.at("library_size"));
+                    require(projected_link.at("link_sha256") ==
+                        digest_regular_file(dest / "projected/link/native-link.json").sha256 &&
+                        projected_link.at("batch_sha256") ==
+                        digest_regular_file(dest / "projected/batch/native-batch.json").sha256,
+                        "projected patch receipts changed");
+                }
             }
         }
         validate_overlay(!result.timed_out && result.exit_code != 1 && result.exit_code != 2);
@@ -1228,6 +1293,7 @@ namespace ps2_backend
             {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
             {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? ram_patch : patch},
             {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},
+            {"orc_bridge_sha256", orc_bridge ? t_json(orc_bridge->sha256) : t_json(nullptr)},
             {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
             {"runtime_launch_allowed", false}};
         const auto temporary = dest / "session.json.tmp";

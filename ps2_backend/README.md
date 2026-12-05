@@ -485,3 +485,20 @@ VBlank, so it does not establish active-overlay gameplay parity. The existing
 runtime objects are still copied into the sparse link, and both link scratch
 and private library are retained for diagnosis. Hybrid ORC, injected code,
 boot timing, broader opcodes and live group controls remain outstanding.
+
+## B7d-c3a: native ORC replacement admission pilot
+
+run-active-jit takes the run-active arguments plus PATCH_DIRECTORY,
+PATCH_SHA256, BRIDGE, BRIDGE_SHA256 and explicit executable groups.
+The same conservative sparse owner gate and exact-word plan builder as
+sparse AOT are used, but no projected guest object batch or native library
+is linked: only affected IR is copied into the runner's private owner
+folders. The existing LLVM 22 ORC bridge materializes it. Bridge, IR and
+plan identities are rechecked and runner admission acknowledgements are
+verified. Corrects sparse AOT's dangling metadata pointer by deriving
+admission from the independently retained validated ordered rows.
+CI builds the existing ORC bridge and compares admission plans, projected
+IR hashes and bounded reports against sparse AOT. This is not yet full
+Hybrid JIT feature parity: only timing-1 ADDIU immediate replacements,
+no injected or structural patches, mixed groups, ordinary discovery during
+patched execution, or durable native JIT object caching in this pilot.

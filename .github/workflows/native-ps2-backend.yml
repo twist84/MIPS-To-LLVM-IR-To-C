@@ -82,7 +82,7 @@ jobs:
         run: |
           cmake -S . -B build-ps2-backend-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF \
-            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON \
+            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON \
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
           cmake --build build-ps2-backend-llvm --parallel 2
       - name: Link and execute native object fixtures
@@ -91,7 +91,7 @@ jobs:
         run: |
           cmake -S . -B build-ps2-backend-recomp -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DBUILD_TESTING=OFF
           cmake --build build-ps2-backend-recomp --parallel 2 --target ee_recomp ee_game_runner
-          python3 ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli build-ps2-backend-recomp/r5900/ee_recomp "$(command -v clang++-22)" build-ps2-backend-recomp/r5900/ee_game_runner
+          python3 ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli build-ps2-backend-recomp/r5900/ee_recomp "$(command -v clang++-22)" build-ps2-backend-recomp/r5900/ee_game_runner build-ps2-backend-llvm/ee_orc/libee_orc_native.so
 
   llvm-windows:
     needs: opt-in
@@ -143,7 +143,7 @@ jobs:
             "-DCMAKE_C_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang.exe" `
             "-DCMAKE_CXX_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" `
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF `
-            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON `
+            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON `
             "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-ps2-backend-llvm --parallel 2
@@ -157,4 +157,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-ps2-backend-recomp --parallel 2 --target ee_recomp ee_game_runner
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli.exe build-ps2-backend-recomp/r5900/ee_recomp.exe "$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" build-ps2-backend-recomp/r5900/ee_game_runner.exe
+          python ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli.exe build-ps2-backend-recomp/r5900/ee_recomp.exe "$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" build-ps2-backend-recomp/r5900/ee_game_runner.exe build-ps2-backend-llvm/ee_orc/ee_orc_native.dll
