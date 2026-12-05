@@ -1,4 +1,5 @@
 """Differential source identities and strict read-only cache verification."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -105,8 +106,20 @@ def main():
                            ("ir_sources", {})):
             write(cache, dict(snapshot, **{key: value}))
             invoke("verify-translation", args, False)
-        legacy_host = {k: sorted(host.legacy[k])[0] if k in host.legacy else v for k, v in host.items()}
-        legacy_guest = {k: sorted(guest.legacy[k])[0] if k in guest.legacy else v for k, v in guest.items()}
+        # A mixed LF/CRLF historical byte hash cannot be inferred from
+        # a later uniform checkout. Check that exact refusal against Python.
+        mixed_hash = hashlib.sha256(files["include/ee/guest.h"]).hexdigest()
+        current_host, current_guest = maps()
+        invalid_host = dict(host, **{"include/ee/guest.h": mixed_hash})
+        assert not reference.shared_ir.matching_sources(invalid_host, current_host)
+        write(cache, dict(snapshot, inputs=invalid_host))
+        invoke("verify-translation", args, False)
+        legacy_host = {k: sorted(current_host.legacy[k])[0] if k in current_host.legacy else v
+                       for k, v in current_host.items()}
+        legacy_guest = {k: sorted(current_guest.legacy[k])[0] if k in current_guest.legacy else v
+                        for k, v in current_guest.items()}
+        assert reference.shared_ir.matching_sources(legacy_host, current_host)
+        assert reference.shared_ir.matching_sources(legacy_guest, current_guest)
         write(cache, dict(snapshot, inputs=legacy_host, ir_sources=legacy_guest))
         assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
         cache.write_bytes(before[cache])
