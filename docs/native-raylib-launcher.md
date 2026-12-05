@@ -58,3 +58,14 @@ shows the certified group capability and acknowledged active mask. Mixed groups
 and consolidated video presets remain restart-only. Only one mask request is
 outstanding; checkboxes do not change until the runner acknowledges the exact
 requested mask at VBlank. Live toggles never change the saved boot selection.
+
+### Runtime and diagnostic settings
+
+The scrollable Runtime and Diagnostics tabs expose the legacy unpatched session,
+input, cache expansion, execution limit, IOP AOT/capture, tracing and dump controls.
+The same headless option validator is shared by both frontends. The native default
+remains full replay with the existing long dispatch and timeout limits. Unpatched
+ORC JIT requires Full replay, the game window, cache-miss resume and fast overlays.
+Headless modes do not attach a renderer HWND. Patched modes retain the authenticated
+supervisor's runtime configuration. Scheduled patch toggles are available on the
+Performance tab and are incompatible with acknowledged live control.

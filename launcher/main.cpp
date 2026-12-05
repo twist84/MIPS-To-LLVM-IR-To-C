@@ -10,6 +10,7 @@
 #include "live_resize_win32.h"
 #include "log_buffer.h"
 #include "live_patch_control.h"
+#include "runtime_settings.h"
 
 #include <algorithm>
 #include <array>
@@ -233,6 +234,7 @@ namespace
                 else
                 {
                     m_running = false;
+                    m_session_embedded = false;
                     m_live.reset();
                     m_live_requested.clear();
                     m_viewport.reset();
@@ -248,7 +250,7 @@ namespace
                     m_live_requested.clear();
                 }
             }
-            if (m_running && m_embed)
+            if (m_running && m_session_embedded)
             {
                 const bool connected = m_viewport.connected();
                 m_viewport.update(m_process, m_status);
@@ -283,8 +285,8 @@ namespace
                 return;
             }
             if (!m_viewport.layout(20, 168, width - 40, std::max(1, height - 236),
-                                   width, height, m_running && m_embed && m_tab == 1) &&
-                m_running && m_embed && !m_layout_failed)
+                                   width, height, m_running && m_session_embedded && m_tab == 1) &&
+                m_running && m_session_embedded && !m_layout_failed)
             {
                 trace("Viewport layout failed.");
                 m_layout_failed = true;
@@ -301,13 +303,16 @@ namespace
             ClearBackground(background);
             draw_text("Native PS2 Launcher", 20, 18, 26, ink);
             draw_text("Native frontend  |  raylib / WebGPU", 20, 50, 16, muted);
-            constexpr const char* tabs[] = {"Game", "Game view", "Patches", "Performance", "Output"};
-            for (int i = 0; i < 5; ++i)
+            constexpr const char* tabs[] = {"Game", "Game view", "Patches", "Performance",
+                                             "Runtime", "Diagnostics", "Output"};
+            constexpr int tab_ids[] = {0, 1, 2, 3, 5, 6, 4};
+            const float tab_width = static_cast<float>(width - 40) / 7.0f;
+            for (int i = 0; i < 7; ++i)
             {
-                if (button({20.0f + static_cast<float>(i * 152), 78, 144, 33},
-                           tabs[i], true, m_tab == i))
+                if (button({20.0f + static_cast<float>(i) * tab_width, 78, tab_width - 8.0f, 33},
+                           tabs[i], true, m_tab == tab_ids[i]))
                 {
-                    m_tab = i;
+                    m_tab = tab_ids[i];
                     m_focus = -1;
                 }
             }
@@ -329,13 +334,17 @@ namespace
             {
                 draw_performance(idle);
             }
+            else if (m_tab == 5 || m_tab == 6)
+            {
+                draw_runtime_options(width, footer, idle, m_tab - 5);
+            }
             else
             {
                 draw_log(20, 125, width - 40, footer - 136);
             }
             DrawRectangle(0, footer - 5, width, 57, background);
             if (button({20, static_cast<float>(footer), 126, 34}, idle ? "Launch" : "Close game",
-                       idle || (m_running && m_embed && m_viewport.connected())))
+                       idle || (m_running && m_session_embedded && m_viewport.connected())))
             {
                 if (idle)
                 {
@@ -383,7 +392,7 @@ namespace
 
         void request_exit()
         {
-            if (m_running && m_embed && m_viewport.request_close(m_process))
+            if (m_running && m_session_embedded && m_viewport.request_close(m_process))
             {
                 m_live.suspend();
                 m_live_requested.clear();
@@ -493,7 +502,8 @@ namespace
 
         bool live_eligible() const
         {
-            if (m_saved_groups.empty() || m_patch_mode > 1 || m_discovery != 0)
+            if (m_saved_groups.empty() || m_patch_mode > 1 || m_discovery != 0 ||
+                !m_runtime_options.at("hybrid_toggle").empty() || !m_runtime_options.at("hybrid_data_toggle").empty())
             {
                 return false;
             }
@@ -602,13 +612,13 @@ namespace
         void draw_game_view(int width, int footer)
         {
             if (button({20, 125, 150, 32}, m_viewport.fullscreen() ? "Restore window" : "Fullscreen",
-                       m_running && m_embed && m_viewport.connected()))
+                       m_running && m_session_embedded && m_viewport.connected()))
             {
                 m_fullscreen_requested = true;
             }
             draw_text("F11 toggles fullscreen while the game or launcher has focus.", 184, 133, 16, muted);
             DrawRectangle(20, 168, width - 40, std::max(1, footer - 184), BLACK);
-            if (!m_running || !m_embed)
+            if (!m_running || !m_session_embedded)
             {
                 draw_text(m_running ? "Game runs in a separate window." : "Launch a game to begin.",
                           40, 188, 18, muted);
@@ -639,7 +649,8 @@ namespace
             }
             const auto error = selection_error();
             const auto summary = m_running && m_live.active() ? m_live.status() :
-                m_saved_groups.empty() ? std::string("Unpatched launch") :
+                m_saved_groups.empty() ? std::string(runtime_enabled("unpatched_orc") ?
+                    "Unpatched ORC JIT launch" : "Unpatched launch") :
                 std::to_string(m_saved_groups.size()) + " selected | " + patch_mode_labels[m_patch_mode] +
                 " | " + (error.empty() ? (live_eligible() ? "Live capability verified at launch" :
                     "Authentication at launch; restart required") : error);
@@ -776,7 +787,151 @@ namespace
             {
                 m_idle_skip = !m_idle_skip;
             }
-            draw_text("Additional runtime and diagnostic controls are being migrated.", 20, 405, 16, muted);
+            draw_text("Scheduled patch toggles (comma-separated VBlank fields)", 20, 405, 16, muted);
+            edit("Executable toggle fields", m_runtime_options.at("hybrid_toggle"), 200, 438,
+                 GetScreenWidth() - 280, idle, 240);
+            edit("RAM toggle fields", m_runtime_options.at("hybrid_data_toggle"), 201, 478,
+                 GetScreenWidth() - 280, idle, 240);
+            draw_text("Scheduled toggles require an eligible selection and zero discovery.",
+                      20, 524, 16, muted);
+        }
+
+        bool runtime_enabled(const char* key) const
+        {
+            return m_runtime_options.at(key) == "1";
+        }
+
+        template <std::size_t N>
+        void cycle_option(std::string& value, const char* const (&choices)[N])
+        {
+            const auto found = std::find(std::begin(choices), std::end(choices), value);
+            const auto index = found == std::end(choices) ? 0u :
+                (static_cast<std::size_t>(found - std::begin(choices)) + 1u) % N;
+            value = choices[index];
+        }
+
+        void set_session_limits(const std::string& mode)
+        {
+            const std::string limit = mode == "Quick probe" ? "100000" :
+                mode == "Matched neutral/Cross" ? "6000000" :
+                mode == "Full replay" ? "4294967295" : "";
+            m_runtime_options.at("numeric_max_expansion_dispatches") = limit;
+            m_runtime_options.at("numeric_max_replay_dispatches") = limit;
+            m_runtime_options.at("numeric_boot_timeout_seconds") =
+                mode == "Quick probe" ? "120" : mode == "Matched neutral/Cross" ? "600" :
+                mode == "Full replay" ? "86400" : "";
+        }
+
+        void draw_runtime_options(int width, int footer, bool idle, int page)
+        {
+            draw_text(page == 0 ? "Session and runtime" : "Diagnostics and capture", 20, 125, 22, ink);
+            draw_text("Unpatched sessions only. Patched launches retain their authenticated runtime settings.",
+                      20, 157, 16, muted);
+            auto& scroll = m_runtime_scroll[static_cast<std::size_t>(page)];
+            int count = 0;
+            for (const auto& option : launcher::runtime_options)
+            {
+                if (option.page == page)
+                {
+                    ++count;
+                }
+            }
+            const int top = 195;
+            const int visible = std::max(1, (footer - top - 6) / 38);
+            const int maximum = std::max(0, count - visible);
+            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
+                {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(footer - top)}))
+            {
+                const int wheel = static_cast<int>(GetMouseWheelMove());
+                if (wheel)
+                {
+                    scroll -= wheel;
+                    m_focus = -1;
+                }
+            }
+            if (button({static_cast<float>(width - 112), 125, 40, 30}, "-", scroll > 0))
+            {
+                --scroll;
+                m_focus = -1;
+            }
+            if (button({static_cast<float>(width - 64), 125, 40, 30}, "+", scroll < maximum))
+            {
+                ++scroll;
+                m_focus = -1;
+            }
+            scroll = std::clamp(scroll, 0, maximum);
+            const auto position = std::to_string(scroll + 1) + "-" +
+                std::to_string(std::min(count, scroll + visible)) + " / " + std::to_string(count);
+            draw_text(position, width - 250, 132, 16, muted);
+            int index = 0;
+            int id = 300;
+            for (const auto& option : launcher::runtime_options)
+            {
+                ++id;
+                if (option.page != page)
+                {
+                    continue;
+                }
+                const int row = index++ - scroll;
+                if (row < 0 || row >= visible)
+                {
+                    continue;
+                }
+                const int y = top + row * 38;
+                auto& value = m_runtime_options.at(option.key);
+                const auto kind = option.kind;
+                using enum launcher::e_runtime_option;
+                if (kind == toggle || kind == session || kind == pad)
+                {
+                    clipped_text(option.label, 20, y + 7, 244, 24, 16, muted);
+                    const auto label = kind == toggle ? std::string(value == "1" ? "On" : "Off") : value;
+                    if (button({270, static_cast<float>(y), 250, 29}, label.c_str(), idle,
+                               kind == toggle && value == "1"))
+                    {
+                        if (kind == toggle)
+                        {
+                            value = value == "1" ? "0" : "1";
+                        }
+                        else if (kind == session)
+                        {
+                            cycle_option(value, launcher::session_modes);
+                            set_session_limits(value);
+                        }
+                        else
+                        {
+                            cycle_option(value, launcher::pad_modes);
+                        }
+                    }
+                }
+                else
+                {
+                    const bool path = kind == directory || kind == file || kind == either;
+                    const int buttons = kind == either ? 200 : path ? 100 : 0;
+                    const int input_width = width - 290 - buttons;
+                    edit(option.label, value, id, y, input_width, idle, 250);
+                    if (path)
+                    {
+                        const float x = static_cast<float>(270 + input_width);
+                        if (button({x + 4, static_cast<float>(y), 94, 29},
+                                   kind == either ? "Folder" : "Browse", idle))
+                        {
+                            if (const auto selected = launcher::browse_path(GetWindowHandle(), kind != file, value))
+                            {
+                                value = *selected;
+                            }
+                            m_focus = -1;
+                        }
+                        if (kind == either && button({x + 104, static_cast<float>(y), 94, 29}, "File", idle))
+                        {
+                            if (const auto selected = launcher::browse_path(GetWindowHandle(), false, value))
+                            {
+                                value = *selected;
+                            }
+                            m_focus = -1;
+                        }
+                    }
+                }
+            }
         }
 
         void apply_settings(const launcher::t_settings& settings)
@@ -788,6 +943,7 @@ namespace
                     value = found->second;
                 }
             };
+            m_runtime_options = launcher::restore_runtime_settings(settings);
             read("python", m_python);
             read("disc", m_disc);
             read("patch", m_patch);
@@ -854,7 +1010,7 @@ namespace
             {
                 return false;
             }
-            const launcher::t_settings settings{
+            launcher::t_settings settings{
                 {"python", m_python}, {"disc", m_disc}, {"patch", m_patch}, {"runner", m_runner},
                 {"bridge", m_bridge}, {"card", m_card}, {"aspect", m_aspect},
                 {"scale", std::to_string(m_scale)}, {"upscale", std::to_string(m_upscale)},
@@ -863,6 +1019,7 @@ namespace
                 {"patch_key", m_saved_key}, {"patch_groups", packed},
                 {"patch_mode", patch_modes[m_patch_mode]}, {"prepare_missing", std::to_string(m_prepare_missing)},
                 {"embed", std::to_string(m_embed)}};
+            settings.insert(m_runtime_options.begin(), m_runtime_options.end());
             const auto temporary = m_session_dir / "settings.tmp";
             {
                 std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
@@ -886,10 +1043,12 @@ namespace
             }
         }
 
-        void edit(const char* label, std::string& value, int id, int y, int width, bool enabled)
+        void edit(const char* label, std::string& value, int id, int y, int width, bool enabled,
+                  int label_width = 170)
         {
-            draw_text(label, 20, y + 7, 16, muted);
-            const Rectangle rect{190, static_cast<float>(y), static_cast<float>(width), 29};
+            clipped_text(label, 20, y + 7, label_width - 8, 24, 16, muted);
+            const Rectangle rect{static_cast<float>(20 + label_width), static_cast<float>(y),
+                                 static_cast<float>(width), 29};
             const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
             if (accept_ui_input && enabled && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
@@ -944,7 +1103,7 @@ namespace
                     }
                 }
             }
-            clipped_text(value, 198, y + 7, width - 16, 20, 16, ink);
+            clipped_text(value, 28 + label_width, y + 7, width - 16, 20, 16, ink);
         }
 
         std::vector<std::string> command(const char* action) const
@@ -1016,13 +1175,33 @@ namespace
                         args.push_back("--group=" + group.name);
                     }
                 }
+                if (m_patch_mode <= 1)
+                {
+                    args.insert(args.end(), {"--toggle-fields", m_runtime_options.at("hybrid_toggle"),
+                        "--data-toggle-fields", m_runtime_options.at("hybrid_data_toggle")});
+                }
+            }
+            else
+            {
+                for (const auto& [key, value] : m_runtime_options)
+                {
+                    args.push_back("--runtime-option=" + key + "=" + value);
+                }
+                if (runtime_enabled("unpatched_orc"))
+                {
+                    args.insert(args.end(), {"--bridge", m_bridge});
+                }
             }
             if (!save_settings())
             {
                 m_status = "Could not save settings; launch refused.";
                 return;
             }
-            if (m_embed)
+            const auto& mode = m_runtime_options.at("session_mode");
+            const bool graphical = !m_saved_groups.empty() ||
+                (runtime_enabled("window") && (mode == "Full replay" || mode == "Automatic"));
+            m_session_embedded = m_embed && graphical;
+            if (m_session_embedded)
             {
                 if (!m_viewport.ready())
                 {
@@ -1056,13 +1235,13 @@ namespace
                 args.insert(args.end(), {"--live-session", std::string(path.begin(), path.end())});
             }
             open_log(m_session_dir / "session.log");
-            trace(m_embed ? "Starting embedded session." : "Starting separate-window session.");
+            trace(m_session_embedded ? "Starting embedded session." : "Starting non-embedded session.");
             if (m_process.start(args, m_log, m_status))
             {
                 trace("Supervisor started.");
                 m_status = "Session running; see live log.";
                 m_running = true;
-                m_tab = m_embed ? 1 : 4;
+                m_tab = m_session_embedded ? 1 : 4;
             }
             else
             {
@@ -1328,6 +1507,9 @@ namespace
         bool m_idle_skip = true;
         bool m_importing{};
         bool m_embed = true;
+        bool m_session_embedded{};
+        launcher::t_settings m_runtime_options = launcher::runtime_defaults();
+        std::array<int, 2> m_runtime_scroll{};
         bool m_running{};
         bool m_launch_requested{};
         bool m_fullscreen_requested{};

@@ -16,7 +16,11 @@ from ps2_patch_catalogue import (CONSOLIDATED_VIDEO_GROUPS, inspect_catalogue,
                                  preview_selection, incompatible_video_groups)
 from ps2_live_group_control import c_live_group_control
 from resolve_ps2_boot import resolve_boot_elf
-from r5900_layout import WORKSPACE_DIR
+from r5900_layout import WORKSPACE_DIR, game_directory, game_runtime_dir
+from ps2_launcher_options import (SESSION_MODES, PAD_PROFILES, NUMERIC_SETTINGS,
+                                  DIAGNOSTIC_SETTINGS, RUNTIME_SETTINGS, RUNTIME_GATED_FIELDS,
+                                  launcher_options, configure_unpatched_jit, prepare_runtime_outputs,
+                                  parse_hybrid_fields)
 
 
 def field(value):
@@ -33,6 +37,171 @@ PATCH_MODES = {
     "Hybrid JIT": "hybrid-jit",
     "Sparse AOT": "sparse-aot",
 }
+
+
+NATIVE_RUNTIME_DEFAULTS = {
+    "session_mode": "Full replay",
+    "pad_profile": "Neutral",
+    "unpatched_orc": "0",
+    "window": "1",
+    "snapshot": "1",
+    "accept_ir": "0",
+    "cache_miss_resume": "1",
+    "precompile_all": "1",
+    "fast_overlays": "1",
+    "runtime_idle_skip": "1",
+    "numeric_ps2_pad0_cross_first_poll": "200",
+    "numeric_ps2_pad0_cross_poll_count": "8",
+    "runtime_pad_script": "200:8:cross",
+    "numeric_max_expansion_dispatches": "4294967295",
+    "numeric_max_replay_dispatches": "4294967295",
+    "numeric_boot_timeout_seconds": "86400",
+    "numeric_expansion_passes": "8",
+    "numeric_expansion_per_pass": "128",
+    "numeric_emit_jobs": "",
+    "numeric_sif_poll_limit": "2048",
+    "numeric_loop_yield_resumes": "16",
+    "runtime_iop_aot_enabled": "0",
+    "runtime_iop_aot": "generated/iop/aot/modules",
+    "runtime_iop_capture_enabled": "0",
+    "runtime_iop_capture": "generated/iop/capture",
+    "runtime_iop_verify": "0",
+    "runtime_trace_ipu": "0",
+    "runtime_trace_cdvd": "0",
+    "runtime_trace_rpc_reject": "0",
+    "runtime_trace_iop_threads": "0",
+    "runtime_trace_iop_sema_enabled": "0",
+    "runtime_trace_iop_sema": "128",
+    "runtime_trace_rpc_args_enabled": "0",
+    "runtime_trace_rpc_args": "0x80000593",
+    "runtime_frame_dir_enabled": "0",
+    "runtime_frame_dir": "runtime/frames",
+    "runtime_frame_interval": "60",
+    "runtime_dump_ram_enabled": "0",
+    "runtime_dump_ram": "runtime/ee-ram.bin",
+    "numeric_ps2_dispatch_trace_every": "1024",
+    "numeric_ps2_report_snapshot_ms": "2000",
+    "diagnostic_ps2_watch_word": "",
+    "diagnostic_ps2_trace_store": "",
+    "diagnostic_ps2_trace_v0": "",
+    "hybrid_toggle": "",
+    "hybrid_data_toggle": "",
+}
+NATIVE_RUNTIME_TOGGLES = frozenset((
+    "unpatched_orc",
+    "window",
+    "snapshot",
+    "accept_ir",
+    "cache_miss_resume",
+    "precompile_all",
+    "fast_overlays",
+    "runtime_idle_skip",
+    "runtime_iop_aot_enabled",
+    "runtime_iop_capture_enabled",
+    "runtime_iop_verify",
+    "runtime_trace_ipu",
+    "runtime_trace_cdvd",
+    "runtime_trace_rpc_reject",
+    "runtime_trace_iop_threads",
+    "runtime_trace_iop_sema_enabled",
+    "runtime_trace_rpc_args_enabled",
+    "runtime_frame_dir_enabled",
+    "runtime_dump_ram_enabled",
+))
+
+
+def parse_runtime_options(options):
+    result = dict(NATIVE_RUNTIME_DEFAULTS)
+    seen = set()
+    for option in options:
+        key, separator, value = option.partition("=")
+        if (not separator or key not in result or key in seen or
+                len(value.encode("utf-8")) > 8192 or
+                any(ord(ch) < 32 or ord(ch) == 127 for ch in value) or
+                (key in NATIVE_RUNTIME_TOGGLES and value not in ("0", "1"))):
+            raise ValueError("Invalid native runtime option: " + key)
+        seen.add(key)
+        result[key] = value
+    if result["session_mode"] not in SESSION_MODES or result["pad_profile"] not in PAD_PROFILES:
+        raise ValueError("Invalid native session or input profile")
+    return result
+
+
+def migrate_runtime_options(saved, values):
+    numeric = saved.get("numeric")
+    diagnostics = saved.get("diagnostics")
+    legacy_names = {"session_mode": "mode", "pad_profile": "pad"}
+    for key in NATIVE_RUNTIME_DEFAULTS:
+        if key == "unpatched_orc":
+            values[key] = str(int(saved.get("patch_launch_mode") == "Unpatched (ORC JIT)"))
+            continue
+        if key.startswith("numeric_"):
+            env_key = key[8:].upper()
+            raw = numeric.get(env_key) if isinstance(numeric, dict) else None
+            if raw is None and env_key in ("MAX_EXPANSION_DISPATCHES", "MAX_REPLAY_DISPATCHES"):
+                raw = numeric.get("MAX_DISPATCHES") if isinstance(numeric, dict) else None
+        elif key.startswith("diagnostic_"):
+            label = next((label for label, (env_key, _) in DIAGNOSTIC_SETTINGS.items()
+                          if env_key.lower() == key[11:]), None)
+            raw = diagnostics.get(label) if isinstance(diagnostics, dict) else None
+        elif key.startswith("runtime_"):
+            old = key[8:]
+            raw = saved.get(old)
+            if old.endswith("_enabled") and raw is None and old[:-8] in RUNTIME_GATED_FIELDS:
+                previous = saved.get(old[:-8])
+                raw = isinstance(previous, str) and bool(previous.strip())
+        else:
+            raw = saved.get(legacy_names.get(key, key))
+        if key in NATIVE_RUNTIME_TOGGLES:
+            if type(raw) is bool:
+                values[key] = str(int(raw))
+        elif isinstance(raw, str) and len(raw.encode("utf-8")) <= 8192 and not any(
+                ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+            if key == "session_mode" and raw not in SESSION_MODES:
+                continue
+            if key == "pad_profile" and raw not in PAD_PROFILES:
+                continue
+            values[key] = raw
+
+
+def unpatched_command(args, disc, elf, env):
+    values = parse_runtime_options(args.runtime_option)
+    mode, pad = values["session_mode"], values["pad_profile"]
+    enabled = lambda key: values[key] == "1"
+    runtime = {key: (enabled("runtime_" + key) if isinstance(default, bool) else values["runtime_" + key])
+               for key, (_, default, _) in RUNTIME_SETTINGS.items()}
+    game = game_directory(elf)
+    canonical_paths = {
+        "iop_aot": game / "iop" / "aot" / "modules",
+        "iop_capture": game / "iop" / "capture",
+        "frame_dir": game_runtime_dir(game / "ee") / "frames",
+        "dump_ram": game_runtime_dir(game / "ee") / "ee-ram.bin",
+    }
+    for key, path in canonical_paths.items():
+        if runtime[key] in (NATIVE_RUNTIME_DEFAULTS["runtime_" + key], RUNTIME_SETTINGS[key][1]):
+            runtime[key] = str(path)
+    numeric = {label: values["numeric_" + key.lower()]
+               for label, (key, _, _) in NUMERIC_SETTINGS.items()}
+    diagnostics = {label: values["diagnostic_" + key.lower()]
+                   for label, (key, _) in DIAGNOSTIC_SETTINGS.items()}
+    flags, overrides = launcher_options(
+        mode, pad, enabled("accept_ir"), enabled("window"), enabled("snapshot"), numeric,
+        resume_on_cache_miss=enabled("cache_miss_resume"), precompile_all=enabled("precompile_all"),
+        fast_overlays=enabled("fast_overlays"), diagnostics=diagnostics, runtime=runtime)
+    if enabled("unpatched_orc"):
+        if args.bridge is None:
+            raise ValueError("Unpatched ORC JIT requires a native bridge")
+        configure_unpatched_jit(overrides, args.bridge, mode, enabled("window"),
+                                enabled("cache_miss_resume"), enabled("fast_overlays"))
+    if args.parent_hwnd is not None and (not enabled("window") or mode not in ("Full replay", "Automatic")):
+        raise ValueError("Embedded viewport requires a graphical session")
+    for key, _, _ in NUMERIC_SETTINGS.values():
+        env.pop(key, None)
+    for key in ("MAX_DISPATCHES", "PRECOMPILE_ALL"):
+        env.pop(key, None)
+    prepare_runtime_outputs(overrides)
+    env.update(overrides, PS2_DISC_ROOT=str(disc), PS2_SPEED_PERCENT=args.speed)
+    return ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", *flags]
 
 
 def catalogue_lines(catalogue):
@@ -104,6 +273,7 @@ def legacy_settings_lines(saved):
                     values.update(patch_key=catalogue.key, patch_groups=packed)
         except (OSError, ValueError, KeyError, TypeError):
             values["migration_note"] = "Previous patch selection could not be verified."
+    migrate_runtime_options(saved, values)
     yield "MIPS_LAUNCHER_SETTINGS_V1"
     for key, value in values.items():
         yield key + "\t" + field(value)
@@ -129,8 +299,18 @@ def patched_command(args, catalogue, disc, env):
         if args.patch_mode != "authenticated":
             raise ValueError("Only Authenticated mode prepares missing full pairs")
         command.append("--prepare-missing")
+    toggle_fields = parse_hybrid_fields(getattr(args, "toggle_fields", ""))
+    data_toggle_fields = parse_hybrid_fields(getattr(args, "data_toggle_fields", ""))
+    if toggle_fields or data_toggle_fields:
+        if args.patch_mode not in ("hybrid-jit", "sparse-aot"):
+            raise ValueError("Scheduled toggles require a hybrid launch mode")
+        for field_number in toggle_fields:
+            command += ["--toggle-field", str(field_number)]
+        for field_number in data_toggle_fields:
+            command += ["--data-toggle-field", str(field_number)]
     if getattr(args, "live_session", None):
         if (args.patch_mode not in ("hybrid-jit", "sparse-aot") or args.discover_misses or
+                toggle_fields or data_toggle_fields or
                 any(row["name"] in selected["groups"] and
                     (row["kind"] == "mixed" or row["name"] in CONSOLIDATED_VIDEO_GROUPS)
                     for row in catalogue.groups)):
@@ -196,6 +376,9 @@ def main():
     parser.add_argument("--patch-mode", choices=tuple(PATCH_MODES.values()), default="hybrid-jit")
     parser.add_argument("--prepare-missing", action="store_true")
     parser.add_argument("--live-session", type=Path)
+    parser.add_argument("--runtime-option", action="append", default=[])
+    parser.add_argument("--toggle-fields", default="")
+    parser.add_argument("--data-toggle-fields", default="")
     parser.add_argument("--catalogue-key")
     parser.add_argument("--aspect", choices=("4:3", "16:9", "21:9", "32:9", "native", "1:1"), default="4:3")
     parser.add_argument("--scale", choices=("1", "2", "3", "4"), default="1")
@@ -222,7 +405,7 @@ def main():
                if not k.startswith(("PS2_", "EE_WEBGPU_")) and k != "LLVM_PROFILE_FILE"}
         env.update(EE_WEBGPU_ASPECT=args.aspect, PS2_SCALE=args.scale,
                    PS2_TEXTURE_UPSCALE=args.texture_upscale, EE_WEBGPU_DEINTERLACE=args.deinterlace,
-                   PYTHONUNBUFFERED="1")
+                   PYTHONUNBUFFERED="1", PS2_LAUNCHER_LIVE_PROGRESS="1")
         if args.parent_hwnd is not None:
             if not 0 < args.parent_hwnd <= (1 << 64) - 1:
                 raise ValueError("Invalid parent HWND")
@@ -230,7 +413,8 @@ def main():
             print(f"Native launcher: embedded parent HWND={args.parent_hwnd}", flush=True)
         else:
             print("Native launcher: separate game window", flush=True)
-        if args.memcard:
+        unpatched_mode = parse_runtime_options(args.runtime_option)["session_mode"] if not args.group else None
+        if args.memcard and unpatched_mode != "Recover translation cache":
             card = args.memcard.resolve(strict=True)
             if not card.is_file() or card.stat().st_size != 8650752:
                 raise ValueError("Choose an 8,650,752-byte raw memory card image")
@@ -245,12 +429,7 @@ def main():
         else:
             if args.catalogue_key or args.prepare_missing or args.live_session:
                 raise ValueError("Patched launch requires selected groups")
-            # Fixed batch arguments only; user paths travel through the
-            # existing environment protocol, not a generated shell command.
-            env.update(PS2_DISC_ROOT=str(disc), EE_WEBGPU_WINDOW="1", EE_WEBGPU_SNAPSHOT="1",
-                       PS2_SPEED_PERCENT=args.speed, PRECOMPILE_ALL="1",
-                       MAX_REPLAY_DISPATCHES="4294967295", BOOT_TIMEOUT_SECONDS="86400")
-            command = ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", "--full", "--neutral"]
+            command = unpatched_command(args, disc, elf, env)
         if args.live_session:
             result = run_live_supervisor(command, env, args.live_session, args.group)
         else:

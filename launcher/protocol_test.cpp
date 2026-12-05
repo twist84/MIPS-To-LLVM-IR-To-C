@@ -2,6 +2,7 @@
 #include "settings.h"
 #include "log_buffer.h"
 #include "live_patch_control.h"
+#include "runtime_settings.h"
 
 #include <iostream>
 
@@ -76,6 +77,13 @@ int main()
     }
     std::istringstream duplicate("MIPS_LAUNCHER_SETTINGS_V1\nscale\t34\nscale\t31\nEND\n");
     if (read_settings(duplicate))
+    {
+        return 1;
+    }
+    const auto runtime = restore_runtime_settings({{"session_mode", "Quick probe"},
+        {"runtime_trace_ipu", "1"}, {"window", "invalid"}, {"pad_profile", "unknown"}});
+    if (runtime.at("session_mode") != "Quick probe" || runtime.at("runtime_trace_ipu") != "1" ||
+        runtime.at("window") != "1" || runtime.at("pad_profile") != "Neutral")
     {
         return 1;
     }

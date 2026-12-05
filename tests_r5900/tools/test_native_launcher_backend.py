@@ -10,7 +10,7 @@ from unittest.mock import patch
 import tempfile
 import json
 from ps2_live_group_control import c_live_group_control
-from native_launcher_backend import live_catalogue_lines
+from native_launcher_backend import live_catalogue_lines, parse_runtime_options, unpatched_command
 
 
 class NativeLauncherBackendTests(unittest.TestCase):
@@ -83,12 +83,43 @@ class NativeLauncherBackendTests(unittest.TestCase):
             (root / "ack-1.txt").write_bytes(b"0\n")
             self.assertTrue(control.poll())
 
+    def test_runtime_options_and_unpatched_modes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            elf = root / "SLUS_000.00"
+            elf.touch()
+            bridge = root / "bridge.dll"
+            bridge.touch()
+            args = SimpleNamespace(runtime_option=["session_mode=Quick probe",
+                "pad_profile=Custom", "numeric_ps2_pad0_cross_first_poll=123",
+                "numeric_max_replay_dispatches=100000", "runtime_trace_ipu=1"],
+                speed="100", bridge=bridge, parent_hwnd=None)
+            with patch("native_launcher_backend.game_directory", return_value=root / "generated"):
+                env = {}
+                command = unpatched_command(args, root, elf, env)
+                self.assertIn("--quick", command)
+                self.assertEqual(env["PS2_PAD0_CROSS_FIRST_POLL"], "123")
+                self.assertEqual(env["MAX_REPLAY_DISPATCHES"], "100000")
+                self.assertEqual(env["PS2_TRACE_IPU"], "1")
+                args.runtime_option = ["unpatched_orc=1", "runtime_trace_ipu=0"]
+                env = {}
+                command = unpatched_command(args, root, elf, env)
+                self.assertIn("--full", command)
+                self.assertEqual(env["PS2_EE_JIT_LIBRARY"], str(bridge.resolve()))
+                self.assertNotIn("PS2_TRACE_IPU", env)
+            for invalid in (["window=2"], ["unknown=1"], ["window=1", "window=0"],
+                            ["session_mode=unknown"]):
+                with self.assertRaises(ValueError):
+                    parse_runtime_options(invalid)
+
     def test_legacy_settings_migration(self):
         lines = list(legacy_settings_lines({
             "disc": "C:/Games/Test", "resolution_scale": "4x",
             "display_aspect": "Native pixels", "deinterlace": "Bob (BFF)",
             "texture_upscale": "2x (Scale2x)", "speed": "Unlimited",
             "hybrid_discovery": "64", "hybrid_idle": False,
+            "mode": "Quick probe", "numeric": {"MAX_DISPATCHES": "100000"},
+            "trace_ipu": True, "diagnostics": {"Trace V0 writes": "0x0:0x20"},
         }))
         values = {key: bytes.fromhex(value).decode("utf-8")
                   for key, value in (line.split("\t", 1) for line in lines[1:-1])}
@@ -100,6 +131,10 @@ class NativeLauncherBackendTests(unittest.TestCase):
         self.assertEqual(values["discovery"], "64")
         self.assertEqual(values["idle_skip"], "0")
         self.assertNotIn("patch_group", values)
+        self.assertEqual(values["session_mode"], "Quick probe")
+        self.assertEqual(values["numeric_max_replay_dispatches"], "100000")
+        self.assertEqual(values["runtime_trace_ipu"], "1")
+        self.assertEqual(values["diagnostic_ps2_trace_v0"], "0x0:0x20")
 
 
 if __name__ == "__main__":
