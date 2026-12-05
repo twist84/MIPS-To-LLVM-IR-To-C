@@ -1,4 +1,5 @@
 #include "ps2_backend/native_emit.h"
+#include "ps2_backend/file_lock.h"
 
 #include <exception>
 #include <charconv>
@@ -86,16 +87,34 @@ namespace
             }
             if (command == "prepare-generation" && argc == 11)
             {
+                const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
                 std::cout << ps2_backend::prepare_native_generation(argv[2], argv[3], argv[4],
                     argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
                     argv[8], parse_number(argv[9], 5), parse_number(argv[10], 64)).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if ((command == "activate-generation" && argc == 12) ||
+                (command == "check-active" && argc == 10))
+            {
+                std::optional<ps2_backend::s_previous_batch> candidate;
+                if (argc == 12)
+                {
+                    const auto hash = std::filesystem::path(argv[11]).u8string();
+                    candidate = ps2_backend::s_previous_batch{argv[10],
+                        std::string(reinterpret_cast<const char*>(hash.data()), hash.size())};
+                }
+                std::cout << ps2_backend::select_native_generation(argv[2], argv[3], argv[4],
+                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
+                    argv[8], parse_number(argv[9], 5), candidate).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
                 "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
                 "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"
-                "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n";
+                "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n"
+                "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"
+                "       ps2_backend_llvm_cli check-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE\n";
             return command == "--help" ? 0 : 2;
         }
         catch (const std::exception& error)

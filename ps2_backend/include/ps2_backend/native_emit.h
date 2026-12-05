@@ -39,6 +39,15 @@ namespace ps2_backend
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& output, unsigned profile, unsigned workers);
 
+    // Select or validate the separate native active pointer; not runtime admission.
+    // Candidate.directory is a direct generation basename within the cache.
+    t_json select_native_generation(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile,
+        const std::optional<s_previous_batch>& candidate = {});
+
     t_json emit_native_module(const std::filesystem::path& input,
                               const std::filesystem::path& output, unsigned profile);
 }

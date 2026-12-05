@@ -268,3 +268,19 @@ path. SDK profiles remain separately identified from llvmlite. The new CI
 fixture builds ee_recomp, lowers a synthetic MIPS ELF and uses the existing
 EE ABI driver to compare all registers, dispatch counts, status and guest
 instruction counters across profiles 0, 2 and 5. No retail ELF is required.
+
+## B6e-b: native shared lock and separate active selection
+
+The prepare-generation CLI now acquires the same actual-IR-root lock as
+Python (flock / a one-byte LockFileEx lock). Lock files remain on disk; OS
+handle closure releases ownership. Aliases must be resolved to their actual
+canonical metadata directory before calling the CLI. Library callers still
+own the lock contract. The new activate-generation and check-active commands
+use that lock and an independent cache pointer lock. They require the exact
+source-bound generation SHA-256, current source/target/compiler/environment,
+IR/object identities, runtime inventory and library digest. Atomic replacement
+of native-active.json selects a verified generation; failed validation leaves
+the previous pointer untouched. No legacy active pointer or translation cache
+is changed. A crash-left staging directory is refused rather than reclaimed.
+Selection is experimental and reports runtime_launch_allowed=false; full
+external SDK authentication and launch-time lifetime ownership remain pending.

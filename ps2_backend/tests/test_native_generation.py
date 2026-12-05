@@ -57,33 +57,64 @@ def main():
              ROOT / "tests_llvm_to_c/ee_link_driver.cpp", *flags, "-o", exe])
         args = [cli, "prepare-generation", elf, meta, recomp, source, tools, compiler]
         transcript = None
-        # Hold the same legacy lock that protects the shared IR directory.
         with shared_ee_ir.ir_lock(work):
-            for profile in (0, 2, 5):
-                dest = root / f"generation-{profile}"
-                receipt = json.loads(run([*args, dest, profile, 2]))
-                assert receipt == json.loads((dest / "generation.json").read_text())
-                assert receipt["inputs"]["ir_hashes"] == hashes
-                assert receipt["inputs"]["map_sha256"] == shared_ee_ir.map_digest(metadata)
-                assert receipt["profile"] == profile and not receipt["runtime_launch_allowed"]
-                library = dest / receipt["library"]
-                assert digest(library) == receipt["library_sha256"]
-                output = run([exe, library])
-                assert len(output.splitlines()) == 64
-                if transcript is None:
-                    transcript = output
-                else:
-                    assert output == transcript, f"profile {profile} dispatch diverged"
-            # Corrupt provenance history without changing the ELF or IR.
-            stale = json.loads(original_provenance)
-            stale["history"][stale["metadata_sha256"]]["map"] = "0" * 64
-            provenance.write_text(json.dumps(stale))
-            bad = root / "stale"
-            result = subprocess.run([str(a) for a in [*args, bad, 2, 2]], capture_output=True)
-            assert result.returncode != 0 and not bad.exists()
-            provenance.write_bytes(original_provenance)
-            assert meta.read_bytes() == original_meta
-            assert not (work / "translation-cache.json").exists()
+            blocked = root / "blocked"
+            result = subprocess.run([str(a) for a in [*args, blocked, 2, 2]], capture_output=True)
+            assert result.returncode != 0 and b"lock" in result.stderr and not blocked.exists()
+        for profile in (0, 2, 5):
+            dest = root / f"generation-{profile}"
+            receipt = json.loads(run([*args, dest, profile, 2]))
+            assert receipt == json.loads((dest / "generation.json").read_text())
+            assert receipt["inputs"]["ir_hashes"] == hashes
+            assert receipt["inputs"]["map_sha256"] == shared_ee_ir.map_digest(metadata)
+            assert receipt["profile"] == profile and not receipt["runtime_launch_allowed"]
+            library = dest / receipt["library"]
+            assert digest(library) == receipt["library_sha256"]
+            output = run([exe, library])
+            assert len(output.splitlines()) == 64
+            if transcript is None:
+                transcript = output
+            else:
+                assert output == transcript, f"profile {profile} dispatch diverged"
+        def select(command, profile, *extra, ok=True):
+            result = subprocess.run([str(a) for a in [cli, command, elf, meta, recomp,
+                source, tools, compiler, root, profile, *extra]], capture_output=True,
+                encoding="utf-8", errors="replace")
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+
+        first, second = root / "generation-0", root / "generation-2"
+        active = root / "native-active.json"
+        select("activate-generation", 0, first.name, digest(first / "generation.json"))
+        saved = active.read_bytes()
+        assert select("check-active", 0)["pointer"]["generation"] == first.name
+        select("activate-generation", 2, second.name, "0" * 64, ok=False)
+        assert active.read_bytes() == saved
+        with shared_ee_ir.ir_lock(work):
+            select("activate-generation", 2, second.name, digest(second / "generation.json"), ok=False)
+        assert active.read_bytes() == saved
+        select("activate-generation", 2, second.name, digest(second / "generation.json"))
+        assert select("check-active", 2)["pointer"]["generation"] == second.name
+        saved = active.read_bytes()
+        linked = json.loads((first / "generation.json").read_text())
+        library = first / linked["library"]
+        original = library.read_bytes()
+        library.write_bytes(b"corrupted")
+        select("activate-generation", 0, first.name, digest(first / "generation.json"), ok=False)
+        assert active.read_bytes() == saved
+        library.write_bytes(original)
+        select("activate-generation", 0, first.name, digest(first / "generation.json"))
+        assert select("check-active", 0)["pointer"]["generation"] == first.name
+        # Corrupt provenance history without changing the ELF or IR.
+        stale = json.loads(original_provenance)
+        stale["history"][stale["metadata_sha256"]]["map"] = "0" * 64
+        provenance.write_text(json.dumps(stale))
+        bad = root / "stale"
+        result = subprocess.run([str(a) for a in [*args, bad, 2, 2]], capture_output=True)
+        assert result.returncode != 0 and not bad.exists()
+        provenance.write_bytes(original_provenance)
+        assert meta.read_bytes() == original_meta
+        assert not (work / "translation-cache.json").exists()
     print("source-bound real EE dispatch: 192/192 executions; exact cross-profile transcripts")
 
 
