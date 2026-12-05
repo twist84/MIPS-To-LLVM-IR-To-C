@@ -24,7 +24,7 @@ if(MIPS_BUILD_PS2_BACKEND_LLVM)
     endif()
 endif()
 
-add_library(ps2_backend STATIC src/disc.cpp src/sha256.cpp src/layout.cpp src/options.cpp src/session.cpp src/pnach.cpp src/projection.cpp src/catalogue.cpp src/json.cpp src/inventory.cpp src/provenance.cpp src/link_plan.cpp src/file_lock.cpp src/process.cpp)
+add_library(ps2_backend STATIC src/disc.cpp src/sha256.cpp src/layout.cpp src/options.cpp src/session.cpp src/pnach.cpp src/projection.cpp src/catalogue.cpp src/json.cpp src/inventory.cpp src/provenance.cpp src/link_plan.cpp src/file_lock.cpp src/process.cpp src/live_miss.cpp)
 target_include_directories(ps2_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ps2_backend PUBLIC cxx_std_23)
 find_package(Threads REQUIRED)

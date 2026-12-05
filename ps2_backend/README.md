@@ -316,3 +316,21 @@ runner's direct and supervised reports for the same synthetic ELF and library.
 This does not authorize arbitrary production sessions, live expansion,
 patches, disc/IOP setup or graphical launch; runtime_launch_allowed remains
 false as a production-admission indicator.
+
+## B7c-a: isolated native cache-miss lift and append staging
+
+`stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC` acquires the
+actual shared IR lock, validates canonical source provenance, refuses already
+owned, unaligned, zero, ambiguous, non-file-backed or non-executable PCs,
+and invokes the existing native ee_recomp for exactly one guest-proven entry.
+It reuses a verified-current discovery-cache input when present (the recompiler
+validates its identity), checks the generated module and unique entry/block
+map, excludes existing PC owners, and preserves the original function prefix.
+The fresh staging directory contains the lift, merged-metadata.json and a
+completion receipt binding the original map, new bytes and merged inventory.
+No existing IR, metadata, provenance, generation or active pointer is mutated.
+The merged map is a publication plan, not a standalone runnable metadata file.
+Failures after lifting begins retain diagnostics without a completion receipt.
+The existing synthetic caller/callee fixture compares the new IR and merged map
+with Python's append transaction on an independent clone. Live request polling,
+immutable replacement linking and acknowledged publication are still pending.

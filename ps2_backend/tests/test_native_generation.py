@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools_r5900"), str(ROOT / "tests_r5900/tools")]
 from test_recomp_discovery_cache import make_elf
+from test_game_runner import make_call_elf
 import run_game
 import shared_ee_ir
 
@@ -154,7 +156,54 @@ def main():
         provenance.write_bytes(original_provenance)
         assert meta.read_bytes() == original_meta
         assert not (work / "translation-cache.json").exists()
+        # Real cache-miss lift, differential against the existing append path.
+        caller = root / "caller.elf"
+        make_call_elf(caller)
+        miss_work = root / "miss-ee"
+        miss_ir = miss_work / "ir"
+        run([recomp, caller, miss_ir, "--function=0x00100008"])
+        miss_meta = miss_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(miss_meta, caller)
+        baseline = json.loads(miss_meta.read_text(encoding="utf-8"))
+        assert baseline["function_count"] == 1
+        before_hashes = {fn["ir_path"]: digest(miss_ir / fn["ir_path"]) for fn in baseline["functions"]}
+        shared_ee_ir.publish(miss_meta, run_game.ir_generation_inputs(caller, source), before_hashes)
+        original_files = {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()}
+        stage = root / "stage"
+        stage_args = [cli, "stage-miss", caller, miss_meta, recomp, source, tools]
+        def stage_call(path, pc, ok=True):
+            result = subprocess.run([str(a) for a in [*stage_args, path, pc]],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+        with shared_ee_ir.ir_lock(miss_work):
+            stage_call(root / "blocked miss", "0x00100030", ok=False)
+        for index, pc in enumerate(("0", "0x00100031", "0x00100008", "0x80000000")):
+            invalid = root / f"invalid-miss-{index}"
+            stage_call(invalid, pc, ok=False)
+            assert not invalid.exists()
+        staged = stage_call(stage, "0x00100030")
+        assert staged == json.loads((stage / "staged-miss.json").read_text())
+        assert staged["function_count"] == 2 and staged["pc"] == 0x00100030
+        assert not staged["runtime_launch_allowed"]
+        assert {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()} == original_files
+        merged = json.loads((stage / "merged-metadata.json").read_text())
+        assert merged["functions"][:-1] == baseline["functions"]
+        assert staged["merged_map_sha256"] == shared_ee_ir.map_digest(merged)
+        assert staged["new_module_sha256"] == digest(stage / staged["new_module"])
+        # Python mutates only an independent clone; the native lift is staged.
+        oracle = root / "oracle-ee"
+        shutil.copytree(miss_work, oracle)
+        oracle_meta = oracle / "ir/ee_functions.json"
+        with shared_ee_ir.ir_lock(oracle):
+            added = run_game.batch_append_functions(recomp, caller, oracle, oracle_meta, [0x00100030])
+        assert len(added) == 1
+        assert json.loads(oracle_meta.read_text()) == merged
+        assert digest(added[0]) == staged["new_module_sha256"]
+        stage_call(stage, "0x00100030", ok=False)
+        assert {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()} == original_files
     print("source-bound real EE dispatch: 192/192 executions; exact cross-profile transcripts")
+    print("native cache-miss staging: exact Python append parity; baseline unchanged")
 
 
 if __name__ == "__main__":

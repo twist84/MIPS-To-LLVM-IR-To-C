@@ -1,5 +1,6 @@
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/file_lock.h"
+#include "ps2_backend/live_miss.h"
 
 #include <exception>
 #include <charconv>
@@ -119,6 +120,27 @@ namespace
                     parse_number(argv[14], 86400000u)).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if (command == "stage-miss" && argc == 9)
+            {
+                const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
+                const auto raw = std::filesystem::path(argv[8]).u8string();
+                auto value = std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size());
+                int base = 10;
+                if (value.starts_with("0x") || value.starts_with("0X"))
+                {
+                    value.remove_prefix(2);
+                    base = 16;
+                }
+                std::uint32_t pc{};
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), pc, base);
+                if (value.empty() || parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                {
+                    throw std::runtime_error("invalid cache miss PC");
+                }
+                std::cout << ps2_backend::stage_live_miss(argv[2], argv[3], argv[4],
+                    argv[5], argv[6], argv[7], pc).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
                 "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
@@ -126,7 +148,8 @@ namespace
                 "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n"
                 "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"
                 "       ps2_backend_llvm_cli check-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE\n"
-                "       ps2_backend_llvm_cli run-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS\n";
+                "       ps2_backend_llvm_cli run-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS\n"
+                "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n";
             return command == "--help" ? 0 : 2;
         }
         catch (const std::exception& error)
