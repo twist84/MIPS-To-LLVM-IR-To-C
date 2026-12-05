@@ -3,6 +3,7 @@
 #include "ps2_backend/options.h"
 #include "ps2_backend/session.h"
 #include "ps2_backend/pnach.h"
+#include "ps2_backend/catalogue.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -41,7 +42,9 @@ namespace
             "       ps2_backend_cli toggle-fields|pad-script VALUE\n"
             "       ps2_backend_cli session-plan WORKSPACE DISC BRIDGE|- SPEED HWND|- [key=value ...]\n"
             "       ps2_backend_cli pnach FILE | pnach-select FILE [GROUP ...]\n"
-            "       ps2_backend_cli find-pnach DIRECTORY CRC\n";
+            "       ps2_backend_cli find-pnach DIRECTORY CRC\n"
+            "       ps2_backend_cli projection|normalize ELF PNACH [GROUP ...]\n"
+            "       ps2_backend_cli catalogue ELF DIRECTORY | catalogue-preview ELF DIRECTORY [GROUP ...]\n";
         if (command == "--help")
         {
             std::cout << usage;
@@ -53,6 +56,8 @@ namespace
               (command == "session-plan" && argc >= 7) ||
               (command == "pnach" && argc == 3) || (command == "pnach-select" && argc >= 3) ||
               (command == "find-pnach" && argc == 4) ||
+              ((command == "projection" || command == "normalize" || command == "catalogue-preview") && argc >= 4) ||
+              (command == "catalogue" && argc == 4) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
             std::cerr << usage;
@@ -60,6 +65,41 @@ namespace
         }
         try
         {
+            if (command == "projection" || command == "normalize" ||
+                command == "catalogue" || command == "catalogue-preview")
+            {
+                std::vector<std::string> names;
+                for (int i = 4; i < argc; ++i)
+                {
+                    names.push_back(utf8_argument(argv[i]));
+                }
+                if (command == "catalogue" || command == "catalogue-preview")
+                {
+                    const auto catalogue = ps2_backend::inspect_catalogue(argv[2], argv[3]);
+                    if (command == "catalogue")
+                    {
+                        std::cout << (catalogue ? ps2_backend::catalogue_json(*catalogue) : "null") << '\n';
+                    }
+                    else
+                    {
+                        if (!catalogue)
+                        {
+                            throw std::runtime_error("no matching PNACH");
+                        }
+                        std::cout << ps2_backend::preview_json(ps2_backend::preview_selection(*catalogue, names)) << '\n';
+                    }
+                }
+                else
+                {
+                    const auto data = ps2_backend::read_elf_bytes(argv[2]);
+                    const auto patch = ps2_backend::read_pnach(argv[3]);
+                    const auto writes = ps2_backend::select_groups(patch, names);
+                    std::cout << (command == "projection" ?
+                        ps2_backend::projection_json(ps2_backend::analyze_projection(data, writes)) :
+                        ps2_backend::normalized_json(ps2_backend::normalize_executable_writes(data, writes))) << '\n';
+                }
+                return std::cout ? 0 : 1;
+            }
             if (command == "pnach" || command == "pnach-select")
             {
                 const auto patch = ps2_backend::read_pnach(argv[2]);

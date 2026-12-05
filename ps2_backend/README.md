@@ -96,3 +96,16 @@ not classify executable ownership or certify any patch for application.
 Differential tests compare complete parsed objects and selections against
 `common/ps2_patches.py`; ELF mapping, catalogue classification and executable
 projection remain separate upcoming work.
+
+## B5b: ELF mapping, normalization and catalogue preview
+
+`projection ELF PNACH [GROUP ...]` reports the legacy per-word mapping receipt;
+`normalize` produces typed executable words and original byte masks/source lines.
+ELF32 MIPS header validation includes protected header ranges, aliased file
+positions, overlapping virtual mappings, BSS and segment bounds. Inspection
+reads at most 256 MiB. `catalogue ELF DIRECTORY` returns the hashed ELF/PNACH
+identity and conservative group classifications; `catalogue-preview` checks
+file order, overlaps, conflicting aspect metadata and legacy video exclusivity.
+Every preview explicitly reports runtime_launch_allowed=false. No projection
+is written to disk, no native owner is authenticated, and no live patch is applied.
+Differential tests use the existing synthetic ELF fixture and Python reference.
