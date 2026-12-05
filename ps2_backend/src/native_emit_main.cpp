@@ -123,7 +123,7 @@ namespace
                     argc == 17 ? parse_number(argv[16], 64) : 1, command == "run-active-live-persist").dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if ((command == "run-active-data" || command == "run-active-code" || command == "run-active-combined" || command == "run-active-code-sparse") && argc >= 18)
+            if ((command == "run-active-data" || command == "run-active-code" || command == "run-active-combined" || command == "run-active-code-sparse" || command == "run-active-overlay") && argc >= 18)
             {
                 const auto text = [](const auto* arg)
                 {
@@ -161,7 +161,8 @@ namespace
                     argv[8], parse_number(argv[9], 5), argv[10], text(argv[11]),
                     argv[12], parse_number(argv[13], 1000000000u),
                     parse_number(argv[14], 86400000u), 0, 1, false, patch, command != "run-active-data", combined,
-                    command == "run-active-code-sparse").dump() << '\n';
+                    command == "run-active-code-sparse" || command == "run-active-overlay",
+                    command == "run-active-overlay").dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "recover-append" && argc == 8)
@@ -216,6 +217,7 @@ namespace
                 "       ps2_backend_llvm_cli run-active-data (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 GROUP [GROUP ...]\n"
                 "       ps2_backend_llvm_cli run-active-code (same arguments as run-active-data)\n"
                 "       ps2_backend_llvm_cli run-active-code-sparse (same arguments as run-active-code)\n"
+                "       ps2_backend_llvm_cli run-active-overlay (same arguments as run-active-code)\n"
                 "       ps2_backend_llvm_cli run-active-combined (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 CODE_GROUP [CODE_GROUP ...] -- RAM_GROUP [RAM_GROUP ...]\n"
                 "       ps2_backend_llvm_cli recover-append ELF META RECOMP SOURCE TOOLS JOURNAL_SHA256\n"
                 "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n"

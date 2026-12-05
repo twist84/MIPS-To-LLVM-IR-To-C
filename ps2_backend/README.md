@@ -467,3 +467,21 @@ Hybrid JIT admission. Full projected lowering remains the reference path.
 The fixture compares the complete projected IR hash inventory and direct
 projected execution, ensuring the changed instructions execute even before
 VSync. Opcode-changing patches are refused before session reservation.
+
+## B7d-c2: native sparse AOT overlay pilot
+
+run-active-overlay uses the same conservative ADDIU-only owner gate as
+run-active-code-sparse, but links only affected owners instead of the entire
+guest inventory. It writes the runner's EE_PATCH_JIT_V1 inventory and
+EE_JIT_V1 per-owner plans with exact projected instruction words and block
+PCs, and supplies a separately named projected library via --patch-aot-overlay.
+Direct dispatch is enabled, unchanged owners remain in the original library,
+and the original shared cache remains locked/read-only. The supervisor hashes
+plans and the private overlay library before and after execution and checks
+per-owner accepted.txt acknowledgements on nonfatal stopped sessions.
+The test compares the affected IR with full projection and checks actual
+runner admission and bounded report parity. The fixture may finish before
+VBlank, so it does not establish active-overlay gameplay parity. The existing
+runtime objects are still copied into the sparse link, and both link scratch
+and private library are retained for diagnosis. Hybrid ORC, injected code,
+boot timing, broader opcodes and live group controls remain outstanding.

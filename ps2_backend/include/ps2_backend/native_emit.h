@@ -61,7 +61,7 @@ namespace ps2_backend
         const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
         unsigned miss_budget = 0, unsigned workers = 1, bool persist_discovery = false,
         const std::optional<s_data_patch_selection>& data_patch = {}, bool executable_patch = false,
-        const std::optional<s_data_patch_selection>& combined_ram = {}, bool sparse_patch = false);
+        const std::optional<s_data_patch_selection>& combined_ram = {}, bool sparse_patch = false, bool overlay_patch = false);
 
     // Link a staged, append-only miss against the authenticated active batch.
     // The result is immutable and session-local, never an active generation.

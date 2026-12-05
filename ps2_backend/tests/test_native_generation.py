@@ -271,6 +271,42 @@ def main():
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert projected_results[0][1][key] == projected_results[1][1][key], key
         assert projected_results[0][1]["gpr_lo"][2] != actual["gpr_lo"][2]
+        # True sparse AOT: only the affected owner is linked, with the
+        # runner's own exact-word admission and acknowledgement protocol.
+        overlay_session = root / "overlay-session"
+        overlay_args = list(code_args)
+        overlay_args[1] = "run-active-overlay"
+        overlay = json.loads(run([*overlay_args, overlay_session, 16, 120000,
+                                  patches, digest(pnach), "Code"]))
+        assert overlay["code_patch"] == code_receipt["code_patch"]
+        link = overlay["projected_link"]
+        assert link["overlay"] and link["linked_functions"] == link["lowered_functions"] == 1
+        assert link["reused_runtime_objects"] == 7
+        assert batch_hashes(overlay_session) == {
+            name: value for name, value in batch_hashes(code_session).items()
+            if name == "ee_fn_00100040"}
+        assert not overlay["timed_out"] and overlay["report"] is not None
+        assert "EE sparse AOT: 1 projected owners admitted" in (overlay_session / "runner.log").read_text(errors="replace")
+        stage = overlay_session / "projected/admission"
+        assert (stage / "inventory.txt").read_bytes() == b"EE_PATCH_JIT_V1\n1\n1048640\n"
+        assert (stage / "owner-00100040/accepted.txt").read_bytes() == b"1048640\n"
+        assert digest(Path(link["admission"]["library"])) == link["library_sha256"]
+        # Direct-dispatch baseline has the same flags as overlay execution.
+        baseline_report = root / "overlay-baseline-report.json"
+        direct_env = dict(env, PS2_EE_DIRECT_DISPATCH="1")
+        baseline_result = subprocess.run([str(runner), str(elf), str(library),
+            "--max-dispatches=16", "--loop-budget=0", "--loop-yield-resumes=0",
+            "--memcard-discard-writes", "--hle-startup", "--ee-clock=reference-compat",
+            "--kseg-ram", f"--patch-vsync-plan={code_session / 'code-vsync.txt'}",
+            f"--patch-vsync-library={code_receipt['projected_link']['library']}",
+            f"--report={baseline_report}"], cwd=root, env=direct_env, capture_output=True, timeout=120)
+        assert baseline_report.is_file(), baseline_result.stderr
+        expected_overlay = json.loads(baseline_report.read_text())
+        actual_overlay = json.loads((overlay_session / "runner-report.json").read_text())
+        assert overlay["exit_code"] == baseline_result.returncode
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual_overlay[key] == expected_overlay[key], key
         # A same-ownership edit outside the pilot's allowed opcode gate
         # must not enter sparse compilation.
         old_pnach = pnach.read_bytes()
