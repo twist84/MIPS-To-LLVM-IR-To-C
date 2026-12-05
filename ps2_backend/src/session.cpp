@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -254,6 +255,13 @@ namespace ps2_backend
                     const auto path = runtime_path("runtime_iop_capture", layout.generated / "iop" / "capture");
                     add_output(plan, "PS2_IOP_AOT_CAPTURE", path, utf8_path(path));
                 }
+                if (enabled("runtime_frame_dir_enabled") && graphical &&
+                    (enabled("window") || enabled("snapshot")))
+                {
+                    const auto path = runtime_path("runtime_frame_dir", layout.runtime / "frames");
+                    add_output(plan, "PS2_FRAME_DUMP", path,
+                        utf8_path(path) + ":" + std::to_string(frame_interval(get("runtime_frame_interval"))));
+                }
                 if (enabled("runtime_dump_ram_enabled"))
                 {
                     const auto path = runtime_path("runtime_dump_ram", layout.runtime / "ee-ram.bin");
@@ -262,13 +270,6 @@ namespace ps2_backend
                         throw std::runtime_error("RAM dump requires a file");
                     }
                     add_output(plan, "PS2_DUMP_RAM", path.parent_path(), utf8_path(path));
-                }
-                if (enabled("runtime_frame_dir_enabled") && graphical &&
-                    (enabled("window") || enabled("snapshot")))
-                {
-                    const auto path = runtime_path("runtime_frame_dir", layout.runtime / "frames");
-                    add_output(plan, "PS2_FRAME_DUMP", path,
-                        utf8_path(path) + ":" + std::to_string(frame_interval(get("runtime_frame_interval"))));
                 }
             }
         }

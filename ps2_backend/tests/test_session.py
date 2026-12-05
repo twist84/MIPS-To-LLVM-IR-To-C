@@ -121,6 +121,11 @@ def main():
             compare([], hwnd=0, stricter=True)
             compare([], speed="123", stricter=True)
             assert not game.exists() and not runtime.exists() and not (root / "custom dir").exists()
+            game.mkdir(parents=True)
+            marker = game / "elf-identity.json"
+            marker.write_text("{}", encoding="ascii")
+            compare([])
+            assert marker.read_text(encoding="ascii") == "{}"
         finally:
             os.chdir(previous)
     print(f"native filesystem-aware session planning: {count} cases passed")
