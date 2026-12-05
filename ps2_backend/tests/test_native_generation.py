@@ -47,10 +47,11 @@ def main():
         make_elf(elf)
         image = bytearray(elf.read_bytes())
         for offset, word in ((0x108, 0x03e08021), (0x10c, 0x0c040010),
-                             (0x110, 0x24840001), (0x114, 0x00441021),
-                             (0x118, 0x0200f821), (0x11c, 0x03e00008),
-                             (0x120, 0x24420001), (0x144, 0),
-                             (0x148, 0x03e00008), (0x14c, 0)):
+                             (0x110, 0x24840001), (0x114, 0x0c040018),
+                             (0x118, 0x00441021), (0x11c, 0x0200f821),
+                             (0x120, 0x24420001), (0x124, 0x03e00008), (0x128, 0),
+                             (0x144, 0), (0x148, 0x03e00008), (0x14c, 0),
+                             (0x160, 0x24420001), (0x164, 0x03e00008), (0x168, 0)):
             struct.pack_into("<I", image, offset, word)
         elf.write_bytes(image)
         work = root / "ee"
@@ -553,6 +554,60 @@ def main():
                 refused = root / ("wrapper-denied-" + label)
                 result = subprocess.run([str(x) for x in [*jit_args, refused, 16, 120000,
                     patches, digest(pnach), bridge, digest(bridge), "Wrapper"]], capture_output=True)
+                assert result.returncode != 0, result
+                assert not (refused / "runner.log").exists()
+        finally:
+            pnach.write_bytes(old_pnach)
+        # Two call sites have distinct RA bit 3 values (0x14 and 0x1c).
+        # Certify the exact ANDI/forward BNE two-tail wrapper and publish
+        # only its three new cave blocks, not either original callee.
+        try:
+            conditional_raw = (
+                b"[Conditional]\npatch=1,EE,0010000C,word,0C040028\n"
+                b"patch=1,EE,00100014,word,0C040028\n"
+                b"patch=1,EE,001000A0,word,33E10008\n"
+                b"patch=1,EE,001000A4,word,14200003\n"
+                b"patch=1,EE,001000A8,word,00000000\n"
+                b"patch=1,EE,001000AC,word,08040010\n"
+                b"patch=1,EE,001000B0,word,00000000\n"
+                b"patch=1,EE,001000B4,word,08040018\n"
+                b"patch=1,EE,001000B8,word,00000000\n")
+            pnach.write_bytes(old_pnach + conditional_raw)
+            conditional_receipt, conditional_image = project.projection_report(
+                elf.read_bytes(), parse_pnach(pnach.read_bytes()), ["Conditional"],
+                normalize=True, project=True)
+            conditional_reference = root / "python-conditional"
+            conditional_records = stage_replacements(conditional_reference, conditional_image,
+                conditional_receipt, metadata, recomp, run, allow_injected=True,
+                original=elf.read_bytes())
+            conditional_by_entry = {r["entry"]: r for r in conditional_records}
+            assert set(conditional_by_entry) == {0x100008, 0x1000a0}, conditional_records
+            assert conditional_by_entry[0x1000a0]["original_owner"] == 0
+            assert conditional_by_entry[0x1000a0]["blocks"] == [0x1000a0, 0x1000ac, 0x1000b4]
+            conditional_session = root / "native-conditional"
+            conditional = json.loads(run([*jit_args, conditional_session, 16, 120000,
+                patches, digest(pnach), bridge, digest(bridge), "Conditional"]))
+            conditional_stage = conditional_session / "projected/admission"
+            assert (conditional_session / "projected/patched.elf").read_bytes() == conditional_image
+            assert (conditional_session / "code-vsync.txt").read_bytes() == (conditional_reference / "vsync.txt").read_bytes()
+            assert (conditional_stage / "inventory.txt").read_bytes() == (conditional_reference / "inventory.txt").read_bytes()
+            for entry, record in conditional_by_entry.items():
+                name = f"owner-{entry:08x}"
+                assert digest(conditional_stage / name / "module.ll") == record["ir_sha256"]
+                assert (conditional_stage / name / "plan.txt").read_bytes().split() == (
+                    conditional_reference / name / "plan.txt").read_bytes().split()
+                assert (conditional_stage / name / "accepted.txt").read_bytes() == f"{entry}\n".encode()
+            assert conditional["projected_link"]["lowered_functions"] == 2
+            assert conditional["projected_link"]["linked_functions"] == 0
+            assert not conditional["timed_out"] and conditional["exit_code"] == jit["exit_code"]
+            for label, modified in (
+                    ("wrong-mask", conditional_raw.replace(b"33E10008", b"33E10010")),
+                    ("backward", conditional_raw.replace(b"14200003", b"1420FFFF")),
+                    ("wrong-tail", conditional_raw.replace(b"08040018", b"08040010"))):
+                pnach.write_bytes(old_pnach + modified)
+                refused = root / ("conditional-denied-" + label)
+                result = subprocess.run([str(x) for x in [*jit_args, refused, 16, 120000,
+                    patches, digest(pnach), bridge, digest(bridge), "Conditional"]], capture_output=True)
                 assert result.returncode != 0, result
                 assert not (refused / "runner.log").exists()
         finally:

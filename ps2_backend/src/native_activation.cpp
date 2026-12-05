@@ -646,7 +646,8 @@ namespace ps2_backend
             return result;
         }
 
-        using t_wrapper_targets = std::map<std::uint32_t, std::uint32_t>;
+        using t_wrapper_calls = std::map<std::uint32_t, std::uint32_t>;
+        using t_wrapper_targets = std::map<std::uint32_t, t_wrapper_calls>;
 
         t_wrapper_targets wrapper_candidates(const s_code_patch& patch, const t_json& original)
         {
@@ -697,31 +698,48 @@ namespace ps2_backend
                         require(blocks.at(block) == std::set<std::uint32_t>{*old_target},
                             "wrapper callee has shared dispatch");
                     }
-                    const auto [it, inserted] = result.emplace(*target, *old_target);
-                    require(inserted || it->second == *old_target,
-                        "multi-target conditional wrapper requires separate certification");
+                    require(result[*target].emplace(pc, *old_target).second,
+                        "duplicate wrapper call site");
                 }
             }
             return result;
         }
 
-        void certify_wrapper(const s_code_patch& patch, const t_json& callee, const t_json& projected,
+        std::set<std::uint32_t> certify_wrapper(const s_code_patch& patch,
+            const t_wrapper_calls& calls, const t_json& original, const t_json& projected,
             std::uint32_t entry, const std::set<std::uint32_t>& all_words,
             const std::set<std::uint32_t>& all_blocks)
         {
-            const auto old_target = patch_pc(callee.at("vaddr"));
-            const auto words = instruction_set(callee, "owned_instruction_pcs");
-            auto blocks = instruction_set(callee, "block_pcs");
+            std::set<std::uint32_t> targets, words, blocks;
+            for (const auto& [site, target] : calls)
+            {
+                (void)site;
+                targets.insert(target);
+            }
+            require(targets.size() == 1 || (targets.size() == 2 && calls.size() == 2),
+                "ambiguous injected call target");
+            for (const auto& callee : json_array(original.at("functions")))
+            {
+                if (targets.contains(patch_pc(callee.at("vaddr"))))
+                {
+                    const auto owned = instruction_set(callee, "owned_instruction_pcs");
+                    const auto dispatch = instruction_set(callee, "block_pcs");
+                    words.insert(owned.begin(), owned.end());
+                    blocks.insert(dispatch.begin(), dispatch.end());
+                }
+            }
+            require(!words.empty() && !blocks.empty(), "wrapper callee metadata missing");
             const auto actual_words = instruction_set(projected, "owned_instruction_pcs");
             const auto actual_blocks = instruction_set(projected, "block_pcs");
-            require(!all_blocks.contains(entry) && blocks.insert(entry).second &&
+            require(!all_blocks.contains(entry) && !blocks.contains(entry) &&
                 patch_pc(projected.at("vaddr")) == entry &&
                 projected.at("host_symbol") == "ee_fn_" + hex_word(entry) &&
                 json_unsigned(projected.at("unsupported_count")) == 0 &&
                 json_unsigned(projected.at("insn_count")) == actual_words.size() &&
                 std::includes(actual_words.begin(), actual_words.end(), words.begin(), words.end()) &&
                 std::includes(actual_words.begin(), actual_words.end(), actual_blocks.begin(), actual_blocks.end()) &&
-                actual_blocks == blocks, "wrapper does not retain complete original callee");
+                std::includes(actual_blocks.begin(), actual_blocks.end(), blocks.begin(), blocks.end()),
+                "wrapper does not retain complete original callee");
             std::set<std::uint32_t> extra;
             for (const auto pc : actual_words)
             {
@@ -740,20 +758,95 @@ namespace ps2_backend
                     "wrapper cave is not an explicit unowned contiguous span");
                 const auto& row = patch.rows.at(pc);
                 require(row.timing == 1 && row.original == 0, "wrapper cave is not originally zero");
-                if (pc < tail)
-                {
-                    require(straight_injected_word(row.projected, true), "unsupported wrapper prefix");
-                }
-                else if (pc == tail)
-                {
-                    require(direct_jump_target(pc, row.projected) == old_target, "wrapper J tail differs");
-                }
-                else
-                {
-                    require(row.projected == 0, "wrapper delay slot must be zero");
-                }
                 expected += 4u;
             }
+            const auto word = [&](std::uint32_t pc)
+            {
+                return patch.rows.at(pc).projected;
+            };
+            std::set<std::uint32_t> published{entry};
+            if (targets.size() == 1)
+            {
+                for (const auto pc : extra)
+                {
+                    if (pc < tail)
+                    {
+                        require(straight_injected_word(word(pc), true), "unsupported wrapper prefix");
+                    }
+                    else if (pc == tail)
+                    {
+                        require(direct_jump_target(pc, word(pc)) == *targets.begin(), "wrapper J tail differs");
+                    }
+                    else
+                    {
+                        require(word(pc) == 0, "wrapper delay slot must be zero");
+                    }
+                }
+            }
+            else
+            {
+                std::optional<std::uint32_t> branch;
+                for (const auto pc : extra)
+                {
+                    const auto opcode = word(pc) >> 26;
+                    if (opcode == 4u || opcode == 5u)
+                    {
+                        require(!branch, "conditional wrapper requires exactly one forward branch");
+                        branch = pc;
+                    }
+                }
+                require(branch && *branch >= 4u && extra.contains(*branch - 4u),
+                    "conditional wrapper lacks RA predicate");
+                const auto predicate = word(*branch - 4u);
+                const auto instruction = word(*branch);
+                const auto reg = (predicate >> 16) & 31u;
+                const auto mask = predicate & 0xffffu;
+                require((predicate >> 26) == 12u && ((predicate >> 21) & 31u) == 31u &&
+                    reg != 0u && reg != 31u && mask != 0u &&
+                    ((instruction >> 21) & 31u) == reg && ((instruction >> 16) & 31u) == 0u,
+                    "conditional wrapper branch is not controlled by ANDI of RA");
+                const auto offset = instruction & 0xffffu;
+                require(offset > 0u && offset < 0x8000u, "conditional wrapper requires a forward branch");
+                const auto taken64 = static_cast<std::uint64_t>(*branch) + 4u + 4u * offset;
+                const auto fallthrough64 = static_cast<std::uint64_t>(*branch) + 8u;
+                require(fallthrough64 < taken64 && taken64 <= tail && taken64 - 8u >= fallthrough64,
+                    "conditional wrapper branch leaves its bounded cave");
+                const auto taken = static_cast<std::uint32_t>(taken64);
+                const auto fallthrough = static_cast<std::uint32_t>(fallthrough64);
+                const auto first_tail = taken - 8u;
+                const auto first_target = direct_jump_target(first_tail, word(first_tail));
+                const auto second_target = direct_jump_target(tail, word(tail));
+                require(first_target && second_target &&
+                    std::set<std::uint32_t>{*first_target, *second_target} == targets &&
+                    word(first_tail + 4u) == 0u && word(tail + 4u) == 0u,
+                    "conditional wrapper tail destinations differ from original callees");
+                const std::set<std::uint32_t> excluded{*branch - 4u, *branch, first_tail,
+                    first_tail + 4u, tail, tail + 4u};
+                for (const auto pc : extra)
+                {
+                    if (!excluded.contains(pc))
+                    {
+                        require(straight_injected_word(word(pc), true),
+                            "unsupported conditional wrapper arithmetic");
+                    }
+                }
+                for (const auto& [site, target] : calls)
+                {
+                    const bool nonzero = ((site + 8u) & mask) != 0u;
+                    const bool branch_taken = (instruction >> 26) == 5u ? nonzero : !nonzero;
+                    require((branch_taken ? *second_target : *first_target) == target,
+                        "conditional wrapper RA predicate redirects to wrong original callee");
+                }
+                published.insert(taken);
+                published.insert(fallthrough);
+            }
+            for (const auto pc : published)
+            {
+                require(!all_blocks.contains(pc), "wrapper dispatch overlaps original owner");
+                blocks.insert(pc);
+            }
+            require(actual_blocks == blocks, "wrapper dispatch coverage differs");
+            return published;
         }
 
         std::set<std::uint32_t> certify_trampoline(const s_code_patch& patch,
@@ -795,7 +888,7 @@ namespace ps2_backend
                     const auto old_call = direct_jump_target(pc, row.original, 3u);
                     const auto new_call = direct_jump_target(pc, row.projected, 3u);
                     const bool wrapper_call = old_call && new_call && wrappers.contains(*new_call) &&
-                        wrappers.at(*new_call) == *old_call;
+                        wrappers.at(*new_call).contains(pc) && wrappers.at(*new_call).at(pc) == *old_call;
                     if (!immediate_alu_replacement(row.original, row.projected) && !wrapper_call)
                     {
                         require(!source && row.timing == 1, "trampoline requires one timing-1 hook");
@@ -868,7 +961,7 @@ namespace ps2_backend
                     const auto old_call = direct_jump_target(pc, row.original, 3u);
                     const auto new_call = direct_jump_target(pc, row.projected, 3u);
                     const bool wrapper_call = old_call && new_call && wrappers.contains(*new_call) &&
-                        wrappers.at(*new_call) == *old_call;
+                        wrappers.at(*new_call).contains(pc) && wrappers.at(*new_call).at(pc) == *old_call;
                     require(patch.allow_injected && patch.boot_changed.empty() && row.timing == 1 &&
                         (!all_words.contains(pc) || wrapper_call || (target && !all_words.contains(*target) &&
                          patch.changed.contains(*target))), "unsupported sparse replacement or trampoline hook");
@@ -923,10 +1016,14 @@ namespace ps2_backend
                     }
                 }
             }
-            for (const auto& [entry, callee] : wrappers)
+            for (const auto& [entry, calls] : wrappers)
             {
-                require(!affected.contains(callee) && affected.insert(entry).second,
-                    "wrapper root or original callee overlaps affected owners");
+                for (const auto& [site, callee] : calls)
+                {
+                    (void)site;
+                    require(!affected.contains(callee), "wrapper original callee overlaps affected owners");
+                }
+                require(affected.insert(entry).second, "wrapper root overlaps affected owners");
             }
             return affected;
         }
@@ -1059,17 +1156,15 @@ namespace ps2_backend
                 modules.push_back(utf8(path));
                 ordered.push_back(std::move(candidate));
             }
-            for (const auto& [entry, target] : wrappers)
+            for (const auto& [entry, calls] : wrappers)
             {
-                const auto callee = std::find_if(old.begin(), old.end(), [&](const auto& fn)
-                {
-                    return patch_pc(fn.at("vaddr")) == target;
-                });
-                require(callee != old.end(), "wrapper callee metadata missing");
                 auto candidate = *by_entry.at(entry);
-                certify_wrapper(patch, *callee, candidate, entry, all_words, all_blocks);
-                require(published_blocks.insert(entry).second, "wrapper dispatch overlaps another owner");
-                dispatch_additions.emplace(entry, std::set<std::uint32_t>{entry});
+                const auto added = certify_wrapper(patch, calls, before, candidate, entry, all_words, all_blocks);
+                for (const auto pc : added)
+                {
+                    require(published_blocks.insert(pc).second, "wrapper dispatch overlaps another owner");
+                }
+                dispatch_additions.emplace(entry, added);
                 const auto words = instruction_set(candidate, "owned_instruction_pcs");
                 covered_words.insert(words.begin(), words.end());
                 const auto raw = from_utf8(json_text(candidate.at("ir_path")));
@@ -1162,7 +1257,7 @@ namespace ps2_backend
                     {
                         // Keep the full lifted callee in the IR/word plan,
                         // but never publish its existing AOT dispatch PCs.
-                        blocks = {entry};
+                        blocks = dispatch_additions.at(entry);
                     }
                     const auto symbol = "ee_fn_" + hex_word(entry);
                     require(entry != 0 && blocks.contains(entry) && words.size() <= 65536 &&

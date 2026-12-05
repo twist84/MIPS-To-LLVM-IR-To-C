@@ -577,3 +577,19 @@ the final delay slot must be zero. Conditional multi-target wrappers
 remain pending. Differential fixtures compare Python V2 inventories,
 plan tokens, IR hashes and acknowledgement, including negative changed
 callee, incorrect tail and nonzero delay-slot cases.
+
+
+### B7d-c3b: conditional JAL wrapper increment
+
+The ORC wrapper certificate also accepts exactly two distinct original
+callees redirected from two uniquely owned call sites to one zero cave.
+It proves one forward BEQ/BNE controlled by an ANDI of RA, exactly two
+J tails to the original callees, zero tail delay slots and bounded
+whitelisted arithmetic. Evaluating each call's original RA against the
+mask must select its original callee. The complete lifted original
+callee bodies remain present, but only the three certified cave blocks
+are published. The V2 inventory and restricted plans retain the existing
+runtime contract. The integration fixture compares Python and native
+certification, IR, plan and admission, and refuses wrong masks, backward
+branches and wrong tails. Sustained active VBlank execution remains
+outside this admission fixture.
