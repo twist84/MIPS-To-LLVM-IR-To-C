@@ -508,6 +508,55 @@ def main():
                 assert not (refused / "runner.log").exists()
         finally:
             pnach.write_bytes(old_pnach)
+        # Single-target JAL wrapper: keep original callee AOT dispatch,
+        # admit only the new root while retaining the complete lifted body.
+        try:
+            wrapper_raw = (b"[Wrapper]\npatch=1,EE,0010000C,word,0C040024\n"
+                           b"patch=1,EE,00100090,word,24840002\n"
+                           b"patch=1,EE,00100094,word,08040010\n"
+                           b"patch=1,EE,00100098,word,00000000\n")
+            pnach.write_bytes(old_pnach + wrapper_raw)
+            wrapper_receipt, wrapper_image = project.projection_report(
+                elf.read_bytes(), parse_pnach(pnach.read_bytes()), ["Wrapper"],
+                normalize=True, project=True)
+            wrapper_reference = root / "python-wrapper"
+            wrapper_records = stage_replacements(wrapper_reference, wrapper_image,
+                wrapper_receipt, metadata, recomp, run, allow_injected=True,
+                original=elf.read_bytes())
+            wrapper_by_entry = {r["entry"]: r for r in wrapper_records}
+            assert set(wrapper_by_entry) == {0x100008, 0x100090}, wrapper_records
+            assert wrapper_by_entry[0x100090]["original_owner"] == 0
+            assert wrapper_by_entry[0x100090]["blocks"] == [0x100090]
+            wrapper_session = root / "native-wrapper"
+            wrapped = json.loads(run([*jit_args, wrapper_session, 16, 120000,
+                patches, digest(pnach), bridge, digest(bridge), "Wrapper"]))
+            wrapper_stage = wrapper_session / "projected/admission"
+            assert (wrapper_session / "projected/patched.elf").read_bytes() == wrapper_image
+            assert (wrapper_session / "code-vsync.txt").read_bytes() == (wrapper_reference / "vsync.txt").read_bytes()
+            assert (wrapper_stage / "inventory.txt").read_bytes() == (wrapper_reference / "inventory.txt").read_bytes()
+            for entry, record in wrapper_by_entry.items():
+                name = f"owner-{entry:08x}"
+                assert digest(wrapper_stage / name / "module.ll") == record["ir_sha256"]
+                assert (wrapper_stage / name / "plan.txt").read_bytes().split() == (
+                    wrapper_reference / name / "plan.txt").read_bytes().split()
+                assert (wrapper_stage / name / "accepted.txt").read_bytes() == f"{entry}\n".encode()
+            assert wrapped["projected_link"]["lowered_functions"] == 2
+            assert wrapped["projected_link"]["linked_functions"] == 0
+            assert not wrapped["timed_out"] and wrapped["exit_code"] == jit["exit_code"]
+            assert "EE patch JIT: 2 replacement owners prepared" in (
+                wrapper_session / "runner.log").read_text(errors="replace")
+            for label, modified in (
+                    ("changed-callee", wrapper_raw + b"patch=1,EE,00100040,word,24020009\n"),
+                    ("tail", wrapper_raw.replace(b"08040010", b"08040012")),
+                    ("delay", wrapper_raw.replace(b"00000000", b"24840001"))):
+                pnach.write_bytes(old_pnach + modified)
+                refused = root / ("wrapper-denied-" + label)
+                result = subprocess.run([str(x) for x in [*jit_args, refused, 16, 120000,
+                    patches, digest(pnach), bridge, digest(bridge), "Wrapper"]], capture_output=True)
+                assert result.returncode != 0, result
+                assert not (refused / "runner.log").exists()
+        finally:
+            pnach.write_bytes(old_pnach)
         combined_args = list(patch_args)
         combined_args[1] = "run-active-combined"
         combined_session = root / "combined-session"

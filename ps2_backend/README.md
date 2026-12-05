@@ -560,3 +560,20 @@ remain outside this increment. Sparse AOT and full-link paths retain their
 previous eligibility. The fixture compares the Python certificate, plan
 and IR hash and checks runner admission; it does not qualify sustained
 active trampoline execution.
+
+
+### B7d-c3b: single-target JAL wrapper increment
+
+ORC additionally accepts timing-1 JAL redirections to certified unowned
+zero caves that tail-jump to an unchanged independently dispatchable
+original callee. The call site must be uniquely owned, the callee must
+have supported instructions and unique dispatch ownership, and multiple
+calls to the same wrapper must share the same callee. The projected
+wrapper must retain the complete callee instruction and block inventory.
+The V2 admission plan publishes only the new wrapper root (original
+owner zero); the existing callee dispatch remains in original AOT.
+Wrapper prefixes follow the Python wrapper instruction whitelist and
+the final delay slot must be zero. Conditional multi-target wrappers
+remain pending. Differential fixtures compare Python V2 inventories,
+plan tokens, IR hashes and acknowledgement, including negative changed
+callee, incorrect tail and nonzero delay-slot cases.
