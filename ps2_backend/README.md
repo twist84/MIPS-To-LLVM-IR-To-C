@@ -671,3 +671,24 @@ again before launch and after execution. Structural rewrites remain
 restart-only ORC, not sparse AOT or live group controls. A separate
 synthetic manifest fixture compares Python plans, IR hashes and admission
 and tests rejection of uncertified region/hook and partial-word writes.
+
+
+### B7d-c3b: patched ordinary ORC discovery
+
+The bounded native CLI accepts run-active-jit-discover and
+run-active-combined-jit-discover, using the corresponding existing JIT
+arguments with a positive MISS_BUDGET (1–128) after BRIDGE_SHA256.
+The existing runner hot-expand request protocol receives session-local
+original-ELF JIT plans. Every prepared patch word and both paired arms'
+complete word/dispatch plans are reserved; ordinary lifts cannot overlap
+them. Existing dispatch blocks are suppressed in the ordinary plan.
+The supervisor checks input identity and admission acknowledgement before
+publishing evidence to jit-discovery.json in the locked native cache.
+The journal uses the original ELF and lowering identity, the existing
+Python ee-jit-discovery-v1 schema, exact words and IR digest. Repeated
+identical entries are idempotent. This is separate from AOT append
+publication and does not mutate baseline IR or the active pointer.
+Journal replacement is atomic under cooperative locks, not guaranteed
+power-loss durable. The reference-derived fixture compares the journal
+bytes and the lifted IR with Python across two launches. Production
+promotion of this cache-local journal remains part of integration.

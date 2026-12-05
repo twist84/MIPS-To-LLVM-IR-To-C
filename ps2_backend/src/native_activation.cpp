@@ -2259,7 +2259,8 @@ namespace ps2_backend
         require(!overlay_patch || sparse_patch, "overlay requires sparse lowering");
         require(!sparse_patch || executable_patch, "sparse preparation requires executable selection");
         require(!overlay_patch || !combined_ram, "sparse AOT overlay requires isolated executable selection");
-        require(!data_patch || (miss_budget == 0 && !persist_discovery), "patch session requires fixed generation");
+        require(!data_patch || (!persist_discovery && (miss_budget == 0 || orc_bridge)),
+            "patched discovery requires ORC and forbids AOT append publication");
         require(!combined_ram || (data_patch && executable_patch), "combined patch requires executable selection");
         require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
         require(max_dispatches > 0 && max_dispatches <= 1000000000u &&
@@ -2449,6 +2450,209 @@ namespace ps2_backend
             }
         };
         validate_overlay(false);
+        const bool patched_discovery = orc_bridge.has_value() && miss_budget != 0;
+        std::set<std::uint32_t> ordinary_reserved, ordinary_blocks;
+        const auto original_image = patched_discovery ? read_elf_bytes(executable_elf) : std::vector<std::uint8_t>{};
+        const auto original_mapping = patched_discovery ? load_segments(original_image) : s_elf_mapping{};
+        const auto discovery_journal = cache / "jit-discovery.json";
+        t_json journal = nullptr;
+        t_json ordinary_admissions = t_json::array();
+        std::map<std::uint32_t, t_json> journal_entries;
+        std::optional<t_json> pending_ordinary;
+        std::filesystem::path pending_folder;
+        const auto validate_discovery_record = [&](const t_json& record)
+        {
+            require(json_object(record).size() == 3 && valid_sha256(json_text(record.at("ir_sha256"))),
+                "invalid original discovery record");
+            const auto entry = patch_pc(record.at("entry"));
+            const auto& words = json_array(record.at("words"));
+            require(entry != 0 && !words.empty() && words.size() <= 65536u,
+                "invalid original discovery evidence");
+            std::uint32_t previous_pc = 0;
+            bool includes_entry = false;
+            for (const auto& pair : words)
+            {
+                require(json_array(pair).size() == 2, "invalid discovery word pair");
+                const auto pc = patch_pc(pair.at(0));
+                const auto word = json_unsigned(pair.at(1));
+                const auto actual = mapped_word(original_image, original_mapping, pc, true);
+                require(pc > previous_pc && actual && word == *actual,
+                    "discovery word differs from original ELF");
+                previous_pc = pc;
+                includes_entry = includes_entry || pc == entry;
+            }
+            require(includes_entry, "discovery evidence lacks entry");
+            return entry;
+        };
+        const auto journal_on_disk = [&]() -> t_json
+        {
+            if (!std::filesystem::exists(discovery_journal) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(discovery_journal)))
+            {
+                return nullptr;
+            }
+            const auto digest = digest_regular_file(discovery_journal);
+            require(digest.size <= 64u * 1024u * 1024u, "discovery journal exceeds size limit");
+            const auto data = read_manifest(discovery_journal);
+            require(digest_regular_file(discovery_journal).sha256 == digest.sha256,
+                "discovery journal changed during read");
+            return data;
+        };
+        t_json original_journal = nullptr;
+        if (patched_discovery)
+        {
+            const auto original_meta = read_manifest(metadata);
+            const auto inventory = patch_inventory(original_meta);
+            for (const auto& [pc, owners] : inventory.blocks)
+            {
+                (void)owners;
+                ordinary_blocks.insert(pc);
+            }
+            for (const auto& [pc, row] : code->rows)
+            {
+                (void)row;
+                ordinary_reserved.insert(pc);
+            }
+            // Read the already authenticated admission plans, including
+            // both paired arms, not just the explicitly changed words.
+            const auto stage = dest / "projected/admission";
+            for (const auto& [name, record] : json_object(projected_link.at("admission").at("plans")))
+            {
+                const auto path = stage / from_utf8(name) / "plan.txt";
+                std::ifstream input(path, std::ios::binary);
+                std::string magic, symbol, extra;
+                std::uint32_t entry{}, word_count{}, block_count{};
+                require(static_cast<bool>(input >> magic >> entry >> word_count >> block_count >> symbol) &&
+                    magic == "EE_JIT_V1" && entry == json_unsigned(record.at("entry")) &&
+                    word_count > 0 && word_count <= 65536u && block_count > 0 && block_count <= word_count,
+                    "invalid patch plan reservation");
+                for (std::uint32_t i = 0; i < word_count; ++i)
+                {
+                    std::uint32_t pc{}, word{};
+                    require(static_cast<bool>(input >> pc >> word), "incomplete patch word reservation");
+                    ordinary_reserved.insert(pc);
+                }
+                for (std::uint32_t i = 0; i < block_count; ++i)
+                {
+                    std::uint32_t pc{};
+                    require(static_cast<bool>(input >> pc), "incomplete patch block reservation");
+                    ordinary_reserved.insert(pc);
+                }
+                require(!(input >> extra) && !input.bad(), "trailing patch plan reservation");
+            }
+            if (code->structure)
+            {
+                ordinary_reserved.insert(code->structure->original_blocks.begin(), code->structure->original_blocks.end());
+            }
+            const auto sources = translation_sources(executable_elf, recompiler, source, tools, false);
+            const auto lowering = canonical_json(t_json(sources.guest.current));
+            const auto lowering_hash = hash_bytes(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(lowering.data()), lowering.size()));
+            journal = t_json{{"schema", "ee-jit-discovery-v1"},
+                {"identity", {{"elf_sha256", elf_hash}, {"lowering_sha256", lowering_hash}, {"patch", "none"}}},
+                {"entries", t_json::array()}};
+            original_journal = journal_on_disk();
+            if (!original_journal.is_null())
+            {
+                require(json_object(original_journal).size() == 3 &&
+                    original_journal.at("schema") == journal.at("schema") &&
+                    original_journal.at("identity") == journal.at("identity") &&
+                    json_array(original_journal.at("entries")).size() <= 4096u,
+                    "original discovery journal identity differs");
+                for (const auto& record : json_array(original_journal.at("entries")))
+                {
+                    require(journal_entries.emplace(validate_discovery_record(record), record).second,
+                        "duplicate original discovery entry");
+                }
+                journal = original_journal;
+            }
+        }
+        const auto validate_ordinary_inputs = [&]()
+        {
+            require(patched_discovery && digest_regular_file(executable_elf).sha256 == elf_hash &&
+                digest_regular_file(executable).sha256 == runner_sha256 &&
+                digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")) &&
+                digest_regular_file(cache / "native-active.json").sha256 == active_hash &&
+                patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
+                prepare_code_patch(executable_elf, metadata, *data_patch, tools, true, true, true).receipt == patch &&
+                patch.at("projected_elf_sha256") == digest_regular_file(dest / "projected/patched.elf").sha256 &&
+                projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256 &&
+                journal_on_disk() == original_journal, "patched discovery inputs changed");
+            validate_overlay(true);
+            if (combined_ram)
+            {
+                validate_combined();
+                require(ram_patch.at("plan_sha256") == digest_regular_file(ram_plan).sha256,
+                    "patched discovery RAM plan changed");
+            }
+        };
+        const auto collect_ordinary = [&]()
+        {
+            if (!pending_ordinary)
+            {
+                return;
+            }
+            const auto accepted = pending_folder / "accepted.txt";
+            if (!std::filesystem::exists(accepted) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(accepted)))
+            {
+                return;
+            }
+            validate_ordinary_inputs();
+            const auto& pending = *pending_ordinary;
+            const auto expected = std::to_string(json_unsigned(pending.at("record").at("entry"))) + "\n";
+            require(digest_regular_file(accepted).sha256 == hash_bytes(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size())) &&
+                pending.at("plan_sha256") == digest_regular_file(pending_folder / "plan.txt").sha256 &&
+                pending.at("record").at("ir_sha256") == digest_regular_file(pending_folder / "module.ll").sha256,
+                "ordinary discovery acknowledgement or staged identity differs");
+            const auto entry = validate_discovery_record(pending.at("record"));
+            const auto [it, inserted] = journal_entries.emplace(entry, pending.at("record"));
+            require(inserted || it->second == pending.at("record"), "conflicting original discovery evidence");
+            require(journal_entries.size() <= 4096u, "original discovery entry budget exceeded");
+            if (inserted)
+            {
+                journal["entries"] = t_json::array();
+                for (const auto& [pc, record] : journal_entries)
+                {
+                    (void)pc;
+                    journal["entries"].push_back(record);
+                }
+                const auto payload = canonical_json(journal) + "\n";
+                require(payload.size() <= 64u * 1024u * 1024u, "original discovery byte budget exceeded");
+                const auto staging = cache / ".jit-discovery-staging";
+                require(std::filesystem::create_directory(staging), "discovery journal staging exists");
+                try
+                {
+                    const auto temporary = staging / "journal.json";
+                    std::ofstream output(temporary, std::ios::binary);
+                    output << payload;
+                    output.close();
+                    require(static_cast<bool>(output) && journal_on_disk() == original_journal,
+                        "discovery journal write or identity differs");
+#ifdef _WIN32
+                    require(MoveFileExW(temporary.c_str(), discovery_journal.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0, "discovery journal replacement failed");
+#else
+                    std::filesystem::rename(temporary, discovery_journal);
+#endif
+                }
+                catch (...)
+                {
+                    std::error_code ignored;
+                    std::filesystem::remove_all(staging, ignored);
+                    throw;
+                }
+                std::filesystem::remove_all(staging);
+                original_journal = journal;
+            }
+            for (const auto& value : json_array(pending.at("blocks")))
+            {
+                ordinary_blocks.insert(patch_pc(value));
+            }
+            ordinary_admissions.push_back(pending);
+            pending_ordinary.reset();
+        };
         request.timeout_ms = timeout_ms;
         // Both locks are already held; never reacquire the same OS lock.
         require(digest_regular_file(executable).sha256 == runner_sha256 &&
@@ -2468,6 +2672,10 @@ namespace ps2_backend
             request.arguments.push_back("--hot-expand-dir=" + utf8(protocol));
             request.on_poll = [&, protocol]()
             {
+                if (patched_discovery)
+                {
+                    collect_ordinary();
+                }
                 const auto suffix = std::to_string(sequence) + ".txt";
                 const auto request_path = protocol / ("request-" + suffix);
                 if (!std::filesystem::exists(request_path) &&
@@ -2505,7 +2713,68 @@ namespace ps2_backend
                     parsed.ptr == raw.data() + raw.size() && pc != 0 && (pc & 3u) == 0,
                     "invalid cache miss request PC");
                 std::string response = "STOP";
-                if (responses < miss_budget)
+                if (responses < miss_budget && patched_discovery)
+                {
+                    collect_ordinary();
+                    require(!pending_ordinary && !ordinary_reserved.contains(pc) && !ordinary_blocks.contains(pc) &&
+                        mapped_word(original_image, original_mapping, pc, true).has_value(),
+                        "ordinary discovery request overlaps existing or reserved ownership");
+                    validate_ordinary_inputs();
+                    const auto folder = protocol / ("jit-" + std::to_string(sequence));
+                    require(std::filesystem::create_directory(folder), "ordinary discovery folder exists");
+                    const auto lifted = lift_pair_arm(recompiler, executable_elf, folder / "lift", pc);
+                    const auto words = instruction_set(lifted.function, "owned_instruction_pcs");
+                    auto blocks = instruction_set(lifted.function, "block_pcs");
+                    t_json evidence = t_json::array();
+                    for (const auto address : words)
+                    {
+                        const auto word = mapped_word(original_image, original_mapping, address, true);
+                        require(word && !ordinary_reserved.contains(address),
+                            "ordinary lift overlaps reserved patch word");
+                        evidence.push_back(t_json::array({address, *word}));
+                    }
+                    for (auto it = blocks.begin(); it != blocks.end();)
+                    {
+                        require(!ordinary_reserved.contains(*it), "ordinary lift overlaps reserved patch dispatch");
+                        if (ordinary_blocks.contains(*it))
+                        {
+                            it = blocks.erase(it);
+                        }
+                        else
+                        {
+                            ++it;
+                        }
+                    }
+                    require(blocks.contains(pc), "ordinary lift lacks new entry");
+                    const auto digest = digest_regular_file(lifted.module);
+                    require(digest.size > 0 && digest.size <= 16u * 1024u * 1024u, "ordinary IR exceeds bridge limits");
+                    const auto target = folder / "module.ll";
+                    require(std::filesystem::copy_file(lifted.module, target), "ordinary module copy failed");
+                    verify_digest(target, t_json(digest.sha256), t_json(digest.size));
+                    const auto plan = folder / "plan.txt";
+                    std::ofstream output(plan, std::ios::binary);
+                    output << "EE_JIT_V1\n" << pc << ' ' << words.size() << ' ' << blocks.size()
+                        << "\nee_fn_" << hex_word(pc) << '\n';
+                    for (const auto& pair : evidence)
+                    {
+                        output << json_unsigned(pair.at(0)) << ' ' << json_unsigned(pair.at(1)) << '\n';
+                    }
+                    for (const auto address : blocks)
+                    {
+                        output << address << '\n';
+                    }
+                    output.close();
+                    require(static_cast<bool>(output), "ordinary discovery plan write failed");
+                    validate_ordinary_inputs();
+                    pending_ordinary = t_json{{"sequence", sequence}, {"blocks", blocks},
+                        {"plan_sha256", digest_regular_file(plan).sha256}, {"record",
+                            {{"entry", pc}, {"words", evidence}, {"ir_sha256", digest.sha256}}}};
+                    pending_folder = folder;
+                    response = "jit=" + utf8(plan);
+                    require(response.find_first_of("\r\n") == response.npos, "invalid ordinary response path");
+                    ++responses;
+                }
+                else if (responses < miss_budget)
                 {
                     const auto stage = dest / ("miss-" + std::to_string(sequence));
                     const auto* previous = chain.empty() ? nullptr : &chain.back();
@@ -2571,6 +2840,14 @@ namespace ps2_backend
             };
         }
         const auto result = supervise_process(request);
+        if (patched_discovery)
+        {
+            collect_ordinary();
+            require(!pending_ordinary, "unacknowledged ordinary discovery admission");
+            require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
+                compiler, emitter, cache, profile, {}) == selection,
+                "original discovery generation changed");
+        }
         if (data_patch)
         {
             require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
@@ -2716,7 +2993,9 @@ namespace ps2_backend
             {"exit_code", result.exit_code}, {"timed_out", result.timed_out},
             {"report", stopped}, {"log_sha256", digest_regular_file(request.log).sha256},
             {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
-            {"miss_budget", miss_budget}, {"replacement_responses", responses},
+            {"miss_budget", miss_budget}, {"replacement_responses", patched_discovery ? 0u : responses},
+            {"ordinary_discovery_admissions", ordinary_admissions},
+            {"ordinary_discovery_journal", patched_discovery ? original_journal : t_json(nullptr)},
             {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
             {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? ram_patch : patch},
             {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},

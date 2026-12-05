@@ -124,7 +124,8 @@ namespace
                 return std::cout ? 0 : 1;
             }
             if ((command == "run-active-data" || command == "run-active-code" || command == "run-active-combined" || command == "run-active-code-sparse" || command == "run-active-overlay" || command == "run-active-jit" ||
-                 command == "run-active-combined-sparse" || command == "run-active-combined-jit") && argc >= 18)
+                 command == "run-active-combined-sparse" || command == "run-active-combined-jit" ||
+                 command == "run-active-jit-discover" || command == "run-active-combined-jit-discover") && argc >= 18)
             {
                 const auto text = [](const auto* arg)
                 {
@@ -135,8 +136,11 @@ namespace
                 std::optional<ps2_backend::s_data_patch_selection> combined;
                 std::optional<ps2_backend::s_orc_bridge> bridge;
                 const bool combined_command = command == "run-active-combined" ||
-                    command == "run-active-combined-sparse" || command == "run-active-combined-jit";
-                const bool jit_command = command == "run-active-jit" || command == "run-active-combined-jit";
+                    command == "run-active-combined-sparse" || command == "run-active-combined-jit" ||
+                    command == "run-active-combined-jit-discover";
+                const bool discover = command == "run-active-jit-discover" || command == "run-active-combined-jit-discover";
+                const bool jit_command = command == "run-active-jit" || command == "run-active-combined-jit" || discover;
+                unsigned miss_budget = 0;
                 int first_group = 17;
                 if (jit_command)
                 {
@@ -146,6 +150,19 @@ namespace
                     }
                     bridge = ps2_backend::s_orc_bridge{argv[17], text(argv[18])};
                     first_group = 19;
+                    if (discover)
+                    {
+                        if (argc < 21)
+                        {
+                            throw std::runtime_error("ordinary discovery requires a miss budget and groups");
+                        }
+                        miss_budget = parse_number(argv[19], 128);
+                        if (miss_budget == 0)
+                        {
+                            throw std::runtime_error("ordinary discovery budget must be positive");
+                        }
+                        first_group = 20;
+                    }
                 }
                 for (int index = first_group; index < argc; ++index)
                 {
@@ -175,7 +192,7 @@ namespace
                     argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
                     argv[8], parse_number(argv[9], 5), argv[10], text(argv[11]),
                     argv[12], parse_number(argv[13], 1000000000u),
-                    parse_number(argv[14], 86400000u), 0, 1, false, patch, command != "run-active-data", combined,
+                    parse_number(argv[14], 86400000u), miss_budget, 1, false, patch, command != "run-active-data", combined,
                     command == "run-active-code-sparse" || command == "run-active-overlay" || jit_command ||
                     command == "run-active-combined-sparse",
                     command == "run-active-overlay", bridge).dump() << '\n';
@@ -238,6 +255,8 @@ namespace
                 "       ps2_backend_llvm_cli run-active-combined (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 CODE_GROUP [CODE_GROUP ...] -- RAM_GROUP [RAM_GROUP ...]\n"
                 "       ps2_backend_llvm_cli run-active-combined-sparse (same arguments as run-active-combined)\n"
                 "       ps2_backend_llvm_cli run-active-combined-jit (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 BRIDGE BRIDGE_SHA256 CODE_GROUP [CODE_GROUP ...] -- RAM_GROUP [RAM_GROUP ...]\n"
+                "       ps2_backend_llvm_cli run-active-jit-discover (run-active-jit arguments with MISS_BUDGET after BRIDGE_SHA256)\n"
+                "       ps2_backend_llvm_cli run-active-combined-jit-discover (run-active-combined-jit arguments with MISS_BUDGET after BRIDGE_SHA256)\n"
                 "       ps2_backend_llvm_cli recover-append ELF META RECOMP SOURCE TOOLS JOURNAL_SHA256\n"
                 "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n"
                 "       ps2_backend_llvm_cli link-miss ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE STAGE STAGE_SHA256 FRESH_DIRECTORY WORKERS\n";

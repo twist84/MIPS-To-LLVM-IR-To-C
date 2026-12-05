@@ -943,6 +943,63 @@ def main():
                 structure_patches, digest(structure_pnach), bridge, digest(bridge), "split"]], capture_output=True)
             assert result.returncode != 0 and not refused.exists(), result
         structure_manifest.write_bytes(retail_manifest)
+        # Ordinary misses during a patched ORC session use the original
+        # ELF and publish only acknowledged evidence, never a new AOT map.
+        from ee_jit_discovery import DiscoveryJournal
+        from ee_live_jit import stage_miss
+        discovery_root = root / "patched-discovery"
+        discovery_root.mkdir()
+        discovery_elf = discovery_root / "original.elf"
+        make_call_elf(discovery_elf)
+        discovery_image = bytearray(discovery_elf.read_bytes())
+        struct.pack_into("<I", discovery_image, 0x10c, 0x24840001)
+        discovery_elf.write_bytes(discovery_image)
+        discovery_ir = discovery_root / "ee/ir"
+        run([recomp, discovery_elf, discovery_ir, "--function=0x00100008"])
+        discovery_meta = discovery_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(discovery_meta, discovery_elf)
+        discovery_metadata = json.loads(discovery_meta.read_text(encoding="utf-8"))
+        discovery_sources = run_game.ir_generation_inputs(discovery_elf, source)
+        discovery_hashes = {fn["ir_path"]: digest(discovery_ir / fn["ir_path"])
+                            for fn in discovery_metadata["functions"]}
+        shared_ee_ir.publish(discovery_meta, discovery_sources, discovery_hashes)
+        discovery_baseline = {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
+        discovery_cache = discovery_root / "cache"
+        discovery_cache.mkdir()
+        discovery_generation = discovery_cache / "generation-base"
+        run([cli, "prepare-generation", discovery_elf, discovery_meta, recomp, source, tools, compiler,
+             discovery_generation, 0, 2])
+        run([cli, "activate-generation", discovery_elf, discovery_meta, recomp, source, tools, compiler,
+             discovery_cache, 0, discovery_generation.name, digest(discovery_generation / "generation.json")])
+        discovery_pointer = (discovery_cache / "native-active.json").read_bytes()
+        discovery_patches = discovery_root / "patches"
+        discovery_patches.mkdir()
+        _, discovery_identity = game_identity(discovery_elf)
+        discovery_pnach = discovery_patches / (discovery_identity["crc"] + ".pnach")
+        discovery_pnach.write_bytes(b"[Code]\npatch=1,EE,0010000C,word,24840002\n")
+        discovery_args = [cli, "run-active-jit-discover", discovery_elf, discovery_meta,
+                          recomp, source, tools, compiler, discovery_cache, 0, runner, digest(runner)]
+        reference_journal = DiscoveryJournal(discovery_root / "python-journal.json", discovery_elf, discovery_sources)
+        reference_miss = stage_miss(discovery_root / "python-miss", 0x100030, recomp,
+            discovery_elf, discovery_meta, {0x100008}, reference_journal, run, shared_ee_ir.module_path)
+        reference_journal.record(reference_miss["entry"], reference_miss["words"], reference_miss["ir_sha256"])
+        for index in range(2):
+            discovery_session = discovery_root / f"session-{index}"
+            discovery = json.loads(run([*discovery_args, discovery_session, 16, 120000,
+                discovery_patches, digest(discovery_pnach), bridge, digest(bridge), 1, "Code"]))
+            assert discovery["replacement_responses"] == 0 and not discovery["timed_out"]
+            assert discovery["exit_code"] not in (1, 2)
+            assert len(discovery["ordinary_discovery_admissions"]) == 1
+            admission = discovery["ordinary_discovery_admissions"][0]
+            assert admission["record"]["entry"] == 0x100030
+            assert admission["record"]["ir_sha256"] == reference_miss["ir_sha256"]
+            assert admission["blocks"] == reference_miss["blocks"]
+            assert (discovery_cache / "jit-discovery.json").read_bytes() == reference_journal.path.read_bytes()
+            assert discovery["ordinary_discovery_journal"] == json.loads(reference_journal.path.read_bytes())
+            assert (discovery_session / "hot-expand/jit-1/accepted.txt").read_bytes() == b"1048624\n"
+            assert discovery["report"] is not None
+        assert discovery_pointer == (discovery_cache / "native-active.json").read_bytes()
+        assert discovery_baseline == {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
         execute(session, ok=False)
         # Corrupt provenance history without changing the ELF or IR.
         stale = json.loads(original_provenance)
