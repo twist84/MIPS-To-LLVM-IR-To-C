@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -238,13 +239,35 @@ namespace ps2_backend
                 WaitForSingleObject(child.get(), INFINITE);
                 throw std::runtime_error("cannot assign or resume owned child");
             }
-            const DWORD status = WaitForSingleObject(child.get(),
-                request.timeout_ms == 0 ? INFINITE : request.timeout_ms);
-            require(status == WAIT_OBJECT_0 || status == WAIT_TIMEOUT, "child wait failed");
+            DWORD status = WAIT_FAILED;
             DWORD code = 1;
-            if (status == WAIT_OBJECT_0)
+            std::exception_ptr failure;
+            try
             {
-                require(GetExitCodeProcess(child.get(), &code) != 0, "cannot read child exit status");
+                const auto start = std::chrono::steady_clock::now();
+                for (;;)
+                {
+                    status = WaitForSingleObject(child.get(), 5);
+                    require(status == WAIT_OBJECT_0 || status == WAIT_TIMEOUT, "child wait failed");
+                    if (status == WAIT_OBJECT_0)
+                    {
+                        require(GetExitCodeProcess(child.get(), &code) != 0, "cannot read child exit status");
+                        break;
+                    }
+                    if (request.timeout_ms != 0 && std::chrono::steady_clock::now() - start >=
+                        std::chrono::milliseconds(request.timeout_ms))
+                    {
+                        break;
+                    }
+                    if (request.on_poll)
+                    {
+                        request.on_poll();
+                    }
+                }
+            }
+            catch (...)
+            {
+                failure = std::current_exception();
             }
             // Kill any remaining descendants before releasing the session lock.
             require(TerminateJobObject(job.get(), 1) != 0, "cannot terminate owned process job");
@@ -259,6 +282,10 @@ namespace ps2_backend
                     break;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            if (failure)
+            {
+                std::rethrow_exception(failure);
             }
             return {static_cast<std::uint32_t>(code), status == WAIT_TIMEOUT};
         }
@@ -346,6 +373,7 @@ namespace ps2_backend
             const auto start = std::chrono::steady_clock::now();
             bool timed_out = false;
             bool wait_failed = false;
+            std::exception_ptr failure;
             for (;;)
             {
                 siginfo_t info{};
@@ -368,6 +396,18 @@ namespace ps2_backend
                     timed_out = true;
                     break;
                 }
+                try
+                {
+                    if (request.on_poll)
+                    {
+                        request.on_poll();
+                    }
+                }
+                catch (...)
+                {
+                    failure = std::current_exception();
+                    break;
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             // Keep the leader unreaped until the group has been signalled.
@@ -376,7 +416,7 @@ namespace ps2_backend
             {
                 wait_failed = true;
             }
-            if (timed_out || wait_failed)
+            if (timed_out || wait_failed || failure)
             {
                 kill(pid, SIGKILL);
             }
@@ -388,6 +428,10 @@ namespace ps2_backend
             }
             while (waited < 0 && errno == EINTR);
             require(!wait_failed && waited == pid, "child process wait or group termination failed");
+            if (failure)
+            {
+                std::rethrow_exception(failure);
+            }
             const auto code = WIFEXITED(status) ? WEXITSTATUS(status) :
                 WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;
             return {static_cast<std::uint32_t>(timed_out ? 1 : code), timed_out};

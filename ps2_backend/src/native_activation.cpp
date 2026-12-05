@@ -5,6 +5,8 @@
 #include "ps2_backend/provenance.h"
 #include "ps2_backend/process.h"
 #include "ps2_backend/sha256.h"
+#include "ps2_backend/live_miss.h"
+#include <charconv>
 
 #include <algorithm>
 #include <cstdlib>
@@ -253,90 +255,7 @@ namespace ps2_backend
             compiler, emitter, cache, profile, candidate);
     }
 
-    t_json run_active_generation(const std::filesystem::path& elf,
-        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
-        const std::filesystem::path& source, const std::filesystem::path& tools,
-        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
-        const std::filesystem::path& directory, unsigned profile,
-        const std::filesystem::path& runner, std::string_view runner_sha256,
-        const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms)
-    {
-        require(max_dispatches > 0 && max_dispatches <= 1000000000u &&
-            timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
-        const auto executable = std::filesystem::absolute(runner).lexically_normal();
-        require(valid_sha256(runner_sha256) &&
-            digest_regular_file(executable).sha256 == runner_sha256, "runner digest differs");
-        const auto dest = std::filesystem::absolute(session).lexically_normal();
-        require(std::filesystem::is_directory(dest.parent_path()) &&
-            std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
-            !std::filesystem::exists(dest) &&
-            !std::filesystem::is_symlink(std::filesystem::symlink_status(dest)),
-            "session directory must be fresh");
-        const c_file_lock ir_lock(shared_ir_lock_path(metadata));
-        const auto cache = std::filesystem::absolute(directory).lexically_normal();
-        require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
-            "native generation cache must be an ordinary existing directory");
-        const c_file_lock pointer_lock(cache / ".native-active.lock");
-        const auto selection = select_native_generation_locked(elf, metadata, recompiler,
-            source, tools, compiler, emitter, cache, profile, {});
-        const auto library = from_utf8(json_text(selection.at("library")));
-        const auto executable_elf = std::filesystem::canonical(elf);
-        const auto elf_hash = digest_regular_file(executable_elf).sha256;
-        const auto active_hash = digest_regular_file(cache / "native-active.json").sha256;
-        require(std::filesystem::create_directory(dest), "session directory appeared");
-        s_process_request request;
-        request.executable = executable;
-        request.working_directory = dest;
-        request.log = dest / "runner.log";
-        const auto report = dest / "runner-report.json";
-        request.arguments = {utf8(executable_elf), utf8(library),
-            "--max-dispatches=" + std::to_string(max_dispatches),
-            "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
-            "--report=" + utf8(report)};
-        request.environment = {{"PS2_HOST_AUDIO", "0"}};
-        request.timeout_ms = timeout_ms;
-        // Both locks are already held; never reacquire the same OS lock.
-        require(digest_regular_file(executable).sha256 == runner_sha256 &&
-            digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")),
-            "launch artifacts changed");
-        const auto result = supervise_process(request);
-        t_json stopped = nullptr;
-        if (!result.timed_out && std::filesystem::exists(report))
-        {
-            const auto report_hash = digest_regular_file(report).sha256;
-            const auto data = read_manifest(report);
-            require(data.at("schema") == "ee-game-run-report-v1" &&
-                data.at("snapshot_kind") == "stopped" &&
-                json_unsigned(data.at("dispatches")) <= max_dispatches &&
-                json_array(data.at("gpr_lo")).size() == 32,
-                "runner did not produce a valid stopped report");
-            require(digest_regular_file(report).sha256 == report_hash, "runner report changed");
-            stopped = t_json{{"sha256", report_hash}, {"entry_pc", data.at("entry_pc")},
-                {"final_pc", data.at("final_pc")}, {"dispatches", data.at("dispatches")},
-                {"exit_reason", data.at("exit_reason")}, {"dispatch_status", data.at("dispatch_status")},
-                {"guest_instruction_attempts", data.at("guest_instruction_attempts")}};
-        }
-        require(digest_regular_file(executable).sha256 == runner_sha256 &&
-            digest_regular_file(executable_elf).sha256 == elf_hash &&
-            digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")) &&
-            digest_regular_file(cache / "native-active.json").sha256 == active_hash,
-            "session artifacts changed during execution");
-        const t_json receipt{{"schema", "ps2-native-headless-session-v1"},
-            {"selection", selection}, {"runner_sha256", runner_sha256}, {"elf_sha256", elf_hash},
-            {"exit_code", result.exit_code}, {"timed_out", result.timed_out},
-            {"report", stopped}, {"log_sha256", digest_regular_file(request.log).sha256},
-            {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
-            {"runtime_launch_allowed", false}};
-        const auto temporary = dest / "session.json.tmp";
-        std::ofstream stream(temporary, std::ios::binary);
-        stream << receipt.dump(2) << '\n';
-        stream.close();
-        require(static_cast<bool>(stream), "session receipt write failed");
-        std::filesystem::rename(temporary, dest / "session.json");
-        return receipt;
-    }
-
-    t_json link_staged_miss(const std::filesystem::path& elf,
+    static t_json link_staged_miss_locked(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
@@ -344,11 +263,9 @@ namespace ps2_backend
         std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers)
     {
         require(workers >= 1 && workers <= 64, "invalid replacement worker count");
-        const c_file_lock ir_lock(shared_ir_lock_path(metadata));
         const auto cache = std::filesystem::absolute(directory).lexically_normal();
         require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
             "native generation cache must be an ordinary existing directory");
-        const c_file_lock pointer_lock(cache / ".native-active.lock");
         const auto selection = select_native_generation_locked(elf, metadata, recompiler,
             source, tools, compiler, emitter, cache, profile, {});
         const auto& pointer = selection.at("pointer");
@@ -467,5 +384,202 @@ namespace ps2_backend
             std::filesystem::remove_all(dest, ignored);
             throw;
         }
+    }
+
+    t_json run_active_generation(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile,
+        const std::filesystem::path& runner, std::string_view runner_sha256,
+        const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
+        unsigned miss_budget, unsigned workers)
+    {
+        require(miss_budget <= 1 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
+        require(max_dispatches > 0 && max_dispatches <= 1000000000u &&
+            timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
+        const auto executable = std::filesystem::absolute(runner).lexically_normal();
+        require(valid_sha256(runner_sha256) &&
+            digest_regular_file(executable).sha256 == runner_sha256, "runner digest differs");
+        const auto dest = std::filesystem::absolute(session).lexically_normal();
+        require(std::filesystem::is_directory(dest.parent_path()) &&
+            std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
+            !std::filesystem::exists(dest) &&
+            !std::filesystem::is_symlink(std::filesystem::symlink_status(dest)),
+            "session directory must be fresh");
+        const c_file_lock ir_lock(shared_ir_lock_path(metadata));
+        const auto cache = std::filesystem::absolute(directory).lexically_normal();
+        require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
+            "native generation cache must be an ordinary existing directory");
+        const c_file_lock pointer_lock(cache / ".native-active.lock");
+        const auto selection = select_native_generation_locked(elf, metadata, recompiler,
+            source, tools, compiler, emitter, cache, profile, {});
+        const auto library = from_utf8(json_text(selection.at("library")));
+        const auto executable_elf = std::filesystem::canonical(elf);
+        const auto elf_hash = digest_regular_file(executable_elf).sha256;
+        const auto active_hash = digest_regular_file(cache / "native-active.json").sha256;
+        require(std::filesystem::create_directory(dest), "session directory appeared");
+        s_process_request request;
+        request.executable = executable;
+        request.working_directory = dest;
+        request.log = dest / "runner.log";
+        const auto report = dest / "runner-report.json";
+        request.arguments = {utf8(executable_elf), utf8(library),
+            "--max-dispatches=" + std::to_string(max_dispatches),
+            "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
+            "--report=" + utf8(report)};
+        request.environment = {{"PS2_HOST_AUDIO", "0"}};
+        request.timeout_ms = timeout_ms;
+        // Both locks are already held; never reacquire the same OS lock.
+        require(digest_regular_file(executable).sha256 == runner_sha256 &&
+            digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")),
+            "launch artifacts changed");
+        t_json replacement = nullptr;
+        std::filesystem::path replacement_dir;
+        std::string replacement_hash;
+        unsigned sequence = 1;
+        unsigned responses = 0;
+        bool budget_reached = false;
+        if (miss_budget != 0)
+        {
+            const auto protocol = dest / "hot-expand";
+            require(std::filesystem::create_directory(protocol), "cannot reserve live protocol directory");
+            request.arguments.push_back("--hot-expand-dir=" + utf8(protocol));
+            request.on_poll = [&, protocol]()
+            {
+                const auto suffix = std::to_string(sequence) + ".txt";
+                const auto request_path = protocol / ("request-" + suffix);
+                if (!std::filesystem::exists(request_path) &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(request_path)))
+                {
+                    return;
+                }
+                const auto request_digest = digest_regular_file(request_path);
+                require(request_digest.size > 0 && request_digest.size <= 128, "invalid cache miss request size");
+                std::ifstream input(request_path, std::ios::binary);
+                std::string number, address, extra;
+                require(static_cast<bool>(std::getline(input, number)) &&
+                    static_cast<bool>(std::getline(input, address)) && !std::getline(input, extra),
+                    "malformed cache miss request");
+                input.close();
+                if (!number.empty() && number.back() == '\r')
+                {
+                    number.pop_back();
+                }
+                if (!address.empty() && address.back() == '\r')
+                {
+                    address.pop_back();
+                }
+                require(number == std::to_string(sequence), "cache miss sequence mismatch");
+                auto raw = std::string_view(address);
+                int base = 10;
+                if (raw.starts_with("0x") || raw.starts_with("0X"))
+                {
+                    raw.remove_prefix(2);
+                    base = 16;
+                }
+                std::uint32_t pc{};
+                const auto parsed = std::from_chars(raw.data(), raw.data() + raw.size(), pc, base);
+                require(!raw.empty() && parsed.ec == std::errc{} &&
+                    parsed.ptr == raw.data() + raw.size() && pc != 0 && (pc & 3u) == 0,
+                    "invalid cache miss request PC");
+                std::string response = "STOP";
+                if (responses < miss_budget)
+                {
+                    const auto stage = dest / ("miss-" + std::to_string(sequence));
+                    (void)stage_live_miss(executable_elf, metadata, recompiler, source, tools, stage, pc);
+                    const auto stage_hash = digest_regular_file(stage / "staged-miss.json").sha256;
+                    replacement_dir = dest / ("replacement-" + std::to_string(sequence));
+                    replacement = link_staged_miss_locked(executable_elf, metadata, recompiler,
+                        source, tools, compiler, emitter, cache, profile, stage, stage_hash,
+                        replacement_dir, workers);
+                    replacement_hash = digest_regular_file(replacement_dir / "replacement.json").sha256;
+                    const auto next_library = replacement_dir / from_utf8(json_text(replacement.at("library")));
+                    verify_digest(next_library, replacement.at("library_sha256"), replacement.at("library_size"));
+                    response = utf8(next_library);
+                    require(response.find_first_of("\r\n") == response.npos, "invalid replacement response path");
+                    ++responses;
+                }
+                else
+                {
+                    budget_reached = true;
+                }
+                require(digest_regular_file(request_path).sha256 == request_digest.sha256,
+                    "cache miss request changed during compilation");
+                const auto final = protocol / ("response-" + suffix);
+                const auto pending = protocol / ("response-" + std::to_string(sequence) + ".tmp");
+                require(!std::filesystem::exists(final) && !std::filesystem::exists(pending) &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(final)) &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(pending)),
+                    "cache miss response already exists");
+                std::ofstream stream(pending, std::ios::binary);
+                stream << sequence << '\n' << response << '\n';
+                stream.close();
+                require(static_cast<bool>(stream), "cache miss response write failed");
+                std::filesystem::rename(pending, final);
+                ++sequence;
+            };
+        }
+        const auto result = supervise_process(request);
+        if (!replacement.is_null())
+        {
+            require(digest_regular_file(replacement_dir / "replacement.json").sha256 == replacement_hash,
+                "replacement receipt changed during execution");
+            verify_digest(replacement_dir / from_utf8(json_text(replacement.at("library"))),
+                replacement.at("library_sha256"), replacement.at("library_size"));
+        }
+        t_json stopped = nullptr;
+        if (!result.timed_out && std::filesystem::exists(report))
+        {
+            const auto report_hash = digest_regular_file(report).sha256;
+            const auto data = read_manifest(report);
+            require(data.at("schema") == "ee-game-run-report-v1" &&
+                data.at("snapshot_kind") == "stopped" &&
+                json_unsigned(data.at("dispatches")) <= max_dispatches &&
+                json_array(data.at("gpr_lo")).size() == 32,
+                "runner did not produce a valid stopped report");
+            require(digest_regular_file(report).sha256 == report_hash, "runner report changed");
+            stopped = t_json{{"sha256", report_hash}, {"entry_pc", data.at("entry_pc")},
+                {"final_pc", data.at("final_pc")}, {"dispatches", data.at("dispatches")},
+                {"exit_reason", data.at("exit_reason")}, {"dispatch_status", data.at("dispatch_status")},
+                {"guest_instruction_attempts", data.at("guest_instruction_attempts")}};
+        }
+        require(digest_regular_file(executable).sha256 == runner_sha256 &&
+            digest_regular_file(executable_elf).sha256 == elf_hash &&
+            digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")) &&
+            digest_regular_file(cache / "native-active.json").sha256 == active_hash,
+            "session artifacts changed during execution");
+        const t_json receipt{{"schema", "ps2-native-headless-session-v1"},
+            {"selection", selection}, {"runner_sha256", runner_sha256}, {"elf_sha256", elf_hash},
+            {"exit_code", result.exit_code}, {"timed_out", result.timed_out},
+            {"report", stopped}, {"log_sha256", digest_regular_file(request.log).sha256},
+            {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
+            {"miss_budget", miss_budget}, {"replacement_responses", responses},
+            {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
+            {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
+            {"runtime_launch_allowed", false}};
+        const auto temporary = dest / "session.json.tmp";
+        std::ofstream stream(temporary, std::ios::binary);
+        stream << receipt.dump(2) << '\n';
+        stream.close();
+        require(static_cast<bool>(stream), "session receipt write failed");
+        std::filesystem::rename(temporary, dest / "session.json");
+        return receipt;
+    }
+
+    t_json link_staged_miss(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile, const std::filesystem::path& staged,
+        std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers)
+    {
+        const c_file_lock ir_lock(shared_ir_lock_path(metadata));
+        const auto cache = std::filesystem::absolute(directory).lexically_normal();
+        require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
+            "native generation cache must be an ordinary existing directory");
+        const c_file_lock pointer_lock(cache / ".native-active.lock");
+        return link_staged_miss_locked(elf, metadata, recompiler, source, tools, compiler,
+            emitter, cache, profile, staged, stage_sha256, output, workers);
     }
 }

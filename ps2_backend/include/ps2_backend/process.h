@@ -3,6 +3,7 @@
 #include "ps2_backend/options.h"
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 
 namespace ps2_backend
@@ -14,6 +15,9 @@ namespace ps2_backend
         t_options environment;
         std::uint32_t timeout_ms{}; // zero: unlimited
         std::optional<std::filesystem::path> shared_metadata;
+        // Called on the supervisor thread while the child is alive.
+        // Exceptions terminate and reap the owned child before propagating.
+        std::function<void()> on_poll;
     };
 
     struct s_process_result

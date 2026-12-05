@@ -246,6 +246,27 @@ def main():
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert reports[0][1][key] == reports[1][1][key], key
+        # Real live handshake: launch only the caller, compile the callee
+        # while the same runner waits, then resume without replay.
+        live = root / "live session"
+        live_args = [cli, "run-active-live", caller, miss_meta, recomp, source, tools,
+                     compiler, miss_cache, 2, runner, digest(runner), live, 8, 120000, 1, 2]
+        live_receipt = json.loads(run(live_args))
+        assert live_receipt["replacement_responses"] == 1 and not live_receipt["timed_out"]
+        assert live_receipt["replacement"]["pc"] == 0x00100030
+        assert live_receipt["replacement"]["reused_guest_objects"] == 1
+        assert live_receipt["replacement"]["reused_runtime_objects"] == 7
+        assert live_receipt["report"]["dispatches"] == 3
+        live_log = (live / "runner.log").read_text(errors="replace")
+        assert "EE hot-expand: resumed guest pc=0x00100030" in live_log, live_log
+        assert "(no replay)" in live_log and live_log.count("EE ELF entry") == 1, live_log
+        actual = json.loads((live / "runner-report.json").read_text())
+        assert live_receipt["exit_code"] == reports[1][0]
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == reports[1][1][key], key
+        assert (miss_cache / "native-active.json").read_bytes() == pointer
+        assert {p.relative_to(base).as_posix(): digest(p) for p in base.rglob("*") if p.is_file()} == base_hashes
         link_miss(replacement, ok=False)
         stage_call(stage, "0x00100030", ok=False)
         assert {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()} == original_files

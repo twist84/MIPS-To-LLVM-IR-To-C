@@ -57,7 +57,8 @@ namespace ps2_backend
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& directory, unsigned profile,
         const std::filesystem::path& runner, std::string_view runner_sha256,
-        const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms);
+        const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
+        unsigned miss_budget = 0, unsigned workers = 1);
 
     // Link a staged, append-only miss against the authenticated active batch.
     // The result is immutable and session-local, never an active generation.

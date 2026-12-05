@@ -349,3 +349,20 @@ actual runner state against an independently prepared full append generation.
 Guest object reuse currently copies verified object bytes rather than using
 shared object references. Live handshake, persistent append publication and
 multi-miss chaining remain outstanding.
+
+## B7c-c1: single-miss live full replacement
+
+`run-active-live` takes the run-active arguments plus MISS_BUDGET (0 or 1)
+and WORKERS. The process supervisor now supports a synchronous polling
+callback; callback exceptions terminate and reap the child before returning.
+While the original runner waits at its existing zero-dispatch checkpoint,
+the callback validates the numbered two-line request, stages the missing
+function, reuses existing guest/runtime objects, links a distinct full
+replacement, and atomically publishes a matching response. A second miss
+receives STOP. Both generation locks remain held throughout. Receipts count
+responses, not independent runner acknowledgements; the integration fixture
+checks the actual no-replay resume log and final guest report against a full
+native generation. No persistent IR/provenance or active pointer changes.
+Timeouts are checked between polling callbacks, so synchronous compiler work
+can extend the configured wall-clock limit. Multi-miss chaining, durable
+publication and explicit admission acknowledgements remain pending.
