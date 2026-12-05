@@ -86,6 +86,8 @@ function(mips_configure_raylib_window source binary)
     # Do not edit fetched sources or silence unrelated diagnostics.
     set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
     add_subdirectory("${source}" "${binary}" SYSTEM)
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/guard_glfw_active_window.cmake")
+    mips_guard_glfw_active_window("${source}" "${binary}")
 
     # wgpu-native can link the User32 CloseWindow import alongside raylib.
     # Rename the raylib definition and its declaration in win32_window.cpp.

@@ -30,3 +30,7 @@ The Game view tab hosts a dedicated Win32 child window. The existing runner owns
 ### Embedded launch diagnostics
 
 The launcher prepares a visible, nonzero-sized parent viewport before starting the supervisor. Launch, fullscreen requests and viewport geometry changes execute outside the raylib drawing pass. Geometry and visibility changes are coalesced; the renderer retains ownership of its child HWND. Per-process `runtime/raylib-launcher/<pid>/launcher.log` records startup, viewport preparation, supervisor launch and authenticated child connection/disconnection; `session.log` reports the forwarded parent HWND and supervisor exit code. These changes address a lifecycle risk reported during embedded launch; Windows runtime validation is still required.
+
+### Cross-process GLFW input queues
+
+The bundled pinned GLFW's Win32 event loop formerly dereferenced the active HWND's process-local `GLFW` property. Cross-process SetParent can join input queues, making that HWND belong to the other executable. The shared CMake integration generates a guarded copy of the Win32 translation unit that searches only GLFW's own local window list. The original fetched source is not modified, and configuration refuses an unexpected dependency source layout. Rebuild **both** the launcher and existing game runner, since either event pump could encounter a foreign GLFW pointer. Embedded attachment checkpoints are written to the runner log. This addresses a concrete defect, but the original exception has not yet been independently captured; retail visual retest is required.
