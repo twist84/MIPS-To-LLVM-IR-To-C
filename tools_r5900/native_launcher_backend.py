@@ -128,6 +128,9 @@ def main():
             if not 0 < args.parent_hwnd <= (1 << 64) - 1:
                 raise ValueError("Invalid parent HWND")
             env["PS2_GS_PARENT_HWND"] = str(args.parent_hwnd)
+            print(f"Native launcher: embedded parent HWND={args.parent_hwnd}", flush=True)
+        else:
+            print("Native launcher: separate game window", flush=True)
         if args.memcard:
             card = args.memcard.resolve(strict=True)
             if not card.is_file() or card.stat().st_size != 8650752:
@@ -160,7 +163,9 @@ def main():
                        PS2_SPEED_PERCENT=args.speed, PRECOMPILE_ALL="1",
                        MAX_REPLAY_DISPATCHES="4294967295", BOOT_TIMEOUT_SECONDS="86400")
             command = ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", "--full", "--neutral"]
-        return subprocess.call(command, cwd=WORKSPACE_DIR, env=env)
+        result = subprocess.call(command, cwd=WORKSPACE_DIR, env=env)
+        print(f"Native launcher: supervisor exited {result} (0x{result & 0xffffffff:08X})", flush=True)
+        return result
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         print("Native launcher backend refused:", error, flush=True)
         return 1

@@ -126,6 +126,7 @@ namespace
         c_launcher() : m_viewport(GetWindowHandle())
         {
             std::filesystem::create_directories(m_session_dir);
+            trace("Launcher started; viewport HWND=" + m_viewport.handle_string());
             if (std::filesystem::is_regular_file(m_settings_path))
             {
                 std::ifstream stream(m_settings_path);
@@ -154,12 +155,14 @@ namespace
             {
                 save_settings();
             }
+            trace("Launcher shutdown.");
         }
 
-        void frame()
+        void update()
         {
             if (const auto code = m_process.poll())
             {
+                trace("Child process exited: " + std::to_string(*code));
                 if (m_importing)
                 {
                     m_importing = false;
@@ -227,8 +230,40 @@ namespace
             }
             if (m_running && m_embed)
             {
+                const bool connected = m_viewport.connected();
                 m_viewport.update(m_process, m_status);
+                if (connected != m_viewport.connected())
+                {
+                    trace(m_viewport.connected() ? "Authenticated renderer child connected." :
+                                                   "Renderer child disconnected.");
+                }
             }
+            if (m_fullscreen_requested)
+            {
+                m_fullscreen_requested = false;
+                if (!m_viewport.request_fullscreen(m_process))
+                {
+                    m_status = "Fullscreen request is unavailable or pending.";
+                }
+            }
+            if (m_launch_requested)
+            {
+                m_launch_requested = false;
+                launch();
+            }
+            const int width = GetScreenWidth(), height = GetScreenHeight();
+            if (!m_viewport.layout(20, 168, width - 40, std::max(1, height - 236),
+                                   width, height, m_running && m_embed && m_tab == 1) &&
+                m_running && m_embed && !m_layout_failed)
+            {
+                trace("Viewport layout failed.");
+                m_layout_failed = true;
+                m_status = "Native viewport layout failed; see launcher.log.";
+            }
+        }
+
+        void frame()
+        {
             const int width = GetScreenWidth();
             const int height = GetScreenHeight();
             const bool idle = !m_process.active();
@@ -267,15 +302,13 @@ namespace
             {
                 draw_log(20, 125, width - 40, footer - 136);
             }
-            m_viewport.layout(20, 168, width - 40, std::max(1, footer - 184),
-                              width, height, m_running && m_embed && m_tab == 1);
             DrawRectangle(0, footer - 5, width, 57, background);
             if (button({20, static_cast<float>(footer), 126, 34}, idle ? "Launch" : "Close game",
                        idle || (m_running && m_embed && m_viewport.connected())))
             {
                 if (idle)
                 {
-                    launch();
+                    m_launch_requested = true;
                 }
                 else
                 {
@@ -329,6 +362,12 @@ namespace
         }
 
     private:
+        void trace(const std::string& message) const
+        {
+            std::ofstream stream(m_session_dir / "launcher.log", std::ios::app);
+            stream << GetTime() << " " << message << '\n';
+        }
+
         static bool supported(const launcher::s_patch_group& group)
         {
             return group.kind == "mixed" || group.kind == "executable" || group.kind == "ram";
@@ -403,10 +442,7 @@ namespace
             if (button({20, 125, 150, 32}, m_viewport.fullscreen() ? "Restore window" : "Fullscreen",
                        m_running && m_embed && m_viewport.connected()))
             {
-                if (!m_viewport.request_fullscreen(m_process))
-                {
-                    m_status = "Fullscreen request is unavailable or pending.";
-                }
+                m_fullscreen_requested = true;
             }
             draw_text("F11 toggles fullscreen while the game or launcher has focus.", 184, 133, 16, muted);
             DrawRectangle(20, 168, width - 40, std::max(1, footer - 184), BLACK);
@@ -746,6 +782,11 @@ namespace
                 args.insert(args.end(), {"--catalogue-key", m_catalogue.key,
                     "--group=" + group.name, "--runner", m_runner, "--bridge", m_bridge});
             }
+            if (!save_settings())
+            {
+                m_status = "Could not save settings; launch refused.";
+                return;
+            }
             if (m_embed)
             {
                 if (!m_viewport.ready())
@@ -754,23 +795,32 @@ namespace
                     return;
                 }
                 m_viewport.reset();
-                m_viewport.layout(20, 168, GetScreenWidth() - 40, std::max(1, GetScreenHeight() - 236),
-                                  GetScreenWidth(), GetScreenHeight(), false);
+                m_layout_failed = false;
+                trace("Preparing visible embedded viewport.");
+                if (!m_viewport.layout(20, 168, GetScreenWidth() - 40, std::max(1, GetScreenHeight() - 236),
+                                       GetScreenWidth(), GetScreenHeight(), true))
+                {
+                    trace("Initial embedded viewport layout refused.");
+                    m_status = "Cannot prepare embedded viewport.";
+                    return;
+                }
                 args.insert(args.end(), {"--parent-hwnd", m_viewport.handle_string()});
-            }
-            if (!save_settings())
-            {
-                m_status = "Could not save settings; launch refused.";
-                return;
+                trace("Embedded viewport prepared; HWND=" + m_viewport.handle_string());
             }
             m_log = m_session_dir / "session.log";
             m_tail.clear();
             m_next_log = 0.0;
+            trace(m_embed ? "Starting embedded session." : "Starting separate-window session.");
             if (m_process.start(args, m_log, m_status))
             {
+                trace("Supervisor started.");
                 m_status = "Session running; see live log.";
                 m_running = true;
                 m_tab = m_embed ? 1 : 4;
+            }
+            else
+            {
+                trace(m_status);
             }
         }
 
@@ -853,6 +903,9 @@ namespace
         bool m_importing{};
         bool m_embed = true;
         bool m_running{};
+        bool m_launch_requested{};
+        bool m_fullscreen_requested{};
+        bool m_layout_failed{};
         double m_force_start = -1.0;
     };
 }
@@ -882,6 +935,7 @@ int main()
                 }
                 app.request_exit();
             }
+            app.update();
             BeginDrawing();
             app.frame();
             EndDrawing();

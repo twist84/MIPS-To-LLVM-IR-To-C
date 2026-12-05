@@ -45,40 +45,44 @@ namespace launcher
         return std::to_string(reinterpret_cast<std::uintptr_t>(m_host_handle));
     }
 
-    void c_viewport::layout(int x, int y, int width, int height, int screen_width, int screen_height,
+    bool c_viewport::layout(int x, int y, int width, int height, int screen_width, int screen_height,
                             bool visible)
     {
         if (!ready())
         {
-            return;
+            return false;
         }
         const auto host = static_cast<HWND>(m_host_handle);
         RECT client{};
-        if (GetClientRect(static_cast<HWND>(m_root_handle), &client) &&
-            screen_width > 0 && screen_height > 0)
+        if (!GetClientRect(static_cast<HWND>(m_root_handle), &client) ||
+            screen_width <= 0 || screen_height <= 0 ||
+            client.right <= client.left || client.bottom <= client.top)
         {
-            const int cw = static_cast<int>(client.right - client.left);
-            const int ch = static_cast<int>(client.bottom - client.top);
-            x = MulDiv(x, cw, screen_width);
-            y = MulDiv(y, ch, screen_height);
-            width = std::max(1, MulDiv(width, cw, screen_width));
-            height = std::max(1, MulDiv(height, ch, screen_height));
-            if (x != m_x || y != m_y || width != m_width || height != m_height)
-            {
-                if (SetWindowPos(host, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE))
-                {
-                    m_x = x;
-                    m_y = y;
-                    m_width = width;
-                    m_height = height;
-                }
-            }
+            return false;
         }
-        if (visible != m_visible)
+        const int cw = static_cast<int>(client.right - client.left);
+        const int ch = static_cast<int>(client.bottom - client.top);
+        x = MulDiv(x, cw, screen_width);
+        y = MulDiv(y, ch, screen_height);
+        width = std::max(1, MulDiv(width, cw, screen_width));
+        height = std::max(1, MulDiv(height, ch, screen_height));
+        if (x != m_x || y != m_y || width != m_width || height != m_height || visible != m_visible)
         {
-            ShowWindow(host, visible ? SW_SHOWNA : SW_HIDE);
+            // Do not send geometry/visibility changes on every frame. The
+            // renderer owns its cross-process child; never resize it here.
+            const UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS |
+                               (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
+            if (!SetWindowPos(host, nullptr, x, y, width, height, flags))
+            {
+                return false;
+            }
+            m_x = x;
+            m_y = y;
+            m_width = width;
+            m_height = height;
             m_visible = visible;
         }
+        return true;
     }
 
     void* c_viewport::child(const c_process& process)

@@ -17,7 +17,7 @@ namespace launcher
 
         bool ready() const;
         std::string handle_string() const;
-        void layout(int x, int y, int width, int height, int screen_width, int screen_height, bool visible);
+        bool layout(int x, int y, int width, int height, int screen_width, int screen_height, bool visible);
         void update(const c_process& process, std::string& status);
         bool request_close(const c_process& process);
         bool request_fullscreen(const c_process& process);
