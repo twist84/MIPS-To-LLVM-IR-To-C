@@ -27,6 +27,14 @@ checkpoints in the active PR or continuation prompt, not in this file.
   speculative capabilities and unnecessary scope expansion.
 - Check the actual workflow definitions and opt-in requirements. Do not
   enable unrelated CI suites merely to increase coverage.
+- Prefix documentation-only commits or PR titles with [DOCS] to suppress
+  baseline and optional CI, including [ALL] and other opt-in tags. Put
+  [DOCS] first in the PR title (or push commit subject) to skip even the
+  selector runner. A PR head commit tag alone requires the lightweight
+  selector because GitHub does not expose that commit subject in the PR
+  event payload. Remove [DOCS] from both title and latest commit before
+  requesting normal validation. Never use this gate for code changes
+  requiring validation.
 
 ## C/C++ conventions
 
