@@ -187,7 +187,7 @@ namespace ps2_backend
         dispatch += "const unsigned int ee_dispatch_data_function_count = " + std::to_string(count) + "u;\n";
         dispatch += "const unsigned int ee_dispatch_data_entry_point = " + hex(number(meta.at("entry_point"))) + ";\n";
         dispatch += "const unsigned int ee_dispatch_data_functions_discovered = " +
-            hex(number(meta.value("functions_discovered", t_json(count)))) + ";\n";
+            std::to_string(number(meta.value("functions_discovered", t_json(count)))) + "u;\n";
         dispatch += "const unsigned int ee_dispatch_data_vaddrs[] = {\n" + array(addresses) + "\n};\n";
         dispatch += "const unsigned int ee_dispatch_data_block_offsets[] = {\n" + array(offsets) + "\n};\n";
         dispatch += "const unsigned int ee_dispatch_data_block_pcs[] = {\n" + array(pcs) + "\n};\n";

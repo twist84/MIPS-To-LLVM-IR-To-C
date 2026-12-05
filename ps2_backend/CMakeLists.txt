@@ -68,6 +68,12 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 if(MIPS_BUILD_PS2_BACKEND_LLVM)
+    # The pinned Windows LLVM development SDK uses the static MSVC CRT.
+    # Match that ABI for every object linked into the LLVM CLI.
+    if(WIN32 AND (MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU" AND
+        CMAKE_CXX_COMPILER_SIMULATE_ID STREQUAL "MSVC"))
+        set_property(TARGET ps2_backend ps2_backend_cli PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+    endif()
     find_package(LLVM REQUIRED CONFIG)
     if(NOT LLVM_VERSION_MAJOR EQUAL 22)
         message(FATAL_ERROR "Native PS2 object emission requires LLVM 22.x")
@@ -86,6 +92,9 @@ if(MIPS_BUILD_PS2_BACKEND_LLVM)
     add_executable(ps2_backend_llvm_cli src/native_emit_main.cpp)
     target_link_libraries(ps2_backend_llvm_cli PRIVATE ps2_backend_llvm)
     foreach(target IN ITEMS ps2_backend_llvm ps2_backend_llvm_cli)
+        if(WIN32 AND (MSVC OR CMAKE_CXX_COMPILER_SIMULATE_ID STREQUAL "MSVC"))
+            set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+        endif()
         set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
         if(WIN32)
             target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
