@@ -4,6 +4,7 @@
 #include "ps2_backend/link_plan.h"
 #include "ps2_backend/provenance.h"
 #include "ps2_backend/process.h"
+#include "ps2_backend/sha256.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -333,5 +334,138 @@ namespace ps2_backend
         require(static_cast<bool>(stream), "session receipt write failed");
         std::filesystem::rename(temporary, dest / "session.json");
         return receipt;
+    }
+
+    t_json link_staged_miss(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile, const std::filesystem::path& staged,
+        std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers)
+    {
+        require(workers >= 1 && workers <= 64, "invalid replacement worker count");
+        const c_file_lock ir_lock(shared_ir_lock_path(metadata));
+        const auto cache = std::filesystem::absolute(directory).lexically_normal();
+        require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
+            "native generation cache must be an ordinary existing directory");
+        const c_file_lock pointer_lock(cache / ".native-active.lock");
+        const auto selection = select_native_generation_locked(elf, metadata, recompiler,
+            source, tools, compiler, emitter, cache, profile, {});
+        const auto& pointer = selection.at("pointer");
+        const auto base = cache / from_utf8(json_text(pointer.at("generation")));
+        const auto prior = read_manifest(base / "generation.json");
+        const auto stage = std::filesystem::absolute(staged).lexically_normal();
+        const auto marker = stage / "staged-miss.json";
+        require(valid_sha256(stage_sha256) &&
+            digest_regular_file(marker).sha256 == stage_sha256, "staged miss receipt digest differs");
+        const auto miss = read_manifest(marker);
+        require(miss.at("schema") == "ps2-native-staged-miss-v1" &&
+            json_boolean(miss.at("complete")) && !json_boolean(miss.at("runtime_launch_allowed")) &&
+            miss.at("base") == prior.at("inputs"), "staged miss base differs");
+        const auto merged_path = stage / "merged-metadata.json";
+        const auto merged_hash = digest_regular_file(merged_path).sha256;
+        require(miss.at("merged_metadata_sha256") == merged_hash, "merged metadata digest differs");
+        const auto merged = read_manifest(merged_path);
+        const auto canonical = canonical_json(merged);
+        c_sha256 map_hash;
+        map_hash.update(std::span<const std::uint8_t>(
+            reinterpret_cast<const std::uint8_t*>(canonical.data()), canonical.size()));
+        require(miss.at("merged_map_sha256") == map_hash.finish(), "merged map digest differs");
+        const auto original = read_manifest(metadata);
+        const auto& old_functions = json_array(original.at("functions"));
+        const auto& new_functions = json_array(merged.at("functions"));
+        require(new_functions.size() == old_functions.size() + 1 &&
+            json_unsigned(merged.at("function_count")) == new_functions.size() &&
+            miss.at("function_count") == merged.at("function_count") &&
+            std::equal(old_functions.begin(), old_functions.end(), new_functions.begin()),
+            "staged miss is not an append-only map");
+        auto prefix = merged;
+        prefix["functions"] = original.at("functions");
+        prefix["function_count"] = original.at("function_count");
+        require(prefix == original, "staged miss changed baseline metadata");
+        const auto& filename = json_text(new_functions.back().at("ir_path"));
+        const auto name = from_utf8(filename);
+        require(name == name.filename() && name.extension() == ".ll" &&
+            miss.at("new_module") == "lift/" + filename &&
+            !prior.at("inputs").at("ir_hashes").contains(filename), "invalid appended module name");
+        const auto module = stage / "lift" / name;
+        verify_digest(module, miss.at("new_module_sha256"), miss.at("new_module_size"));
+        auto hashes = prior.at("inputs").at("ir_hashes");
+        hashes[filename] = miss.at("new_module_sha256");
+        require(hashes == miss.at("ir_hashes"), "staged inventory differs");
+        const auto ir = std::filesystem::absolute(metadata).lexically_normal().parent_path();
+        t_ir_paths paths;
+        t_json manifest = t_json::array();
+        for (const auto& fn : new_functions)
+        {
+            const auto& key = json_text(fn.at("ir_path"));
+            const auto leaf = from_utf8(key);
+            require(leaf == leaf.filename() && leaf.extension() == ".ll", "invalid IR basename");
+            const auto path = key == filename ? module : ir / leaf;
+            require(paths.emplace(key, path).second &&
+                hashes.at(key) == digest_regular_file(path).sha256, "staged IR inventory differs");
+            manifest.push_back(utf8(path));
+        }
+        const auto dest = std::filesystem::absolute(output).lexically_normal();
+        require(std::filesystem::is_directory(dest.parent_path()) &&
+            std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
+            !std::filesystem::exists(dest) &&
+            !std::filesystem::is_symlink(std::filesystem::symlink_status(dest)),
+            "replacement output must be fresh");
+        require(std::filesystem::create_directory(dest), "replacement output appeared");
+        try
+        {
+            const auto inputs = dest / "inputs.json";
+            std::ofstream stream(inputs, std::ios::binary);
+            stream << manifest.dump(2) << '\n';
+            stream.close();
+            require(static_cast<bool>(stream), "replacement input list write failed");
+            const auto batch_dir = dest / "batch";
+            const auto batch = emit_native_batch(inputs, batch_dir, emitter, profile, workers,
+                s_previous_batch{base / "batch", json_text(prior.at("batch_sha256"))});
+            const auto batch_hash = digest_regular_file(batch_dir / "native-batch.json").sha256;
+            require(json_unsigned(batch.at("reused_objects")) == old_functions.size(),
+                "replacement did not reuse the complete baseline guest inventory");
+            const auto link_dir = dest / "link";
+            const auto linked = execute_data_link(merged_path, batch_dir, batch_hash, source, compiler,
+                link_dir, s_previous_batch{base / "link", json_text(prior.at("link_sha256"))}, paths);
+            const auto link_hash = digest_regular_file(link_dir / "native-link.json").sha256;
+            require(linked.at("metadata_sha256") == merged_hash &&
+                linked.at("batch_sha256") == batch_hash && linked.at("target") == prior.at("target"),
+                "replacement link identity differs");
+            const auto library_name = json_text(linked.at("library"));
+            const auto library = link_dir / from_utf8(library_name);
+            verify_digest(library, linked.at("library_sha256"), linked.at("library_size"));
+            require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
+                compiler, emitter, cache, profile, {}) == selection &&
+                digest_regular_file(marker).sha256 == stage_sha256 &&
+                digest_regular_file(merged_path).sha256 == merged_hash &&
+                digest_regular_file(batch_dir / "native-batch.json").sha256 == batch_hash &&
+                digest_regular_file(link_dir / "native-link.json").sha256 == link_hash,
+                "replacement inputs changed");
+            verify_digest(module, miss.at("new_module_sha256"), miss.at("new_module_size"));
+            const t_json receipt{{"schema", "ps2-native-staged-replacement-v1"}, {"complete", true},
+                {"base_generation_sha256", pointer.at("generation_sha256")},
+                {"staged_miss_sha256", stage_sha256}, {"pc", miss.at("pc")},
+                {"merged_metadata_sha256", merged_hash}, {"ir_hashes", hashes},
+                {"batch_sha256", batch_hash}, {"link_sha256", link_hash},
+                {"library", "link/" + library_name}, {"library_sha256", linked.at("library_sha256")},
+                {"library_size", linked.at("library_size")}, {"reused_guest_objects", batch.at("reused_objects")},
+                {"reused_runtime_objects", linked.at("reused_runtime_objects")},
+                {"runtime_launch_allowed", false}};
+            const auto temporary = dest / "replacement.json.tmp";
+            std::ofstream result(temporary, std::ios::binary);
+            result << receipt.dump(2) << '\n';
+            result.close();
+            require(static_cast<bool>(result), "replacement receipt write failed");
+            std::filesystem::rename(temporary, dest / "replacement.json");
+            return receipt;
+        }
+        catch (...)
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(dest, ignored);
+            throw;
+        }
     }
 }

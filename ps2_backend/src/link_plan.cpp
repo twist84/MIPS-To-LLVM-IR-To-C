@@ -101,7 +101,7 @@ namespace ps2_backend
     t_json plan_data_link(const std::filesystem::path& metadata,
         const std::filesystem::path& batch, std::string_view receipt_sha256,
         const std::filesystem::path& source, const std::filesystem::path& compiler,
-        const std::filesystem::path& output)
+        const std::filesystem::path& output, const t_ir_paths& ir_paths)
     {
         const auto meta_path = std::filesystem::absolute(metadata).lexically_normal();
         const auto batch_path = std::filesystem::absolute(batch).lexically_normal();
@@ -118,6 +118,7 @@ namespace ps2_backend
         const auto& rows = json_array(receipt.at("modules"));
         require(!functions.empty() && functions.size() <= 100000 && functions.size() == rows.size() &&
             json_unsigned(receipt.at("object_count")) == rows.size(), "function/object inventory count differs");
+        require(ir_paths.empty() || ir_paths.size() == functions.size(), "explicit IR inventory count differs");
         const auto count = static_cast<std::uint32_t>(functions.size());
         require(number(meta.value("function_count", t_json(count))) == count, "function count differs");
 
@@ -144,9 +145,18 @@ namespace ps2_backend
             const auto& symbol = json_text(fn.at("host_symbol"));
             require(identifier(symbol) && symbols.insert(symbol).second, "invalid or duplicate host symbol");
             const auto raw = from_utf8(json_text(fn.at("ir_path")));
-            const auto ir = (raw.is_absolute() ? raw : meta_path.parent_path() / raw).lexically_normal();
-            require(ir.parent_path() == meta_path.parent_path() && ir.extension() == ".ll",
-                "IR outside metadata directory");
+            auto ir = (raw.is_absolute() ? raw : meta_path.parent_path() / raw).lexically_normal();
+            if (!ir_paths.empty())
+            {
+                require(raw == raw.filename() && ir_paths.contains(utf8(raw)), "missing explicit IR path");
+                ir = ir_paths.at(utf8(raw));
+                require(ir.is_absolute() && ir.filename() == raw, "explicit IR path basename differs");
+            }
+            else
+            {
+                require(ir.parent_path() == meta_path.parent_path(), "IR outside metadata directory");
+            }
+            require(ir.extension() == ".ll", "invalid IR extension");
             const auto name = utf8(ir.stem());
             require(by_name.contains(name) && used.insert(name).second, "unmatched or duplicate function IR");
             const auto& item = *by_name.at(name);

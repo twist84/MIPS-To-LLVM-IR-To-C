@@ -334,3 +334,18 @@ Failures after lifting begins retain diagnostics without a completion receipt.
 The existing synthetic caller/callee fixture compares the new IR and merged map
 with Python's append transaction on an independent clone. Live request polling,
 immutable replacement linking and acknowledged publication are still pending.
+
+## B7c-b: incremental isolated replacement linking
+
+`link-miss ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE STAGE STAGE_SHA256 FRESH_DIRECTORY WORKERS`
+validates the current active generation and exact staged receipt under both
+locks, requires an append-only metadata prefix and uses the existing IR paths
+plus the one staged module. No baseline IR is copied. The existing batch and
+runtime reuse mechanisms authenticate and copy unchanged objects, compile the
+new IR, regenerate dispatch data and link a separate immutable library. The
+replacement receipt is distinct from a generation activation receipt. The
+original IR store and active generation are unchanged. The fixture compares
+actual runner state against an independently prepared full append generation.
+Guest object reuse currently copies verified object bytes rather than using
+shared object references. Live handshake, persistent append publication and
+multi-miss chaining remain outstanding.

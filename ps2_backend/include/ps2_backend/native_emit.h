@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ps2_backend/json.h"
+#include "ps2_backend/link_plan.h"
 
 #include <filesystem>
 #include <cstdint>
@@ -30,7 +31,7 @@ namespace ps2_backend
         const std::filesystem::path& batch, std::string_view receipt_sha256,
         const std::filesystem::path& source, const std::filesystem::path& compiler,
         const std::filesystem::path& directory,
-        const std::optional<s_previous_batch>& previous = {});
+        const std::optional<s_previous_batch>& previous = {}, const t_ir_paths& ir_paths = {});
 
     // Prepare a source-bound, isolated native generation. No active pointer
     // or legacy cache is modified; the caller owns the shared IR lock.
@@ -57,6 +58,15 @@ namespace ps2_backend
         const std::filesystem::path& directory, unsigned profile,
         const std::filesystem::path& runner, std::string_view runner_sha256,
         const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms);
+
+    // Link a staged, append-only miss against the authenticated active batch.
+    // The result is immutable and session-local, never an active generation.
+    t_json link_staged_miss(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& cache, unsigned profile, const std::filesystem::path& stage,
+        std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers);
 
     t_json emit_native_module(const std::filesystem::path& input,
                               const std::filesystem::path& output, unsigned profile);

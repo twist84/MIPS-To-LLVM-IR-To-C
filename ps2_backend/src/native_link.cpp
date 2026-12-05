@@ -101,7 +101,8 @@ namespace ps2_backend
     t_json execute_data_link(const std::filesystem::path& metadata,
         const std::filesystem::path& batch, std::string_view receipt_sha256,
         const std::filesystem::path& source, const std::filesystem::path& compiler,
-        const std::filesystem::path& directory, const std::optional<s_previous_batch>& previous)
+        const std::filesystem::path& directory, const std::optional<s_previous_batch>& previous,
+        const t_ir_paths& ir_paths)
     {
         const auto dest = std::filesystem::absolute(directory).lexically_normal();
         const auto root = std::filesystem::canonical(source);
@@ -120,7 +121,7 @@ namespace ps2_backend
         const auto target = native_target_identity();
         require(batch_receipt.at("identity").at("target") == target,
             "batch target differs from current LLVM SDK/host");
-        const auto plan = plan_data_link(metadata, batch, receipt_sha256, root, compiler, library);
+        const auto plan = plan_data_link(metadata, batch, receipt_sha256, root, compiler, library, ir_paths);
         const auto headers = header_hashes(root);
         // Capture inputs that can affect native compilation independently of
         // guest IR. Preprocessed contents also bind transitive SDK headers
@@ -243,7 +244,7 @@ namespace ps2_backend
             // Re-plan using an unused filename, so the planner's fresh-output
             // contract remains intact. Compare all input-derived fields.
             const auto check = plan_data_link(metadata, batch, receipt_sha256, root, compiler,
-                dest / "revalidation-only");
+                dest / "revalidation-only", ir_paths);
             for (const char* field : {"metadata_sha256", "batch_sha256", "compiler_sha256",
                 "source_sha256", "objects", "dispatch_source", "response_file"})
             {

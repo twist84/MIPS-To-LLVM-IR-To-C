@@ -200,6 +200,53 @@ def main():
         assert len(added) == 1
         assert json.loads(oracle_meta.read_text()) == merged
         assert digest(added[0]) == staged["new_module_sha256"]
+        miss_cache = root / "miss-cache"
+        miss_cache.mkdir()
+        base = miss_cache / "generation-base"
+        run([cli, "prepare-generation", caller, miss_meta, recomp, source, tools, compiler, base, 2, 2])
+        run([cli, "activate-generation", caller, miss_meta, recomp, source, tools, compiler,
+             miss_cache, 2, base.name, digest(base / "generation.json")])
+        base_hashes = {p.relative_to(base).as_posix(): digest(p) for p in base.rglob("*") if p.is_file()}
+        pointer = (miss_cache / "native-active.json").read_bytes()
+        stage_hash = digest(stage / "staged-miss.json")
+        link_args = [cli, "link-miss", caller, miss_meta, recomp, source, tools, compiler,
+                     miss_cache, 2, stage]
+        replacement = root / "replacement"
+        def link_miss(path, expected_hash=stage_hash, ok=True):
+            result = subprocess.run([str(a) for a in [*link_args, expected_hash, path, 2]],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+        link_miss(root / "wrong-miss", "0" * 64, ok=False)
+        assert not (root / "wrong-miss").exists()
+        linked = link_miss(replacement)
+        assert linked == json.loads((replacement / "replacement.json").read_text())
+        assert linked["ir_hashes"] == staged["ir_hashes"]
+        assert linked["reused_guest_objects"] == 1
+        assert linked["reused_runtime_objects"] == 7
+        assert linked["library_sha256"] == digest(replacement / linked["library"])
+        assert (miss_cache / "native-active.json").read_bytes() == pointer
+        assert {p.relative_to(base).as_posix(): digest(p) for p in base.rglob("*") if p.is_file()} == base_hashes
+        # Compare direct execution of the replacement with an independently
+        # published oracle append and ordinary native full generation.
+        oracle_generation = root / "oracle-generation"
+        oracle_receipt = json.loads(run([cli, "prepare-generation", caller, oracle_meta, recomp,
+                                         source, tools, compiler, oracle_generation, 2, 2]))
+        reports = []
+        for label, lib in (("replacement", replacement / linked["library"]),
+                           ("oracle", oracle_generation / oracle_receipt["library"])):
+            report_path = root / (label + "-report.json")
+            result = subprocess.run([str(runner), str(caller), str(lib), "--max-dispatches=8",
+                 "--memcard-discard-writes", f"--report={report_path}"], cwd=root, env=env,
+                 capture_output=True, timeout=120)
+            assert report_path.is_file(), result.stderr
+            reports.append((result.returncode, json.loads(report_path.read_text())))
+        assert reports[0][0] == reports[1][0]
+        assert reports[0][1]["dispatches"] == reports[1][1]["dispatches"] == 3
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert reports[0][1][key] == reports[1][1][key], key
+        link_miss(replacement, ok=False)
         stage_call(stage, "0x00100030", ok=False)
         assert {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()} == original_files
     print("source-bound real EE dispatch: 192/192 executions; exact cross-profile transcripts")

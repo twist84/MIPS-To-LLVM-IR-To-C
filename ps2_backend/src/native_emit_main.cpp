@@ -141,6 +141,16 @@ namespace
                     argv[5], argv[6], argv[7], pc).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if (command == "link-miss" && argc == 14)
+            {
+                const auto hash = std::filesystem::path(argv[11]).u8string();
+                std::cout << ps2_backend::link_staged_miss(argv[2], argv[3], argv[4], argv[5],
+                    argv[6], argv[7], std::filesystem::canonical(argv[0]), argv[8],
+                    parse_number(argv[9], 5), argv[10],
+                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
+                    argv[12], parse_number(argv[13], 64)).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
                 "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
@@ -149,7 +159,8 @@ namespace
                 "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"
                 "       ps2_backend_llvm_cli check-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE\n"
                 "       ps2_backend_llvm_cli run-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS\n"
-                "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n";
+                "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n"
+                "       ps2_backend_llvm_cli link-miss ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE STAGE STAGE_SHA256 FRESH_DIRECTORY WORKERS\n";
             return command == "--help" ? 0 : 2;
         }
         catch (const std::exception& error)

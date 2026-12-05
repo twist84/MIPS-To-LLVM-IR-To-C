@@ -222,7 +222,7 @@ namespace ps2_backend
         auto hashes = before.at("ir_hashes");
         hashes[filename] = digest.sha256;
         require(identity() == before &&
-            (!has_discovery || digest_regular_file(discovery).sha256 == discovery_hash) &&
+            (!has_discovery || digest_regular_file(discovery).sha256 == json_text(discovery_hash)) &&
             (has_discovery || !std::filesystem::exists(discovery)) &&
             digest_regular_file(module).sha256 == digest.sha256, "cache miss inputs changed during lift");
         // The merged map references the eventual canonical IR directory,
