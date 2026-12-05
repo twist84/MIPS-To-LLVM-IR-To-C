@@ -1,0 +1,598 @@
+// PCSX2 edition: includes edge HUD and scouters. Not for native sparse patch admission.
+// Select exactly one widescreen group; progressive is independent. Fresh boot required.
+// Super Dragon Ball Z
+
+gametitle=USA (NTSC-U) [SLUS-21442] (CRC DE2DF62D)
+
+[Widescreen 16:9]
+author=Twist.
+description=16:9 camera, UI, overlays, 4:3 FMV pillarboxes, edge HUD and scouters. Select exactly one widescreen group; fresh boot required.
+gsaspectratio=16:9
+
+// The 3D camera stores its inverse aspect ratio as 0.75 (3/4), loaded with
+// "lui $reg, 0x3F40". Changing the immediate to 0x3F10 makes it 0.5625 (9/16).
+// The camera constructor derives the aspect itself as 1.0 / 0.75 (-> 1.0 / 0.5625 = 16/9),
+// and func_001C4AD0 (the camera "set perspective" setter) takes the same 0.75 as an argument.
+
+// func_002B0070 camera controller constructor: lui $v1,0x3F40
+patch=1,EE,202B1034,extended,3C033F10
+
+// func_002B0300 camera controller -> setter call: lui $v0,0x3F40
+patch=1,EE,202B12D4,extended,3C023F10
+
+// func_0040C800 setter call: lui $v0,0x3F40
+patch=1,EE,2040E360,extended,3C023F10
+
+// func_0040CA10 setter call: lui $v0,0x3F40
+patch=1,EE,2040E644,extended,3C023F10
+
+// -------------------------------------------------------------------------
+// UI compensation (sprites and text).
+// The UI is authored in a 512x448 space (centre x=256). Every 2D x is squeezed
+// by 0.75 about the centre so the UI keeps its 4:3 proportions on a 16:9 image.
+// There is deliberately NO edge exemption: nothing gets stretched, so HUD plates,
+// faces and menu art keep their shape. Menus end up pillarboxed (4:3).
+// The fullscreen overlay correction below restores coverage across the frame.
+// -------------------------------------------------------------------------
+
+// Sprite squeeze (512-wide UI).
+
+// hook: func_0019B1F4 (2D vertex emitter) entry; the displaced 'addiu $v1,$zero,1' is re-executed in the cave.
+// 0810A900  j 0x0042A400   -  jump to sprite squeeze cave
+patch=1,EE,2019B1F4,extended,0810A900
+
+// cave at 0x0042A400: x' = x*0.75 + 64
+// 24030001  addiu $v1, $zero, 1     -  re-execute displaced instruction
+// 3C013F40  lui $at, 0x3F40         -  load 0x3F400000 into $at
+// 44811000  add.s $f0, $f1, $f1     -  f0 = f1 + f1
+// 3C014280  lui $at, 0x4280         -  load 0x42800000 into $at
+// 44811800  add.s $f0, $f3, $f1     -  f0 = f3 + f1
+// 00000000  nop                     -  
+// 46026302  mul.s $f12, $f12, $f2   -  f12 = f12 * f2
+// 46036300  add.s $f12, $f12, $f3   -  f12 = f12 + f3
+// 08066C7F  j 0x0019B1FC            -  return to hook+8
+// 00000000  nop                     -  delay slot filler
+patch=1,EE,2042A400,extended,24030001
+patch=1,EE,2042A404,extended,3C013F40
+patch=1,EE,2042A408,extended,44811000
+patch=1,EE,2042A40C,extended,3C014280
+patch=1,EE,2042A410,extended,44811800
+patch=1,EE,2042A414,extended,00000000
+patch=1,EE,2042A418,extended,46026302
+patch=1,EE,2042A41C,extended,46036300
+patch=1,EE,2042A420,extended,08066C7F
+patch=1,EE,2042A424,extended,00000000
+
+// Text squeeze.
+
+// font draw-string method calls:
+//   font-size setter(font, w, h) -> redirected to a stub that sets w = 3w>>2
+//   draw-text(font, x, y, s) -> redirected to a stub that sets x = (3x>>2) + 64
+// 0C10A90A  jal 0x0042A428   -  call width stub
+// 0C10A90F  jal 0x0042A43C   -  call position stub
+patch=1,EE,2019A128,extended,0C10A90A
+patch=1,EE,2019A148,extended,0C10A90F
+
+// Stubs live in zero padding right after the sprite trampoline (0x0042A428 / 0x0042A43C)
+// and tail-jump with 'j' (opcode 08, NOT 'jal') to the real functions.
+// Width stub:
+// 00050840  sll $at, $zero, $a1      -  $at = $a1 << 1 (= $a1 * 2)
+// 00A12821  addu $a1, $a1, $at       -  $a1 = $a1 + $at (= $a1 * 3)
+// 00052883  sra $a1, $zero, $a1      -  $a1 = $a1 >> 2 (= $a1 * 3 / 4)
+// 08044B00  j 0x00112C00             -  tail-call original width helper
+// 00000000  nop                      -  delay slot filler
+// Position stub:
+// 00050840  sll $at, $zero, $a1      -  $at = $a1 << 1 (= $a1 * 2)
+// 00A12821  addu $a1, $a1, $at       -  $a1 = $a1 + $at (= $a1 * 3)
+// 00052883  sra $a1, $zero, $a1      -  $a1 = $a1 >> 2 (= $a1 * 3 / 4)
+// 24A50040  addiu $a1, $a1, 64       -  $a1 += 64
+// 08044A50  j 0x00112940             -  tail-call original position helper
+// 00000000  nop                      -  delay slot filler
+patch=1,EE,2042A428,extended,00050840
+patch=1,EE,2042A42C,extended,00A12821
+patch=1,EE,2042A430,extended,00052883
+patch=1,EE,2042A434,extended,08044B00
+patch=1,EE,2042A438,extended,00000000
+patch=1,EE,2042A43C,extended,00050840
+patch=1,EE,2042A440,extended,00A12821
+patch=1,EE,2042A444,extended,00052883
+patch=1,EE,2042A448,extended,24A50040
+patch=1,EE,2042A44C,extended,08044A50
+patch=1,EE,2042A450,extended,00000000
+
+// Fullscreen overlays.
+// Expand the fade geometry
+// from x=0, width=512 to x=-86, width=684 before the sprite squeeze.
+// The squeeze maps the edges to -0.5 and 512.5; vertical geometry is unchanged.
+
+// func_002C1570 fade controller: redirect geometry initialisation to the cave.
+// 0810A915  j 0x0042A454          - jump to fade geometry cave
+patch=1,EE,202C1650,extended,0810A915
+
+// AE880010  sw $t0,0x10($s4)      - store x=-86 instead of the original zero
+patch=1,EE,202C1670,extended,AE880010
+
+// Cave at 0x0042A454; preserve the displaced instruction and original delay slot.
+// 3C044380  lui $a0,0x4380        - re-execute displaced load (256.0f)
+// 3C0443AB  lui $a0,0x43AB        - load expanded half-width (342.0f)
+// 3C08C2AC  lui $t0,0xC2AC        - load expanded left edge (-86.0f)
+// 080B0596  j 0x002C1658          - return to hook+8
+// 00000000  nop                   - delay slot filler
+patch=1,EE,2042A454,extended,3C044380
+patch=1,EE,2042A458,extended,3C0443AB
+patch=1,EE,2042A45C,extended,3C08C2AC
+patch=1,EE,2042A460,extended,080B0596
+patch=1,EE,2042A464,extended,00000000
+
+// FMV pillarbox: inset the common movie destination rectangle by 64
+// guest pixels on either side. Preserve vertical coordinates and UVs.
+// 0x00114018: move $s4,$a0 -> addiu $s4,$a0,64
+patch=1,EE,20114018,extended,24940040
+// 0x00114028: move $s2,$a2 -> addiu $s2,$a2,-64
+patch=1,EE,20114028,extended,24D2FFC0
+
+// Edge HUD and scouters. Pre-squeeze outward displacement: 64 pixels.
+patch=1,EE,204FD410,extended,0166FFD0
+patch=1,EE,204FD414,extended,0167FFD1
+patch=1,EE,204FD418,extended,022F0099
+patch=1,EE,20305A20,extended,3C024319
+patch=1,EE,20305A44,extended,3C0243B3
+patch=1,EE,20305AD4,extended,3C024319
+patch=1,EE,20305AF0,extended,3C0243B3
+patch=1,EE,2049D6B8,extended,007F008D
+patch=1,EE,2049D6BC,extended,01660071
+patch=1,EE,2049D6C0,extended,01820174
+patch=1,EE,204FD434,extended,01660010
+patch=1,EE,204FD438,extended,01670011
+patch=1,EE,204FD43C,extended,01EF0099
+patch=1,EE,204FD440,extended,006B003D
+patch=1,EE,204FD444,extended,01C10193
+patch=1,EE,204FD448,extended,01660099
+patch=1,EE,2049D060,extended,003E006C
+patch=1,EE,2049D064,extended,01670011
+patch=1,EE,2049D068,extended,01C20194
+patch=1,EE,204FD450,extended,41700000
+patch=1,EE,204FD454,extended,43B28000
+patch=1,EE,204FD45C,extended,01F3FFC0
+patch=1,EE,204FD460,extended,0140FFC0
+patch=1,EE,203096FC,extended,3C0340A0
+patch=1,EE,20309738,extended,3C0243FD
+patch=1,EE,204FCE68,extended,C2740000
+patch=1,EE,204FCE6C,extended,43990000
+patch=1,EE,204FCE88,extended,C2680000
+patch=1,EE,204FCE8C,extended,439C0000
+patch=1,EE,204939A0,extended,C2240000
+patch=1,EE,202CE694,extended,0810A91A
+patch=1,EE,202CE6CC,extended,3C0243A0
+patch=1,EE,2042A468,extended,C480027C
+patch=1,EE,2042A46C,extended,3C014280
+patch=1,EE,2042A470,extended,44810800
+patch=1,EE,2042A474,extended,00000000
+patch=1,EE,2042A478,extended,080B39A7
+patch=1,EE,2042A47C,extended,46010000
+patch=1,EE,202D01C0,extended,27BDFF80
+patch=1,EE,202D01E8,extended,92080048
+patch=1,EE,202D01EC,extended,11000017
+patch=1,EE,202D01F0,extended,26130050
+patch=1,EE,202D01F4,extended,24140002
+patch=1,EE,202D01F8,extended,0C0B409F
+patch=1,EE,202D01FC,extended,0260202D
+patch=1,EE,202D0200,extended,2694FFFF
+patch=1,EE,202D0204,extended,1680FFFC
+patch=1,EE,202D0208,extended,26730060
+patch=1,EE,202D020C,extended,24080002
+patch=1,EE,202D0210,extended,1648000E
+patch=1,EE,202D0214,extended,26130110
+patch=1,EE,202D0218,extended,2414000B
+patch=1,EE,202D021C,extended,0C0B409F
+patch=1,EE,202D0220,extended,0260202D
+patch=1,EE,202D0224,extended,2694FFFF
+patch=1,EE,202D0228,extended,1680FFFC
+patch=1,EE,202D022C,extended,26730090
+patch=1,EE,202D0230,extended,26130740
+patch=1,EE,202D0234,extended,24140004
+patch=1,EE,202D0238,extended,0C0B409F
+patch=1,EE,202D023C,extended,0260202D
+patch=1,EE,202D0240,extended,2694FFFF
+patch=1,EE,202D0244,extended,1680FFFC
+patch=1,EE,202D0248,extended,26730060
+patch=1,EE,202D024C,extended,26310001
+patch=1,EE,202D0250,extended,2A280002
+patch=1,EE,202D0254,extended,1500FFE4
+patch=1,EE,202D0258,extended,261008A0
+patch=1,EE,202D025C,extended,DFBF0050
+patch=1,EE,202D0260,extended,7BB40040
+patch=1,EE,202D0264,extended,7BB30030
+patch=1,EE,202D0268,extended,7BB20020
+patch=1,EE,202D026C,extended,7BB10010
+patch=1,EE,202D0270,extended,7BB00000
+patch=1,EE,202D0274,extended,03E00008
+patch=1,EE,202D0278,extended,27BD0080
+patch=1,EE,202D027C,extended,FFBF0060
+patch=1,EE,202D0280,extended,FFA40068
+patch=1,EE,202D0284,extended,8C890010
+patch=1,EE,202D0288,extended,AFA90070
+patch=1,EE,202D028C,extended,001147C0
+patch=1,EE,202D0290,extended,3C09C280
+patch=1,EE,202D0294,extended,01094026
+patch=1,EE,202D0298,extended,C4800010
+patch=1,EE,202D029C,extended,44880800
+patch=1,EE,202D02A0,extended,00000000
+patch=1,EE,202D02A4,extended,46010000
+patch=1,EE,202D02A8,extended,E4800010
+patch=1,EE,202D02AC,extended,8C990000
+patch=1,EE,202D02B0,extended,8F390010
+patch=1,EE,202D02B4,extended,0320F809
+patch=1,EE,202D02B8,extended,00000000
+patch=1,EE,202D02BC,extended,DFA40068
+patch=1,EE,202D02C0,extended,8FA90070
+patch=1,EE,202D02C4,extended,AC890010
+patch=1,EE,202D02C8,extended,DFBF0060
+patch=1,EE,202D02CC,extended,03E00008
+patch=1,EE,202D02D0,extended,00000000
+patch=1,EE,202D02D4,extended,00000000
+patch=1,EE,202D02D8,extended,00000000
+patch=1,EE,202D02DC,extended,00000000
+patch=1,EE,202D02E0,extended,00000000
+patch=1,EE,202D02E4,extended,00000000
+patch=1,EE,202D02E8,extended,00000000
+patch=1,EE,202D02EC,extended,00000000
+
+[Widescreen 21:9]
+author=Twist.
+description=21:9 camera, UI, overlays, 4:3 FMV pillarboxes, edge HUD and scouters. Select exactly one widescreen group; fresh boot required.
+gsaspectratio=21:9
+
+// Camera inverse aspect: nearest LUI-only float to 3/7.
+patch=1,EE,202B1034,extended,3C033EDB
+patch=1,EE,202B12D4,extended,3C023EDB
+patch=1,EE,2040E360,extended,3C023EDB
+patch=1,EE,2040E644,extended,3C023EDB
+
+// Sprite squeeze x' = x * 73/128 + 110; re-execute displaced instruction.
+// 21:9 uses a matched binary approximation for text and sprites; 32:9 is exact.
+patch=1,EE,2019B1F4,extended,0810A900
+patch=1,EE,2042A400,extended,24030001
+patch=1,EE,2042A404,extended,3C013F12
+patch=1,EE,2042A408,extended,44811000
+patch=1,EE,2042A40C,extended,3C0142DC
+patch=1,EE,2042A410,extended,44811800
+patch=1,EE,2042A414,extended,00000000
+patch=1,EE,2042A418,extended,46026302
+patch=1,EE,2042A41C,extended,46036300
+patch=1,EE,2042A420,extended,08066C7F
+patch=1,EE,2042A424,extended,00000000
+
+// Text width/position wrappers: shift/add, arithmetic right shift, tail-jump.
+// Preserve the original JAL calling convention and delay slots.
+patch=1,EE,2019A128,extended,0C10A90A
+patch=1,EE,2019A148,extended,0C10A911
+patch=1,EE,2042A428,extended,000508C0
+patch=1,EE,2042A42C,extended,00250821
+patch=1,EE,2042A430,extended,000108C0
+patch=1,EE,2042A434,extended,00252821
+patch=1,EE,2042A438,extended,000529C3
+patch=1,EE,2042A43C,extended,08044B00
+patch=1,EE,2042A440,extended,00000000
+patch=1,EE,2042A444,extended,000508C0
+patch=1,EE,2042A448,extended,00250821
+patch=1,EE,2042A44C,extended,000108C0
+patch=1,EE,2042A450,extended,00252821
+patch=1,EE,2042A454,extended,000529C3
+patch=1,EE,2042A458,extended,24A5006E
+patch=1,EE,2042A45C,extended,08044A50
+patch=1,EE,2042A460,extended,00000000
+
+// Fullscreen fade: x=-194, width=900 before squeeze.
+// Round outward to avoid uncovered edge pixels.
+patch=1,EE,202C1650,extended,0810A919
+patch=1,EE,202C1670,extended,AE880010
+patch=1,EE,2042A464,extended,3C044380
+patch=1,EE,2042A468,extended,3C0443E1
+patch=1,EE,2042A46C,extended,3C08C342
+patch=1,EE,2042A470,extended,080B0596
+patch=1,EE,2042A474,extended,00000000
+
+// Common FMV destination rectangle: inset both edges by 110 pixels.
+patch=1,EE,20114018,extended,2494006E
+patch=1,EE,20114028,extended,24D2FF92
+
+// Edge HUD and scouters. Pre-squeeze outward displacement: 144 pixels.
+// Frame trampoline relocated to the unused tail at 0x002D02D4; do not overwrite the longer UI cave.
+patch=1,EE,204FD410,extended,01B6FF80
+patch=1,EE,204FD414,extended,01B7FF81
+patch=1,EE,204FD418,extended,027F0049
+patch=1,EE,20305A20,extended,3C024292
+patch=1,EE,20305A44,extended,3C0243DB
+patch=1,EE,20305AD4,extended,3C024292
+patch=1,EE,20305AF0,extended,3C0243DB
+patch=1,EE,2049D6B8,extended,002F003D
+patch=1,EE,2049D6BC,extended,01B60021
+patch=1,EE,2049D6C0,extended,01D201C4
+patch=1,EE,204FD434,extended,01B6FFC0
+patch=1,EE,204FD438,extended,01B7FFC1
+patch=1,EE,204FD43C,extended,023F0049
+patch=1,EE,204FD440,extended,001BFFED
+patch=1,EE,204FD444,extended,021101E3
+patch=1,EE,204FD448,extended,01B60049
+patch=1,EE,2049D060,extended,FFEE001C
+patch=1,EE,2049D064,extended,01B7FFC1
+patch=1,EE,2049D068,extended,021201E4
+patch=1,EE,204FD450,extended,C2820000
+patch=1,EE,204FD454,extended,43DA8000
+patch=1,EE,204FD45C,extended,0243FF70
+patch=1,EE,204FD460,extended,0190FF70
+patch=1,EE,203096FC,extended,3C03C296
+patch=1,EE,20309738,extended,3C024412
+patch=1,EE,204FCE68,extended,C30D0000
+patch=1,EE,204FCE6C,extended,43C10000
+patch=1,EE,204FCE88,extended,C30A0000
+patch=1,EE,204FCE8C,extended,43C40000
+patch=1,EE,204939A0,extended,C2F20000
+patch=1,EE,202CE694,extended,080B40B5
+patch=1,EE,202CE6CC,extended,3C0243C8
+patch=1,EE,202D01C0,extended,27BDFF80
+patch=1,EE,202D01E8,extended,92080048
+patch=1,EE,202D01EC,extended,11000017
+patch=1,EE,202D01F0,extended,26130050
+patch=1,EE,202D01F4,extended,24140002
+patch=1,EE,202D01F8,extended,0C0B409F
+patch=1,EE,202D01FC,extended,0260202D
+patch=1,EE,202D0200,extended,2694FFFF
+patch=1,EE,202D0204,extended,1680FFFC
+patch=1,EE,202D0208,extended,26730060
+patch=1,EE,202D020C,extended,24080002
+patch=1,EE,202D0210,extended,1648000E
+patch=1,EE,202D0214,extended,26130110
+patch=1,EE,202D0218,extended,2414000B
+patch=1,EE,202D021C,extended,0C0B409F
+patch=1,EE,202D0220,extended,0260202D
+patch=1,EE,202D0224,extended,2694FFFF
+patch=1,EE,202D0228,extended,1680FFFC
+patch=1,EE,202D022C,extended,26730090
+patch=1,EE,202D0230,extended,26130740
+patch=1,EE,202D0234,extended,24140004
+patch=1,EE,202D0238,extended,0C0B409F
+patch=1,EE,202D023C,extended,0260202D
+patch=1,EE,202D0240,extended,2694FFFF
+patch=1,EE,202D0244,extended,1680FFFC
+patch=1,EE,202D0248,extended,26730060
+patch=1,EE,202D024C,extended,26310001
+patch=1,EE,202D0250,extended,2A280002
+patch=1,EE,202D0254,extended,1500FFE4
+patch=1,EE,202D0258,extended,261008A0
+patch=1,EE,202D025C,extended,DFBF0050
+patch=1,EE,202D0260,extended,7BB40040
+patch=1,EE,202D0264,extended,7BB30030
+patch=1,EE,202D0268,extended,7BB20020
+patch=1,EE,202D026C,extended,7BB10010
+patch=1,EE,202D0270,extended,7BB00000
+patch=1,EE,202D0274,extended,03E00008
+patch=1,EE,202D0278,extended,27BD0080
+patch=1,EE,202D027C,extended,FFBF0060
+patch=1,EE,202D0280,extended,FFA40068
+patch=1,EE,202D0284,extended,8C890010
+patch=1,EE,202D0288,extended,AFA90070
+patch=1,EE,202D028C,extended,001147C0
+patch=1,EE,202D0290,extended,3C09C310
+patch=1,EE,202D0294,extended,01094026
+patch=1,EE,202D0298,extended,C4800010
+patch=1,EE,202D029C,extended,44880800
+patch=1,EE,202D02A0,extended,00000000
+patch=1,EE,202D02A4,extended,46010000
+patch=1,EE,202D02A8,extended,E4800010
+patch=1,EE,202D02AC,extended,8C990000
+patch=1,EE,202D02B0,extended,8F390010
+patch=1,EE,202D02B4,extended,0320F809
+patch=1,EE,202D02B8,extended,00000000
+patch=1,EE,202D02BC,extended,DFA40068
+patch=1,EE,202D02C0,extended,8FA90070
+patch=1,EE,202D02C4,extended,AC890010
+patch=1,EE,202D02C8,extended,DFBF0060
+patch=1,EE,202D02CC,extended,03E00008
+patch=1,EE,202D02D0,extended,00000000
+patch=1,EE,202D02D4,extended,C480027C
+patch=1,EE,202D02D8,extended,3C014310
+patch=1,EE,202D02DC,extended,44810800
+patch=1,EE,202D02E0,extended,00000000
+patch=1,EE,202D02E4,extended,080B39A7
+patch=1,EE,202D02E8,extended,46010000
+patch=1,EE,202D02EC,extended,00000000
+patch=1,EE,2030973C,extended,3443C000
+
+[Widescreen 32:9]
+author=Twist.
+description=32:9 camera, UI, overlays, 4:3 FMV pillarboxes, edge HUD and scouters. Select exactly one widescreen group; fresh boot required.
+gsaspectratio=32:9
+
+// Camera inverse aspect: 9/32 (exact).
+patch=1,EE,202B1034,extended,3C033E90
+patch=1,EE,202B12D4,extended,3C023E90
+patch=1,EE,2040E360,extended,3C023E90
+patch=1,EE,2040E644,extended,3C023E90
+
+// Sprite squeeze x' = x * 3/8 + 160; re-execute displaced instruction.
+// 21:9 uses a matched binary approximation for text and sprites; 32:9 is exact.
+patch=1,EE,2019B1F4,extended,0810A900
+patch=1,EE,2042A400,extended,24030001
+patch=1,EE,2042A404,extended,3C013EC0
+patch=1,EE,2042A408,extended,44811000
+patch=1,EE,2042A40C,extended,3C014320
+patch=1,EE,2042A410,extended,44811800
+patch=1,EE,2042A414,extended,00000000
+patch=1,EE,2042A418,extended,46026302
+patch=1,EE,2042A41C,extended,46036300
+patch=1,EE,2042A420,extended,08066C7F
+patch=1,EE,2042A424,extended,00000000
+
+// Text width/position wrappers: shift/add, arithmetic right shift, tail-jump.
+// Preserve the original JAL calling convention and delay slots.
+patch=1,EE,2019A128,extended,0C10A90A
+patch=1,EE,2019A148,extended,0C10A90F
+patch=1,EE,2042A428,extended,00050840
+patch=1,EE,2042A42C,extended,00A12821
+patch=1,EE,2042A430,extended,000528C3
+patch=1,EE,2042A434,extended,08044B00
+patch=1,EE,2042A438,extended,00000000
+patch=1,EE,2042A43C,extended,00050840
+patch=1,EE,2042A440,extended,00A12821
+patch=1,EE,2042A444,extended,000528C3
+patch=1,EE,2042A448,extended,24A500A0
+patch=1,EE,2042A44C,extended,08044A50
+patch=1,EE,2042A450,extended,00000000
+
+// Fullscreen fade: x=-428, width=1368 before squeeze.
+// Round outward to avoid uncovered edge pixels.
+patch=1,EE,202C1650,extended,0810A915
+patch=1,EE,202C1670,extended,AE880010
+patch=1,EE,2042A454,extended,3C044380
+patch=1,EE,2042A458,extended,3C04442B
+patch=1,EE,2042A45C,extended,3C08C3D6
+patch=1,EE,2042A460,extended,080B0596
+patch=1,EE,2042A464,extended,00000000
+
+// Common FMV destination rectangle: inset both edges by 160 pixels.
+patch=1,EE,20114018,extended,249400A0
+patch=1,EE,20114028,extended,24D2FF60
+
+// Edge HUD and scouters. Pre-squeeze outward displacement: 320 pixels.
+patch=1,EE,204FD410,extended,0266FED0
+patch=1,EE,204FD414,extended,0267FED1
+patch=1,EE,204FD418,extended,032FFF99
+patch=1,EE,20305A20,extended,3C02C2CE
+patch=1,EE,20305A44,extended,3C024419
+patch=1,EE,20305AD4,extended,3C02C2CE
+patch=1,EE,20305AF0,extended,3C024419
+patch=1,EE,2049D6B8,extended,FF7FFF8D
+patch=1,EE,2049D6BC,extended,0266FF71
+patch=1,EE,2049D6C0,extended,02820274
+patch=1,EE,204FD434,extended,0266FF10
+patch=1,EE,204FD438,extended,0267FF11
+patch=1,EE,204FD43C,extended,02EFFF99
+patch=1,EE,204FD440,extended,FF6BFF3D
+patch=1,EE,204FD444,extended,02C10293
+patch=1,EE,204FD448,extended,0266FF99
+patch=1,EE,2049D060,extended,FF3EFF6C
+patch=1,EE,2049D064,extended,0267FF11
+patch=1,EE,2049D068,extended,02C20294
+patch=1,EE,204FD450,extended,C3710000
+patch=1,EE,204FD454,extended,44194000
+patch=1,EE,204FD45C,extended,02F3FEC0
+patch=1,EE,204FD460,extended,0240FEC0
+patch=1,EE,203096FC,extended,3C03C37B
+patch=1,EE,20309738,extended,3C02443E
+patch=1,EE,204FCE68,extended,C39E8000
+patch=1,EE,204FCE6C,extended,440C8000
+patch=1,EE,204FCE88,extended,C39D0000
+patch=1,EE,204FCE8C,extended,440E0000
+patch=1,EE,204939A0,extended,C3948000
+patch=1,EE,202CE694,extended,0810A91A
+patch=1,EE,202CE6CC,extended,3C024410
+patch=1,EE,2042A468,extended,C480027C
+patch=1,EE,2042A46C,extended,3C0143A0
+patch=1,EE,2042A470,extended,44810800
+patch=1,EE,2042A474,extended,00000000
+patch=1,EE,2042A478,extended,080B39A7
+patch=1,EE,2042A47C,extended,46010000
+patch=1,EE,202D01C0,extended,27BDFF80
+patch=1,EE,202D01E8,extended,92080048
+patch=1,EE,202D01EC,extended,11000017
+patch=1,EE,202D01F0,extended,26130050
+patch=1,EE,202D01F4,extended,24140002
+patch=1,EE,202D01F8,extended,0C0B409F
+patch=1,EE,202D01FC,extended,0260202D
+patch=1,EE,202D0200,extended,2694FFFF
+patch=1,EE,202D0204,extended,1680FFFC
+patch=1,EE,202D0208,extended,26730060
+patch=1,EE,202D020C,extended,24080002
+patch=1,EE,202D0210,extended,1648000E
+patch=1,EE,202D0214,extended,26130110
+patch=1,EE,202D0218,extended,2414000B
+patch=1,EE,202D021C,extended,0C0B409F
+patch=1,EE,202D0220,extended,0260202D
+patch=1,EE,202D0224,extended,2694FFFF
+patch=1,EE,202D0228,extended,1680FFFC
+patch=1,EE,202D022C,extended,26730090
+patch=1,EE,202D0230,extended,26130740
+patch=1,EE,202D0234,extended,24140004
+patch=1,EE,202D0238,extended,0C0B409F
+patch=1,EE,202D023C,extended,0260202D
+patch=1,EE,202D0240,extended,2694FFFF
+patch=1,EE,202D0244,extended,1680FFFC
+patch=1,EE,202D0248,extended,26730060
+patch=1,EE,202D024C,extended,26310001
+patch=1,EE,202D0250,extended,2A280002
+patch=1,EE,202D0254,extended,1500FFE4
+patch=1,EE,202D0258,extended,261008A0
+patch=1,EE,202D025C,extended,DFBF0050
+patch=1,EE,202D0260,extended,7BB40040
+patch=1,EE,202D0264,extended,7BB30030
+patch=1,EE,202D0268,extended,7BB20020
+patch=1,EE,202D026C,extended,7BB10010
+patch=1,EE,202D0270,extended,7BB00000
+patch=1,EE,202D0274,extended,03E00008
+patch=1,EE,202D0278,extended,27BD0080
+patch=1,EE,202D027C,extended,FFBF0060
+patch=1,EE,202D0280,extended,FFA40068
+patch=1,EE,202D0284,extended,8C890010
+patch=1,EE,202D0288,extended,AFA90070
+patch=1,EE,202D028C,extended,001147C0
+patch=1,EE,202D0290,extended,3C09C3A0
+patch=1,EE,202D0294,extended,01094026
+patch=1,EE,202D0298,extended,C4800010
+patch=1,EE,202D029C,extended,44880800
+patch=1,EE,202D02A0,extended,00000000
+patch=1,EE,202D02A4,extended,46010000
+patch=1,EE,202D02A8,extended,E4800010
+patch=1,EE,202D02AC,extended,8C990000
+patch=1,EE,202D02B0,extended,8F390010
+patch=1,EE,202D02B4,extended,0320F809
+patch=1,EE,202D02B8,extended,00000000
+patch=1,EE,202D02BC,extended,DFA40068
+patch=1,EE,202D02C0,extended,8FA90070
+patch=1,EE,202D02C4,extended,AC890010
+patch=1,EE,202D02C8,extended,DFBF0060
+patch=1,EE,202D02CC,extended,03E00008
+patch=1,EE,202D02D0,extended,00000000
+patch=1,EE,202D02D4,extended,00000000
+patch=1,EE,202D02D8,extended,00000000
+patch=1,EE,202D02DC,extended,00000000
+patch=1,EE,202D02E0,extended,00000000
+patch=1,EE,202D02E4,extended,00000000
+patch=1,EE,202D02E8,extended,00000000
+patch=1,EE,202D02EC,extended,00000000
+patch=1,EE,20305A48,extended,3442C000
+patch=1,EE,20305AF4,extended,3442C000
+patch=1,EE,2030973C,extended,3443C000
+
+[Native progressive 480p]
+author=Twist.
+description=Selects native progressive output with a 512-wide render/display path. Requires a fresh boot; do not combine with legacy No Interlacing patches.
+
+// Initialize stored video-mode selector to 2 (progressive).
+// 0x00106810: lui $v0,0x0050 (3C020050) -> addiu $v0,$zero,2 (24020002)
+patch=0,EE,20106810,extended,24020002
+// 0x0010681C: sw $zero,0x30F0($v1) (AC6030F0) -> sw $v0,0x30F0($v1) (AC6230F0)
+patch=0,EE,2010681C,extended,AC6230F0
+// 0x00106824: sw $zero,0x3148($v0) (AC403148) -> sw $zero,0x3148($v1) (AC603148)
+// Preserve adjacent configuration initialization after replacing the base load.
+patch=0,EE,20106824,extended,AC603148
+
+// Preserve progressive mode during subsequent graphics initialization.
+// 0x00199BF4: addiu $a0,$zero,1 (24040001) -> addiu $a0,$zero,2 (24040002)
+patch=0,EE,20199BF4,extended,24040002
+// 0x00199C08: nop (00000000) -> addiu $a0,$zero,2 (24040002)
+patch=0,EE,20199C08,extended,24040002
+
+// Keep startup and gameplay at the same 512-pixel native width.
+// 0x00106814: addiu $a0,$zero,640 (24040280) -> addiu $a0,$zero,512 (24040200)
+patch=0,EE,20106814,extended,24040200
+// 0x001064B0: addiu $s5,$zero,640 (24150280) -> nop (00000000)
+// Prevent the progressive path from expanding the requested width to 640.
+patch=0,EE,201064B0,extended,00000000
+// 0x001058D8: addiu $v1,$zero,2 (24030002) -> addiu $v1,$zero,1 (24030001)
+// Set the horizontal magnification encoding to 1 (2x).
+patch=0,EE,201058D8,extended,24030001
+// 0x001055D0: addiu $a0,$zero,1279 (240404FF) -> addiu $a0,$zero,1023 (240403FF)
+// DISPLAY.DW = 512 * 2 - 1; shares an owner with No Interlacing.
+patch=0,EE,201055D0,extended,240403FF

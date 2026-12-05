@@ -1675,10 +1675,7 @@ class Launcher(ttk.Frame):
             current = self.inspect_current_patches()
             if current is None or current.key != self.patch_catalogue.key:
                 raise ValueError("ELF or PNACH changed; refresh the catalogue.")
-            aspect = selected.get("aspect")
-        if aspect is not None:
-            self.fields["display_aspect"].set(next(name for name, value in DISPLAY_ASPECTS.items() if value == aspect))
-        self.patch_selections[current.key] = selected["groups"]
+            self.patch_selections[current.key] = selected["groups"]
             self.persist_settings()
             self.patch_status.set("Settings and selection saved for these exact ELF/PNACH bytes.")
         except (OSError, ValueError) as error:
@@ -2140,6 +2137,10 @@ class Launcher(ttk.Frame):
             raise ValueError("ELF or PNACH changed; refresh the patch catalogue.")
         if not selected["groups"]:
             raise ValueError("Select patch groups or choose Unpatched launch mode.")
+        aspect = selected.get("aspect")
+        if aspect is not None:
+            self.fields["display_aspect"].set(next(name for name, value in DISPLAY_ASPECTS.items()
+                                                   if value == aspect))
         self.patch_selections[current.key] = selected["groups"]
         disc = Path(self.disc.get()).expanduser().resolve()
         directory = Path(self.fields["patch_directory"].get()).expanduser().resolve()

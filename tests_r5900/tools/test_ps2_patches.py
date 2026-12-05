@@ -95,6 +95,36 @@ class PatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicting aspect"):
             select_groups(patch, ["Widescreen 21:9", "Widescreen 32:9"])
 
+    def test_pcsx2_edge_hud_fixture(self):
+        path = ROOT / "tests_r5900/fixtures/pcsx2/SLUS-21442_DE2DF62D.pnach"
+        patch = parse_pnach(path.read_bytes())
+        baseline = parse_pnach(FIXTURE.read_bytes())
+        self.assertEqual([g.name for g in patch.groups], [g.name for g in baseline.groups])
+        self.assertEqual([len(g.writes) for g in patch.groups], [142, 141, 145, 9])
+        for ratio, count, health, sprite_offset, frame_jump in (
+                ("16:9", 142, 0x0166FFD0, 0x3C09C280, 0x0810A91A),
+                ("21:9", 141, 0x01B6FF80, 0x3C09C310, 0x080B40B5),
+                ("32:9", 145, 0x0266FED0, 0x3C09C3A0, 0x0810A91A)):
+            with self.subTest(ratio=ratio):
+                name = "Widescreen " + ratio
+                writes = select_groups(patch, [name, "Native progressive 480p"])
+                actual = {w.address: (w.value, w.timing, w.width) for w in writes}
+                self.assertEqual(len(actual), count + 9)
+                for w in select_groups(baseline, [name, "Native progressive 480p"]):
+                    self.assertEqual(actual[w.address], (w.value, w.timing, w.width))
+                self.assertEqual(actual[0x004FD410], (health, 1, 4))
+                self.assertEqual(actual[0x002D0290], (sprite_offset, 1, 4))
+                self.assertEqual(actual[0x002CE694], (frame_jump, 1, 4))
+                self.assertEqual(actual[0x002D02CC], (0x03E00008, 1, 4))
+                if ratio == "21:9":
+                    self.assertEqual(actual[0x002D02D4], (0xC480027C, 1, 4))
+                    self.assertEqual(actual[0x002D02E4], (0x080B39A7, 1, 4))
+                else:
+                    self.assertEqual(actual[0x0042A468], (0xC480027C, 1, 4))
+                if ratio != "16:9":
+                    with self.assertRaisesRegex(ValueError, "conflicting aspect"):
+                        select_groups(patch, [name, "Widescreen 16:9"])
+
     def test_reject_unsupported(self):
         for line in (
                 "patch=1,IOP,20000000,extended,00000000",
