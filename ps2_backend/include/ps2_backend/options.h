@@ -25,6 +25,7 @@ namespace ps2_backend
     };
 
     s_session_options plan_session_core(const t_options& options);
+    std::string json_string(std::string_view value);
     std::string options_json(const t_options& options);
     std::string session_options_json(const s_session_options& options);
 }

@@ -81,3 +81,18 @@ supported, named-user and ambiguous drive-relative paths are refused. Non-direct
 output ancestors are rejected early. Inherited environment sanitization and the
 outer presentation/memory-card options are deferred to launch supervision.
 The Python batch orchestration remains the active production path.
+
+## B5a: strict native PNACH parsing and selection
+
+`pnach FILE` emits parsed groups, metadata, typed writes and the full file hash.
+`pnach-select FILE [GROUP ...]` validates selected groups and returns writes in
+file order; `find-pnach DIRECTORY CRC` performs case-insensitive CRC discovery.
+The parser preserves UTF-8 BOM, line numbering, comments, supported timing,
+byte/halfword/word and extended encodings, the known RAM alias, and selection
+checks for overlaps and conflicting aspects. It refuses invalid UTF-8,
+unsupported directives, duplicate metadata and invalid values. The native
+reader adds a 16 MiB limit and rejects Windows reparse points. The parser does
+not classify executable ownership or certify any patch for application.
+Differential tests compare complete parsed objects and selections against
+`common/ps2_patches.py`; ELF mapping, catalogue classification and executable
+projection remain separate upcoming work.

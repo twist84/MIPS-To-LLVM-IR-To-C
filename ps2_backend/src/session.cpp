@@ -331,9 +331,7 @@ namespace ps2_backend
             {
                 result += ",";
             }
-            // Reuse the core JSON escaping helper via a single-element object.
-            const auto encoded = options_json({{"path", utf8_path(plan.output_directories[i])}});
-            result += encoded.substr(8, encoded.size() - 9);
+            result += json_string(utf8_path(plan.output_directories[i]));
         }
         return result + "]}";
     }

@@ -487,6 +487,11 @@ namespace ps2_backend
         return plan;
     }
 
+    std::string json_string(std::string_view value)
+    {
+        return quote_json(value);
+    }
+
     std::string options_json(const t_options& options)
     {
         std::string result = "{";

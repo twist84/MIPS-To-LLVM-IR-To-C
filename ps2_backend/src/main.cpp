@@ -2,6 +2,7 @@
 #include "ps2_backend/layout.h"
 #include "ps2_backend/options.h"
 #include "ps2_backend/session.h"
+#include "ps2_backend/pnach.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -38,7 +39,9 @@ namespace
             "       ps2_backend_cli layout ELF [workspace]\n"
             "       ps2_backend_cli runtime-options|session-core [key=value ...]\n"
             "       ps2_backend_cli toggle-fields|pad-script VALUE\n"
-            "       ps2_backend_cli session-plan WORKSPACE DISC BRIDGE|- SPEED HWND|- [key=value ...]\n";
+            "       ps2_backend_cli session-plan WORKSPACE DISC BRIDGE|- SPEED HWND|- [key=value ...]\n"
+            "       ps2_backend_cli pnach FILE | pnach-select FILE [GROUP ...]\n"
+            "       ps2_backend_cli find-pnach DIRECTORY CRC\n";
         if (command == "--help")
         {
             std::cout << usage;
@@ -48,6 +51,8 @@ namespace
               (command == "identity" && argc == 3) || (command == "layout" && (argc == 3 || argc == 4)) ||
               command == "runtime-options" || command == "session-core" ||
               (command == "session-plan" && argc >= 7) ||
+              (command == "pnach" && argc == 3) || (command == "pnach-select" && argc >= 3) ||
+              (command == "find-pnach" && argc == 4) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
             std::cerr << usage;
@@ -55,6 +60,39 @@ namespace
         }
         try
         {
+            if (command == "pnach" || command == "pnach-select")
+            {
+                const auto patch = ps2_backend::read_pnach(argv[2]);
+                if (command == "pnach")
+                {
+                    std::cout << ps2_backend::patch_json(patch) << '\n';
+                }
+                else
+                {
+                    std::vector<std::string> names;
+                    for (int i = 3; i < argc; ++i)
+                    {
+                        names.push_back(utf8_argument(argv[i]));
+                    }
+                    std::cout << ps2_backend::patch_writes_json(ps2_backend::select_groups(patch, names)) << '\n';
+                }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "find-pnach")
+            {
+                const auto path = ps2_backend::discover_pnach(argv[2], utf8_argument(argv[3]));
+                if (path)
+                {
+                    const auto value = path->u8string();
+                    std::cout << ps2_backend::json_string(std::string_view(
+                        reinterpret_cast<const char*>(value.data()), value.size())) << '\n';
+                }
+                else
+                {
+                    std::cout << "null\n";
+                }
+                return std::cout ? 0 : 1;
+            }
             if (command == "session-plan")
             {
                 ps2_backend::s_session_request request;
