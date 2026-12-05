@@ -41,4 +41,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_inventory_differential
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_inventory.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_matched_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_matched.py" "$<TARGET_FILE:ps2_backend_cli>")
 endif()

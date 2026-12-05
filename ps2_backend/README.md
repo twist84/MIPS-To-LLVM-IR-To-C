@@ -135,3 +135,17 @@ object sizes, source/toolchain identity or execution eligibility. It is an
 inspection primitive; concurrent publication requires a separate lock and
 revalidation. Tests compact synthetic inventories with the Python reference
 and verify both valid and corrupted states without LLVM.
+
+## B6b: historical matched generation integrity
+
+`verify-matched GENERATION` validates the canonical receipt key and directory
+name, completion and no-execution flags, both function inventories, object
+manifest hashes, target fields, input-to-object ownership and file byte counts.
+The canonical serializer matches Python's sorted ASCII-escaped compact JSON
+for integer-valued receipt identities, including supplementary Unicode; floating
+point identity fields are refused rather than guessed. Actual local/shared
+module bytes are authenticated with B6a. It explicitly reports
+runtime_launch_allowed=false. This is internal historical integrity, not a
+comparison with the current ELF, compiler, source/toolchain or coverage state.
+Synthetic tests exercise Python compaction/materialization, corruption and
+forged object sizes. No cache publication or execution is performed.

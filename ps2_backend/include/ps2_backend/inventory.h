@@ -23,5 +23,18 @@ namespace ps2_backend
     // hash map. Both ordinary and content-addressed shared modules are supported.
     // This does not authenticate the generation receipt or authorize linking.
     t_options verify_module_inventory(const std::filesystem::path& folder,
-                                      const t_options& expected);
+                                      const t_options& expected,
+                                      const std::map<std::string, std::uint64_t>& sizes = {});
+
+    struct s_matched_inventory
+    {
+        std::string key;
+        std::uint64_t ir_modules{}, object_modules{}, object_bytes{};
+        bool native{};
+    };
+
+    // Authenticate the internal historical generation inventories only.
+    // Current ELF, toolchain, coverage and runtime admission are separate.
+    s_matched_inventory verify_matched_generation(const std::filesystem::path& generation);
+    std::string matched_inventory_json(const s_matched_inventory& inventory);
 }

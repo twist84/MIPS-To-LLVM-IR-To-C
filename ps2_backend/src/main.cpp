@@ -49,7 +49,8 @@ namespace
             "       ps2_backend_cli catalogue ELF DIRECTORY | catalogue-preview ELF DIRECTORY [GROUP ...]\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
-            "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n";
+            "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
+            "       ps2_backend_cli verify-matched GENERATION\n";
         if (command == "--help")
         {
             std::cout << usage;
@@ -64,6 +65,7 @@ namespace
               ((command == "projection" || command == "normalize" || command == "catalogue-preview") && argc >= 4) ||
               (command == "catalogue" && argc == 4) ||
               (command == "verify-inventory" && argc == 4) ||
+              (command == "verify-matched" && argc == 3) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
@@ -72,6 +74,12 @@ namespace
         }
         try
         {
+            if (command == "verify-matched")
+            {
+                std::cout << ps2_backend::matched_inventory_json(
+                    ps2_backend::verify_matched_generation(argv[2])) << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "verify-inventory")
             {
                 const auto manifest = ps2_backend::read_manifest(argv[3]);

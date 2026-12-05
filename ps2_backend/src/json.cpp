@@ -350,6 +350,153 @@ namespace ps2_backend
         return found->second;
     }
 
+    namespace
+    {
+        void append_hex4(std::string& result, std::uint32_t code)
+        {
+            constexpr char digits[] = "0123456789abcdef";
+            result += "\\u";
+            for (int shift = 12; shift >= 0; shift -= 4)
+            {
+                result.push_back(digits[(code >> shift) & 15u]);
+            }
+        }
+
+        void quote_ascii(std::string& result, std::string_view text)
+        {
+            result.push_back('"');
+            for (std::size_t i = 0; i < text.size();)
+            {
+                const auto ch = static_cast<unsigned char>(text[i++]);
+                switch (ch)
+                {
+                    case '"': result += "\\\""; break;
+                    case '\\': result += "\\\\"; break;
+                    case '\b': result += "\\b"; break;
+                    case '\f': result += "\\f"; break;
+                    case '\n': result += "\\n"; break;
+                    case '\r': result += "\\r"; break;
+                    case '\t': result += "\\t"; break;
+                    default:
+                    {
+                        if (ch >= 0x20 && ch < 0x7f)
+                        {
+                            result.push_back(static_cast<char>(ch));
+                        }
+                        else if (ch < 0x80)
+                        {
+                            append_hex4(result, ch);
+                        }
+                        else
+                        {
+                            const unsigned count = ch >= 0xc2 && ch <= 0xdf ? 2u :
+                                ch >= 0xe0 && ch <= 0xef ? 3u : ch >= 0xf0 && ch <= 0xf4 ? 4u : 0u;
+                            if (count == 0 || count - 1 > text.size() - i)
+                            {
+                                invalid();
+                            }
+                            std::uint32_t code = ch & (0x7fu >> count);
+                            for (unsigned j = 1; j < count; ++j)
+                            {
+                                const auto byte = static_cast<unsigned char>(text[i++]);
+                                if ((byte & 0xc0u) != 0x80u)
+                                {
+                                    invalid();
+                                }
+                                code = (code << 6) | (byte & 0x3fu);
+                            }
+                            if ((count == 3 && code < 0x800) || (count == 4 && code < 0x10000) ||
+                                (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff)
+                            {
+                                invalid();
+                            }
+                            if (code <= 0xffff)
+                            {
+                                append_hex4(result, code);
+                            }
+                            else
+                            {
+                                code -= 0x10000;
+                                append_hex4(result, 0xd800u | (code >> 10));
+                                append_hex4(result, 0xdc00u | (code & 0x3ffu));
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            result.push_back('"');
+        }
+
+        void canonical(std::string& result, const s_json& value, unsigned depth)
+        {
+            if (depth > 128)
+            {
+                invalid();
+            }
+            if (std::holds_alternative<std::nullptr_t>(value.value))
+            {
+                result += "null";
+            }
+            else if (const auto* flag = std::get_if<bool>(&value.value))
+            {
+                result += *flag ? "true" : "false";
+            }
+            else if (const auto* number = std::get_if<s_json_number>(&value.value))
+            {
+                const auto& text = number->text;
+                if (text.empty() || text.find_first_of(".eE") != text.npos)
+                {
+                    throw std::runtime_error("non-integer receipt identity");
+                }
+                result += text == "-0" ? "0" : text;
+            }
+            else if (const auto* text = std::get_if<std::string>(&value.value))
+            {
+                quote_ascii(result, *text);
+            }
+            else if (const auto* array = std::get_if<s_json::t_array>(&value.value))
+            {
+                result.push_back('[');
+                bool first = true;
+                for (const auto& item : *array)
+                {
+                    if (!first)
+                    {
+                        result.push_back(',');
+                    }
+                    first = false;
+                    canonical(result, item, depth + 1);
+                }
+                result.push_back(']');
+            }
+            else
+            {
+                result.push_back('{');
+                bool first = true;
+                for (const auto& [key, item] : value.object())
+                {
+                    if (!first)
+                    {
+                        result.push_back(',');
+                    }
+                    first = false;
+                    quote_ascii(result, key);
+                    result.push_back(':');
+                    canonical(result, item, depth + 1);
+                }
+                result.push_back('}');
+            }
+        }
+    }
+
+    std::string canonical_json(const s_json& value)
+    {
+        std::string result;
+        canonical(result, value, 0);
+        return result;
+    }
+
     s_json parse_json(std::string_view text)
     {
         return c_parser(text).parse();

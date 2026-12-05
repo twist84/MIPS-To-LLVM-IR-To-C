@@ -32,4 +32,7 @@ namespace ps2_backend
 
     // Strict UTF-8 JSON, no duplicate object keys, bounded nesting and input.
     s_json parse_json(std::string_view text);
+    // Match Python json.dumps(sort_keys=True, separators=(",", ":"))
+    // for integer-valued receipt identities. Refuse float representations.
+    std::string canonical_json(const s_json& value);
 }
