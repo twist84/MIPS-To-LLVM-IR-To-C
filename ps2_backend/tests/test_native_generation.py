@@ -233,6 +233,53 @@ def main():
             result = subprocess.run([str(x) for x in [*code_args, bad, 16, 120000,
                 patches, digest(pnach), group]], capture_output=True)
             assert result.returncode != 0 and not bad.exists()
+        # Sparse lowering must retain the complete function map without
+        # writing the unaffected original IR into the patch directory.
+        sparse_session = root / "sparse-session"
+        sparse_args = list(code_args)
+        sparse_args[1] = "run-active-code-sparse"
+        sparse = json.loads(run([*sparse_args, sparse_session, 16, 120000,
+                                 patches, digest(pnach), "Code"]))
+        assert sparse["code_patch"] == code_receipt["code_patch"]
+        assert sparse["projected_link"]["sparse_lowering"]
+        assert sparse["projected_link"]["lowered_functions"] == 1
+        assert sparse["projected_link"]["total_functions"] == len(metadata["functions"])
+        assert sparse["projected_link"]["reused_guest_objects"] >= len(metadata["functions"]) - 1
+        assert sparse["projected_link"]["reused_runtime_objects"] == 7
+        assert len(list((sparse_session / "projected/ir").glob("*.ll"))) == 1
+        # Compare all module hashes, including unchanged original IR,
+        # against the independently full-lowered projected generation.
+        def batch_hashes(session):
+            record = json.loads((session / "projected/batch/native-batch.json").read_text())
+            return {row["name"]: row["receipt"]["ir_sha256"] for row in record["modules"]}
+        assert batch_hashes(sparse_session) == batch_hashes(code_session)
+        # This short fixture may end before VSync. Run both projected
+        # libraries against the projected ELF directly as well, so the
+        # changed instructions actually execute in the comparison.
+        projected_results = []
+        for label, receipt, folder in (("full", code_receipt, code_session),
+                                       ("sparse", sparse, sparse_session)):
+            out = root / (label + "-projected-report.json")
+            result = subprocess.run([str(runner), str(folder / "projected/patched.elf"),
+                receipt["projected_link"]["library"], "--max-dispatches=16",
+                "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
+                f"--report={out}"], cwd=root, env=env, capture_output=True, timeout=120)
+            assert out.is_file(), result.stderr
+            projected_results.append((result.returncode, json.loads(out.read_text())))
+        assert projected_results[0][0] == projected_results[1][0]
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert projected_results[0][1][key] == projected_results[1][1][key], key
+        assert projected_results[0][1]["gpr_lo"][2] != actual["gpr_lo"][2]
+        # A same-ownership edit outside the pilot's allowed opcode gate
+        # must not enter sparse compilation.
+        old_pnach = pnach.read_bytes()
+        pnach.write_bytes(old_pnach.replace(b"24020009", b"34020009"))
+        denied = root / "sparse-denied"
+        result = subprocess.run([str(x) for x in [*sparse_args, denied, 16, 120000,
+            patches, digest(pnach), "Code"]], capture_output=True)
+        assert result.returncode != 0 and not denied.exists()
+        pnach.write_bytes(old_pnach)
         combined_args = list(patch_args)
         combined_args[1] = "run-active-combined"
         combined_session = root / "combined-session"

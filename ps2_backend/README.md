@@ -450,3 +450,20 @@ subprocess stdout/stderr on failure and compare combined direct and
 supervised execution. Still restricted to fixed-generation, same-ownership
 headless sessions; hybrid/sparse preparation, live controls and retail
 VSync validation remain outstanding.
+
+## B7d-c1: selective owner lowering pilot
+
+run-active-code-sparse accepts the run-active-code arguments. Initially it
+requires changed ADDIU immediates with unchanged register operands, exact
+known instruction ownership, no unsupported instructions in affected owners,
+unique affected dispatch ownership, and at most 128 owners. The projected
+recompiler receives only those entries, with no original discovery cache.
+The unchanged function rows and IR paths are carried directly from the
+locked original generation; affected rows must match the original entry,
+block and instruction ownership. The existing full-library linker then
+reuses unchanged native objects and runtime objects. There is no duplicate
+baseline IR. This is sparse lowering, not yet sparse overlay linking or
+Hybrid JIT admission. Full projected lowering remains the reference path.
+The fixture compares the complete projected IR hash inventory and direct
+projected execution, ensuring the changed instructions execute even before
+VSync. Opcode-changing patches are refused before session reservation.
