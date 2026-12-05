@@ -67,7 +67,7 @@ def parse_pnach(data: bytes) -> PatchFile:
         elif key in ("author", "description", "gsaspectratio"):
             if group is None or key in group.metadata:
                 fail("metadata outside group or duplicate metadata")
-            if key == "gsaspectratio" and value != "16:9":
+            if key == "gsaspectratio" and value not in ("16:9", "21:9", "32:9"):
                 fail("unsupported aspect ratio")
             group.metadata[key] = value
         elif key == "patch":
@@ -132,6 +132,10 @@ def select_groups(patch: PatchFile, names: list[str]) -> list[PatchWrite]:
     unknown = selected - {group.name for group in patch.groups}
     if unknown:
         raise ValueError(f"unknown patch groups: {', '.join(sorted(unknown))}")
+    aspects = {g.metadata["gsaspectratio"] for g in patch.groups
+               if g.name in selected and "gsaspectratio" in g.metadata}
+    if len(aspects) > 1:
+        raise ValueError("conflicting aspect-ratio metadata")
     writes = []
     addresses = set()
     for group in patch.groups:

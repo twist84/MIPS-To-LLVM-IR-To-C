@@ -56,6 +56,9 @@ class CatalogueTests(unittest.TestCase):
         self.assertIn("No Interlacing", incompatible_video_groups("Native progressive 480p"))
         self.assertIn("Native progressive 480p", incompatible_video_groups("No Interlacing"))
         self.assertEqual(incompatible_video_groups("Widescreen"), ())
+        self.assertEqual(incompatible_video_groups("Widescreen 21:9"), ("Widescreen 16:9", "Widescreen 32:9"))
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            preview_selection(None, ["Widescreen 21:9", "Widescreen 32:9"])
         with self.assertRaisesRegex(ValueError, "mutually exclusive"):
             preview_selection(None, ["Native progressive 480p", "No Interlacing"])
         with self.assertRaisesRegex(ValueError, "mutually exclusive"):

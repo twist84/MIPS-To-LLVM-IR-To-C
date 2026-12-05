@@ -18,18 +18,18 @@ class PatchTests(unittest.TestCase):
     def test_user_fixture(self):
         data = FIXTURE.read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(),
-                         "a7087e9c2773e911e99937117b60b151418f07706cc3d220cf808aad29463894")
+                         "0f176753b66c1881216725863c91efa14ce8956e1690eb860bc3beca1fb81b14")
         patch = parse_pnach(data)
-        self.assertEqual([len(g.writes) for g in patch.groups], [37, 9])
+        self.assertEqual([len(g.writes) for g in patch.groups], [37, 41, 37, 9])
         self.assertEqual(patch.groups[0].metadata["gsaspectratio"], "16:9")
         self.assertTrue(all(g.metadata["author"] == "Twist." for g in patch.groups))
         self.assertEqual(select_groups(patch, []), [])
-        self.assertEqual([g.name for g in patch.groups], ["Widescreen 16:9", "Native progressive 480p"])
+        self.assertEqual([g.name for g in patch.groups], ["Widescreen 16:9", "Widescreen 21:9", "Widescreen 32:9", "Native progressive 480p"])
         wide = select_groups(patch, [patch.groups[0].name])
         self.assertEqual([(w.address, w.value) for w in wide[:4]], [
             (0x002B1034, 0x3C033F10), (0x002B12D4, 0x3C023F10),
             (0x0040E360, 0x3C023F10), (0x0040E644, 0x3C023F10)])
-        writes = select_groups(patch, [g.name for g in reversed(patch.groups[:-1])])
+        writes = select_groups(patch, [patch.groups[0].name])
         self.assertEqual(len(writes), 37)
         self.assertTrue(all(w.timing == 1 for w in writes))
         self.assertEqual(writes[4].address, 0x0019B1F4)
@@ -64,11 +64,36 @@ class PatchTests(unittest.TestCase):
             (0x001064B0, 4, 0, 0),
             (0x001058D8, 4, 0x24030001, 0),
             (0x001055D0, 4, 0x240403FF, 0)])
-        combined = select_groups(patch, [g.name for g in patch.groups])
+        combined = select_groups(patch, [patch.groups[0].name, patch.groups[-1].name])
         self.assertEqual(len(combined), 46)
         self.assertEqual(sum(w.timing == 0 for w in combined), 9)
         self.assertFalse(any(w.address == 0x00104FD0 for w in combined))
         self.assertFalse(any(0x00104C68 <= w.address < 0x00104C70 for w in writes))
+
+    def test_ultrawide_fixture(self):
+        patch = parse_pnach(FIXTURE.read_bytes())
+        for ratio, count, camera, scale, inset, pos, fade in (
+                ("21:9", 41, 0x3EDB, 0x3F12, 110, 0x0042A444, 0x0042A464),
+                ("32:9", 37, 0x3E90, 0x3EC0, 160, 0x0042A43C, 0x0042A454)):
+            name = "Widescreen " + ratio
+            with self.subTest(ratio=ratio):
+                group = next(g for g in patch.groups if g.name == name)
+                self.assertEqual(group.metadata["gsaspectratio"], ratio)
+                writes = select_groups(patch, [name])
+                self.assertEqual(len(writes), count)
+                self.assertTrue(all(w.timing == 1 and w.width == 4 for w in writes))
+                words = {w.address: w.value for w in writes}
+                self.assertEqual(words[0x002B1034], 0x3C030000 | camera)
+                self.assertEqual(words[0x0042A404], 0x3C010000 | scale)
+                self.assertEqual(words[0x0019A148], 0x0C000000 | (pos >> 2))
+                self.assertEqual(words[0x002C1650], 0x08000000 | (fade >> 2))
+                self.assertEqual(words[0x00114018], 0x24940000 | inset)
+                self.assertEqual(words[0x00114028], 0x24D20000 | (-inset & 0xFFFF))
+                self.assertEqual(len(select_groups(patch, [name, "Native progressive 480p"])), count + 9)
+                with self.assertRaisesRegex(ValueError, "conflicting aspect"):
+                    select_groups(patch, [name, "Widescreen 16:9"])
+        with self.assertRaisesRegex(ValueError, "conflicting aspect"):
+            select_groups(patch, ["Widescreen 21:9", "Widescreen 32:9"])
 
     def test_reject_unsupported(self):
         for line in (

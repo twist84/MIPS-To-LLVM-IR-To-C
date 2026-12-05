@@ -78,7 +78,7 @@ def bind_patch_wheel(widget, canvas):
         widget.bind(sequence, lambda event: scroll_patch_canvas(canvas, event), add="+")
 
 
-DISPLAY_ASPECTS = {"4:3 (PS2)": "4:3", "16:9": "16:9", "Native pixels": "native", "1:1": "1:1"}
+DISPLAY_ASPECTS = {"4:3 (PS2)": "4:3", "16:9": "16:9", "21:9": "21:9", "32:9": "32:9", "Native pixels": "native", "1:1": "1:1"}
 DEINTERLACE_MODES = {
     "Automatic": "0", "Off": "1",
     "Weave (TFF)": "2", "Weave (BFF)": "3",
@@ -1675,7 +1675,10 @@ class Launcher(ttk.Frame):
             current = self.inspect_current_patches()
             if current is None or current.key != self.patch_catalogue.key:
                 raise ValueError("ELF or PNACH changed; refresh the catalogue.")
-            self.patch_selections[current.key] = selected["groups"]
+            aspect = selected.get("aspect")
+        if aspect is not None:
+            self.fields["display_aspect"].set(next(name for name, value in DISPLAY_ASPECTS.items() if value == aspect))
+        self.patch_selections[current.key] = selected["groups"]
             self.persist_settings()
             self.patch_status.set("Settings and selection saved for these exact ELF/PNACH bytes.")
         except (OSError, ValueError) as error:

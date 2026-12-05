@@ -129,6 +129,120 @@ patch=1,EE,20114018,extended,24940040
 // 0x00114028: move $s2,$a2 -> addiu $s2,$a2,-64
 patch=1,EE,20114028,extended,24D2FFC0
 
+[Widescreen 21:9]
+author=Twist.
+description=Experimental 21:9 camera, HUD, menus, fullscreen overlays and 4:3 FMV pillarboxing. Select only one widescreen group.
+gsaspectratio=21:9
+
+// Camera inverse aspect: nearest LUI-only float to 3/7.
+patch=1,EE,202B1034,extended,3C033EDB
+patch=1,EE,202B12D4,extended,3C023EDB
+patch=1,EE,2040E360,extended,3C023EDB
+patch=1,EE,2040E644,extended,3C023EDB
+
+// Sprite squeeze x' = x * 73/128 + 110; re-execute displaced instruction.
+// 21:9 uses a matched binary approximation for text and sprites; 32:9 is exact.
+patch=1,EE,2019B1F4,extended,0810A900
+patch=1,EE,2042A400,extended,24030001
+patch=1,EE,2042A404,extended,3C013F12
+patch=1,EE,2042A408,extended,44811000
+patch=1,EE,2042A40C,extended,3C0142DC
+patch=1,EE,2042A410,extended,44811800
+patch=1,EE,2042A414,extended,00000000
+patch=1,EE,2042A418,extended,46026302
+patch=1,EE,2042A41C,extended,46036300
+patch=1,EE,2042A420,extended,08066C7F
+patch=1,EE,2042A424,extended,00000000
+
+// Text width/position wrappers: shift/add, arithmetic right shift, tail-jump.
+// Preserve the original JAL calling convention and delay slots.
+patch=1,EE,2019A128,extended,0C10A90A
+patch=1,EE,2019A148,extended,0C10A911
+patch=1,EE,2042A428,extended,000508C0
+patch=1,EE,2042A42C,extended,00250821
+patch=1,EE,2042A430,extended,000108C0
+patch=1,EE,2042A434,extended,00252821
+patch=1,EE,2042A438,extended,000529C3
+patch=1,EE,2042A43C,extended,08044B00
+patch=1,EE,2042A440,extended,00000000
+patch=1,EE,2042A444,extended,000508C0
+patch=1,EE,2042A448,extended,00250821
+patch=1,EE,2042A44C,extended,000108C0
+patch=1,EE,2042A450,extended,00252821
+patch=1,EE,2042A454,extended,000529C3
+patch=1,EE,2042A458,extended,24A5006E
+patch=1,EE,2042A45C,extended,08044A50
+patch=1,EE,2042A460,extended,00000000
+
+// Fullscreen fade: x=-194, width=900 before squeeze.
+// Round outward to avoid uncovered edge pixels.
+patch=1,EE,202C1650,extended,0810A919
+patch=1,EE,202C1670,extended,AE880010
+patch=1,EE,2042A464,extended,3C044380
+patch=1,EE,2042A468,extended,3C0443E1
+patch=1,EE,2042A46C,extended,3C08C342
+patch=1,EE,2042A470,extended,080B0596
+patch=1,EE,2042A474,extended,00000000
+
+// Common FMV destination rectangle: inset both edges by 110 pixels.
+patch=1,EE,20114018,extended,2494006E
+patch=1,EE,20114028,extended,24D2FF92
+
+[Widescreen 32:9]
+author=Twist.
+description=Experimental 32:9 camera, HUD, menus, fullscreen overlays and 4:3 FMV pillarboxing. Select only one widescreen group.
+gsaspectratio=32:9
+
+// Camera inverse aspect: 9/32 (exact).
+patch=1,EE,202B1034,extended,3C033E90
+patch=1,EE,202B12D4,extended,3C023E90
+patch=1,EE,2040E360,extended,3C023E90
+patch=1,EE,2040E644,extended,3C023E90
+
+// Sprite squeeze x' = x * 3/8 + 160; re-execute displaced instruction.
+// 21:9 uses a matched binary approximation for text and sprites; 32:9 is exact.
+patch=1,EE,2019B1F4,extended,0810A900
+patch=1,EE,2042A400,extended,24030001
+patch=1,EE,2042A404,extended,3C013EC0
+patch=1,EE,2042A408,extended,44811000
+patch=1,EE,2042A40C,extended,3C014320
+patch=1,EE,2042A410,extended,44811800
+patch=1,EE,2042A414,extended,00000000
+patch=1,EE,2042A418,extended,46026302
+patch=1,EE,2042A41C,extended,46036300
+patch=1,EE,2042A420,extended,08066C7F
+patch=1,EE,2042A424,extended,00000000
+
+// Text width/position wrappers: shift/add, arithmetic right shift, tail-jump.
+// Preserve the original JAL calling convention and delay slots.
+patch=1,EE,2019A128,extended,0C10A90A
+patch=1,EE,2019A148,extended,0C10A90F
+patch=1,EE,2042A428,extended,00050840
+patch=1,EE,2042A42C,extended,00A12821
+patch=1,EE,2042A430,extended,000528C3
+patch=1,EE,2042A434,extended,08044B00
+patch=1,EE,2042A438,extended,00000000
+patch=1,EE,2042A43C,extended,00050840
+patch=1,EE,2042A440,extended,00A12821
+patch=1,EE,2042A444,extended,000528C3
+patch=1,EE,2042A448,extended,24A500A0
+patch=1,EE,2042A44C,extended,08044A50
+patch=1,EE,2042A450,extended,00000000
+
+// Fullscreen fade: x=-428, width=1368 before squeeze.
+// Round outward to avoid uncovered edge pixels.
+patch=1,EE,202C1650,extended,0810A915
+patch=1,EE,202C1670,extended,AE880010
+patch=1,EE,2042A454,extended,3C044380
+patch=1,EE,2042A458,extended,3C04442B
+patch=1,EE,2042A45C,extended,3C08C3D6
+patch=1,EE,2042A460,extended,080B0596
+patch=1,EE,2042A464,extended,00000000
+
+// Common FMV destination rectangle: inset both edges by 160 pixels.
+patch=1,EE,20114018,extended,249400A0
+patch=1,EE,20114028,extended,24D2FF60
+
 [Native progressive 480p]
 author=Twist.
 description=Selects native progressive output with a 512-wide render/display path. Requires a fresh boot; do not combine with legacy No Interlacing patches.

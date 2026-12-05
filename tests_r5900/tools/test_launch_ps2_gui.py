@@ -713,10 +713,11 @@ def test_patched_game_command():
         catalogue = SimpleNamespace(key="exact-elf:exact-pnach")
         instance = SimpleNamespace(
             mode=c_fake_variable("Full replay"), window=c_fake_variable(True),
-            selected_patch_preview=Mock(return_value={"groups": ["Code group", "RAM group"]}),
+            selected_patch_preview=Mock(return_value={"groups": ["Code group", "RAM group"], "aspect": "21:9"}),
             inspect_current_patches=Mock(return_value=catalogue), patch_catalogue=catalogue,
             patch_selections={}, disc=c_fake_variable(str(root / "disc")),
-            fields={"patch_directory": c_fake_variable(str(root / "patches"))},
+            fields={"patch_directory": c_fake_variable(str(root / "patches")),
+                    "display_aspect": c_fake_variable("4:3 (PS2)")},
             patch_launch_mode=c_fake_variable("Authenticated"),
             patch_prepare_missing=c_fake_variable(True),
             executable=c_fake_variable(str(root / "runner.exe")),
@@ -728,6 +729,7 @@ def test_patched_game_command():
         assert "--prepare-missing" in command and "--group=Code group" in command
         assert "--group=RAM group" in command
         assert instance.patch_selections[catalogue.key] == ["Code group", "RAM group"]
+        assert instance.fields["display_aspect"].get() == "21:9"
         assert command[command.index("--mode") + 1] == "authenticated"
         instance.patch_launch_mode = c_fake_variable("Optimized (retained)")
         command = GUI.Launcher.patched_game_command(instance)
