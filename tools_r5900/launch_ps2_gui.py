@@ -1611,7 +1611,7 @@ class Launcher(ttk.Frame):
             saved = self.patch_selections.get(catalogue.key, [])
             for index, row in enumerate(catalogue.groups):
                 name, meta = row["name"], row["metadata"]
-                supported = row["kind"] in ("executable", "ram")
+                supported = row["kind"] in ("executable", "ram", "mixed")
                 variable = tk.BooleanVar(value=supported and name in saved)
                 status = tk.StringVar()
                 stripe = index % 2
@@ -2137,6 +2137,10 @@ class Launcher(ttk.Frame):
             raise ValueError("ELF or PNACH changed; refresh the patch catalogue.")
         if not selected["groups"]:
             raise ValueError("Select patch groups or choose Unpatched launch mode.")
+        mixed = any(row["kind"] == "mixed" and row["name"] in selected["groups"]
+                    for row in getattr(current, "groups", ()))
+        if mixed and self.patch_launch_mode.get() != "Hybrid JIT":
+            raise ValueError("Mixed executable/RAM selections require Hybrid JIT and a fresh boot.")
         aspect = selected.get("aspect")
         if aspect is not None:
             self.fields["display_aspect"].set(next(name for name, value in DISPLAY_ASPECTS.items()
@@ -2340,7 +2344,9 @@ class Launcher(ttk.Frame):
                     "Unpatched", "Unpatched (ORC JIT)"):
                 self.patch_run_selection = [arg[len("--group="):] for arg in command
                                             if arg.startswith("--group=")]
-                if (self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
+                mixed = any(row["kind"] == "mixed" and row["name"] in self.patch_run_selection
+                            for row in self.patch_catalogue.groups)
+                if (not mixed and self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
                         int(self.hybrid_discovery.get()) == 0 and
                         not self.hybrid_toggle.get().strip() and
                         not self.hybrid_data_toggle.get().strip()):

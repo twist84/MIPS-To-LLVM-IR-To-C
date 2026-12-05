@@ -607,7 +607,15 @@ class PatchJitTest(unittest.TestCase):
             b"[code]\npatch=1,EE,20100040,extended,26100002\n"
             b"[ram]\npatch=1,EE,20100080,extended,12345678\n"
             b"[file]\npatch=1,EE,20100044,extended,00000000\n"
-            b"[overlap]\npatch=1,EE,20100040,extended,00000000\n")
+            b"[overlap]\npatch=1,EE,20100040,extended,00000000\n"
+            b"[mixed]\npatch=1,EE,20100040,extended,26100002\n"
+            b"patch=1,EE,20100080,extended,12345678\n")
+        self.assertEqual(combined_data_plan(data, patch_file, ["mixed"], [], metadata, [],
+                                            partition_mixed=True),
+                         b"ps2-data-vsync-v1\n1\n00100080 4 12345678\n")
+        with self.assertRaisesRegex(ValueError, "staged executable"):
+            combined_data_plan(data, patch_file, ["mixed"], [], metadata,
+                               [{"words": [(0x100080, 0)]}], partition_mixed=True)
         self.assertEqual(combined_data_plan(data, patch_file, ["code"], ["ram"], metadata, []),
                          b"ps2-data-vsync-v1\n1\n00100080 4 12345678\n")
         with self.assertRaisesRegex(ValueError, "unsafe RAM-only"):

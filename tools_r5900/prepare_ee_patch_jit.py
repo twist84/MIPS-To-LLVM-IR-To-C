@@ -23,6 +23,7 @@ from ee_live_jit import stage_miss
 from project_ps2_patches import identity, projection_report
 from r5900_layout import RUNTIME_DIR, WORKSPACE_DIR, canonical_ee, game_identity
 from common.ps2_patches import discover_pnach, parse_pnach
+from ps2_patch_catalogue import partition_mixed_selection
 
 
 def pcs(function, key):
@@ -230,7 +231,9 @@ def wrapper_candidates(rows, inventory, changed):
                 any(all_blocks[pc] != {old_target} for pc in blocks)):
             raise ValueError("wrapper callee is not unchanged and independently dispatchable")
         if target in result and result[target] != old_target:
-            raise ValueError("ambiguous injected call target")
+            raise ValueError(f"ambiguous injected call target 0x{target:08X}: "
+                             f"original callees 0x{result[target]:08X}, 0x{old_target:08X}; "
+                             f"call site 0x{source:08X}")
         result[target] = old_target
     return result
 
@@ -540,6 +543,7 @@ STAGE_TOOLING = (
     "tools_r5900/ee_jit_discovery.py",
     "tools_r5900/probe_ee_patch_jit.py",
     "tools_r5900/project_ps2_patches.py",
+    "tools_r5900/ps2_patch_catalogue.py",
     "tools_r5900/audit_ps2_patch_gameplay.py",
     "tools_r5900/audit_ps2_patch_ir.py",
     "tools_r5900/compare_ps2_patch_ir.py",
@@ -920,16 +924,21 @@ def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_pa
     return process.returncode
 
 
-def combined_data_plan(data, patch, executable_groups, data_groups, metadata, records):
+def combined_data_plan(data, patch, executable_groups, data_groups, metadata, records, *, partition_mixed=False):
     """Authenticate disjoint timing-1 RAM writes against both native inventories."""
     from common.ps2_patches import select_groups
     from audit_ps2_patch_spans import classify, data_plan_bytes, touched_words
 
-    if not data_groups:
+    if partition_mixed:
+        _, writes, _ = partition_mixed_selection(data, patch, executable_groups, data_groups)
+    else:
+        if not data_groups:
+            return None
+        # Validate the union, including group duplicates and byte overlap.
+        select_groups(patch, executable_groups + data_groups)
+        writes = select_groups(patch, data_groups)
+    if not writes:
         return None
-    # Validate the union, including group duplicates and byte overlap.
-    select_groups(patch, executable_groups + data_groups)
-    writes = select_groups(patch, data_groups)
     plan = data_plan_bytes(classify(data, writes, metadata))
     staged_words = patch_reserved_words(records)
     if any(pc in staged_words for write in writes for pc in touched_words(write)):
@@ -1080,6 +1089,8 @@ def main():
     parser.add_argument("--group", action="append", default=[])
     parser.add_argument("--data-group", action="append", default=[],
                         help="Explicit disjoint timing-1 BSS/unmapped RAM group")
+    parser.add_argument("--partition-mixed", action="store_true",
+                        help="Internally separate mixed executable/BSS groups for restart-only Hybrid JIT")
     parser.add_argument("--allow-injected", action="store_true",
                         help="Opt-in bounded J trampolines and JAL tail wrappers")
     parser.add_argument("--allow-jump-tables", action="store_true",
@@ -1117,6 +1128,8 @@ def main():
     parser.add_argument("--max-dispatches", type=int, default=0xffffffff)
     args = parser.parse_args()
     try:
+        if args.partition_mixed and (args.audit_groups or args.build_overlay or args.use_overlay):
+            raise ValueError("mixed selection partition is available only for JIT preparation")
         if bool(args.live_control_kind) != bool(args.live_control_dir):
             raise ValueError("live control requires kind and session directory")
         if args.live_control_kind:
@@ -1196,7 +1209,14 @@ def main():
                                   "runtime_executed": False, "runtime_launch_allowed": False},
                                  indent=2), flush=True)
                 return 0
-            receipt, projected = projection_report(data, patch,
+            code_patch = patch
+            mixed_groups = []
+            if args.partition_mixed:
+                code_patch, _, mixed_groups = partition_mixed_selection(
+                    data, patch, args.group, args.data_group)
+                if mixed_groups and (args.live_control_kind or args.toggle_field or args.data_toggle_field):
+                    raise ValueError("mixed patch groups require restart-only execution")
+            receipt, projected = projection_report(data, code_patch,
                                                    args.group, normalize=True, project=True)
             sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
             recomp_hash = shared_ir.digest(recomp)
@@ -1204,7 +1224,7 @@ def main():
             metadata, hashes, _ = production_inventory(elf, game, sources, recomp_hash, addresses)
             # Refuse unsafe RAM groups before any expensive case lifting.
             initial_data_plan = combined_data_plan(data, patch, args.group, args.data_group,
-                                                   metadata, [])
+                                                   metadata, [], partition_mixed=args.partition_mixed)
             native = None
             if args.execute:
                 from resolve_ps2_boot import resolve_boot_elf
@@ -1255,7 +1275,8 @@ def main():
                 certify_boot_owners(receipt, records)
                 certify_toggle_fields([2] if args.live_control_kind == "executable" else
                                       args.toggle_field, receipt, records)
-                data_plan = combined_data_plan(data, patch, args.group, args.data_group, metadata, records)
+                data_plan = combined_data_plan(data, patch, args.group, args.data_group, metadata, records,
+                                               partition_mixed=args.partition_mixed)
                 if data_plan != initial_data_plan:
                     raise ValueError("RAM plan changed during preparation")
                 data_path = None
@@ -1273,7 +1294,8 @@ def main():
                         shared_ir.digest(recomp) != recomp_hash or
                         run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources):
                     raise ValueError("patch or AOT inputs changed during preparation")
-                if data_plan != combined_data_plan(data, patch, args.group, args.data_group, after, records):
+                if data_plan != combined_data_plan(data, patch, args.group, args.data_group, after, records,
+                                                   partition_mixed=args.partition_mixed):
                     raise ValueError("RAM plan changed during authentication")
                 if args.execute:
                     if (authenticate_native(elf, work, recomp, runner, bridge) != (library, native) or
@@ -1344,6 +1366,7 @@ def main():
                                   "native_object_cache": str(native_cache) if native_cache else None,
                                   "sparse_aot_overlay": overlay,
                                   "data_groups": args.data_group,
+                                  "mixed_groups": mixed_groups,
                                   "data_plan_sha256": hashlib.sha256(data_plan).hexdigest() if data_plan else None,
                                   "ordinary_discovery_budget": args.discover_misses,
                                   "live_control_kind": args.live_control_kind,

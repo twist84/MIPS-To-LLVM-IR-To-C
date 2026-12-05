@@ -3,7 +3,7 @@
 ELF mapping is only a candidate classification, not native ownership or
 authentication. Nothing in this module prepares or launches a game.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 from pathlib import Path
 import re
@@ -29,39 +29,76 @@ class PatchCatalogue:
         return self.identity["sha256"] + ":" + self.patch.sha256
 
 
+def classify_write(data, segments, write):
+    """Map a single write conservatively; an ELF segment is not proof of code."""
+    if write.timing not in (0, 1):
+        return "review"
+    start, end = write.address, write.address + write.width
+    matches = [s for s in segments if start < s.address + s.memsz and end > s.address]
+    if not matches:
+        return "ram" if write.timing == 1 else "review"
+    if len(matches) != 1:
+        return "review"
+    segment = matches[0]
+    if not segment.address <= start or end > segment.address + segment.memsz:
+        return "review"
+    if start >= segment.address + segment.filesz:
+        return "ram" if write.timing == 1 else "review"
+    if end <= segment.address + segment.filesz and segment.flags & 1:
+        try:
+            normalize_executable_writes(data, [write])
+        except ValueError:
+            return "review"
+        return "executable"
+    return "review"
+
+
 def classify_group(data, segments, patch, group):
     if not group.writes:
         return "empty"
     try:
-        writes = select_groups(patch, [group.name])
-        kinds = set()
-        for write in writes:
-            if write.timing not in (0, 1):
-                return "review"
-            start, end = write.address, write.address + write.width
-            matches = [s for s in segments if start < s.address + s.memsz and end > s.address]
-            if not matches:
-                if write.timing == 0:
-                    return "review"
-                kinds.add("ram")
-            elif len(matches) == 1:
-                s = matches[0]
-                if not s.address <= start or end > s.address + s.memsz:
-                    return "review"
-                if start >= s.address + s.filesz:
-                    if write.timing == 0:
-                        return "review"
-                    kinds.add("ram")
-                elif end <= s.address + s.filesz and s.flags & 1:
-                    normalize_executable_writes(data, [write])
-                    kinds.add("executable")
-                else:
-                    return "review"
-            else:
-                return "review"
+        kinds = {classify_write(data, segments, write)
+                 for write in select_groups(patch, [group.name])}
+        if "review" in kinds:
+            return "review"
         return "mixed" if len(kinds) > 1 else next(iter(kinds))
     except ValueError:
         return "review"
+
+
+def partition_mixed_selection(data, patch, executable_groups, data_groups):
+    """Split selected groups internally, preserving their exact identity and order.
+
+    This is only the ELF-map partition. The supervisor must still authenticate
+    every code owner and independently certify all RAM writes.
+    """
+    selected = select_groups(patch, executable_groups + data_groups)
+    segments, _ = load_segments(data)
+    executable_names = set(executable_groups)
+    data_names = set(data_groups)
+    code_groups, ram_writes, mixed = [], [], []
+    for group in patch.groups:
+        if group.name not in executable_names | data_names:
+            continue
+        code, ram = [], []
+        for write in group.writes:
+            kind = classify_write(data, segments, write)
+            if kind == "executable" and group.name in executable_names:
+                code.append(write)
+            elif kind == "ram":
+                ram.append(write)
+            else:
+                raise ValueError(f"unsupported write at 0x{write.address:08X} in {group.name}")
+        if group.name in executable_names:
+            if not code:
+                raise ValueError(f"no executable writes in {group.name}")
+            code_groups.append(replace(group, writes=code))
+            if ram:
+                mixed.append(group.name)
+        ram_writes.extend(ram)
+    if len(selected) != sum(len(g.writes) for g in code_groups) + len(ram_writes):
+        raise ValueError("mixed selection partition coverage differs")
+    return replace(patch, groups=code_groups), ram_writes, mixed
 
 
 def inspect_catalogue(elf, directory):
@@ -89,15 +126,25 @@ def inspect_catalogue(elf, directory):
 PROGRESSIVE_GROUPS = ("Native progressive 480p", "Native progressive 480p - Experimental")
 NO_INTERLACING_GROUP = "No Interlacing"
 WIDESCREEN_GROUPS = ("Widescreen 16:9", "Widescreen 21:9", "Widescreen 32:9")
+CONSOLIDATED_VIDEO_GROUPS = tuple(
+    f"Native progressive {resolution} - {prefix}{aspect}"
+    for resolution in ("512x448", "640x480")
+    for aspect in ("4:3", "16:9", "21:9", "32:9")
+    for prefix in (("", "Widescreen ") if aspect != "4:3" else ("",))
+)
+LEGACY_VIDEO_GROUPS = WIDESCREEN_GROUPS + PROGRESSIVE_GROUPS + (NO_INTERLACING_GROUP,)
 
 
 def incompatible_video_groups(name):
+    if name in CONSOLIDATED_VIDEO_GROUPS:
+        return tuple(group for group in CONSOLIDATED_VIDEO_GROUPS + LEGACY_VIDEO_GROUPS
+                     if group != name)
     if name in WIDESCREEN_GROUPS:
-        return tuple(group for group in WIDESCREEN_GROUPS if group != name)
+        return tuple(group for group in WIDESCREEN_GROUPS if group != name) + CONSOLIDATED_VIDEO_GROUPS
     if name == NO_INTERLACING_GROUP:
-        return PROGRESSIVE_GROUPS
+        return PROGRESSIVE_GROUPS + CONSOLIDATED_VIDEO_GROUPS
     if name in PROGRESSIVE_GROUPS:
-        return (NO_INTERLACING_GROUP,) + tuple(group for group in PROGRESSIVE_GROUPS if group != name)
+        return (NO_INTERLACING_GROUP,) + tuple(group for group in PROGRESSIVE_GROUPS if group != name) + CONSOLIDATED_VIDEO_GROUPS
     return ()
 
 
