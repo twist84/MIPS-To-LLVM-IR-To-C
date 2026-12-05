@@ -4,6 +4,7 @@
 #include "ps2_backend/session.h"
 #include "ps2_backend/pnach.h"
 #include "ps2_backend/catalogue.h"
+#include "ps2_backend/inventory.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -47,7 +48,8 @@ namespace
             "       ps2_backend_cli projection|normalize ELF PNACH [GROUP ...]\n"
             "       ps2_backend_cli catalogue ELF DIRECTORY | catalogue-preview ELF DIRECTORY [GROUP ...]\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
-            "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n";
+            "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
+            "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n";
         if (command == "--help")
         {
             std::cout << usage;
@@ -61,6 +63,7 @@ namespace
               (command == "find-pnach" && argc == 4) ||
               ((command == "projection" || command == "normalize" || command == "catalogue-preview") && argc >= 4) ||
               (command == "catalogue" && argc == 4) ||
+              (command == "verify-inventory" && argc == 4) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
@@ -69,6 +72,17 @@ namespace
         }
         try
         {
+            if (command == "verify-inventory")
+            {
+                const auto manifest = ps2_backend::read_manifest(argv[3]);
+                ps2_backend::t_options expected;
+                for (const auto& [name, hash] : manifest.object())
+                {
+                    expected.emplace(name, hash.string());
+                }
+                std::cout << ps2_backend::options_json(ps2_backend::verify_module_inventory(argv[2], expected)) << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "projection-report" || command == "partition")
             {
                 const auto data = ps2_backend::read_elf_bytes(argv[2]);

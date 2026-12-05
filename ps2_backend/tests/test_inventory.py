@@ -1,0 +1,93 @@
+"""Native read-only shared module verification and adversarial manifest fixtures."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools_r5900"))
+import patch_cache_store as reference
+
+
+def main():
+    cli = Path(sys.argv[1]).resolve()
+    count = 0
+
+    def invoke(folder, expected, ok=True):
+        nonlocal count
+        run = subprocess.run([str(cli), "verify-inventory", str(folder), str(expected)],
+                             capture_output=True, encoding="utf-8", errors="replace")
+        assert run.returncode == (0 if ok else 1), run
+        if ok:
+            assert json.loads(run.stdout) == json.loads(expected.read_text(encoding="utf-8"))
+        else:
+            assert not run.stdout, run
+        count += 1
+
+    with tempfile.TemporaryDirectory(prefix="native-inventory-") as temp:
+        root = Path(temp).resolve()
+        game = root / "generated" / "patches" / "TEST"
+        expected = root / "expected.json"
+        for kind, suffix, manifest in (("ir", ".ll", "ee_functions.json"),
+                                       ("objects", ".o", "objects.json")):
+            folder = game / ("matched-" + "1" * 24) / "original" / kind
+            folder.mkdir(parents=True)
+            marker = folder / manifest
+            marker.write_text("{}", encoding="utf-8")
+            local = folder / ("a" + suffix)
+            local.write_bytes(b"fixture")
+            hashes = {local.name: hashlib.sha256(b"fixture").hexdigest()}
+            expected.write_text(json.dumps(hashes), encoding="utf-8")
+            invoke(folder, expected)
+            local.write_bytes(b"corrupt")
+            invoke(folder, expected, False)
+            local.write_bytes(b"fixture")
+            extra = folder / ("extra" + suffix)
+            extra.touch()
+            invoke(folder, expected, False)
+            extra.unlink()
+            reference.compact(folder, hashes, apply=True)
+            index = folder / reference.INDEX
+            original_index = index.read_bytes()
+            blob = reference.View(folder).resolve(local.name, hashes[local.name])
+            assert not local.exists()
+            invoke(folder, expected)
+            local.write_bytes(b"fixture")
+            invoke(folder, expected)
+            local.write_bytes(b"corrupt")
+            invoke(folder, expected, False)
+            local.unlink()
+            blob.write_bytes(b"corrupt")
+            invoke(folder, expected, False)
+            blob.write_bytes(b"fixture")
+            marker.write_text("[]", encoding="utf-8")
+            invoke(folder, expected, False)
+            marker.write_text("{}", encoding="utf-8")
+            for bad in [b"{}", b'{"schema":null}', b'{"schema":1,"schema":2}',
+                        b'{"schema":"\xff"}', b'{"schema":"\\ud800"}',
+                        b'{"schema":01}', b'{"schema":NaN}', b'{} trailing']:
+                index.write_bytes(bad)
+                invoke(folder, expected, False)
+            index.write_bytes(original_index)
+            for bad in [b"{}", b"[]", b'{"a":"bad"}', b'{"../a.ll":"' + b"0"*64 + b'"}',
+                        b'{"x":"\\uZZZZ"}', b"["*130 + b"0" + b"]"*130,
+                        b'{"a":0,"\\u0061":1}']:
+                expected.write_bytes(bad)
+                invoke(folder, expected, False)
+            expected.write_text(json.dumps(hashes), encoding="utf-8")
+            invoke(folder, expected)
+            assert index.read_bytes() == original_index and blob.read_bytes() == b"fixture"
+            try:
+                local.symlink_to(blob)
+            except (OSError, NotImplementedError):
+                pass
+            else:
+                invoke(folder, expected, False)
+                local.unlink()
+    print(f"native cache inventory: {count} cases passed")
+
+
+if __name__ == "__main__":
+    main()

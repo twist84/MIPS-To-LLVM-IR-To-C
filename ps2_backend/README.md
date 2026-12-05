@@ -120,3 +120,18 @@ modes are audit, normalized-audit, project and normalized-project. Project mode
 computes the patched ELF identity from an independent byte buffer; it never
 writes to disk. Runtime timing, ownership, admission and publication remain
 separate. The synthetic differential tests compare complete receipts and hashes.
+
+## B6a: manifest parsing and shared inventory verification
+
+The native backend reads strict UTF-8 JSON with decoded escape sequences,
+duplicate-key rejection, 128-level nesting limit and 256 MiB input limit.
+`verify-inventory DIRECTORY EXPECTED_HASHES_JSON` validates local or shared
+matched-patch IR/object inventories against an independently provided logical
+filename-to-SHA-256 map. The index must match the existing inventory receipt,
+kind, schema and expected map; local leftovers must match the shared content.
+Unowned modules, corrupt blobs and redirected filesystem entries are refused.
+The command is read-only and does not authenticate the generation receipt,
+object sizes, source/toolchain identity or execution eligibility. It is an
+inspection primitive; concurrent publication requires a separate lock and
+revalidation. Tests compact synthetic inventories with the Python reference
+and verify both valid and corrupted states without LLVM.
