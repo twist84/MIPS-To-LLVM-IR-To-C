@@ -14,6 +14,7 @@
 #include "hover_tip.h"
 #include "text_edit.h"
 #include "session_status.h"
+#include "direct_options.h"
 
 #include <algorithm>
 #include <array>
@@ -289,6 +290,19 @@ namespace
                         m_direct_preview.clear();
                         m_status = "Direct defaults loaded.";
                     }
+                    else if (result && m_direct_pending == 3)
+                    {
+                        if (const auto options = launcher::parse_direct_options(*result))
+                        {
+                            m_direct_options[static_cast<std::size_t>(m_direct_tool)] = *options;
+                            m_status = "Structured Direct options loaded.";
+                        }
+                        else
+                        {
+                            m_status = "Invalid Direct option metadata; use Literal argv.";
+                            m_direct_structured = false;
+                        }
+                    }
                     else if (result && m_direct_pending == 2 && result->size() == 1)
                     {
                         m_direct_preview = result->front();
@@ -301,6 +315,10 @@ namespace
                         open_log(m_direct_path);
                         m_tab = 4;
                         m_status = "Direct request refused; see Output.";
+                        if (m_direct_pending == 3)
+                        {
+                            m_direct_structured = false;
+                        }
                     }
                     m_direct_pending = 0;
                 }
@@ -1135,11 +1153,177 @@ namespace
 
         void request_direct(int action)
         {
-            const auto args = direct_command_args(action == 1 ? "direct-defaults" : "direct-preview");
+            const auto args = action == 3 ? std::vector<std::string>{
+                m_python, "-u", "tools_r5900/native_launcher_backend.py", "direct-options",
+                "--direct-tool", direct_tools[m_direct_tool]} :
+                direct_command_args(action == 1 ? "direct-defaults" : "direct-preview");
             if (m_process.start(args, m_direct_path, m_status))
             {
                 m_direct_pending = action;
-                m_status = action == 1 ? "Resolving Direct defaults..." : "Building Direct invocation...";
+                m_status = action == 1 ? "Resolving Direct defaults..." :
+                    action == 3 ? "Loading Direct options..." : "Building Direct invocation...";
+            }
+        }
+
+        void draw_direct_form(int width, int footer, bool idle)
+        {
+            const auto tool = static_cast<std::size_t>(m_direct_tool);
+            const auto& options = m_direct_options[tool];
+            auto& args = m_direct_args[tool];
+            if (options.empty())
+            {
+                draw_text("Load the option metadata to edit this tool.", 20, 215, 16, muted);
+                if (button({20, 246, 190, 32}, "Load options", idle))
+                {
+                    request_direct(3);
+                }
+                return;
+            }
+            const auto projection = launcher::project_direct(options, args);
+            if (!projection)
+            {
+                draw_text("This argv cannot be edited safely as a form. Switch to Literal argv.", 20, 215, 16, ink);
+                return;
+            }
+            std::vector<std::string> groups;
+            for (const auto& option : options)
+            {
+                if (!launcher::contains_name(groups, option.group))
+                {
+                    groups.push_back(option.group);
+                }
+            }
+            m_direct_group = std::clamp(m_direct_group, 0, static_cast<int>(groups.size()) - 1);
+            if (button({190, 168, 185, 30}, groups[static_cast<std::size_t>(m_direct_group)].c_str(),
+                       true, false, "Cycle to the next option group."))
+            {
+                m_direct_group = (m_direct_group + 1) % static_cast<int>(groups.size());
+                m_direct_scroll = 0;
+                m_focus = -1;
+            }
+            const auto error = launcher::direct_form_error(options, args);
+            clipped_text(error.empty() ? "Blank options are omitted; defaults are not applied automatically." : error,
+                         390, 175, width - 410, 24, 16, muted);
+            struct s_row { std::size_t option, occurrence; };
+            std::vector<s_row> rows;
+            for (std::size_t i = 0; i < options.size(); ++i)
+            {
+                if (options[i].group == groups[static_cast<std::size_t>(m_direct_group)])
+                {
+                    const auto count = projection->rows[i].size();
+                    for (std::size_t j = 0; j < (options[i].kind == "repeat" ? count + 1 : 1); ++j)
+                    {
+                        rows.push_back({i, j});
+                    }
+                }
+            }
+            constexpr int top = 210;
+            const int visible = std::max(1, (footer - 88 - top - 10) / 36);
+            const int maximum = std::max(0, static_cast<int>(rows.size()) - visible);
+            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
+                {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(footer - 88 - top)}))
+            {
+                const int wheel = static_cast<int>(GetMouseWheelMove());
+                if (wheel)
+                {
+                    m_direct_scroll -= wheel;
+                    m_focus = -1;
+                }
+            }
+            m_direct_scroll = std::clamp(m_direct_scroll, 0, maximum);
+            for (int row = m_direct_scroll; row < std::min(static_cast<int>(rows.size()), m_direct_scroll + visible); ++row)
+            {
+                const auto entry = rows[static_cast<std::size_t>(row)];
+                const auto& option = options[entry.option];
+                const auto& positions = projection->rows[entry.option];
+                const bool present = entry.occurrence < positions.size();
+                const int y = top + (row - m_direct_scroll) * 36;
+                const int id = 1000 + static_cast<int>(entry.option * 257 + entry.occurrence);
+                const std::string label = option.name + (option.required() ? " *" :
+                    option.kind == "repeat" ? " [" + std::to_string(entry.occurrence + 1) + "]" : "");
+                std::string help = option.help;
+                if (!option.initial.empty())
+                {
+                    help += " | Default: " + option.initial;
+                }
+                offer_tip({20, static_cast<float>(y), static_cast<float>(width - 40), 29}, label, help);
+                bool changed = false;
+                const auto apply = [&](std::string_view value, bool remove = false)
+                {
+                    if (launcher::change_direct_value(args, options, entry.option, entry.occurrence, value, remove))
+                    {
+                        changed = true;
+                    }
+                    else
+                    {
+                        m_status = "Direct edit refused: check argument order or size.";
+                        m_focus = -1;
+                    }
+                };
+                if (option.kind == "flag")
+                {
+                    clipped_text(label, 20, y + 7, 274, 24, 16, muted);
+                    if (button({300, static_cast<float>(y), 130, 29}, present ? "On" : "Off", idle, present))
+                    {
+                        apply({}, present);
+                    }
+                }
+                else if (!option.choices.empty())
+                {
+                    clipped_text(label, 20, y + 7, 274, 24, 16, muted);
+                    const auto value = present ? launcher::direct_value(option, args[positions[entry.occurrence]]) : "";
+                    if (button({300, static_cast<float>(y), 230, 29}, value.empty() ? "(omitted)" : value.c_str(), idle))
+                    {
+                        const auto it = std::find(option.choices.begin(), option.choices.end(), value);
+                        if (it == option.choices.end())
+                        {
+                            apply(option.choices.front());
+                        }
+                        else if (std::next(it) == option.choices.end())
+                        {
+                            apply({}, present);
+                        }
+                        else
+                        {
+                            apply(*std::next(it));
+                        }
+                    }
+                }
+                else
+                {
+                    std::string value = present ? launcher::direct_value(option, args[positions[entry.occurrence]]) : "";
+                    const auto before = value;
+                    const bool directory = option.kind == "directory" || option.kind == "required-directory";
+                    const bool file = option.kind == "file";
+                    const bool output = option.kind == "output" || option.kind == "required-output";
+                    const bool picker = directory || file || output;
+                    const int input_width = width - 410 - (picker ? 100 : 0);
+                    edit(label.c_str(), value, id, y, input_width, idle, 280);
+                    if (value != before)
+                    {
+                        apply(value);
+                    }
+                    if (!changed && picker && button({static_cast<float>(304 + input_width), static_cast<float>(y), 94, 29},
+                            "Browse", idle))
+                    {
+                        if (const auto selected = launcher::browse_path(GetWindowHandle(), directory, value, output))
+                        {
+                            apply(*selected);
+                            m_focus = -1;
+                        }
+                    }
+                    if (!changed && present && button({static_cast<float>(width - 102), static_cast<float>(y), 82, 29},
+                            "Remove", idle))
+                    {
+                        apply({}, true);
+                        m_focus = -1;
+                    }
+                }
+                if (changed)
+                {
+                    m_direct_preview.clear();
+                    break; // Reproject the modified argv next frame.
+                }
             }
         }
 
@@ -1149,7 +1333,12 @@ namespace
             if (button({240, 125, 220, 32}, direct_tools[m_direct_tool], idle, false, "Cycle between Boot session, Python game runner and native runner."))
             {
                 m_direct_tool = (m_direct_tool + 1) % 3;
+                m_direct_group = 0;
                 m_direct_scroll = 0;
+                if (m_direct_structured && m_direct_options[static_cast<std::size_t>(m_direct_tool)].empty())
+                {
+                    request_direct(3);
+                }
                 m_focus = -1;
                 m_direct_preview.clear();
             }
@@ -1172,65 +1361,84 @@ namespace
                 m_status = "Direct invocation copied.";
             }
             auto& args = m_direct_args[static_cast<std::size_t>(m_direct_tool)];
-            if (button({20, 168, 125, 30}, "Add argument", idle && args.size() < 256, false, "Append one literal argv element."))
+            if (button({20, 168, 160, 30}, m_direct_structured ? "Structured form" : "Literal argv",
+                       idle, m_direct_structured, "Switch between structured options and exact argv."))
             {
-                args.emplace_back();
-                m_direct_scroll = static_cast<int>(args.size());
+                m_direct_structured = !m_direct_structured;
+                m_direct_scroll = 0;
                 m_focus = -1;
-            }
-            if (button({153, 168, 125, 30}, "Paste lines", idle && args.size() < 256, false, "Append each nonempty clipboard line as one literal argument."))
-            {
-                if (const char* clipboard = GetClipboardText())
+                if (m_direct_structured && m_direct_options[static_cast<std::size_t>(m_direct_tool)].empty())
                 {
-                    std::istringstream input(clipboard);
-                    for (std::string line; std::getline(input, line) && args.size() < 256;)
+                    request_direct(3);
+                }
+            }
+            if (m_direct_structured)
+            {
+                draw_direct_form(width, footer, idle && !m_process.active());
+            }
+            else
+            {
+                if (button({190, 168, 125, 30}, "Add argument", idle && args.size() < 256, false, "Append one literal argv element."))
+                {
+                    args.emplace_back();
+                    m_direct_scroll = static_cast<int>(args.size());
+                    m_focus = -1;
+                }
+                if (button({323, 168, 125, 30}, "Paste lines", idle && args.size() < 256, false, "Append each nonempty clipboard line as one literal argument."))
+                {
+                    if (const char* clipboard = GetClipboardText())
                     {
-                        if (!line.empty() && line.back() == '\r')
+                        std::istringstream input(clipboard);
+                        for (std::string line; std::getline(input, line) && args.size() < 256;)
                         {
-                            line.pop_back();
-                        }
-                        if (!line.empty() && line.size() <= 8192 &&
-                            line.find_first_of("\r\n\t") == std::string::npos)
-                        {
-                            args.push_back(line);
-                            if (launcher::pack_names(args).size() > 8192)
+                            if (!line.empty() && line.back() == '\r')
                             {
-                                args.pop_back();
-                                break;
+                                line.pop_back();
+                            }
+                            if (!line.empty() && line.size() <= 8192 &&
+                                line.find_first_of("\r\n\t") == std::string::npos)
+                            {
+                                args.push_back(line);
+                                if (launcher::pack_names(args).size() > 8192)
+                                {
+                                    args.pop_back();
+                                    break;
+                                }
                             }
                         }
                     }
                 }
+                clipped_text("One literal argument per row. No shell.", 460, 176, width - 480, 22, 16, muted);
+                const int top = 210;
+                const int preview_y = footer - 88;
+                const int visible = std::max(1, (preview_y - top - 10) / 36);
+                const int count = static_cast<int>(args.size());
+                const int maximum = std::max(0, count - visible);
+                if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
+                    {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(preview_y - top)}))
+                {
+                    const int wheel = static_cast<int>(GetMouseWheelMove());
+                    if (wheel)
+                    {
+                        m_direct_scroll -= wheel;
+                        m_focus = -1;
+                    }
+                }
+                m_direct_scroll = std::clamp(m_direct_scroll, 0, maximum);
+                for (int i = m_direct_scroll; i < std::min(count, m_direct_scroll + visible); ++i)
+                {
+                    const int y = top + (i - m_direct_scroll) * 36;
+                    const auto label = "Argument " + std::to_string(i + 1);
+                    edit(label.c_str(), args[static_cast<std::size_t>(i)], 500 + i, y, width - 280, idle, 170, "One literal argument, including spaces; no shell expansion.");
+                    if (button({static_cast<float>(width - 82), static_cast<float>(y), 62, 29}, "Remove", idle, false, "Remove this argument from the invocation."))
+                    {
+                        args.erase(args.begin() + i);
+                        m_focus = -1;
+                        break;
+                    }
+                }
             }
-            draw_text("One literal argument per row. The tool is executed without a shell.", 290, 176, 16, muted);
-            const int top = 210;
             const int preview_y = footer - 88;
-            const int visible = std::max(1, (preview_y - top - 10) / 36);
-            const int count = static_cast<int>(args.size());
-            const int maximum = std::max(0, count - visible);
-            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
-                {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(preview_y - top)}))
-            {
-                const int wheel = static_cast<int>(GetMouseWheelMove());
-                if (wheel)
-                {
-                    m_direct_scroll -= wheel;
-                    m_focus = -1;
-                }
-            }
-            m_direct_scroll = std::clamp(m_direct_scroll, 0, maximum);
-            for (int i = m_direct_scroll; i < std::min(count, m_direct_scroll + visible); ++i)
-            {
-                const int y = top + (i - m_direct_scroll) * 36;
-                const auto label = "Argument " + std::to_string(i + 1);
-                edit(label.c_str(), args[static_cast<std::size_t>(i)], 500 + i, y, width - 280, idle, 170, "One literal argument, including spaces; no shell expansion.");
-                if (button({static_cast<float>(width - 82), static_cast<float>(y), 62, 29}, "Remove", idle, false, "Remove this argument from the invocation."))
-                {
-                    args.erase(args.begin() + i);
-                    m_focus = -1;
-                    break;
-                }
-            }
             const auto caption = std::to_string(args.size()) + " arguments | " +
                 (preview ? "Invocation preview (use arrows or Copy for the full command)" :
                            "Preview is not current");
@@ -1703,6 +1911,21 @@ namespace
 
         void launch_direct(bool help)
         {
+            if (!help && m_direct_structured)
+            {
+                const auto tool = static_cast<std::size_t>(m_direct_tool);
+                if (m_direct_options[tool].empty())
+                {
+                    m_status = "Load Direct options before launching the structured form.";
+                    return;
+                }
+                if (const auto error = launcher::direct_form_error(m_direct_options[tool], m_direct_args[tool]);
+                    !error.empty())
+                {
+                    m_status = error;
+                    return;
+                }
+            }
             auto args = direct_command_args("direct-launch", help);
             const auto& values = m_direct_args[static_cast<std::size_t>(m_direct_tool)];
             const bool graphical = !help && launcher::contains_name(values, "--gs-webgpu-window");
@@ -2065,6 +2288,9 @@ namespace
         int m_direct_pending{};
         int m_direct_scroll{};
         bool m_direct_help_requested{};
+        bool m_direct_structured{};
+        int m_direct_group{};
+        std::array<std::vector<launcher::s_direct_option>, 3> m_direct_options;
         std::array<std::vector<std::string>, 3> m_direct_args;
         std::string m_direct_preview, m_direct_preview_key;
         std::size_t m_direct_preview_offset{};

@@ -7,6 +7,7 @@
 #include "text_edit.h"
 #include "session_status.h"
 #include "window_settings.h"
+#include "direct_options.h"
 
 #include <iostream>
 
@@ -215,6 +216,41 @@ int main()
     }
     window_settings["window_width"] = "99999999";
     if (restore_window_settings(window_settings))
+    {
+        return 1;
+    }
+    const auto metadata = parse_direct_options({"MIPS_DIRECT_OPTIONS_V1",
+        pack_names({"Inputs", "elf", "positional", "", "ELF path", ""}),
+        pack_names({"Inputs", "library", "positional", "", "DLL path", ""}),
+        pack_names({"Runtime", "--trace", "flag", "", "Trace", ""}),
+        pack_names({"Runtime", "--iop-irx", "repeat", "", "IRX", ""}),
+        pack_names({"Runtime", "--mode", "value", "a", "Mode", pack_names({"a", "b"})})});
+    if (!metadata || metadata->size() != 5 ||
+        parse_direct_options({"MIPS_DIRECT_OPTIONS_V1", "bad"}))
+    {
+        return 1;
+    }
+    std::vector<std::string> form{"--custom=foo"};
+    if (change_direct_value(form, *metadata, 1, 0, "lib.dll") ||
+        !change_direct_value(form, *metadata, 0, 0, "game.elf") ||
+        !change_direct_value(form, *metadata, 1, 0, "lib.dll") ||
+        !change_direct_value(form, *metadata, 2, 0, {}) ||
+        !change_direct_value(form, *metadata, 3, 0, "a.irx") ||
+        !change_direct_value(form, *metadata, 3, 1, "b.irx") ||
+        !change_direct_value(form, *metadata, 4, 0, "b") ||
+        !direct_form_error(*metadata, form).empty())
+    {
+        return 1;
+    }
+    if (form != std::vector<std::string>{"game.elf", "lib.dll", "--custom=foo", "--trace",
+        "--iop-irx=a.irx", "--iop-irx=b.irx", "--mode=b"} ||
+        change_direct_value(form, *metadata, 0, 0, {}, true) ||
+        !change_direct_value(form, *metadata, 3, 0, {}, true) ||
+        !change_direct_value(form, *metadata, 2, 0, {}, true) ||
+        project_direct(*metadata, {"game.elf", "lib.dll", "--mode", "b"}) ||
+        project_direct(*metadata, {"game.elf", "lib.dll", "--trace", "--trace"}) ||
+        project_direct(*metadata, {"game.elf", "lib.dll", "--"}) ||
+        form != std::vector<std::string>{"game.elf", "lib.dll", "--custom=foo", "--iop-irx=b.irx", "--mode=b"})
     {
         return 1;
     }

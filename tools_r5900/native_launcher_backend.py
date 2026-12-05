@@ -221,6 +221,14 @@ def direct_defaults(disc, tool):
     return tool_arguments(tool, defaults[tool], "")
 
 
+def direct_option_records(tool):
+    yield "MIPS_DIRECT_OPTIONS_V1"
+    for group, options in TOOL_OPTIONS[tool].items():
+        for option in options:
+            yield pack_names((group, option.name, option.kind, option.default,
+                              option.help, pack_names(option.choices)))
+
+
 def direct_transport(arguments):
     yield "MIPS_DIRECT_ARGV_V1"
     for arg in arguments:
@@ -430,7 +438,7 @@ def run_live_supervisor(command, env, session, names):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("catalogue", "launch", "import-settings",
-                                           "direct-defaults", "direct-preview", "direct-launch"))
+                                           "direct-defaults", "direct-preview", "direct-launch", "direct-options"))
     parser.add_argument("--disc-folder", type=Path, default=Path("PS2_GAME"))
     parser.add_argument("--patch-dir", type=Path, default=Path("runtime/patches"))
     parser.add_argument("--runner", type=Path)
@@ -462,6 +470,9 @@ def main():
         if args.action == "import-settings":
             saved = json.loads((WORKSPACE_DIR / "runtime/ps2-launcher-settings.json").read_text(encoding="utf-8"))
             print("\n".join(legacy_settings_lines(saved)), flush=True)
+            return 0
+        if args.action == "direct-options":
+            print("\n".join(direct_transport(direct_option_records(args.direct_tool))), flush=True)
             return 0
         if args.action == "direct-defaults":
             print("\n".join(direct_transport(direct_defaults(args.disc_folder, args.direct_tool))), flush=True)

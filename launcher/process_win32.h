@@ -13,7 +13,7 @@ namespace launcher
     std::optional<s_window_placement> get_window_placement(void* window_handle);
     bool restore_window_placement(void* window_handle, const s_window_placement& saved);
     std::optional<std::string> browse_path(void* parent_handle, bool directory,
-                                           const std::string& initial);
+                                           const std::string& initial, bool output = false);
     bool replace_file(const std::filesystem::path& temporary,
                       const std::filesystem::path& destination);
     std::filesystem::path windows_fonts_directory();

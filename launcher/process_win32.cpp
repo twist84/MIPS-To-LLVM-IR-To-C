@@ -40,7 +40,7 @@ namespace launcher
     }
 
     std::optional<std::string> browse_path(void* parent_handle, bool directory,
-                                           const std::string& initial)
+                                           const std::string& initial, bool output)
     {
         const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         if (FAILED(init))
@@ -48,14 +48,14 @@ namespace launcher
             return std::nullopt;
         }
         std::optional<std::string> result;
-        IFileOpenDialog* dialog = nullptr;
-        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-                                        IID_PPV_ARGS(&dialog))))
+        IFileDialog* dialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(output ? CLSID_FileSaveDialog : CLSID_FileOpenDialog,
+                                        nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
         {
             FILEOPENDIALOGOPTIONS options{};
             if (SUCCEEDED(dialog->GetOptions(&options)) &&
                 SUCCEEDED(dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
-                                             (directory ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST))))
+                                             (directory ? FOS_PICKFOLDERS : output ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST))))
             {
                 const auto wide = widen(initial);
                 if (!wide.empty())

@@ -11,10 +11,24 @@ import tempfile
 import json
 from ps2_live_group_control import c_live_group_control
 from native_launcher_backend import (live_catalogue_lines, parse_runtime_options, unpatched_command,
-                                     direct_defaults, direct_transport)
+                                     direct_defaults, direct_transport, direct_option_records)
 
 
 class NativeLauncherBackendTests(unittest.TestCase):
+    def test_direct_option_metadata(self):
+        from ps2_direct_options import TOOL_OPTIONS
+        for tool, groups in TOOL_OPTIONS.items():
+            records = list(direct_option_records(tool))
+            self.assertEqual(records[0], "MIPS_DIRECT_OPTIONS_V1")
+            expected = [pack_names((group, option.name, option.kind, option.default,
+                                    option.help, pack_names(option.choices)))
+                        for group, options in groups.items() for option in options]
+            self.assertEqual(records[1:], expected)
+            wire = list(direct_transport(records))
+            self.assertEqual(wire[0], "MIPS_DIRECT_ARGV_V1")
+            self.assertEqual(wire[-1], "END")
+
+
     def test_catalogue_protocol(self):
         catalogue = SimpleNamespace(key="a" * 64 + ":" + "b" * 64, groups=[
             {"name": "Video 21:9", "kind": "mixed", "write_count": 198,
