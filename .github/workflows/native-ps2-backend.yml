@@ -1,0 +1,39 @@
+name: Native PS2 backend
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: BACKEND
+  build:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup-msvc
+        if: runner.os == 'Windows'
+      - uses: ./.github/actions/setup-cmake
+      - name: Configure standalone C++23 backend
+        run: cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON
+      - name: Build
+        run: cmake --build build-ps2-backend --parallel 2
+      - name: Differential tests
+        run: ctest --test-dir build-ps2-backend --output-on-failure --no-tests=error

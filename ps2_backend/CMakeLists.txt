@@ -1,0 +1,26 @@
+add_library(ps2_backend STATIC src/disc.cpp)
+target_include_directories(ps2_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(ps2_backend PUBLIC cxx_std_23)
+
+add_executable(ps2_backend_cli src/main.cpp)
+target_link_libraries(ps2_backend_cli PRIVATE ps2_backend)
+
+foreach(target IN ITEMS ps2_backend ps2_backend_cli)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+        target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endforeach()
+if(MINGW)
+    target_link_options(ps2_backend_cli PRIVATE -municode)
+endif()
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ps2_backend_boot_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_boot.py" "$<TARGET_FILE:ps2_backend_cli>")
+endif()

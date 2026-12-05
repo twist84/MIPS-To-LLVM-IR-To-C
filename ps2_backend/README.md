@@ -1,0 +1,38 @@
+# Native PS2 backend (C++23)
+
+The parent-owned, opt-in backend is a library shared by future native CLI and
+launcher consumers. It is separate from the LLVM-to-C converter and from the
+guest execution runtime. No Python or LLVM SDK is required to build its current
+native targets; Python is used solely for optional differential testing.
+
+```bat
+cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON
+cmake --build build-ps2-backend
+ctest --test-dir build-ps2-backend --output-on-failure
+build-ps2-backend\ps2_backend\ps2_backend_cli.exe resolve-boot PS2_GAME
+```
+
+## B1: extracted disc boot resolution
+
+The library resolves SYSTEM.CNF BOOT2 paths without relying on filename or
+region guesses. It handles ASCII case-insensitive components, quoted CDROM0
+paths, ISO9660 version suffixes and casefold aliases. It refuses ambiguous
+matches, traversal, symlinks, Windows reparse points and malformed configuration.
+The native reader additionally bounds SYSTEM.CNF at 1 MiB. It prints a UTF-8
+absolute host path and does not create, rename or claim any game files.
+The existing Python resolver remains the comparison oracle and active launcher
+backend. This stage does not switch any production callers.
+
+## Migration order
+
+1. Disc boot resolution, shared configuration and argument handling.
+2. ELF identity (PCSX2 CRC, full SHA-256 and existing layout), then PNACH metadata.
+3. Authenticated cache manifests, staging, publication and native compilation.
+4. Patch projections, sparse overlays and JIT admission.
+5. Boot and cache-miss supervision, live controls and reporting.
+6. GUI and CLI adoption after differential and retail validation.
+
+Keep the existing Python backend operational until replacements pass parity
+checks. Preserve cache identities, generated artifacts and guest/runtime ABI.
+The opt-in BACKEND CI suite builds and tests this library independently on
+Windows and Linux. No new dependency pins or runtime changes are required.
