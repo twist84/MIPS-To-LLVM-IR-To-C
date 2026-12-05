@@ -1,11 +1,37 @@
 #include "ps2_backend/native_emit.h"
 
 #include <exception>
+#include <charconv>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 
 namespace
 {
+    template <typename Char>
+    unsigned parse_number(const Char* raw, unsigned maximum)
+    {
+        const auto text = std::filesystem::path(raw).u8string();
+        unsigned number{};
+        for (const auto ch : text)
+        {
+            if (ch < u8'0' || ch > u8'9' || number > maximum / 10)
+            {
+                throw std::runtime_error("invalid numeric argument");
+            }
+            number = number * 10 + static_cast<unsigned>(ch - u8'0');
+            if (number > maximum)
+            {
+                throw std::runtime_error("numeric argument exceeds limit");
+            }
+        }
+        if (text.empty())
+        {
+            throw std::runtime_error("empty numeric argument");
+        }
+        return number;
+    }
+
     template <typename Char>
     int run(int argc, Char** argv)
     {
@@ -29,8 +55,23 @@ namespace
                     static_cast<unsigned>(text.front() - '0')).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if (command == "emit-batch" && (argc == 6 || argc == 8))
+            {
+                std::optional<ps2_backend::s_previous_batch> previous;
+                if (argc == 8)
+                {
+                    const auto hash = std::filesystem::path(argv[7]).u8string();
+                    previous = ps2_backend::s_previous_batch{argv[6],
+                        std::string(reinterpret_cast<const char*>(hash.data()), hash.size())};
+                }
+                std::cout << ps2_backend::emit_native_batch(argv[2], argv[3],
+                    std::filesystem::canonical(argv[0]), parse_number(argv[4], 5),
+                    parse_number(argv[5], 64), previous).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
-                "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n";
+                "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
+                "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n";
             return command == "--help" ? 0 : 2;
         }
         catch (const std::exception& error)

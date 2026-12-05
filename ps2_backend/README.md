@@ -194,3 +194,19 @@ objects using the existing SDK Clang and execute a synthetic function under
 all six profiles, then verify the selective pipeline and failure cases.
 Production profile-5 cache authentication, batch/reuse emission and linking
 remain separate stages.
+
+## B6d-b: parallel native batch emission and incremental reuse
+
+`emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]`
+accepts a JSON array of complete desired IR paths, relative to the list file
+or absolute. Up to 64 independent LLVM workers compile the modules; the
+receipt remains in input order. Each module occupies its own named directory.
+The complete native-batch.json receipt is published last. Reuse requires the
+explicit previous receipt SHA-256, the exact emitter executable, target and
+profile identity, unchanged IR, and verified object size/hash. Changed/new
+modules compile; reuse copies bytes, never hardlinks. Invalid reused objects
+fail closed, and a failed batch removes its new output directory. This is
+still an experimental inventory, not the production objects.json format.
+The caller must provide exclusive access to the output parent and immutable
+inputs during emission; crash-interrupted directories without completion
+receipts are not reusable. No runtime admission is granted.
