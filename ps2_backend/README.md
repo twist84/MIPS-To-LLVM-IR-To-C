@@ -502,3 +502,12 @@ IR hashes and bounded reports against sparse AOT. This is not yet full
 Hybrid JIT feature parity: only timing-1 ADDIU immediate replacements,
 no injected or structural patches, mixed groups, ordinary discovery during
 patched execution, or durable native JIT object caching in this pilot.
+
+### B7d-c2/c3a fixture correction
+
+The recompiler names IR files from the discovered function name and entry,
+whereas the exported symbol is ee_fn_<entry>. The native batch receipt keys
+are IR filename stems. The sparse-overlay/ORC fixture now selects the exact
+expected module basename from the independently authenticated original map,
+checks its host symbol and compares the exact projected IR digest. This is a
+fixture correction, not a relaxation of the ownership or hash gates.

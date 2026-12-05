@@ -283,10 +283,15 @@ def main():
         link = overlay["projected_link"]
         assert link["overlay"] and link["linked_functions"] == link["lowered_functions"] == 1
         assert link["reused_runtime_objects"] == 7
-        assert batch_hashes(overlay_session) == {
-            name: value for name, value in batch_hashes(code_session).items()
-            if name == "ee_fn_00100040"}
-        assert not overlay["timed_out"] and overlay["report"] is not None
+        # Object names follow the IR filename, not the exported host symbol.
+        owner_rows = [fn for fn in metadata["functions"] if int(fn["vaddr"], 0) == 0x00100040]
+        assert len(owner_rows) == 1, owner_rows
+        owner_name = Path(owner_rows[0]["ir_path"]).stem
+        assert owner_rows[0]["host_symbol"] == "ee_fn_00100040"
+        expected_overlay_hashes = {owner_name: batch_hashes(code_session)[owner_name]}
+        assert batch_hashes(overlay_session) == expected_overlay_hashes, (
+            batch_hashes(overlay_session), expected_overlay_hashes)
+        assert not overlay["timed_out"] and overlay["report"] is not None, (overlay, (overlay_session / "runner.log").read_text(errors="replace"))
         assert "EE sparse AOT: 1 projected owners admitted" in (overlay_session / "runner.log").read_text(errors="replace")
         stage = overlay_session / "projected/admission"
         assert (stage / "inventory.txt").read_bytes() == b"EE_PATCH_JIT_V1\n1\n1048640\n"
@@ -325,9 +330,9 @@ def main():
         owner = "owner-00100040"
         assert (jit_stage / owner / "plan.txt").read_bytes() == (stage / owner / "plan.txt").read_bytes()
         assert (jit_stage / owner / "accepted.txt").read_bytes() == b"1048640\n"
-        assert digest(jit_stage / owner / "module.ll") == batch_hashes(overlay_session)["ee_fn_00100040"]
+        assert digest(jit_stage / owner / "module.ll") == batch_hashes(overlay_session)[owner_name]
         assert "EE patch JIT: 1 replacement owners prepared" in (jit_session / "runner.log").read_text(errors="replace")
-        assert not jit["timed_out"] and jit["exit_code"] == overlay["exit_code"]
+        assert not jit["timed_out"] and jit["exit_code"] == overlay["exit_code"], (jit, (jit_session / "runner.log").read_text(errors="replace"))
         actual_jit = json.loads((jit_session / "runner-report.json").read_text())
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
