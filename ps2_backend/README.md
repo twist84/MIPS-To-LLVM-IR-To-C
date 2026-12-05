@@ -157,3 +157,20 @@ runtime_launch_allowed=false. This is internal historical integrity, not a
 comparison with the current ELF, compiler, source/toolchain or coverage state.
 Synthetic tests exercise Python compaction/materialization, corruption and
 forged object sizes. No cache publication or execution is performed.
+
+## B6c: current source fingerprints and translation provenance
+
+`source-fingerprints ELF RECOMP SOURCE TOOLS CERTIFICATES` computes the
+legacy host/guest input maps independently, including tagged LF-normalized
+text and verified legacy LF/CRLF digests. SOURCE is the R5900 source root;
+TOOLS is the parent tools_r5900 directory (or fixture tools directory).
+Certificate mode is explicit (0/1). Host-only changes do not alter the guest
+lowering map. Ambiguous bare CR or NUL stays byte-exact.
+`verify-translation ELF RECOMP SOURCE TOOLS CERTIFICATES CACHE META LIBRARY PROFILE`
+checks current inputs, metadata/library digests, profile 0–4 pipeline,
+owned IR hashes and shared IR provenance. It is deliberately stricter than
+legacy library-only validation: it requires recorded IR hashes and checks
+all local modules even without shared provenance. Source text is bounded
+at 64 MiB; redirected paths are refused. Profile 5, historical preserved-IR
+migration, shared alias selection, append recovery and native execution are
+not authorized here. No archive, lock, publication or rebuilding occurs.

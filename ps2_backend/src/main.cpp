@@ -5,6 +5,7 @@
 #include "ps2_backend/pnach.h"
 #include "ps2_backend/catalogue.h"
 #include "ps2_backend/inventory.h"
+#include "ps2_backend/provenance.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -50,7 +51,9 @@ namespace
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
-            "       ps2_backend_cli verify-matched GENERATION\n";
+            "       ps2_backend_cli verify-matched GENERATION\n"
+            "       ps2_backend_cli source-fingerprints ELF RECOMP SOURCE TOOLS CERTIFICATES\n"
+            "       ps2_backend_cli verify-translation ELF RECOMP SOURCE TOOLS CERTIFICATES CACHE META LIBRARY PROFILE\n";
         if (command == "--help")
         {
             std::cout << usage;
@@ -66,6 +69,8 @@ namespace
               (command == "catalogue" && argc == 4) ||
               (command == "verify-inventory" && argc == 4) ||
               (command == "verify-matched" && argc == 3) ||
+              (command == "source-fingerprints" && argc == 7) ||
+              (command == "verify-translation" && argc == 11) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
@@ -74,6 +79,34 @@ namespace
         }
         try
         {
+            if (command == "source-fingerprints" || command == "verify-translation")
+            {
+                const auto mode = utf8_argument(argv[6]);
+                if (mode != "0" && mode != "1")
+                {
+                    throw std::runtime_error("certificate mode must be 0 or 1");
+                }
+                const auto sources = ps2_backend::translation_sources(
+                    argv[2], argv[3], argv[4], argv[5], mode == "1");
+                if (command == "source-fingerprints")
+                {
+                    const ps2_backend::t_json result{{"host", sources.host.current},
+                        {"guest", sources.guest.current}, {"host_legacy", sources.host.legacy},
+                        {"guest_legacy", sources.guest.legacy}};
+                    std::cout << result.dump() << '\n';
+                }
+                else
+                {
+                    const auto profile = utf8_argument(argv[10]);
+                    if (profile.size() != 1 || profile.front() < '0' || profile.front() > '5')
+                    {
+                        throw std::runtime_error("invalid emit profile");
+                    }
+                    std::cout << ps2_backend::verify_translation_cache(argv[7], argv[8], argv[9],
+                        sources, static_cast<unsigned>(profile.front() - '0')).dump() << '\n';
+                }
+                return std::cout ? 0 : 1;
+            }
             if (command == "verify-matched")
             {
                 std::cout << ps2_backend::matched_inventory_json(
