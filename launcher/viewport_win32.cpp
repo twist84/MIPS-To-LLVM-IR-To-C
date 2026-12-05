@@ -12,18 +12,35 @@ namespace launcher
         constexpr wchar_t embed_property[] = L"MipsEmbeddedViewport";
         constexpr wchar_t fullscreen_request[] = L"MipsFullscreenRequest";
         constexpr wchar_t fullscreen_ack[] = L"MipsFullscreenAck";
+        constexpr wchar_t viewport_class[] = L"MipsLauncherViewport";
+
+        LRESULT CALLBACK viewport_proc(HWND window_handle, UINT message, WPARAM wparam, LPARAM lparam)
+        {
+            return DefWindowProcW(window_handle, message, wparam, lparam);
+        }
+
+        bool register_viewport_class()
+        {
+            WNDCLASSW window_class{};
+            window_class.lpfnWndProc = viewport_proc;
+            window_class.hInstance = GetModuleHandleW(nullptr);
+            window_class.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+            window_class.lpszClassName = viewport_class;
+            return RegisterClassW(&window_class) != 0 ||
+                   GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+        }
     }
 
     c_viewport::c_viewport(void* root_handle) : m_root_handle(root_handle)
     {
         const auto root = static_cast<HWND>(root_handle);
-        if (!IsWindow(root))
+        if (!IsWindow(root) || !register_viewport_class())
         {
             return;
         }
         SetWindowLongPtrW(root, GWL_STYLE, GetWindowLongPtrW(root, GWL_STYLE) | WS_CLIPCHILDREN);
-        m_host_handle = CreateWindowExW(0, L"STATIC", L"",
-            WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | SS_BLACKRECT,
+        m_host_handle = CreateWindowExW(0, viewport_class, L"",
+            WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
             0, 0, 1, 1, root, nullptr, GetModuleHandleW(nullptr), nullptr);
     }
 

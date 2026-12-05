@@ -1,11 +1,13 @@
 #define CloseWindow mips_raylib_close_window
 #include <raylib.h>
+#include <rlgl.h>
 #undef CloseWindow
 
 #include "process_win32.h"
 #include "protocol.h"
 #include "settings.h"
 #include "viewport_win32.h"
+#include "live_resize_win32.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -109,9 +111,11 @@ namespace
         EndScissorMode();
     }
 
+    bool accept_ui_input = true;
+
     bool button(Rectangle rect, const char* text, bool enabled = true, bool selected = false)
     {
-        const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), rect);
+        const bool hover = accept_ui_input && enabled && CheckCollisionPointRec(GetMousePosition(), rect);
         DrawRectangleRec(rect, selected || hover ? accent : panel);
         DrawRectangleLinesEx(rect, 1.0f, border);
         clipped_text(text, static_cast<int>(rect.x) + 8, static_cast<int>(rect.y) + 7,
@@ -251,7 +255,16 @@ namespace
                 m_launch_requested = false;
                 launch();
             }
+            layout_viewport();
+        }
+
+        void layout_viewport()
+        {
             const int width = GetScreenWidth(), height = GetScreenHeight();
+            if (width <= 0 || height <= 0 || IsWindowMinimized())
+            {
+                return;
+            }
             if (!m_viewport.layout(20, 168, width - 40, std::max(1, height - 236),
                                    width, height, m_running && m_embed && m_tab == 1) &&
                 m_running && m_embed && !m_layout_failed)
@@ -262,8 +275,9 @@ namespace
             }
         }
 
-        void frame()
+        void frame(bool interactive = true)
         {
+            accept_ui_input = interactive;
             const int width = GetScreenWidth();
             const int height = GetScreenHeight();
             const bool idle = !m_process.active();
@@ -317,7 +331,7 @@ namespace
             }
             const Rectangle force_rect{154, static_cast<float>(footer), 126, 34};
             button(force_rect, "Hold to stop", !idle);
-            if (!idle && CheckCollisionPointRec(GetMousePosition(), force_rect) &&
+            if (interactive && !idle && CheckCollisionPointRec(GetMousePosition(), force_rect) &&
                 IsMouseButtonDown(MOUSE_BUTTON_LEFT))
             {
                 if (m_force_start < 0.0)
@@ -342,6 +356,7 @@ namespace
                 m_status = save_settings() ? "Settings saved." : "Could not save settings.";
             }
             clipped_text(m_status, 426, footer + 8, width - 446, 25, 16, ink);
+            accept_ui_input = true;
         }
 
         bool active() const
@@ -472,7 +487,7 @@ namespace
             const int table_height = std::min(std::max(84, 30 + count * 29),
                                               std::max(84, footer - top - 150));
             const int visible = std::max(1, (table_height - 30) / 29);
-            if (CheckCollisionPointRec(GetMousePosition(),
+            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
                 {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(table_height)}))
             {
                 m_scroll -= static_cast<int>(GetMouseWheelMove());
@@ -506,7 +521,7 @@ namespace
                 clipped_text(group.aspect, aspect_x, row_y + 5, 75, 24, 16, color);
                 clipped_text(group.description, description_x, row_y + 5, width - description_x - 25,
                              24, 16, color);
-                if (hover && available && idle && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                if (accept_ui_input && hover && available && idle && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
                 {
                     m_selected = i;
                     m_saved_group = group.name;
@@ -672,7 +687,7 @@ namespace
             draw_text(label, 20, y + 7, 16, muted);
             const Rectangle rect{190, static_cast<float>(y), static_cast<float>(width), 29};
             const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
-            if (enabled && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            if (accept_ui_input && enabled && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
                 if (hover)
                 {
@@ -685,7 +700,7 @@ namespace
             }
             DrawRectangleRec(rect, panel);
             DrawRectangleLinesEx(rect, 1, m_focus == id ? accent : border);
-            if (enabled && m_focus == id)
+            if (accept_ui_input && enabled && m_focus == id)
             {
                 if ((IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) && IsKeyPressed(KEY_V))
                 {
@@ -837,7 +852,7 @@ namespace
                           "Game output will appear here after launch.", x + 6, y + 5, 14, muted);
                 return;
             }
-            if (GetTime() >= m_next_log)
+            if (accept_ui_input && GetTime() >= m_next_log)
             {
                 m_next_log = GetTime() + 0.25;
                 std::ifstream stream(m_log, std::ios::binary);
@@ -922,9 +937,26 @@ int main()
     initialise_fonts();
     SetWindowMinSize(1000, 760);
     SetExitKey(KEY_NULL);
-    SetTargetFPS(60);
     {
         c_launcher app;
+        launcher::c_live_resize resize(GetWindowHandle(), [](void* context)
+        {
+            auto& launcher_app = *static_cast<c_launcher*>(context);
+            if (GetScreenWidth() > 0 && GetScreenHeight() > 0)
+            {
+                launcher_app.layout_viewport();
+                BeginDrawing();
+                launcher_app.frame(false);
+                // EndDrawing polls GLFW events. Calling it inside the
+                // Win32 modal message loop would recursively pump input.
+                rlDrawRenderBatchActive();
+                SwapScreenBuffer();
+            }
+        }, &app);
+        if (!resize.ready())
+        {
+            TraceLog(LOG_WARNING, "Launcher: live resize hook unavailable");
+        }
         for (;;)
         {
             if (WindowShouldClose())
@@ -935,10 +967,22 @@ int main()
                 }
                 app.request_exit();
             }
+            const double started = GetTime();
             app.update();
             BeginDrawing();
             app.frame();
-            EndDrawing();
+            rlDrawRenderBatchActive();
+            SwapScreenBuffer();
+            // Keep drawing and polling separate. Only this outer event
+            // pump may invoke the resize repaint callback.
+            resize.set_polling(true);
+            PollInputEvents();
+            resize.set_polling(false);
+            const double remaining = 1.0 / 60.0 - (GetTime() - started);
+            if (remaining > 0.0)
+            {
+                WaitTime(remaining);
+            }
         }
     }
     release_fonts();
