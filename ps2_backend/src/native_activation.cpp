@@ -436,6 +436,15 @@ namespace ps2_backend
             unsigned timing{};
         };
 
+        struct s_guarded_table
+        {
+            std::uint32_t owner{}, guard{}, fallback{}, table{};
+            std::vector<std::uint32_t> sequence, slots;
+            std::set<std::uint32_t> roots;
+
+            bool operator==(const s_guarded_table&) const = default;
+        };
+
         struct s_code_patch
         {
             t_json receipt;
@@ -446,6 +455,8 @@ namespace ps2_backend
             bool allow_injected{};
             std::map<std::uint32_t, s_code_word> rows;
             std::set<std::uint32_t> file_data;
+            std::set<std::uint32_t> missing_original;
+            std::vector<s_guarded_table> tables;
         };
 
         std::string hash_bytes(std::span<const std::uint8_t> bytes)
@@ -488,6 +499,206 @@ namespace ps2_backend
             }
             require(value <= 0xfffffffcu && (value & 3u) == 0, "invalid patch owner PC");
             return static_cast<std::uint32_t>(value);
+        }
+
+        using t_pc_owners = std::map<std::uint32_t, std::set<std::uint32_t>>;
+
+        struct s_patch_inventory
+        {
+            t_pc_owners words, blocks;
+        };
+
+        s_patch_inventory patch_inventory(const t_json& metadata)
+        {
+            s_patch_inventory result;
+            std::set<std::uint32_t> entries;
+            const auto& functions = json_array(metadata.at("functions"));
+            require(json_unsigned(metadata.at("function_count")) == functions.size(),
+                "incomplete original patch inventory");
+            for (const auto& fn : functions)
+            {
+                const auto entry = patch_pc(fn.at("vaddr"));
+                require(entry != 0u && entries.insert(entry).second, "duplicate original entry");
+                std::set<std::uint32_t> words, blocks;
+                for (const auto& value : json_array(fn.at("owned_instruction_pcs")))
+                {
+                    require(words.insert(patch_pc(value)).second, "duplicate original instruction");
+                }
+                for (const auto& value : json_array(fn.at("block_pcs")))
+                {
+                    const auto pc = patch_pc(value);
+                    require(words.contains(pc) && blocks.insert(pc).second, "invalid original block");
+                    result.blocks[pc].insert(entry);
+                }
+                require(blocks.contains(entry) && words.size() == json_unsigned(fn.at("insn_count")),
+                    "incomplete original owner");
+                for (const auto pc : words)
+                {
+                    result.words[pc].insert(entry);
+                }
+            }
+            return result;
+        }
+
+        // Unlike an arbitrary pointer scan, this reads only unambiguously
+        // mapped file-backed words, optionally requiring executable PT_LOAD.
+        std::optional<std::uint32_t> mapped_word(std::span<const std::uint8_t> image,
+            const s_elf_mapping& mapping, std::int64_t pc, bool executable)
+        {
+            std::optional<std::uint32_t> result;
+            if (pc >= 0 && pc <= 0xfffffffcu && (pc & 3) == 0)
+            {
+                const s_load_segment* found = nullptr;
+                for (const auto& segment : mapping.segments)
+                {
+                    const auto end = static_cast<std::int64_t>(segment.address) + segment.memsz;
+                    if (pc < end && pc + 4 > segment.address)
+                    {
+                        if (found)
+                        {
+                            return std::nullopt;
+                        }
+                        found = &segment;
+                    }
+                }
+                if (found && pc >= found->address &&
+                    pc + 4 <= static_cast<std::int64_t>(found->address) + found->filesz &&
+                    (!executable || (found->flags & 1u) != 0))
+                {
+                    const auto offset = static_cast<std::size_t>(found->offset + pc - found->address);
+                    require(offset <= image.size() && image.size() - offset >= 4u, "table word outside ELF");
+                    result = static_cast<std::uint32_t>(image[offset]) |
+                        (static_cast<std::uint32_t>(image[offset + 1]) << 8) |
+                        (static_cast<std::uint32_t>(image[offset + 2]) << 16) |
+                        (static_cast<std::uint32_t>(image[offset + 3]) << 24);
+                }
+            }
+            return result;
+        }
+
+        std::int64_t signed_low(std::uint32_t word)
+        {
+            return static_cast<std::int64_t>(word & 0xffffu) - ((word & 0x8000u) ? 0x10000 : 0);
+        }
+
+        std::vector<s_guarded_table> guarded_tables(std::span<const std::uint8_t> image,
+            const s_patch_inventory& inventory, const std::set<std::uint32_t>& missing)
+        {
+            const auto mapping = load_segments(image);
+            std::vector<s_guarded_table> result;
+            std::set<std::uint32_t> all_roots;
+            for (const auto& [pc, owners] : inventory.words)
+            {
+                if (owners.size() != 1 || pc > 0xffffffd8u)
+                {
+                    continue;
+                }
+                const auto first = mapped_word(image, mapping, pc, true);
+                if (!first || (*first >> 26) != 11u)
+                {
+                    continue;
+                }
+                const auto owner = *owners.begin();
+                const auto contains_block = [&](std::uint32_t address)
+                {
+                    const auto found = inventory.blocks.find(address);
+                    return found != inventory.blocks.end() && found->second.contains(owner);
+                };
+                if (!contains_block(pc + 12u))
+                {
+                    continue;
+                }
+                std::vector<std::uint32_t> w;
+                for (std::uint32_t i = 0; i < 10u; ++i)
+                {
+                    const auto address = pc + i * 4u;
+                    const auto found = inventory.words.find(address);
+                    const auto word = mapped_word(image, mapping, address, true);
+                    if (found == inventory.words.end() || found->second != owners || !word)
+                    {
+                        break;
+                    }
+                    w.push_back(*word);
+                }
+                if (w.size() != 10u)
+                {
+                    continue;
+                }
+                const auto index = (w[0] >> 21) & 31u;
+                const auto pred = (w[0] >> 16) & 31u;
+                const auto count = w[0] & 0xffffu;
+                const auto base = (w[3] >> 16) & 31u;
+                if (count == 0 || count > 256u || index == 0 || pred == 0 || base == 0 ||
+                    index == pred || index == base || (w[1] >> 16) != ((4u << 10) | (pred << 5)) ||
+                    (w[3] >> 21) != (15u << 5) ||
+                    w[4] != ((index << 16) | (index << 11) | (2u << 6)) ||
+                    (w[5] >> 16) != ((9u << 10) | (base << 5) | base) ||
+                    (w[6] != ((base << 21) | (index << 16) | (index << 11) | 0x21u) &&
+                     w[6] != ((index << 21) | (base << 16) | (index << 11) | 0x21u)) ||
+                    w[7] != ((35u << 26) | (index << 21) | (index << 16)) ||
+                    w[8] != ((index << 21) | 8u) || w[9] != 0)
+                {
+                    continue;
+                }
+                if (w[2] != 0)
+                {
+                    const auto rd = (w[2] >> 11) & 31u;
+                    const auto op = w[2] & 63u;
+                    if ((w[2] >> 26) != 0 || (w[2] & 0x7c0u) != 0 ||
+                        (op != 0x21u && op != 0x25u && op != 0x2du) ||
+                        rd == 0 || rd == index || rd == pred || rd == base ||
+                        (((w[2] >> 21) & 31u) != 0 && ((w[2] >> 16) & 31u) != 0))
+                    {
+                        continue;
+                    }
+                }
+                const auto fallback = static_cast<std::int64_t>(pc) + 8 + 4 * signed_low(w[1]);
+                const auto table = (static_cast<std::int64_t>(w[3] & 0xffffu) << 16) + signed_low(w[5]);
+                if (!mapped_word(image, mapping, fallback, true) ||
+                    !contains_block(static_cast<std::uint32_t>(fallback)) || table < 0 ||
+                    table + 4 * static_cast<std::int64_t>(count) > 0x100000000ll || (table & 3) != 0)
+                {
+                    continue;
+                }
+                s_guarded_table candidate{owner, pc, static_cast<std::uint32_t>(fallback),
+                    static_cast<std::uint32_t>(table), w, {}, {}};
+                for (std::uint32_t i = 0; i < count; ++i)
+                {
+                    const auto slot = static_cast<std::uint32_t>(table + 4 * static_cast<std::int64_t>(i));
+                    const auto target = mapped_word(image, mapping, slot, false);
+                    if (inventory.words.contains(slot) || !target ||
+                        !mapped_word(image, mapping, *target, true))
+                    {
+                        break;
+                    }
+                    candidate.slots.push_back(*target);
+                    if (!inventory.blocks.contains(*target))
+                    {
+                        candidate.roots.insert(*target);
+                    }
+                }
+                if (candidate.slots.size() != count || candidate.roots.empty())
+                {
+                    continue;
+                }
+                bool nearby = false;
+                for (const auto target : candidate.roots)
+                {
+                    for (const auto word : missing)
+                    {
+                        nearby = nearby || (word >= target && word - target <= 0x1000u);
+                    }
+                }
+                if (nearby)
+                {
+                    require(candidate.roots.size() <= 32u, "jump-table target budget exceeded");
+                    all_roots.insert(candidate.roots.begin(), candidate.roots.end());
+                    result.push_back(std::move(candidate));
+                    require(result.size() <= 16u && all_roots.size() <= 128u,
+                        "jump-table probe budget exceeded");
+                }
+            }
+            return result;
         }
 
         bool immediate_alu_replacement(std::uint32_t original, std::uint32_t projected)
@@ -581,7 +792,7 @@ namespace ps2_backend
             const auto rows = analyze_projection(data, words);
             std::string plan = timed ? "ps2-executable-vsync-v3\n" : "ps2-executable-vsync-v2\n";
             plan += std::to_string(rows.size()) + "\n";
-            std::set<std::uint32_t> changed, boot_changed;
+            std::set<std::uint32_t> changed, boot_changed, missing_original;
             bool immediate_alu_only = true;
             std::map<std::uint32_t, s_code_word> patch_rows;
             for (std::size_t i = 0; i < rows.size(); ++i)
@@ -597,8 +808,13 @@ namespace ps2_backend
                     file_data.insert(row.write.address);
                 }
                 require(owners.contains(row.write.address) || file_data.contains(row.write.address) ||
-                    (allow_injected && row.old_word == 0 && row.write.timing == 1),
-                    "injected word is not originally zero and unowned");
+                    (allow_injected && row.write.timing == 1),
+                    "unowned executable word requires ORC certification");
+                if (!owners.contains(row.write.address) && !file_data.contains(row.write.address) &&
+                    row.old_word != 0 && row.old_word != row.write.value)
+                {
+                    missing_original.insert(row.write.address);
+                }
                 require(patch_rows.emplace(row.write.address, s_code_word{row.old_word,
                     row.write.value, row.write.timing}).second, "duplicate patch word");
                 if (row.old_word != row.write.value && !file_data.contains(row.write.address))
@@ -623,6 +839,15 @@ namespace ps2_backend
             require(file_data.empty() || (!timed && !changed.empty()),
                 "file-backed data requires a timing-1 executable replacement selection");
             auto image = project_words(data, words);
+            std::vector<s_guarded_table> tables;
+            if (!missing_original.empty())
+            {
+                require(allow_injected && !timed && missing_original.size() <= 16u,
+                    "missing original words require bounded timing-1 paired certification");
+                const auto inventory = patch_inventory(meta);
+                tables = guarded_tables(data, inventory, missing_original);
+                require(!tables.empty(), "no guarded jump table covers missing original words");
+            }
             require(digest_regular_file(elf).sha256 == catalogue->identity.sha256 &&
                 digest_regular_file(metadata).sha256 == meta_hash &&
                 digest_regular_file(catalogue->path).sha256 == selection.sha256 &&
@@ -642,7 +867,8 @@ namespace ps2_backend
                 receipt["file_backed_data_words"] = file_data;
             }
             return {std::move(receipt), std::move(image), std::move(changed), std::move(boot_changed),
-                immediate_alu_only, allow_injected, std::move(patch_rows), std::move(file_data)};
+                immediate_alu_only, allow_injected, std::move(patch_rows), std::move(file_data),
+                std::move(missing_original), std::move(tables)};
         }
 
         std::optional<std::uint32_t> direct_jump_target(std::uint32_t pc, std::uint32_t word, unsigned opcode = 2u)
@@ -1051,7 +1277,7 @@ namespace ps2_backend
                         "unsupported or duplicate sparse patch owner");
                 }
             }
-            require(!affected.empty() && affected.size() + wrappers.size() <= 128,
+            require((!affected.empty() || !patch.tables.empty()) && affected.size() + wrappers.size() <= 128,
                 "sparse patch owner coverage or budget differs");
             for (const auto pc : patch.changed)
             {
@@ -1081,7 +1307,149 @@ namespace ps2_backend
             return affected;
         }
 
-        t_json link_code_patch(const s_code_patch& patch, const std::filesystem::path& metadata,
+        struct s_pair_lift
+        {
+            t_json function;
+            std::filesystem::path module;
+        };
+
+        s_pair_lift lift_pair_arm(const std::filesystem::path& recompiler,
+            const std::filesystem::path& elf, const std::filesystem::path& folder, std::uint32_t entry)
+        {
+            s_process_request request;
+            request.executable = std::filesystem::absolute(recompiler).lexically_normal();
+            request.working_directory = folder.parent_path();
+            request.log = folder.parent_path() / (utf8(folder.filename()) + ".log");
+            request.arguments = {utf8(elf), utf8(folder), "--function=0x" + hex_word(entry)};
+            request.timeout_ms = 600000;
+            const auto result = supervise_process(request);
+            require(!result.timed_out && result.exit_code == 0, "paired case lift failed");
+            const auto metadata = read_manifest(folder / "ee_functions.json");
+            const auto& functions = json_array(metadata.at("functions"));
+            require(functions.size() == 1 && json_unsigned(metadata.at("function_count")) == 1,
+                "paired case lift inventory differs");
+            auto fn = functions.front();
+            const auto words = instruction_set(fn, "owned_instruction_pcs");
+            const auto blocks = instruction_set(fn, "block_pcs");
+            require(patch_pc(fn.at("vaddr")) == entry && fn.at("host_symbol") == "ee_fn_" + hex_word(entry) &&
+                json_unsigned(fn.at("unsupported_count")) == 0 && !words.empty() && words.size() <= 65536 &&
+                json_unsigned(fn.at("insn_count")) == words.size() && blocks.contains(entry) &&
+                std::includes(words.begin(), words.end(), blocks.begin(), blocks.end()),
+                "invalid paired case lift");
+            const auto raw = from_utf8(json_text(fn.at("ir_path")));
+            const auto module = (raw.is_absolute() ? raw : folder / raw).lexically_normal();
+            require(module.parent_path() == folder && module.extension() == ".ll", "invalid paired case IR path");
+            (void)digest_regular_file(module);
+            return {std::move(fn), module};
+        }
+
+        struct s_patch_pair
+        {
+            s_pair_lift original, projected;
+            std::set<std::uint32_t> blocks;
+        };
+
+        std::map<std::uint32_t, s_patch_pair> prepare_table_pairs(const s_code_patch& patch,
+            const t_json& metadata, const std::filesystem::path& original_elf,
+            const std::filesystem::path& projected_elf, const std::filesystem::path& recompiler,
+            const std::filesystem::path& dest)
+        {
+            std::map<std::uint32_t, s_patch_pair> result;
+            if (patch.tables.empty())
+            {
+                return result;
+            }
+            const auto inventory = patch_inventory(metadata);
+            const auto original = read_elf_bytes(original_elf);
+            require(hash_bytes(original) == patch.receipt.at("elf_sha256"), "paired original ELF changed");
+            const auto original_mapping = load_segments(original);
+            const auto projected_mapping = load_segments(patch.image);
+            const auto folder = dest / "paired";
+            require(std::filesystem::create_directory(folder), "cannot reserve paired case directory");
+            std::map<std::uint32_t, s_pair_lift> originals;
+            const s_guarded_table* selected = nullptr;
+            for (const auto& table : patch.tables)
+            {
+                std::set<std::uint32_t> coverage;
+                for (const auto entry : table.roots)
+                {
+                    if (!originals.contains(entry))
+                    {
+                        originals.emplace(entry, lift_pair_arm(recompiler, original_elf,
+                            folder / ("original-" + hex_word(entry)), entry));
+                    }
+                    const auto words = instruction_set(originals.at(entry).function, "owned_instruction_pcs");
+                    for (const auto pc : words)
+                    {
+                        if (patch.missing_original.contains(pc))
+                        {
+                            coverage.insert(pc);
+                        }
+                    }
+                }
+                if (!coverage.empty())
+                {
+                    require(!selected && coverage == patch.missing_original,
+                        "ambiguous or incomplete guarded table original coverage");
+                    selected = &table;
+                }
+            }
+            require(selected != nullptr, "no guarded table has complete original coverage");
+            const auto projected_tables = guarded_tables(patch.image, inventory, patch.missing_original);
+            require(std::find(projected_tables.begin(), projected_tables.end(), *selected) != projected_tables.end(),
+                "covering jump-table guard or slots changed");
+            std::set<std::uint32_t> covered, published;
+            for (const auto entry : selected->roots)
+            {
+                auto a = originals.at(entry);
+                auto b = lift_pair_arm(recompiler, projected_elf,
+                    folder / ("projected-" + hex_word(entry)), entry);
+                const auto words = instruction_set(a.function, "owned_instruction_pcs");
+                const auto blocks = instruction_set(a.function, "block_pcs");
+                require(words == instruction_set(b.function, "owned_instruction_pcs") &&
+                    blocks == instruction_set(b.function, "block_pcs"), "paired case CFG differs");
+                for (const auto pc : words)
+                {
+                    const auto old_word = mapped_word(original, original_mapping, pc, true);
+                    const auto new_word = mapped_word(patch.image, projected_mapping, pc, true);
+                    require(old_word && new_word && !patch.file_data.contains(pc) &&
+                        (!inventory.words.contains(pc) ||
+                         inventory.words.at(pc) == std::set<std::uint32_t>{selected->owner}),
+                        "paired case overlaps unrelated instruction ownership");
+                    if (old_word != new_word)
+                    {
+                        require(!inventory.words.contains(pc) && patch.changed.contains(pc) &&
+                            patch.rows.at(pc).original == *old_word && patch.rows.at(pc).projected == *new_word,
+                            "paired case word identity differs");
+                        covered.insert(pc);
+                    }
+                }
+                std::set<std::uint32_t> publish;
+                for (const auto pc : blocks)
+                {
+                    require(!inventory.blocks.contains(pc) ||
+                        inventory.blocks.at(pc) == std::set<std::uint32_t>{selected->owner},
+                        "paired case overlaps unrelated dispatch");
+                    if (!inventory.blocks.contains(pc) && !selected->roots.contains(pc) && !published.contains(pc))
+                    {
+                        publish.insert(pc);
+                    }
+                }
+                require(!inventory.blocks.contains(entry) && publish.insert(entry).second &&
+                    publish.size() <= 128u, "invalid paired case dispatch budget");
+                published.insert(publish.begin(), publish.end());
+                result.emplace(entry, s_patch_pair{std::move(a), std::move(b), std::move(publish)});
+            }
+            require(std::includes(covered.begin(), covered.end(), patch.missing_original.begin(),
+                patch.missing_original.end()), "paired cases do not cover every missing original word");
+            require(digest_regular_file(original_elf).sha256 == patch.receipt.at("elf_sha256") &&
+                digest_regular_file(projected_elf).sha256 == patch.receipt.at("projected_elf_sha256"),
+                "paired case ELF changed during lifting");
+            return result;
+        }
+
+        t_json link_code_patch(const s_code_patch& patch, const std::filesystem::path& original_elf,
+            const std::filesystem::path& metadata,
             const std::filesystem::path& recompiler, const std::filesystem::path& source,
             const std::filesystem::path& compiler, const std::filesystem::path& emitter,
             const std::filesystem::path& base, const std::filesystem::path& dest, unsigned profile, unsigned workers,
@@ -1090,7 +1458,7 @@ namespace ps2_backend
             const bool partition = overlay || jit;
             const auto before = read_manifest(metadata);
             const auto& old = json_array(before.at("functions"));
-            const auto affected = sparse ? sparse_patch_owners(patch, before) : std::set<std::uint32_t>{};
+            auto affected = sparse ? sparse_patch_owners(patch, before) : std::set<std::uint32_t>{};
             const auto wrappers = wrapper_candidates(patch, before);
             require(std::filesystem::create_directory(dest), "cannot reserve projected patch directory");
             const auto projected = dest / "patched.elf";
@@ -1101,6 +1469,10 @@ namespace ps2_backend
             require(static_cast<bool>(image) &&
                 patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256,
                 "projected ELF write failed");
+            const auto pairs = prepare_table_pairs(patch, before, original_elf, projected, recompiler, dest);
+            require(pairs.empty() || jit, "paired case admission currently requires ORC");
+            const auto regular_count = affected.size();
+            require(regular_count + pairs.size() <= 128u, "replacement owner budget exceeded");
             const auto ir = dest / "ir";
             s_process_request request;
             request.executable = std::filesystem::absolute(recompiler).lexically_normal();
@@ -1121,14 +1493,24 @@ namespace ps2_backend
                 request.arguments.push_back(entries);
             }
             request.timeout_ms = 600000;
-            const auto result = supervise_process(request);
-            require(!result.timed_out && result.exit_code == 0, "projected recompiler failed");
-            const auto projected_meta = ir / "ee_functions.json";
-            auto next = read_manifest(projected_meta);
+            t_json next = before;
+            if (!sparse || regular_count != 0)
+            {
+                const auto result = supervise_process(request);
+                require(!result.timed_out && result.exit_code == 0, "projected recompiler failed");
+                next = read_manifest(ir / "ee_functions.json");
+                const auto expected = sparse ? regular_count : old.size();
+                require(json_array(next.at("functions")).size() == expected &&
+                    json_unsigned(next.at("function_count")) == expected &&
+                    next.at("entry_point") == before.at("entry_point"), "projected discovery differs from original");
+            }
+            else
+            {
+                require(std::filesystem::create_directory(ir), "cannot reserve paired metadata directory");
+                next["functions"] = t_json::array();
+            }
             const auto& functions = json_array(next.at("functions"));
-            const auto lowered = sparse ? affected.size() : old.size();
-            require(functions.size() == lowered && json_unsigned(next.at("function_count")) == lowered &&
-                next.at("entry_point") == before.at("entry_point"), "projected discovery differs from original");
+            const auto lowered = sparse ? regular_count + pairs.size() : old.size();
             std::map<std::uint32_t, const t_json*> by_entry;
             for (const auto& fn : functions)
             {
@@ -1230,6 +1612,23 @@ namespace ps2_backend
                 modules.push_back(utf8(path));
                 ordered.push_back(std::move(candidate));
             }
+            for (const auto& [entry, pair] : pairs)
+            {
+                require(affected.insert(entry).second, "paired root overlaps another replacement");
+                for (const auto pc : pair.blocks)
+                {
+                    require(published_blocks.insert(pc).second, "paired dispatch overlaps another replacement");
+                }
+                dispatch_additions.emplace(entry, pair.blocks);
+                const auto words = instruction_set(pair.projected.function, "owned_instruction_pcs");
+                covered_words.insert(words.begin(), words.end());
+                auto candidate = pair.projected.function;
+                const auto filename = utf8(pair.projected.module.filename());
+                candidate["ir_path"] = filename;
+                require(paths.emplace(filename, pair.projected.module).second, "duplicate paired patch module");
+                modules.push_back(utf8(pair.projected.module));
+                ordered.push_back(std::move(candidate));
+            }
             if (patch.allow_injected)
             {
                 for (const auto& [pc, row] : patch.rows)
@@ -1275,12 +1674,13 @@ namespace ps2_backend
                 const auto stage = dest / "admission";
                 require(std::filesystem::create_directory(stage), "cannot reserve patch admission directory");
                 const bool file_data = !patch.file_data.empty();
-                const bool expanded = file_data || std::any_of(dispatch_additions.begin(), dispatch_additions.end(),
+                const bool paired = !pairs.empty();
+                const bool expanded = file_data || paired || std::any_of(dispatch_additions.begin(), dispatch_additions.end(),
                     [](const auto& item)
                     {
                         return !item.second.empty();
                     });
-                std::string inventory = file_data ? "EE_PATCH_JIT_V4\n" :
+                std::string inventory = file_data ? "EE_PATCH_JIT_V4\n" : paired ? "EE_PATCH_JIT_V3\n" :
                     expanded ? "EE_PATCH_JIT_V2\n" : "EE_PATCH_JIT_V1\n";
                 inventory += std::to_string(affected.size()) + "\n";
                 t_json plans = t_json::object();
@@ -1298,16 +1698,16 @@ namespace ps2_backend
                     if (expanded)
                     {
                         const auto& added = dispatch_additions.at(entry);
-                        inventory += " " + std::to_string(wrappers.contains(entry) ? 0u : entry) +
+                        inventory += " " + std::to_string((wrappers.contains(entry) || pairs.contains(entry)) ? 0u : entry) +
                             " " + std::to_string(added.size());
                         for (const auto pc : added)
                         {
                             inventory += " " + std::to_string(pc);
                         }
                     }
-                    if (file_data)
+                    if (file_data || paired)
                     {
-                        inventory += " 0";
+                        inventory += pairs.contains(entry) ? " 1" : " 0";
                     }
                     inventory += "\n";
                     const auto& fn = *admitted.at(entry);
@@ -1321,7 +1721,7 @@ namespace ps2_backend
                         const auto pc = patch_pc(value);
                         require(words.contains(pc) && blocks.insert(pc).second, "invalid overlay block");
                     }
-                    if (wrappers.contains(entry))
+                    if (wrappers.contains(entry) || pairs.contains(entry))
                     {
                         // Keep the full lifted callee in the IR/word plan,
                         // but never publish its existing AOT dispatch PCs.
@@ -1366,6 +1766,39 @@ namespace ps2_backend
                         verify_digest(target, t_json(digest.sha256), t_json(digest.size));
                         plans[owner]["ir_sha256"] = digest.sha256;
                         plans[owner]["ir_size"] = digest.size;
+                    }
+                    if (pairs.contains(entry))
+                    {
+                        const auto& pair = pairs.at(entry);
+                        const auto original_name = "original-" + hex_word(entry);
+                        const auto original_folder = stage / original_name;
+                        require(std::filesystem::create_directory(original_folder), "paired original folder exists");
+                        const auto original_words = analyze_projection(read_elf_bytes(original_elf), reads);
+                        std::string original_body = "EE_JIT_V1\n" + std::to_string(entry) + " " +
+                            std::to_string(words.size()) + " " + std::to_string(blocks.size()) + " " + symbol + "\n";
+                        for (const auto& row : original_words)
+                        {
+                            require(row.status == "file_backed" && row.executable, "original paired word is not executable");
+                            original_body += std::to_string(row.write.address) + " " + std::to_string(row.old_word) + "\n";
+                        }
+                        for (const auto pc : blocks)
+                        {
+                            original_body += std::to_string(pc) + "\n";
+                        }
+                        const auto original_plan = original_folder / "plan.txt";
+                        std::ofstream original_output(original_plan, std::ios::binary);
+                        original_output << original_body;
+                        original_output.close();
+                        require(static_cast<bool>(original_output), "paired original plan write failed");
+                        const auto digest = digest_regular_file(pair.original.module);
+                        require(digest.size > 0 && digest.size <= 16u * 1024u * 1024u,
+                            "paired original IR size exceeds bridge limits");
+                        const auto target = original_folder / "module.ll";
+                        require(std::filesystem::copy_file(pair.original.module, target), "paired original IR copy failed");
+                        verify_digest(target, t_json(digest.sha256), t_json(digest.size));
+                        plans[original_name] = t_json{{"entry", entry},
+                            {"sha256", digest_regular_file(original_plan).sha256},
+                            {"ir_sha256", digest.sha256}, {"ir_size", digest.size}};
                     }
                 }
                 if (file_data)
@@ -1546,7 +1979,7 @@ namespace ps2_backend
             if (code)
             {
                 const auto base = cache / from_utf8(json_text(selection.at("pointer").at("generation")));
-                projected_link = link_code_patch(*code, metadata, recompiler, source, compiler, emitter,
+                projected_link = link_code_patch(*code, executable_elf, metadata, recompiler, source, compiler, emitter,
                     base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value());
                 require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                     compiler, emitter, cache, profile, {}) == selection &&

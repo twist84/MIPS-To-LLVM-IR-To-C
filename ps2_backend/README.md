@@ -620,3 +620,21 @@ Bounded integration checks compare the plans, execution reports and
 rejected group partitions. The conditional-wrapper test's second callee
 is arithmetic-neutral so the existing shared dispatch-driver invariant
 remains unchanged.
+
+
+### B7d-c3b: guarded JR tables and paired dispatch increment
+
+ORC now probes bounded absolute JR tables only from authenticated,
+uniquely owned guard instruction sequences. The original and projected
+guard, table slots, fallback and roots must match; the selected table
+must uniquely cover every missing nonzero original instruction through
+actual isolated original lifts. All unowned roots of that table receive
+both original and projected lifts, even unchanged cases. The pair must
+retain identical instruction and block sets, and every changed word
+must match the normalized patch and be unowned in original AOT. Only
+new disjoint dispatch blocks are published; unrelated original ownership
+is refused. V3 (or V4 with certified file data) admission binds both
+arms' exact plans and IR hashes and verifies both acknowledgements.
+Paired AOT overlay execution remains pending; the native path is ORC.
+The integration test uses the Python guarded-table fixture and compares
+both arms, plan tokens, V3 inventory and negative slot/CFG changes.

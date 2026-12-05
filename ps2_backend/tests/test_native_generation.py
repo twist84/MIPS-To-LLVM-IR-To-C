@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools_r5900"), str(ROOT / "tests_r5900/tools")]
 from test_recomp_discovery_cache import make_elf
 from test_game_runner import make_call_elf
+from test_ee_patch_vsync import make_elf as make_vsync_elf
 import run_game
 import shared_ee_ir
 import audit_ps2_patch_spans as audit
@@ -735,6 +736,85 @@ def main():
             result = subprocess.run([str(x) for x in [*combined_args, bad, 16, 120000,
                 patches, digest(pnach), *groups]], capture_output=True)
             assert result.returncode != 0 and not bad.exists()
+        # Paired guarded JR table: use the existing reference's synthetic
+        # layout in a separate authenticated native generation.
+        table_root = root / "paired-table"
+        table_root.mkdir()
+        table_elf = table_root / "original.elf"
+        make_vsync_elf(table_elf, 1)
+        table_image = bytearray(table_elf.read_bytes())
+        table_image.extend(bytes(0x1d0 - len(table_image)))
+        struct.pack_into("<I", table_image, 52 + 16, 0xd0)
+        fixture = {
+            8: 0x0c040010, 12: 0x24020000, 36: 0x0c040010, 40: 0x24020000,
+            44: 0x0c040010, 48: 0x24020001, 52: 0x02001021, 56: 8, 60: 0,
+            64: 0x2c410002, 68: 0x10200008, 72: 0,
+            76: 0x3c030010, 80: 0x00021080, 84: 0x246300c0,
+            88: 0x00431021, 92: 0x8c420000, 96: 0x00400008, 100: 0,
+            104: 0x26100008, 108: 0x03e00008, 112: 0,
+            128: 0x26100001, 132: 0x03e00008, 136: 0,
+            144: 0x26100004, 148: 0x03e00008, 152: 0,
+            192: 0x00100080, 196: 0x00100090,
+        }
+        for offset, word in fixture.items():
+            struct.pack_into("<I", table_image, 0x100 + offset, word)
+        table_elf.write_bytes(table_image)
+        table_ir = table_root / "ee/ir"
+        run([recomp, table_elf, table_ir])
+        table_meta = table_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(table_meta, table_elf)
+        table_metadata = json.loads(table_meta.read_text(encoding="utf-8"))
+        table_hashes = {fn["ir_path"]: digest(table_ir / fn["ir_path"]) for fn in table_metadata["functions"]}
+        shared_ee_ir.publish(table_meta, run_game.ir_generation_inputs(table_elf, source), table_hashes)
+        table_cache = table_root / "cache"
+        table_cache.mkdir()
+        table_generation = table_cache / "generation-base"
+        run([cli, "prepare-generation", table_elf, table_meta, recomp, source, tools, compiler,
+             table_generation, 0, 2])
+        run([cli, "activate-generation", table_elf, table_meta, recomp, source, tools, compiler,
+             table_cache, 0, table_generation.name, digest(table_generation / "generation.json")])
+        table_patches = table_root / "patches"
+        table_patches.mkdir()
+        _, table_identity = game_identity(table_elf)
+        table_pnach = table_patches / (table_identity["crc"] + ".pnach")
+        table_raw = b"[switch]\npatch=1,EE,20100080,extended,26100002\n"
+        table_pnach.write_bytes(table_raw)
+        table_projection, table_projected = project.projection_report(table_image,
+            parse_pnach(table_raw), ["switch"], normalize=True, project=True)
+        reference_table = table_root / "python-table"
+        table_records = stage_replacements(reference_table, table_projected, table_projection,
+            table_metadata, recomp, run, original=bytes(table_image), allow_jump_tables=True)
+        assert [r["entry"] for r in table_records] == [0x100080, 0x100090]
+        table_args = [cli, "run-active-jit", table_elf, table_meta, recomp, source, tools,
+                      compiler, table_cache, 0, runner, digest(runner)]
+        table_session = table_root / "native-table"
+        table_receipt = json.loads(run([*table_args, table_session, 128, 120000,
+            table_patches, digest(table_pnach), bridge, digest(bridge), "switch"]))
+        table_stage = table_session / "projected/admission"
+        assert table_receipt["projected_link"]["linked_functions"] == 0
+        assert table_receipt["projected_link"]["lowered_functions"] == 2
+        assert not table_receipt["timed_out"] and table_receipt["exit_code"] not in (1, 2)
+        assert (table_stage / "inventory.txt").read_bytes() == (reference_table / "inventory.txt").read_bytes()
+        assert (table_session / "code-vsync.txt").read_bytes() == (reference_table / "vsync.txt").read_bytes()
+        for record in table_records:
+            for prefix, arm in (("owner", record), ("original", record["original_pair"])):
+                name = f"{prefix}-{record['entry']:08x}"
+                assert digest(table_stage / name / "module.ll") == arm["ir_sha256"]
+                assert (table_stage / name / "plan.txt").read_bytes().split() == (
+                    reference_table / name / "plan.txt").read_bytes().split()
+                assert (table_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
+        # A changed slot cannot be treated as discovery evidence; the
+        # original/projected table identity must be exactly the same.
+        for label, raw in (
+                ("slot", table_raw + b"patch=1,EE,201000C0,extended,00100090\n"),
+                ("cfg", table_raw.replace(b"26100002", b"08040024"))):
+            table_pnach.write_bytes(raw)
+            refused = table_root / ("denied-" + label)
+            result = subprocess.run([str(x) for x in [*table_args, refused, 128, 120000,
+                table_patches, digest(table_pnach), bridge, digest(bridge), "switch"]], capture_output=True)
+            assert result.returncode != 0, result
+            assert not (refused / "runner.log").exists()
+        table_pnach.write_bytes(table_raw)
         execute(session, ok=False)
         # Corrupt provenance history without changing the ELF or IR.
         stale = json.loads(original_provenance)
