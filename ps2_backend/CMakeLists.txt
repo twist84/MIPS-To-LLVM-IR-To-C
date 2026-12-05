@@ -1,4 +1,4 @@
-add_library(ps2_backend STATIC src/disc.cpp)
+add_library(ps2_backend STATIC src/disc.cpp src/sha256.cpp src/layout.cpp)
 target_include_directories(ps2_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ps2_backend PUBLIC cxx_std_23)
 
@@ -23,4 +23,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_boot_differential
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_boot.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_layout_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_layout.py" "$<TARGET_FILE:ps2_backend_cli>")
 endif()

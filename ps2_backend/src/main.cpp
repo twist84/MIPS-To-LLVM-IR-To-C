@@ -1,4 +1,5 @@
 #include "ps2_backend/disc.h"
+#include "ps2_backend/layout.h"
 
 #include <exception>
 #include <iostream>
@@ -10,18 +11,34 @@ namespace
     int run(int argc, Char** argv)
     {
         const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
+        constexpr const char* usage = "Usage: ps2_backend_cli resolve-boot [disc-directory]\n"
+            "       ps2_backend_cli identity ELF\n"
+            "       ps2_backend_cli layout ELF [workspace]\n";
         if (command == "--help")
         {
-            std::cout << "Usage: ps2_backend_cli resolve-boot [disc-directory]\n";
+            std::cout << usage;
             return 0;
         }
-        if (command != "resolve-boot" || argc > 3)
+        if (!((command == "resolve-boot" && argc <= 3) ||
+              (command == "identity" && argc == 3) || (command == "layout" && (argc == 3 || argc == 4))))
         {
-            std::cerr << "Usage: ps2_backend_cli resolve-boot [disc-directory]\n";
+            std::cerr << usage;
             return 2;
         }
         try
         {
+            if (command == "identity")
+            {
+                std::cout << ps2_backend::identity_json(ps2_backend::game_identity(argv[2]));
+                return std::cout ? 0 : 1;
+            }
+            if (command == "layout")
+            {
+                const auto workspace = argc == 4 ? std::filesystem::path(argv[3]) :
+                    std::filesystem::current_path();
+                std::cout << ps2_backend::inspect_game_layout(workspace, argv[2]).identity.key << '\n';
+                return std::cout ? 0 : 1;
+            }
             const auto path = ps2_backend::resolve_boot_elf(
                 argc == 3 ? std::filesystem::path(argv[2]) : std::filesystem::path("PS2_GAME"));
             const auto utf8 = path.u8string();
@@ -32,7 +49,7 @@ namespace
         }
         catch (const std::exception& error)
         {
-            std::cerr << "PS2 boot resolution failed: " << error.what() << '\n';
+            std::cerr << "PS2 backend refused: " << error.what() << '\n';
             return 1;
         }
     }

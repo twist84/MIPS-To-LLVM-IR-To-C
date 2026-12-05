@@ -36,3 +36,16 @@ Keep the existing Python backend operational until replacements pass parity
 checks. Preserve cache identities, generated artifacts and guest/runtime ABI.
 The opt-in BACKEND CI suite builds and tests this library independently on
 Windows and Linux. No new dependency pins or runtime changes are required.
+
+## B2: ELF identity and read-only layout
+
+`identity ELF` emits the existing three-field identity JSON. `layout ELF [workspace]`
+prints the exact legacy directory key, checking both generated and runtime markers.
+SHA-256 and PCSX2 XOR are computed together in bounded blocks. The filename uses
+the Python sanitizer, including Unicode uppercase expansions and Windows reserved
+names. Invalid UTF-8 is refused; markers must use the legacy flat JSON schema
+with canonical string/integer encodings (field order and whitespace are flexible).
+Existing marker collisions and reparse points are refused. The stage does not
+claim directories, publish artifacts or switch production callers. The tests
+compare against hashlib and the existing Python layout implementation, including
+SHA padding/block boundaries, Unicode names and identical XOR/different SHA inputs.
