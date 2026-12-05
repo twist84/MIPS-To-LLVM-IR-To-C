@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from ps2_patch_catalogue import inspect_catalogue, preview_selection
+from ps2_patch_catalogue import inspect_catalogue, preview_selection, incompatible_video_groups
 from resolve_ps2_boot import resolve_boot_elf
 from r5900_layout import WORKSPACE_DIR
 
@@ -20,8 +20,22 @@ def field(value):
     return str(value).encode("utf-8").hex()
 
 
+def pack_names(names):
+    return "".join(str(len(name.encode("utf-8"))) + ":" + name for name in names)
+
+
+PATCH_MODES = {
+    "Authenticated": "authenticated",
+    "Optimized (retained)": "optimized",
+    "Hybrid JIT": "hybrid-jit",
+    "Sparse AOT": "sparse-aot",
+}
+
+
 def catalogue_lines(catalogue):
-    yield "MIPS_PATCH_CATALOGUE_V1"
+    boot_groups = {group.name for group in catalogue.patch.groups
+                   if any(write.timing == 0 for write in group.writes)}
+    yield "MIPS_PATCH_CATALOGUE_V2"
     yield catalogue.key
     for row in catalogue.groups:
         meta = row["metadata"]
@@ -31,7 +45,8 @@ def catalogue_lines(catalogue):
         description = "".join(ch if ord(ch) >= 32 and ord(ch) != 127 else " "
                               for ch in meta.get("description", ""))
         yield "\t".join((field(name), row["kind"], str(row["write_count"]),
-                         meta.get("gsaspectratio", ""), field(description)))
+                         meta.get("gsaspectratio", ""), field(description),
+                         str(int(name in boot_groups)), field(pack_names(incompatible_video_groups(name)))))
     yield "END"
 
 
@@ -65,26 +80,54 @@ def legacy_settings_lines(saved):
         values["discovery"] = budget
     values["idle_skip"] = str(int(saved.get("hybrid_idle", True) is True))
     values["embed"] = str(int(saved.get("embed_game_window", True) is True))
-    # Import patch selection only for the exact current catalogue identity.
-    # Never implicitly convert an authenticated/optimized launch into Hybrid JIT.
-    if saved.get("patch_launch_mode") == "Hybrid JIT":
+    # Preserve the exact authenticated selection and its launch mode.
+    mode = PATCH_MODES.get(saved.get("patch_launch_mode"))
+    if mode:
+        values["patch_mode"] = mode
+        values["prepare_missing"] = str(int(saved.get("patch_prepare_missing") is True))
         try:
             from ps2_patch_catalogue import sanitize_selections
             catalogue = inspect_catalogue(resolve_boot_elf(Path(values.get("disc", "PS2_GAME"))),
                                           Path(values.get("patch", "runtime/patches")))
             if catalogue:
                 selection = sanitize_selections(saved.get("patch_preview_selections")).get(catalogue.key, [])
-                if len(selection) == 1:
-                    preview_selection(catalogue, selection)
-                    values.update(patch_key=catalogue.key, patch_group=selection[0])
-                elif selection:
-                    values["migration_note"] = "Multiple saved groups: reselect in the native launcher."
+                if selection:
+                    ordered = preview_selection(catalogue, selection)["groups"]
+                    packed = pack_names(ordered)
+                    if len(packed.encode("utf-8")) > 8192:
+                        raise ValueError("Selection exceeds settings limit")
+                    values.update(patch_key=catalogue.key, patch_groups=packed)
         except (OSError, ValueError, KeyError, TypeError):
             values["migration_note"] = "Previous patch selection could not be verified."
     yield "MIPS_LAUNCHER_SETTINGS_V1"
     for key, value in values.items():
         yield key + "\t" + field(value)
     yield "END"
+
+
+def patched_command(args, catalogue, disc, env):
+    selected = preview_selection(catalogue, args.group)
+    if selected["aspect"]:
+        env["EE_WEBGPU_ASPECT"] = selected["aspect"]
+    command = [sys.executable, str(WORKSPACE_DIR / "tools_r5900/launch_ps2_gui_patch.py"),
+               "--disc-folder", str(disc), "--patch-dir", str(args.patch_dir.resolve()),
+               "--catalogue-key", args.catalogue_key, "--mode", args.patch_mode,
+               "--runner", str(args.runner.resolve(strict=True))]
+    if args.patch_mode == "hybrid-jit":
+        if not args.bridge:
+            raise ValueError("Hybrid JIT requires a native ORC bridge")
+        command += ["--bridge", str(args.bridge.resolve(strict=True)),
+                    "--discover-misses", str(args.discover_misses)]
+    if args.patch_mode in ("hybrid-jit", "sparse-aot") and args.idle_skip == "1":
+        command.append("--idle-skip")
+    if args.prepare_missing:
+        if args.patch_mode != "authenticated":
+            raise ValueError("Only Authenticated mode prepares missing full pairs")
+        command.append("--prepare-missing")
+    command.extend("--group=" + name for name in selected["groups"])
+    if args.memcard:
+        command += ["--memcard", env["PS2_MEMCARD"]]
+    return command
 
 
 def main():
@@ -96,7 +139,9 @@ def main():
     parser.add_argument("--bridge", type=Path)
     parser.add_argument("--memcard", type=Path)
     parser.add_argument("--parent-hwnd", type=int)
-    parser.add_argument("--group")
+    parser.add_argument("--group", action="append", default=[])
+    parser.add_argument("--patch-mode", choices=tuple(PATCH_MODES.values()), default="hybrid-jit")
+    parser.add_argument("--prepare-missing", action="store_true")
     parser.add_argument("--catalogue-key")
     parser.add_argument("--aspect", choices=("4:3", "16:9", "21:9", "32:9", "native", "1:1"), default="4:3")
     parser.add_argument("--scale", choices=("1", "2", "3", "4"), default="1")
@@ -137,26 +182,15 @@ def main():
                 raise ValueError("Choose an 8,650,752-byte raw memory card image")
             env["PS2_MEMCARD"] = str(card)
         if args.group:
-            if not args.catalogue_key or not args.runner or not args.bridge:
-                raise ValueError("Hybrid JIT requires a refreshed catalogue, runner and bridge")
+            if not args.catalogue_key or not args.runner:
+                raise ValueError("Patched launch requires a refreshed catalogue and runner")
             catalogue = inspect_catalogue(elf, args.patch_dir.resolve())
             if catalogue is None or catalogue.key != args.catalogue_key:
                 raise ValueError("ELF or PNACH changed; refresh the patch catalogue")
-            selected = preview_selection(catalogue, [args.group])
-            if selected["aspect"]:
-                env["EE_WEBGPU_ASPECT"] = selected["aspect"]
-            command = [sys.executable, str(WORKSPACE_DIR / "tools_r5900/launch_ps2_gui_patch.py"),
-                       "--disc-folder", str(disc), "--patch-dir", str(args.patch_dir.resolve()),
-                       "--catalogue-key", args.catalogue_key, "--mode", "hybrid-jit",
-                       "--runner", str(args.runner.resolve(strict=True)),
-                       "--bridge", str(args.bridge.resolve(strict=True)),
-                       "--discover-misses", str(args.discover_misses),
-                       "--group=" + args.group]
-            if args.idle_skip == "1":
-                command.append("--idle-skip")
-            if args.memcard:
-                command += ["--memcard", env["PS2_MEMCARD"]]
+            command = patched_command(args, catalogue, disc, env)
         else:
+            if args.catalogue_key or args.prepare_missing:
+                raise ValueError("Patched launch requires selected groups")
             # Fixed batch arguments only; user paths travel through the
             # existing environment protocol, not a generated shell command.
             env.update(PS2_DISC_ROOT=str(disc), EE_WEBGPU_WINDOW="1", EE_WEBGPU_SNAPSHOT="1",

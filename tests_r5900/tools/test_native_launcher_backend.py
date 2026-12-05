@@ -5,7 +5,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools_r5900"))
-from native_launcher_backend import catalogue_lines, legacy_settings_lines
+from native_launcher_backend import catalogue_lines, legacy_settings_lines, pack_names, patched_command
+from unittest.mock import patch
+import tempfile
 
 
 class NativeLauncherBackendTests(unittest.TestCase):
@@ -13,14 +15,44 @@ class NativeLauncherBackendTests(unittest.TestCase):
         catalogue = SimpleNamespace(key="a" * 64 + ":" + "b" * 64, groups=[
             {"name": "Video 21:9", "kind": "mixed", "write_count": 198,
              "metadata": {"gsaspectratio": "21:9", "description": "A\nB"}},
-        ])
+        ], patch=SimpleNamespace(groups=[SimpleNamespace(name="Video 21:9",
+                     writes=[SimpleNamespace(timing=0)])]))
         self.assertEqual(list(catalogue_lines(catalogue)), [
-            "MIPS_PATCH_CATALOGUE_V1", catalogue.key,
-            "566964656f2032313a39\tmixed\t198\t21:9\t412042", "END",
+            "MIPS_PATCH_CATALOGUE_V2", catalogue.key,
+            "566964656f2032313a39\tmixed\t198\t21:9\t412042\t1\t", "END",
         ])
         catalogue.groups[0]["name"] = "invalid\nname"
         with self.assertRaises(ValueError):
             list(catalogue_lines(catalogue))
+
+    def test_multiple_groups_and_modes(self):
+        self.assertEqual(pack_names(["A:B", "é"]), "3:A:B2:é")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runner = root / "runner.exe"
+            runner.touch()
+            bridge = root / "bridge.dll"
+            bridge.touch()
+            args = SimpleNamespace(group=["Second", "First"], catalogue_key="key",
+                                   runner=runner, bridge=bridge, patch_dir=root,
+                                   discover_misses=64, idle_skip="1", prepare_missing=False,
+                                   memcard=None)
+            with patch("native_launcher_backend.preview_selection",
+                       return_value={"groups": ["First", "Second"], "aspect": "16:9"}) as preview:
+                for mode in ("hybrid-jit", "sparse-aot", "authenticated", "optimized"):
+                    args.patch_mode = mode
+                    args.prepare_missing = mode == "authenticated"
+                    env = {}
+                    command = patched_command(args, object(), root, env)
+                    self.assertEqual(command[command.index("--mode") + 1], mode)
+                    self.assertEqual([arg for arg in command if arg.startswith("--group=")],
+                                     ["--group=First", "--group=Second"])
+                    self.assertEqual("--bridge" in command, mode == "hybrid-jit")
+                    self.assertEqual("--discover-misses" in command, mode == "hybrid-jit")
+                    self.assertEqual("--idle-skip" in command, mode in ("hybrid-jit", "sparse-aot"))
+                    self.assertEqual("--prepare-missing" in command, mode == "authenticated")
+                    self.assertEqual(env["EE_WEBGPU_ASPECT"], "16:9")
+                self.assertEqual(preview.call_count, 4)
 
     def test_legacy_settings_migration(self):
         lines = list(legacy_settings_lines({

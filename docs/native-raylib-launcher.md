@@ -42,3 +42,14 @@ Windows enters a modal message loop when moving or sizing a native window, block
 ### Single scrollable output tab
 
 Runtime output is displayed only in Output. Logs are read incrementally even while another tab is selected, retaining the most recent 20,000 complete lines in memory; the complete original log stays on disk. Vertical and horizontal scrollbars, wheel scrolling, Shift+wheel horizontal scrolling and keyboard navigation (while hovering over the log) support inspection. Following the latest output is enabled by default, pauses when scrolling back, and resumes with Latest or End. Successful catalogue refreshes and settings imports no longer overwrite the displayed session history with their machine-readable transport. Failed operations display their diagnostic log in Output. Very long individual lines are bounded in the GUI only.
+
+### Multi-group launch
+
+The Patches tab accepts multiple checked groups. Selecting an incompatible video
+preset clears the conflicting selection using the catalogue's existing rules.
+Cycle the launch-mode button to select Hybrid JIT, Sparse AOT, Authenticated, or
+Optimized (retained). Authenticated mode optionally prepares a missing full pair.
+Unpatched clears the selection. All patched sessions re-inspect the exact ELF and
+PNACH, validate the complete selection, and use the existing authenticated
+supervisor. Optimized mode still requires its retained evidence and memory card.
+Live patch toggles are not yet available in this frontend.

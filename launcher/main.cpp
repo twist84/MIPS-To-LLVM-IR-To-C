@@ -27,6 +27,9 @@ namespace
     constexpr Color muted{160, 173, 189, 255};
     constexpr Color accent{65, 132, 224, 255};
 
+    constexpr const char* patch_modes[] = {"hybrid-jit", "sparse-aot", "authenticated", "optimized"};
+    constexpr const char* patch_mode_labels[] = {"Hybrid JIT", "Sparse AOT", "Authenticated", "Optimized (retained)"};
+
     Font ui_font{};
     Font log_font{};
 
@@ -150,7 +153,7 @@ namespace
             {
                 import_settings();
             }
-            if (!m_importing && !m_saved_group.empty())
+            if (!m_importing && !m_saved_groups.empty())
             {
                 refresh();
             }
@@ -180,7 +183,7 @@ namespace
                         apply_settings(*imported);
                         m_status = "Imported supported Python launcher settings.";
                         save_settings();
-                        if (!m_saved_group.empty())
+                        if (!m_saved_groups.empty())
                         {
                             refresh();
                         }
@@ -201,27 +204,22 @@ namespace
                     m_status = result ? "Patch catalogue ready." : "Catalogue refused; see log.";
                     if (result)
                     {
-                        if (m_saved_key == m_catalogue.key)
+                        if (!m_saved_groups.empty())
                         {
-                            for (std::size_t i = 0; i < m_catalogue.groups.size(); ++i)
+                            if (verified_selection())
                             {
-                                const auto& group = m_catalogue.groups[i];
-                                if (group.name == m_saved_group && supported(group))
+                                for (const auto& group : m_catalogue.groups)
                                 {
-                                    m_selected = static_cast<int>(i);
-                                    if (!group.aspect.empty())
+                                    if (is_selected(group.name) && !group.aspect.empty())
                                     {
                                         m_aspect = group.aspect;
                                     }
-                                    break;
                                 }
                             }
-                        }
-                        if (m_selected < 0 && !m_saved_group.empty())
-                        {
-                            m_saved_group.clear();
-                            m_saved_key.clear();
-                            m_status = "Saved patch selection changed; select a group again.";
+                            else
+                            {
+                                m_status = "Saved selection changed; reselect patches or choose Unpatched.";
+                            }
                         }
                     }
                     if (!result)
@@ -395,6 +393,118 @@ namespace
             return group.kind == "mixed" || group.kind == "executable" || group.kind == "ram";
         }
 
+        bool is_selected(std::string_view name) const
+        {
+            return launcher::contains_name(m_saved_groups, name);
+        }
+
+        bool verified_selection() const
+        {
+            if (m_saved_key != m_catalogue.key || m_catalogue.key.empty())
+            {
+                return false;
+            }
+            for (const auto& name : m_saved_groups)
+            {
+                const auto found = std::find_if(m_catalogue.groups.begin(), m_catalogue.groups.end(),
+                    [&](const auto& group) { return group.name == name; });
+                if (found == m_catalogue.groups.end() || !supported(*found))
+                {
+                    return false;
+                }
+                for (const auto& other : found->incompatible)
+                {
+                    if (is_selected(other))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        std::string selection_error() const
+        {
+            if (m_saved_groups.empty())
+            {
+                return {};
+            }
+            if (!verified_selection())
+            {
+                return "Refresh and verify the saved patch selection before launch.";
+            }
+            bool executable = false, ram = false, mixed = false, boot = false;
+            std::string aspect;
+            for (const auto& group : m_catalogue.groups)
+            {
+                if (!is_selected(group.name))
+                {
+                    continue;
+                }
+                executable |= group.kind == "executable";
+                ram |= group.kind == "ram";
+                mixed |= group.kind == "mixed";
+                boot |= group.boot && group.kind != "ram";
+                if (!group.aspect.empty())
+                {
+                    if (!aspect.empty() && aspect != group.aspect)
+                    {
+                        return "Selected groups have conflicting aspect ratios.";
+                    }
+                    aspect = group.aspect;
+                }
+            }
+            if (mixed && m_patch_mode != 0)
+            {
+                return "Mixed groups require Hybrid JIT.";
+            }
+            if (boot && m_patch_mode >= 2)
+            {
+                return "Boot patches require Hybrid JIT or Sparse AOT.";
+            }
+            if (m_patch_mode == 0 && !executable && !mixed)
+            {
+                return "RAM-only selection requires Authenticated.";
+            }
+            if (m_patch_mode == 1 && (!executable || ram || mixed))
+            {
+                return "Sparse AOT requires executable-only selection.";
+            }
+            if (m_patch_mode == 3 && (!executable || !ram || m_card.empty()))
+            {
+                return "Retained optimized mode requires executable and RAM groups and a memory card.";
+            }
+            return {};
+        }
+
+        void toggle_group(const launcher::s_patch_group& group)
+        {
+            if (!verified_selection())
+            {
+                m_saved_groups.clear();
+            }
+            if (is_selected(group.name))
+            {
+                std::erase(m_saved_groups, group.name);
+            }
+            else
+            {
+                for (const auto& other : group.incompatible)
+                {
+                    std::erase(m_saved_groups, other);
+                }
+                m_saved_groups.push_back(group.name);
+            }
+            m_saved_key = m_saved_groups.empty() ? std::string{} : m_catalogue.key;
+            for (const auto& selected : m_catalogue.groups)
+            {
+                if (is_selected(selected.name) && !selected.aspect.empty())
+                {
+                    m_aspect = selected.aspect;
+                }
+            }
+        }
+
         void draw_game(int width, bool idle)
         {
             draw_text("Game and runtime paths", 20, 125, 22, ink);
@@ -481,15 +591,28 @@ namespace
             {
                 refresh();
             }
-            if (button({183, 125, 150, 33}, "Unpatched", idle, m_selected < 0 && m_saved_group.empty()))
+            if (button({183, 125, 150, 33}, "Unpatched", idle, m_selected < 0 && m_saved_groups.empty()))
             {
                 m_selected = -1;
-                m_saved_group.clear();
+                m_saved_groups.clear();
                 m_saved_key.clear();
             }
-            draw_text("Hybrid JIT | select one group | fresh boot required for video presets",
-                      348, 133, 16, muted);
-            const int top = 174;
+            if (button({348, 125, 220, 33}, patch_mode_labels[m_patch_mode], idle))
+            {
+                m_patch_mode = (m_patch_mode + 1) % 4;
+            }
+            if (button({576, 125, 280, 33},
+                       m_prepare_missing ? "Prepare missing pair: On" : "Prepare missing pair: Off",
+                       idle && m_patch_mode == 2))
+            {
+                m_prepare_missing = !m_prepare_missing;
+            }
+            const auto error = selection_error();
+            const auto summary = m_saved_groups.empty() ? std::string("Unpatched launch") :
+                std::to_string(m_saved_groups.size()) + " selected | " + patch_mode_labels[m_patch_mode] +
+                " | " + (error.empty() ? "Authentication at launch; restart required" : error);
+            clipped_text(summary, 20, 168, width - 40, 26, 16, muted);
+            const int top = 202;
             const int count = static_cast<int>(m_catalogue.groups.size());
             const int table_height = std::min(std::max(84, 30 + count * 29),
                                               std::max(84, footer - top - 150));
@@ -513,7 +636,8 @@ namespace
                 const Rectangle rect{20, static_cast<float>(row_y), static_cast<float>(width - 40), 29};
                 const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
                 const bool available = supported(group);
-                if (m_selected == i || (hover && available && idle))
+                const bool checked = m_saved_key == m_catalogue.key && is_selected(group.name);
+                if (checked || (hover && available && idle))
                 {
                     DrawRectangleRec(rect, accent);
                 }
@@ -522,7 +646,13 @@ namespace
                     DrawRectangleRec(rect, background);
                 }
                 const Color color = available ? ink : muted;
-                clipped_text(group.name, 28, row_y + 5, kind_x - 36, 24, 16, color);
+                DrawRectangleLines(29, row_y + 7, 15, 15, color);
+                if (checked)
+                {
+                    DrawLine(32, row_y + 14, 36, row_y + 18, color);
+                    DrawLine(36, row_y + 18, 42, row_y + 10, color);
+                }
+                clipped_text(group.name, 52, row_y + 5, kind_x - 60, 24, 16, color);
                 clipped_text(group.kind + " / " + std::to_string(group.writes), kind_x,
                              row_y + 5, 145, 24, 16, color);
                 clipped_text(group.aspect, aspect_x, row_y + 5, 75, 24, 16, color);
@@ -531,12 +661,7 @@ namespace
                 if (accept_ui_input && hover && available && idle && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
                 {
                     m_selected = i;
-                    m_saved_group = group.name;
-                    m_saved_key = m_catalogue.key;
-                    if (!group.aspect.empty())
-                    {
-                        m_aspect = group.aspect;
-                    }
+                    toggle_group(group);
                 }
             }
             const int details_y = top + table_height + 12;
@@ -644,11 +769,37 @@ namespace
             {
                 m_speed = 100;
             }
-            m_saved_group.clear();
+            m_saved_groups.clear();
             m_saved_key.clear();
             m_migration_note.clear();
             read("patch_key", m_saved_key);
-            read("patch_group", m_saved_group);
+            if (const auto groups = settings.find("patch_groups"); groups != settings.end())
+            {
+                if (const auto names = launcher::unpack_names(groups->second))
+                {
+                    m_saved_groups = *names;
+                }
+                else
+                {
+                    m_migration_note = "Invalid saved patch selection; reselect patches.";
+                }
+            }
+            else if (const auto old = settings.find("patch_group");
+                     old != settings.end() && !old->second.empty())
+            {
+                m_saved_groups.push_back(old->second);
+            }
+            std::string mode;
+            read("patch_mode", mode);
+            m_patch_mode = 0;
+            for (int i = 0; i < 4; ++i)
+            {
+                if (mode == patch_modes[i])
+                {
+                    m_patch_mode = i;
+                }
+            }
+            m_prepare_missing = launcher::bounded_setting(settings, "prepare_missing", 0, 0, 1) != 0;
             read("migration_note", m_migration_note);
             m_catalogue = {};
             m_selected = -1;
@@ -656,13 +807,19 @@ namespace
 
         bool save_settings() const
         {
+            const auto packed = launcher::pack_names(m_saved_groups);
+            if (packed.size() > 8192)
+            {
+                return false;
+            }
             const launcher::t_settings settings{
                 {"python", m_python}, {"disc", m_disc}, {"patch", m_patch}, {"runner", m_runner},
                 {"bridge", m_bridge}, {"card", m_card}, {"aspect", m_aspect},
                 {"scale", std::to_string(m_scale)}, {"upscale", std::to_string(m_upscale)},
                 {"deinterlace", std::to_string(m_deinterlace)}, {"speed", std::to_string(m_speed)},
                 {"discovery", std::to_string(m_discovery)}, {"idle_skip", std::to_string(m_idle_skip)},
-                {"patch_key", m_saved_key}, {"patch_group", m_saved_group},
+                {"patch_key", m_saved_key}, {"patch_groups", packed},
+                {"patch_mode", patch_modes[m_patch_mode]}, {"prepare_missing", std::to_string(m_prepare_missing)},
                 {"embed", std::to_string(m_embed)}};
             const auto temporary = m_session_dir / "settings.tmp";
             {
@@ -770,14 +927,17 @@ namespace
 
         void launch()
         {
-            if (m_selected < 0 && !m_saved_group.empty())
+            if (const auto error = selection_error(); !error.empty())
             {
-                m_status = "Refresh and verify the saved patch selection before launch.";
+                m_status = error;
                 return;
             }
-            if (m_selected >= 0 && !m_catalogue.groups[static_cast<std::size_t>(m_selected)].aspect.empty())
+            for (const auto& group : m_catalogue.groups)
             {
-                m_aspect = m_catalogue.groups[static_cast<std::size_t>(m_selected)].aspect;
+                if (is_selected(group.name) && !group.aspect.empty())
+                {
+                    m_aspect = group.aspect;
+                }
             }
             auto args = command("launch");
             args.insert(args.end(), {"--aspect", m_aspect, "--scale", std::to_string(m_scale),
@@ -790,16 +950,30 @@ namespace
             {
                 args.insert(args.end(), {"--memcard", m_card});
             }
-            if (m_selected >= 0)
+            if (!m_saved_groups.empty())
             {
                 if (m_disc != m_catalogue_disc || m_patch != m_catalogue_patch)
                 {
                     m_status = "Disc or PNACH directory changed; refresh patches.";
                     return;
                 }
-                const auto& group = m_catalogue.groups[static_cast<std::size_t>(m_selected)];
                 args.insert(args.end(), {"--catalogue-key", m_catalogue.key,
-                    "--group=" + group.name, "--runner", m_runner, "--bridge", m_bridge});
+                    "--patch-mode", patch_modes[m_patch_mode], "--runner", m_runner});
+                if (m_patch_mode == 0)
+                {
+                    args.insert(args.end(), {"--bridge", m_bridge});
+                }
+                if (m_patch_mode == 2 && m_prepare_missing)
+                {
+                    args.push_back("--prepare-missing");
+                }
+                for (const auto& group : m_catalogue.groups)
+                {
+                    if (is_selected(group.name))
+                    {
+                        args.push_back("--group=" + group.name);
+                    }
+                }
             }
             if (!save_settings())
             {
@@ -1065,7 +1239,10 @@ namespace
         std::string m_aspect = "4:3";
         std::string m_status = "Refresh patches or launch unpatched.";
         std::string m_catalogue_disc, m_catalogue_patch;
-        std::string m_saved_key, m_saved_group, m_migration_note;
+        std::string m_saved_key, m_migration_note;
+        std::vector<std::string> m_saved_groups;
+        int m_patch_mode{};
+        bool m_prepare_missing{};
         const std::filesystem::path m_settings_path = "runtime/raylib-launcher-settings.txt";
         const std::filesystem::path m_session_dir = std::filesystem::path("runtime/raylib-launcher") /
             std::to_string(launcher::process_id());

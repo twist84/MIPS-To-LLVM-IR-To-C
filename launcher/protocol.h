@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <charconv>
+#include <utility>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -16,6 +18,8 @@ namespace launcher
         std::string aspect;
         std::string description;
         unsigned writes{};
+        bool boot{};
+        std::vector<std::string> incompatible;
     };
 
     struct s_catalogue
@@ -23,6 +27,47 @@ namespace launcher
         std::string key;
         std::vector<s_patch_group> groups;
     };
+
+    inline bool contains_name(const std::vector<std::string>& names, std::string_view name)
+    {
+        return std::find(names.begin(), names.end(), name) != names.end();
+    }
+
+    // Length-prefixed UTF-8 names: no delimiter restrictions on PNACH names.
+    inline std::string pack_names(const std::vector<std::string>& names)
+    {
+        std::string result;
+        for (const auto& name : names)
+        {
+            result += std::to_string(name.size()) + ":" + name;
+        }
+        return result;
+    }
+
+    inline std::optional<std::vector<std::string>> unpack_names(std::string_view value)
+    {
+        std::vector<std::string> result;
+        while (!value.empty())
+        {
+            const auto colon = value.find(':');
+            if (colon == std::string_view::npos || result.size() >= 4096)
+            {
+                return std::nullopt;
+            }
+            std::size_t length{};
+            const auto end = value.data() + colon;
+            const auto count = std::from_chars(value.data(), end, length);
+            value.remove_prefix(colon + 1);
+            if (count.ec != std::errc{} || count.ptr != end || !length ||
+                length > value.size() || contains_name(result, value.substr(0, length)))
+            {
+                return std::nullopt;
+            }
+            result.emplace_back(value.substr(0, length));
+            value.remove_prefix(length);
+        }
+        return result;
+    }
 
     inline std::wstring quote_argument(std::wstring_view value)
     {
@@ -98,7 +143,7 @@ namespace launcher
             }
             return true;
         };
-        if (!read_line() || line != "MIPS_PATCH_CATALOGUE_V1" || !read_line())
+        if (!read_line() || line != "MIPS_PATCH_CATALOGUE_V2" || !read_line())
         {
             return std::nullopt;
         }
@@ -137,15 +182,19 @@ namespace launcher
                 }
                 rest.remove_prefix(tab + 1);
             }
-            if (fields.size() != 5 || result.groups.size() >= 4096)
+            if (fields.size() != 7 || result.groups.size() >= 4096)
             {
                 return std::nullopt;
             }
             const auto name = decode_field(fields[0]);
             const auto description = decode_field(fields[4]);
+            const auto conflicts = decode_field(fields[6]);
+            const auto incompatible = conflicts ? unpack_names(*conflicts) : std::nullopt;
             unsigned writes = 0;
             const auto count = std::from_chars(fields[2].data(), fields[2].data() + fields[2].size(), writes);
-            if (!name || name->empty() || !description || count.ec != std::errc{} ||
+            if (!name || name->empty() || !description || !incompatible ||
+                (fields[5] != "0" && fields[5] != "1") || contains_name(*incompatible, *name) ||
+                count.ec != std::errc{} ||
                 count.ptr != fields[2].data() + fields[2].size() ||
                 (fields[1] != "executable" && fields[1] != "ram" && fields[1] != "mixed" &&
                  fields[1] != "review" && fields[1] != "empty") ||
@@ -161,7 +210,8 @@ namespace launcher
                     return std::nullopt;
                 }
             }
-            result.groups.push_back({*name, std::string(fields[1]), std::string(fields[3]), *description, writes});
+            result.groups.push_back({*name, std::string(fields[1]), std::string(fields[3]),
+                                     *description, writes, fields[5] == "1", *incompatible});
         }
         return std::nullopt; // Truncated catalogue.
     }
