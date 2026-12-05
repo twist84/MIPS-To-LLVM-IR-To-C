@@ -3,6 +3,7 @@
 #include "log_buffer.h"
 #include "live_patch_control.h"
 #include "runtime_settings.h"
+#include "hover_tip.h"
 
 #include <iostream>
 
@@ -93,6 +94,42 @@ int main()
         {"runtime_trace_ipu", "1"}, {"window", "invalid"}, {"pad_profile", "unknown"}});
     if (runtime.at("session_mode") != "Quick probe" || runtime.at("runtime_trace_ipu") != "1" ||
         runtime.at("window") != "1" || runtime.at("pad_profile") != "Neutral")
+    {
+        return 1;
+    }
+    for (const auto& option : runtime_options)
+    {
+        if (std::string_view(option.help).empty())
+        {
+            return 1;
+        }
+    }
+    c_hover_tip tip;
+    tip.begin_frame();
+    tip.offer("first", "Help", 1.0);
+    if (!tip.visible(1.5).empty())
+    {
+        return 1;
+    }
+    tip.begin_frame();
+    tip.offer("first", "Help", 2.0);
+    if (tip.visible(2.0) != "Help")
+    {
+        return 1;
+    }
+    tip.begin_frame();
+    tip.offer("second", "Other", 2.1);
+    if (!tip.visible(2.1).empty())
+    {
+        return 1;
+    }
+    tip.begin_frame();
+    if (!tip.visible(3.0).empty())
+    {
+        return 1;
+    }
+    tip.offer("second", "Other", 3.0);
+    if (!tip.visible(3.0).empty())
     {
         return 1;
     }

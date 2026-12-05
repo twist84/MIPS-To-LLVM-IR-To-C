@@ -11,6 +11,7 @@
 #include "log_buffer.h"
 #include "live_patch_control.h"
 #include "runtime_settings.h"
+#include "hover_tip.h"
 
 #include <algorithm>
 #include <array>
@@ -121,9 +122,79 @@ namespace
     }
 
     bool accept_ui_input = true;
+    launcher::c_hover_tip hover_tip;
 
-    bool button(Rectangle rect, const char* text, bool enabled = true, bool selected = false)
+    void offer_tip(Rectangle rect, std::string_view identity, std::string_view help)
     {
+        if (accept_ui_input && IsWindowFocused() &&
+            !IsMouseButtonDown(MOUSE_BUTTON_LEFT) &&
+            CheckCollisionPointRec(GetMousePosition(), rect))
+        {
+            hover_tip.offer(identity, help, GetTime());
+        }
+    }
+
+    void draw_tip(int width, int height)
+    {
+        const auto help = hover_tip.visible(GetTime());
+        if (help.empty() || width < 100 || height < 100)
+        {
+            return;
+        }
+        const int maximum = std::min(440, width - 24);
+        std::istringstream words{std::string(help)};
+        std::vector<std::string> lines;
+        std::string line;
+        for (std::string word; words >> word;)
+        {
+            const auto next = line.empty() ? word : line + " " + word;
+            if (!line.empty() && MeasureTextEx(ui_font, next.c_str(), 16.0f, 0.0f).x >
+                static_cast<float>(maximum - 20))
+            {
+                lines.push_back(line);
+                line = word;
+            }
+            else
+            {
+                line = next;
+            }
+        }
+        if (!line.empty())
+        {
+            lines.push_back(line);
+        }
+        const int max_lines = std::max(1, (height - 32) / 20);
+        if (lines.size() > static_cast<std::size_t>(max_lines))
+        {
+            lines.resize(static_cast<std::size_t>(max_lines));
+            lines.back() += "...";
+        }
+        int tip_width = 0;
+        for (const auto& text : lines)
+        {
+            tip_width = std::max(tip_width, static_cast<int>(std::ceil(
+                MeasureTextEx(ui_font, text.c_str(), 16.0f, 0.0f).x)) + 20);
+        }
+        tip_width = std::clamp(tip_width, 60, maximum);
+        const int tip_height = static_cast<int>(lines.size()) * 20 + 12;
+        const auto mouse = GetMousePosition();
+        const int x = std::clamp(static_cast<int>(mouse.x) + 14, 6, width - tip_width - 6);
+        const int below = static_cast<int>(mouse.y) + 24;
+        const int y = std::clamp(below + tip_height <= height - 6 ? below :
+            static_cast<int>(mouse.y) - tip_height - 8, 6, height - tip_height - 6);
+        DrawRectangle(x, y, tip_width, tip_height, panel);
+        DrawRectangleLines(x, y, tip_width, tip_height, muted);
+        for (std::size_t i = 0; i < lines.size(); ++i)
+        {
+            clipped_text(lines[i], x + 10, y + 6 + static_cast<int>(i) * 20,
+                         tip_width - 20, 20, 16, ink);
+        }
+    }
+
+    bool button(Rectangle rect, const char* text, bool enabled = true, bool selected = false,
+                std::string_view help = {})
+    {
+        offer_tip(rect, text, help);
         const bool hover = accept_ui_input && enabled && CheckCollisionPointRec(GetMousePosition(), rect);
         DrawRectangleRec(rect, selected || hover ? accent : panel);
         DrawRectangleLinesEx(rect, 1.0f, border);
@@ -342,6 +413,7 @@ namespace
         void frame(bool interactive = true)
         {
             accept_ui_input = interactive;
+            hover_tip.begin_frame();
             const int width = GetScreenWidth();
             const int height = GetScreenHeight();
             const bool idle = !m_process.active();
@@ -350,13 +422,19 @@ namespace
             draw_text("Native frontend  |  raylib / WebGPU", 20, 50, 16, muted);
             constexpr const char* tabs[] = {"Game", "Game view", "Patches", "Performance",
                                              "Runtime", "Diagnostics", "Direct", "Output"};
+            constexpr const char* tab_help[] = {"Disc, runtime paths and presentation settings.",
+                "Embedded game viewport.", "Select and control compatible PNACH patch groups.",
+                "Execution speed, discovery and idle polling.", "Unpatched session and runtime options.",
+                "Optional traces, verification and capture.", "Invoke individual tools with literal arguments.",
+                "Session output and diagnostics."};
             constexpr int tab_ids[] = {0, 1, 2, 3, 5, 6, 7, 4};
             const float tab_width = static_cast<float>(width - 40) / 8.0f;
             for (int i = 0; i < 8; ++i)
             {
                 if (button({20.0f + static_cast<float>(i) * tab_width, 78, tab_width - 8.0f, 33},
-                           tabs[i], true, m_tab == tab_ids[i]))
+                           tabs[i], true, m_tab == tab_ids[i], tab_help[i]))
                 {
+                    hover_tip.reset();
                     m_tab = tab_ids[i];
                     m_focus = -1;
                 }
@@ -393,7 +471,8 @@ namespace
             }
             DrawRectangle(0, footer - 5, width, 57, background);
             if (button({20, static_cast<float>(footer), 126, 34}, idle ? "Launch" : "Close game",
-                       idle || (m_running && m_session_embedded && m_viewport.connected())))
+                       idle || (m_running && m_session_embedded && m_viewport.connected()), false,
+                       idle ? "Start the selected session or Direct invocation." : "Request a graceful close of the embedded game."))
             {
                 if (idle)
                 {
@@ -405,7 +484,7 @@ namespace
                 }
             }
             const Rectangle force_rect{154, static_cast<float>(footer), 126, 34};
-            button(force_rect, "Hold to stop", !idle);
+            button(force_rect, "Hold to stop", !idle, false, "Hold for two seconds to forcibly terminate the session and its child processes.");
             if (interactive && !idle && CheckCollisionPointRec(GetMousePosition(), force_rect) &&
                 IsMouseButtonDown(MOUSE_BUTTON_LEFT))
             {
@@ -426,11 +505,12 @@ namespace
             {
                 m_force_start = -1.0;
             }
-            if (button({288, static_cast<float>(footer), 126, 34}, "Save settings", idle))
+            if (button({288, static_cast<float>(footer), 126, 34}, "Save settings", idle, false, "Save native launcher settings without changing the Python settings file."))
             {
                 m_status = save_settings() ? "Settings saved." : "Could not save settings.";
             }
             clipped_text(m_status, 426, footer + 8, width - 446, 25, 16, ink);
+            draw_tip(width, height);
             accept_ui_input = true;
         }
 
@@ -610,30 +690,35 @@ namespace
             for (int i = 0; i < 6; ++i)
             {
                 if (button({20.0f + static_cast<float>(i * 93), 453, 85, 33},
-                           aspects[i], live_presentation, m_aspect == aspects[i]))
+                           aspects[i], live_presentation, m_aspect == aspects[i],
+                           "Choose the display aspect ratio. This changes presentation, not the guest camera."))
                 {
                     m_aspect = aspects[i];
                 }
             }
-            if (button({20, 496, 140, 34}, ("Scale " + std::to_string(m_scale) + "x").c_str(), idle))
+            if (button({20, 496, 140, 34}, ("Scale " + std::to_string(m_scale) + "x").c_str(), idle, false,
+                       "Cycle the internal rendering scale from 1x to 4x. Higher scales increase GPU work."))
             {
                 m_scale = m_scale % 4 + 1;
             }
-            if (button({168, 496, 170, 34}, m_upscale ? "Scale2x: On" : "Scale2x: Off", idle))
+            if (button({168, 496, 170, 34}, m_upscale ? "Scale2x: On" : "Scale2x: Off", idle, false,
+                       "Enable or disable Scale2x texture upscaling on the next launch."))
             {
                 m_upscale = !m_upscale;
             }
             constexpr const char* modes[] = {"Auto", "Off", "Weave TFF", "Weave BFF", "Bob TFF",
                 "Bob BFF", "Blend TFF", "Blend BFF", "Adaptive TFF", "Adaptive BFF"};
-            if (button({346, 496, 230, 34}, (std::string("Deinterlace: ") + modes[m_deinterlace]).c_str(), live_presentation))
+            if (button({346, 496, 230, 34}, (std::string("Deinterlace: ") + modes[m_deinterlace]).c_str(), live_presentation, false,
+                       "Cycle the deinterlacing method. TFF and BFF select field order. Can change during graphical sessions."))
             {
                 m_deinterlace = (m_deinterlace + 1) % 10;
             }
-            if (button({20, 550, 220, 34}, "Import Python settings", idle))
+            if (button({20, 550, 220, 34}, "Import Python settings", idle, false, "Copy supported settings from the Python launcher. Its JSON is not modified."))
             {
                 import_settings();
             }
-            if (button({248, 550, 240, 34}, m_embed ? "Embedded game: On" : "Embedded game: Off", idle))
+            if (button({248, 550, 240, 34}, m_embed ? "Embedded game: On" : "Embedded game: Off", idle, false,
+                       "Host the game in the Game view tab rather than in a separate window."))
             {
                 m_embed = !m_embed;
             }
@@ -647,9 +732,16 @@ namespace
         void path_edit(const char* label, std::string& value, int id, int y, int width,
                        bool idle, bool directory)
         {
-            edit(label, value, id, y, width, idle);
+            constexpr const char* path_help[] = {
+                "Python executable used by the launcher backend.",
+                "Extracted PS2 disc directory containing SYSTEM.CNF and the boot ELF.",
+                "Directory containing PNACH patch files.",
+                "Native EE game runner executable.",
+                "Native LLVM ORC JIT bridge library.",
+                "Optional memory card image used by the session."};
+            edit(label, value, id, y, width, idle, 170, path_help[id]);
             if (button({static_cast<float>(198 + width), static_cast<float>(y), 112, 29},
-                       "Browse...", idle))
+                       "Browse...", idle, false, directory ? "Choose a directory." : "Choose a file."))
             {
                 if (const auto result = launcher::browse_path(GetWindowHandle(), directory, value))
                 {
@@ -662,7 +754,8 @@ namespace
         void draw_game_view(int width, int footer)
         {
             if (button({20, 125, 150, 32}, m_viewport.fullscreen() ? "Restore window" : "Fullscreen",
-                       m_running && m_session_embedded && m_viewport.connected()))
+                       m_running && m_session_embedded && m_viewport.connected(), false,
+                       "Toggle fullscreen for the embedded game. F11 is the keyboard shortcut."))
             {
                 m_fullscreen_requested = true;
             }
@@ -677,23 +770,28 @@ namespace
 
         void draw_patches(int width, int footer, bool idle)
         {
-            if (button({20, 125, 155, 33}, "Refresh patches", idle))
+            if (button({20, 125, 155, 33}, "Refresh patches", idle, false, "Read and validate the patch catalogue for the selected disc and PNACH directory."))
             {
                 refresh();
             }
-            if (button({183, 125, 150, 33}, "Unpatched", idle, m_selected < 0 && m_saved_groups.empty()))
+            if (button({183, 125, 150, 33}, "Unpatched", idle, m_selected < 0 && m_saved_groups.empty(), "Clear the entire boot patch selection."))
             {
                 m_selected = -1;
                 m_saved_groups.clear();
                 m_saved_key.clear();
             }
-            if (button({348, 125, 220, 33}, patch_mode_labels[m_patch_mode], idle))
+            constexpr const char* mode_help[] = {
+                "Hybrid JIT: executable and mixed patches, with native ORC dispatch.",
+                "Sparse AOT: executable-only patch overlay over original AOT.",
+                "Authenticated: verified runtime pair or RAM-only selection.",
+                "Optimized (retained): existing optimized executable and RAM selection; requires a memory card."};
+            if (button({348, 125, 220, 33}, patch_mode_labels[m_patch_mode], idle, false, mode_help[m_patch_mode]))
             {
                 m_patch_mode = (m_patch_mode + 1) % 4;
             }
             if (button({576, 125, 280, 33},
                        m_prepare_missing ? "Prepare missing pair: On" : "Prepare missing pair: Off",
-                       idle && m_patch_mode == 2))
+                       idle && m_patch_mode == 2, false, "Allow Authenticated mode to prepare a missing executable runtime pair."))
             {
                 m_prepare_missing = !m_prepare_missing;
             }
@@ -754,6 +852,7 @@ namespace
                 clipped_text(group.aspect, aspect_x, row_y + 5, 75, 24, 16, color);
                 const auto description = m_running ? (m_live.active() ? m_live.reason(group.name) :
                     std::string("Restart required")) : group.description;
+                offer_tip(rect, group.name, group.name + (description.empty() ? "" : ": " + description));
                 clipped_text(description, description_x, row_y + 5, width - description_x - 25,
                               24, 16, color);
                 if (accept_ui_input && hover && available && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
@@ -813,7 +912,7 @@ namespace
             {
                 const auto label = speeds[i] == 0 ? std::string("Unlimited") : std::to_string(speeds[i]) + "%";
                 if (button({20.0f + static_cast<float>(i * 122), 164, 114, 34},
-                           label.c_str(), idle, m_speed == speeds[i]))
+                           label.c_str(), idle, m_speed == speeds[i], "Set the unpatched guest speed limit; Unlimited removes the limiter."))
                 {
                     m_speed = speeds[i];
                 }
@@ -821,29 +920,30 @@ namespace
             draw_text("Speed applies to unpatched replay. Hybrid JIT retains its authenticated unlimited mode.",
                       20, 210, 16, muted);
             draw_text("Ordinary JIT discovery budget", 20, 257, 18, ink);
-            if (button({20, 290, 45, 34}, "-", idle))
+            if (button({20, 290, 45, 34}, "-", idle, false, "Reduce the ordinary discovery budget by eight. Zero disables ordinary discovery."))
             {
                 m_discovery = std::max(0, m_discovery - 8);
             }
             draw_text(std::to_string(m_discovery).c_str(), 84, 297, 20, ink);
-            if (button({150, 290, 45, 34}, "+", idle))
+            if (button({150, 290, 45, 34}, "+", idle, false, "Increase the ordinary discovery budget by eight."))
             {
                 m_discovery = std::min(128, m_discovery + 8);
             }
-            if (button({203, 290, 90, 34}, "Maximum", idle))
+            if (button({203, 290, 90, 34}, "Maximum", idle, false, "Set the ordinary discovery budget to 128."))
             {
                 m_discovery = 128;
             }
             if (button({20, 346, 345, 34},
-                       m_idle_skip ? "Accelerate AOT polling: On" : "Accelerate AOT polling: Off", idle))
+                       m_idle_skip ? "Accelerate AOT polling: On" : "Accelerate AOT polling: Off", idle, false,
+                       "Skip supported idle polling loops in authenticated AOT sessions."))
             {
                 m_idle_skip = !m_idle_skip;
             }
             draw_text("Scheduled patch toggles (comma-separated VBlank fields)", 20, 405, 16, muted);
             edit("Executable toggle fields", m_runtime_options.at("hybrid_toggle"), 200, 438,
-                 GetScreenWidth() - 280, idle, 240);
+                 GetScreenWidth() - 280, idle, 240, "Comma-separated VBlank fields for executable patch toggles; strictly increasing, 2 or greater.");
             edit("RAM toggle fields", m_runtime_options.at("hybrid_data_toggle"), 201, 478,
-                 GetScreenWidth() - 280, idle, 240);
+                 GetScreenWidth() - 280, idle, 240, "Comma-separated VBlank fields for RAM patch toggles; strictly increasing, 2 or greater.");
             draw_text("Scheduled toggles require an eligible selection and zero discovery.",
                       20, 524, 16, muted);
         }
@@ -931,6 +1031,8 @@ namespace
                 }
                 const int y = top + row * 38;
                 auto& value = m_runtime_options.at(option.key);
+                offer_tip({20, static_cast<float>(y), static_cast<float>(width - 40), 29},
+                          option.key, option.help);
                 const auto kind = option.kind;
                 using enum launcher::e_runtime_option;
                 if (kind == toggle || kind == session || kind == pad)
@@ -1026,39 +1128,39 @@ namespace
         void draw_direct(int width, int footer, bool idle)
         {
             draw_text("Direct command", 20, 125, 22, ink);
-            if (button({240, 125, 220, 32}, direct_tools[m_direct_tool], idle))
+            if (button({240, 125, 220, 32}, direct_tools[m_direct_tool], idle, false, "Cycle between Boot session, Python game runner and native runner."))
             {
                 m_direct_tool = (m_direct_tool + 1) % 3;
                 m_direct_scroll = 0;
                 m_focus = -1;
                 m_direct_preview.clear();
             }
-            if (button({468, 125, 135, 32}, "Load defaults", idle))
+            if (button({468, 125, 135, 32}, "Load defaults", idle, false, "Replace the current tool arguments with resolved launch defaults."))
             {
                 request_direct(1);
             }
-            if (button({611, 125, 115, 32}, "Tool help", idle))
+            if (button({611, 125, 115, 32}, "Tool help", idle, false, "Run the selected tool with --help; view its output in Output."))
             {
                 m_direct_help_requested = true;
             }
-            if (button({734, 125, 110, 32}, "Preview", idle))
+            if (button({734, 125, 110, 32}, "Preview", idle, false, "Resolve the exact command without launching the game."))
             {
                 request_direct(2);
             }
             const bool preview = !m_direct_preview.empty() && m_direct_preview_key == direct_key();
-            if (button({852, 125, 108, 32}, "Copy", idle && preview))
+            if (button({852, 125, 108, 32}, "Copy", idle && preview, false, "Copy the current resolved command to the clipboard."))
             {
                 SetClipboardText(m_direct_preview.c_str());
                 m_status = "Direct invocation copied.";
             }
             auto& args = m_direct_args[static_cast<std::size_t>(m_direct_tool)];
-            if (button({20, 168, 125, 30}, "Add argument", idle && args.size() < 256))
+            if (button({20, 168, 125, 30}, "Add argument", idle && args.size() < 256, false, "Append one literal argv element."))
             {
                 args.emplace_back();
                 m_direct_scroll = static_cast<int>(args.size());
                 m_focus = -1;
             }
-            if (button({153, 168, 125, 30}, "Paste lines", idle && args.size() < 256))
+            if (button({153, 168, 125, 30}, "Paste lines", idle && args.size() < 256, false, "Append each nonempty clipboard line as one literal argument."))
             {
                 if (const char* clipboard = GetClipboardText())
                 {
@@ -1103,8 +1205,8 @@ namespace
             {
                 const int y = top + (i - m_direct_scroll) * 36;
                 const auto label = "Argument " + std::to_string(i + 1);
-                edit(label.c_str(), args[static_cast<std::size_t>(i)], 500 + i, y, width - 280, idle);
-                if (button({static_cast<float>(width - 82), static_cast<float>(y), 62, 29}, "Remove", idle))
+                edit(label.c_str(), args[static_cast<std::size_t>(i)], 500 + i, y, width - 280, idle, 170, "One literal argument, including spaces; no shell expansion.");
+                if (button({static_cast<float>(width - 82), static_cast<float>(y), 62, 29}, "Remove", idle, false, "Remove this argument from the invocation."))
                 {
                     args.erase(args.begin() + i);
                     m_focus = -1;
@@ -1326,11 +1428,13 @@ namespace
         }
 
         void edit(const char* label, std::string& value, int id, int y, int width, bool enabled,
-                  int label_width = 170)
+                  int label_width = 170, std::string_view help = {})
         {
             clipped_text(label, 20, y + 7, label_width - 8, 24, 16, muted);
             const Rectangle rect{static_cast<float>(20 + label_width), static_cast<float>(y),
                                  static_cast<float>(width), 29};
+            offer_tip({20, static_cast<float>(y), static_cast<float>(label_width + width), 29},
+                      label, help);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
             if (accept_ui_input && enabled && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
@@ -1693,11 +1797,11 @@ namespace
             }
             const float fx = static_cast<float>(x), fy = static_cast<float>(y);
             if (button({fx, fy, 155, 30}, m_log_follow ? "Follow output: On" : "Follow output: Off",
-                       true, m_log_follow))
+                       true, m_log_follow, "Automatically scroll to the newest output."))
             {
                 m_log_follow = !m_log_follow;
             }
-            if (button({fx + 163, fy, 85, 30}, "Latest"))
+            if (button({fx + 163, fy, 85, 30}, "Latest", true, false, "Jump to the newest output and enable follow mode."))
             {
                 m_log_follow = true;
             }
