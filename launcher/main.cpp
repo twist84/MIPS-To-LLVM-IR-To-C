@@ -862,7 +862,7 @@ namespace
             scroll = std::clamp(scroll, 0, maximum);
             const auto position = std::to_string(scroll + 1) + "-" +
                 std::to_string(std::min(count, scroll + visible)) + " / " + std::to_string(count);
-            draw_text(position, width - 250, 132, 16, muted);
+            draw_text(position.c_str(), width - 250, 132, 16, muted);
             int index = 0;
             int id = 300;
             for (const auto& option : launcher::runtime_options)
