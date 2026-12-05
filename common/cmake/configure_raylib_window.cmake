@@ -54,6 +54,16 @@ function(mips_configure_raylib_window source binary)
         SUPPORT_FILEFORMAT_FLAC
         SUPPORT_FILEFORMAT_XM
         SUPPORT_FILEFORMAT_MOD)
+    if(MIPS_BUILD_RAYLIB_LAUNCHER)
+        # Only the optional launcher needs raylib's basic shapes and font.
+        # The game runner continues to render through native WebGPU.
+        list(REMOVE_ITEM disabled_features SUPPORT_MODULE_RSHAPES SUPPORT_DEFAULT_FONT
+             SUPPORT_FONT_ATLAS_WHITE_REC SUPPORT_FILEFORMAT_TTF)
+        foreach(feature IN ITEMS SUPPORT_MODULE_RSHAPES SUPPORT_DEFAULT_FONT
+                                 SUPPORT_FONT_ATLAS_WHITE_REC SUPPORT_FILEFORMAT_TTF)
+            set(${feature} ON CACHE BOOL "Native launcher UI support" FORCE)
+        endforeach()
+    endif()
     foreach(feature IN LISTS disabled_features)
         # FORCE also migrates existing build/CMakeCache.txt configurations.
         set(${feature} OFF CACHE BOOL "Unused by the native WebGPU window" FORCE)
@@ -76,6 +86,8 @@ function(mips_configure_raylib_window source binary)
     # Do not edit fetched sources or silence unrelated diagnostics.
     set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
     add_subdirectory("${source}" "${binary}" SYSTEM)
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/guard_glfw_active_window.cmake")
+    mips_guard_glfw_active_window("${source}" "${binary}")
 
     # wgpu-native can link the User32 CloseWindow import alongside raylib.
     # Rename the raylib definition and its declaration in win32_window.cpp.

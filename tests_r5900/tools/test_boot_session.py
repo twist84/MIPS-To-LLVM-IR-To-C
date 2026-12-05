@@ -429,6 +429,24 @@ def test_windows_launcher_preserves_guest_cache():
     )
 
 
+def test_sampled_guest_speed():
+    report = {"schema": "ee-game-run-report-v1", "snapshot_kind": "in_progress",
+              "ee_cycle_source": "validated_r5900", "ee_cycles": 294_912_000,
+              "timing_observer_failed": False}
+    first = SESSION.report_speed_sample(report, 1_000_000_000)
+    second = SESSION.report_speed_sample(
+        dict(report, ee_cycles=294_912_000 * 3), 5_000_000_000)
+    assert SESSION.sampled_guest_speed(first, second) == 50
+    assert SESSION.sampled_guest_speed(first, first) is None
+    assert SESSION.sampled_guest_speed(second, first) is None
+    assert SESSION.sampled_guest_speed(first, (5_000_000_000, 0, first[2])) is None
+    assert SESSION.sampled_guest_speed(first, (5_000_000_000, second[1],
+                                                "reference_compatibility")) is None
+    assert SESSION.report_speed_sample(dict(report, snapshot_kind="stopped"), 0) is None
+    assert SESSION.report_speed_sample(dict(report, ee_cycle_source="unavailable"), 0) is None
+    assert SESSION.report_speed_sample(dict(report, timing_observer_failed=True), 0) is None
+
+
 def test_clean_ctrl_c_cancellation():
     # The real subprocess.run implementation kills its direct child when
     # KeyboardInterrupt propagates out of communicate(). The orchestration
@@ -719,6 +737,7 @@ def test_pcsx2_elf_output_identity():
 
 
 def main():
+    test_sampled_guest_speed()
     test_pcsx2_elf_output_identity()
     test_replay_provenance()
     # Independent phase limits, legacy fallback, and quick probe routing.

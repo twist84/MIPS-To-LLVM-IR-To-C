@@ -212,6 +212,9 @@ bool c_win32_window::open(int initial_width, int initial_height,
     if (parent_handle != nullptr)
     {
         HWND child_handle = static_cast<HWND>(hwnd);
+        std::fprintf(stderr, "raylib: attaching embedded child %p to parent %p\n",
+            static_cast<void*>(child_handle), static_cast<void*>(parent_handle));
+        std::fflush(stderr);
         const LONG_PTR style = GetWindowLongPtrW(
             child_handle, GWL_STYLE);
         SetWindowLongPtrW(
@@ -220,6 +223,8 @@ bool c_win32_window::open(int initial_width, int initial_height,
                 WS_POPUP | WS_CAPTION | WS_THICKFRAME |
                 WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU))) |
                 WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS);
+        std::fprintf(stderr, "raylib: embedded style prepared; calling SetParent\n");
+        std::fflush(stderr);
         SetLastError(ERROR_SUCCESS);
         const HWND old_parent = SetParent(child_handle, parent_handle);
         if (old_parent == nullptr && GetLastError() != ERROR_SUCCESS)
@@ -229,6 +234,8 @@ bool c_win32_window::open(int initial_width, int initial_height,
             mips_raylib_close_window();
             return false;
         }
+        std::fprintf(stderr, "raylib: SetParent succeeded; sizing child\n");
+        std::fflush(stderr);
         RECT parent_rect{};
         if (!GetClientRect(parent_handle, &parent_rect) ||
             !SetWindowPos(
@@ -242,6 +249,8 @@ bool c_win32_window::open(int initial_width, int initial_height,
             mips_raylib_close_window();
             return false;
         }
+        std::fprintf(stderr, "raylib: embedded child sized; registering mailbox\n");
+        std::fflush(stderr);
         m_parent_window_handle = parent_handle;
         m_embedded_style = GetWindowLongPtrW(child_handle, GWL_STYLE);
         m_fullscreen_request = 0;
@@ -260,6 +269,8 @@ bool c_win32_window::open(int initial_width, int initial_height,
             close();
             return false;
         }
+        std::fprintf(stderr, "raylib: embedded child ready\n");
+        std::fflush(stderr);
     }
     else if (m_aspect.m_fit != nullptr)
     {

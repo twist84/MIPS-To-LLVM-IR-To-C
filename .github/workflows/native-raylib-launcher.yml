@@ -1,0 +1,39 @@
+name: Native raylib launcher
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: GPU
+  windows:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-msvc
+      - uses: ./.github/actions/setup-cmake
+      - name: Configure native launcher
+        run: cmake -S . -B build-launcher -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_RAYLIB_LAUNCHER=ON -DEE_ENABLE_WEBGPU=ON -DEE_ENABLE_RAYLIB_WINDOW=ON
+      - name: Build native launcher and protocol tests
+        run: cmake --build build-launcher --target ps2_launcher ps2_launcher_protocol_test --parallel 2
+      - name: Test native launcher transport
+        run: |
+          ctest --test-dir build-launcher -R '^ps2_launcher_protocol$' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests_r5900/tools/test_native_launcher_backend.py
