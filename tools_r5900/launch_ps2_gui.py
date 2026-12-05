@@ -16,7 +16,7 @@ from ps2_launcher_options import (SESSION_MODES, PAD_PROFILES, NUMERIC_SETTINGS,
                                   DIAGNOSTIC_SETTINGS, RUNTIME_SETTINGS, RUNTIME_GATED_FIELDS,
                                   PAD_BUTTONS, parse_hybrid_fields, configure_unpatched_jit,
                                   validate_pad_script, runtime_overrides, prepare_runtime_outputs,
-                                  diagnostic_overrides, launcher_options)
+                                  diagnostic_overrides, launcher_options, direct_command, direct_tool_defaults)
 from ps2_patch_catalogue import (CONSOLIDATED_VIDEO_GROUPS, incompatible_video_groups, inspect_catalogue,
                                  preview_selection, sanitize_selections)
 from r5900_layout import game_directory, game_runtime_dir
@@ -362,73 +362,7 @@ def default_settings():
 
 
 def batch_tool_defaults(disc):
-    """Map the batch launcher's full-replay defaults to each tool's CLI."""
-    numeric = default_settings()["numeric"]
-    disc = Path(disc).expanduser()
-    work = Path("generated") / "<ELF_ID>" / "ee"
-    session = Path("runtime") / "<ELF_ID>"
-    try:
-        elf = resolve_boot_elf(disc)
-        work = game_directory(elf) / "ee"
-        session = game_runtime_dir(work)
-    except (OSError, ValueError):
-        pass
-    common = {
-        "--disc-folder": str(disc),
-        "--report": str(session / "first-boot.json"),
-        "--gs-snapshot": str(session / "gs-display.ppm"),
-        "--gs-upload-snapshot": str(session / "gs-upload.ppm"),
-        "--gs-webgpu-snapshot": str(session / "gs-webgpu.ppm"),
-        "--gs-webgpu-window": True,
-        "--max-dispatches": numeric["MAX_REPLAY_DISPATCHES"],
-        "--loop-budget": "1000000",
-        "--loop-yield-resumes": numeric["LOOP_YIELD_RESUMES"],
-        "--sif-poll-limit": numeric["SIF_POLL_LIMIT"],
-        "--hle-startup": True,
-        "--kseg-ram": True,
-    }
-    try:
-        common["elf"] = str(resolve_boot_elf(disc))
-    except (OSError, ValueError):
-        pass
-    python_defaults = {
-        **common,
-        "--build-dir": "build",
-        "--config": "Release",
-        "--work-dir": str(work),
-        "--emit-jobs": numeric["EMIT_JOBS"] or str(min(32, os.cpu_count() or 8)),
-        "--emit-opt": "0",
-        "--functions": "all",
-        "--timeout-seconds": numeric["BOOT_TIMEOUT_SECONDS"],
-    }
-    defaults = {
-        "Boot session": {
-            **python_defaults,
-            "--disc-root": str(disc),
-            "--expansion-passes": numeric["EXPANSION_PASSES"],
-            "--expansion-per-pass": numeric["EXPANSION_PER_PASS"],
-            "--replay-after-expand": False,
-            "--live-full-relink": False,
-            "--ll-progress": True,
-        },
-        "Game runner (Python)": {
-            **python_defaults,
-            "--auto-expand": numeric["EXPANSION_PER_PASS"],
-            "--replay-after-expand": False,
-            "--live-full-relink": False,
-            "--trace": True,
-        },
-        "Native runner": {
-            **common,
-            "library": str(work / "game-translated.dll"),
-            "--trace": True,
-        },
-    }
-    for tool, values in defaults.items():
-        for option in TOOL_OPTIONS[tool]["Trace"]:
-            if option.kind != "flag":
-                values[option.name] = option.default
-    return defaults
+    return direct_tool_defaults(disc, default_settings()["numeric"])
 
 
 def load_settings(path):
@@ -532,21 +466,6 @@ def configure_game_window_environment(env, parent_handle=None):
         if isinstance(parent_handle, bool) or not isinstance(parent_handle, int) or parent_handle <= 0:
             raise ValueError("Game window parent must be a valid Win32 HWND.")
         env["PS2_GS_PARENT_HWND"] = str(parent_handle)
-
-
-def direct_command(tool, executable, arguments, help_only=False):
-    if tool == "Native runner":
-        path = Path(executable).expanduser().resolve()
-        if not path.is_file():
-            raise ValueError("Choose an existing native runner executable.")
-        command = [str(path)]
-    else:
-        script = "run_boot_session.py" if tool == "Boot session" else "run_game.py"
-        command = [sys.executable, str(ROOT / "tools_r5900" / script)]
-    if help_only:
-        return command + ["--help"]
-    # One argument per line keeps Windows paths and whitespace literal.
-    return command + arguments
 
 
 def write_presentation_setting(path, value):

@@ -29,6 +29,7 @@ namespace
     constexpr Color muted{160, 173, 189, 255};
     constexpr Color accent{65, 132, 224, 255};
 
+    constexpr const char* direct_tools[] = {"Boot session", "Game runner (Python)", "Native runner"};
     constexpr const char* patch_modes[] = {"hybrid-jit", "sparse-aot", "authenticated", "optimized"};
     constexpr const char* patch_mode_labels[] = {"Hybrid JIT", "Sparse AOT", "Authenticated", "Optimized (retained)"};
 
@@ -197,6 +198,32 @@ namespace
                         m_status = "Settings import refused; see output.";
                     }
                 }
+                else if (m_direct_pending != 0)
+                {
+                    std::ifstream input(m_direct_path, std::ios::binary);
+                    const auto result = *code == 0 ? launcher::parse_direct_transport(input) : std::nullopt;
+                    if (result && m_direct_pending == 1)
+                    {
+                        m_direct_args[static_cast<std::size_t>(m_direct_tool)] = *result;
+                        m_direct_scroll = 0;
+                        m_direct_preview.clear();
+                        m_status = "Direct defaults loaded.";
+                    }
+                    else if (result && m_direct_pending == 2 && result->size() == 1)
+                    {
+                        m_direct_preview = result->front();
+                        m_direct_preview_key = direct_key();
+                        m_direct_preview_offset = 0;
+                        m_status = "Direct invocation ready to copy.";
+                    }
+                    else
+                    {
+                        open_log(m_direct_path);
+                        m_tab = 4;
+                        m_status = "Direct request refused; see Output.";
+                    }
+                    m_direct_pending = 0;
+                }
                 else if (m_refreshing)
                 {
                     std::ifstream input(m_catalogue_path);
@@ -235,6 +262,8 @@ namespace
                 {
                     m_running = false;
                     m_session_embedded = false;
+                    m_session_graphical = false;
+                    m_session_direct = false;
                     m_live.reset();
                     m_live_requested.clear();
                     m_viewport.reset();
@@ -243,6 +272,10 @@ namespace
             }
             if (m_running)
             {
+                if (m_session_graphical)
+                {
+                    update_presentation();
+                }
                 m_live.poll();
                 if (!m_live_requested.empty())
                 {
@@ -268,10 +301,22 @@ namespace
                     m_status = "Fullscreen request is unavailable or pending.";
                 }
             }
+            if (m_direct_help_requested)
+            {
+                m_direct_help_requested = false;
+                launch_direct(true);
+            }
             if (m_launch_requested)
             {
                 m_launch_requested = false;
-                launch();
+                if (m_tab == 7)
+                {
+                    launch_direct(false);
+                }
+                else
+                {
+                    launch();
+                }
             }
             update_log();
             layout_viewport();
@@ -304,10 +349,10 @@ namespace
             draw_text("Native PS2 Launcher", 20, 18, 26, ink);
             draw_text("Native frontend  |  raylib / WebGPU", 20, 50, 16, muted);
             constexpr const char* tabs[] = {"Game", "Game view", "Patches", "Performance",
-                                             "Runtime", "Diagnostics", "Output"};
-            constexpr int tab_ids[] = {0, 1, 2, 3, 5, 6, 4};
-            const float tab_width = static_cast<float>(width - 40) / 7.0f;
-            for (int i = 0; i < 7; ++i)
+                                             "Runtime", "Diagnostics", "Direct", "Output"};
+            constexpr int tab_ids[] = {0, 1, 2, 3, 5, 6, 7, 4};
+            const float tab_width = static_cast<float>(width - 40) / 8.0f;
+            for (int i = 0; i < 8; ++i)
             {
                 if (button({20.0f + static_cast<float>(i) * tab_width, 78, tab_width - 8.0f, 33},
                            tabs[i], true, m_tab == tab_ids[i]))
@@ -337,6 +382,10 @@ namespace
             else if (m_tab == 5 || m_tab == 6)
             {
                 draw_runtime_options(width, footer, idle, m_tab - 5);
+            }
+            else if (m_tab == 7)
+            {
+                draw_direct(width, footer, idle);
             }
             else
             {
@@ -556,11 +605,12 @@ namespace
             path_edit("ORC bridge", m_bridge, 4, 323, input_width, idle, false);
             path_edit("Memory card", m_card, 5, 363, input_width, idle, false);
             draw_text("Presentation", 20, 416, 22, ink);
+            const bool live_presentation = idle || (m_running && m_session_graphical);
             const char* aspects[] = {"4:3", "16:9", "21:9", "32:9", "native", "1:1"};
             for (int i = 0; i < 6; ++i)
             {
                 if (button({20.0f + static_cast<float>(i * 93), 453, 85, 33},
-                           aspects[i], idle, m_aspect == aspects[i]))
+                           aspects[i], live_presentation, m_aspect == aspects[i]))
                 {
                     m_aspect = aspects[i];
                 }
@@ -575,7 +625,7 @@ namespace
             }
             constexpr const char* modes[] = {"Auto", "Off", "Weave TFF", "Weave BFF", "Bob TFF",
                 "Bob BFF", "Blend TFF", "Blend BFF", "Adaptive TFF", "Adaptive BFF"};
-            if (button({346, 496, 230, 34}, (std::string("Deinterlace: ") + modes[m_deinterlace]).c_str(), idle))
+            if (button({346, 496, 230, 34}, (std::string("Deinterlace: ") + modes[m_deinterlace]).c_str(), live_presentation))
             {
                 m_deinterlace = (m_deinterlace + 1) % 10;
             }
@@ -648,7 +698,8 @@ namespace
                 m_prepare_missing = !m_prepare_missing;
             }
             const auto error = selection_error();
-            const auto summary = m_running && m_live.active() ? m_live.status() :
+            const auto summary = m_running && m_session_direct ? std::string("Direct session; launcher patches not applied") :
+                m_running && m_live.active() ? m_live.status() :
                 m_saved_groups.empty() ? std::string(runtime_enabled("unpatched_orc") ?
                     "Unpatched ORC JIT launch" : "Unpatched launch") :
                 std::to_string(m_saved_groups.size()) + " selected | " + patch_mode_labels[m_patch_mode] +
@@ -679,7 +730,8 @@ namespace
                 const Rectangle rect{20, static_cast<float>(row_y), static_cast<float>(width - 40), 29};
                 const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
                 const bool available = idle ? supported(group) : m_running && m_live.can_toggle(group.name);
-                const bool checked = m_running && m_live.active() ? m_live.checked(group.name) :
+                const bool checked = m_running && m_session_direct ? false :
+                    m_running && m_live.active() ? m_live.checked(group.name) :
                     m_saved_key == m_catalogue.key && is_selected(group.name);
                 if (checked || (hover && available))
                 {
@@ -934,6 +986,211 @@ namespace
             }
         }
 
+        std::string direct_key() const
+        {
+            return m_python + "\n" + m_runner + "\n" + std::to_string(m_direct_tool) + "\n" +
+                launcher::pack_names(m_direct_args[static_cast<std::size_t>(m_direct_tool)]);
+        }
+
+        std::vector<std::string> direct_command_args(const char* action, bool help = false) const
+        {
+            auto args = command(action);
+            args.insert(args.end(), {"--direct-tool", direct_tools[m_direct_tool], "--runner", m_runner});
+            if (help)
+            {
+                args.push_back("--direct-help");
+            }
+            else
+            {
+                for (const auto& value : m_direct_args[static_cast<std::size_t>(m_direct_tool)])
+                {
+                    if (!value.empty())
+                    {
+                        args.push_back("--direct-arg=" + value);
+                    }
+                }
+            }
+            return args;
+        }
+
+        void request_direct(int action)
+        {
+            const auto args = direct_command_args(action == 1 ? "direct-defaults" : "direct-preview");
+            if (m_process.start(args, m_direct_path, m_status))
+            {
+                m_direct_pending = action;
+                m_status = action == 1 ? "Resolving Direct defaults..." : "Building Direct invocation...";
+            }
+        }
+
+        void draw_direct(int width, int footer, bool idle)
+        {
+            draw_text("Direct command", 20, 125, 22, ink);
+            if (button({240, 125, 220, 32}, direct_tools[m_direct_tool], idle))
+            {
+                m_direct_tool = (m_direct_tool + 1) % 3;
+                m_direct_scroll = 0;
+                m_focus = -1;
+                m_direct_preview.clear();
+            }
+            if (button({468, 125, 135, 32}, "Load defaults", idle))
+            {
+                request_direct(1);
+            }
+            if (button({611, 125, 115, 32}, "Tool help", idle))
+            {
+                m_direct_help_requested = true;
+            }
+            if (button({734, 125, 110, 32}, "Preview", idle))
+            {
+                request_direct(2);
+            }
+            const bool preview = !m_direct_preview.empty() && m_direct_preview_key == direct_key();
+            if (button({852, 125, 108, 32}, "Copy", idle && preview))
+            {
+                SetClipboardText(m_direct_preview.c_str());
+                m_status = "Direct invocation copied.";
+            }
+            auto& args = m_direct_args[static_cast<std::size_t>(m_direct_tool)];
+            if (button({20, 168, 125, 30}, "Add argument", idle && args.size() < 256))
+            {
+                args.emplace_back();
+                m_direct_scroll = static_cast<int>(args.size());
+                m_focus = -1;
+            }
+            if (button({153, 168, 125, 30}, "Paste lines", idle && args.size() < 256))
+            {
+                if (const char* clipboard = GetClipboardText())
+                {
+                    std::istringstream input(clipboard);
+                    for (std::string line; std::getline(input, line) && args.size() < 256;)
+                    {
+                        if (!line.empty() && line.back() == '\r')
+                        {
+                            line.pop_back();
+                        }
+                        if (!line.empty() && line.size() <= 8192 &&
+                            line.find_first_of("\r\n\t") == std::string::npos)
+                        {
+                            args.push_back(line);
+                            if (launcher::pack_names(args).size() > 8192)
+                            {
+                                args.pop_back();
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            draw_text("One literal argument per row. The tool is executed without a shell.", 290, 176, 16, muted);
+            const int top = 210;
+            const int preview_y = footer - 88;
+            const int visible = std::max(1, (preview_y - top - 10) / 36);
+            const int count = static_cast<int>(args.size());
+            const int maximum = std::max(0, count - visible);
+            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
+                {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(preview_y - top)}))
+            {
+                const int wheel = static_cast<int>(GetMouseWheelMove());
+                if (wheel)
+                {
+                    m_direct_scroll -= wheel;
+                    m_focus = -1;
+                }
+            }
+            m_direct_scroll = std::clamp(m_direct_scroll, 0, maximum);
+            for (int i = m_direct_scroll; i < std::min(count, m_direct_scroll + visible); ++i)
+            {
+                const int y = top + (i - m_direct_scroll) * 36;
+                const auto label = "Argument " + std::to_string(i + 1);
+                edit(label.c_str(), args[static_cast<std::size_t>(i)], 500 + i, y, width - 280, idle);
+                if (button({static_cast<float>(width - 82), static_cast<float>(y), 62, 29}, "Remove", idle))
+                {
+                    args.erase(args.begin() + i);
+                    m_focus = -1;
+                    break;
+                }
+            }
+            const auto caption = std::to_string(args.size()) + " arguments | " +
+                (preview ? "Invocation preview (use arrows or Copy for the full command)" :
+                           "Preview is not current");
+            draw_text(caption.c_str(), 20, preview_y, 16, muted);
+            DrawRectangle(20, preview_y + 26, width - 40, 36, panel);
+            if (preview)
+            {
+                const auto end = m_direct_preview.size();
+                m_direct_preview_offset = std::min(m_direct_preview_offset, end);
+                if (button({static_cast<float>(width - 118), static_cast<float>(preview_y + 28), 42, 30},
+                           "<", m_direct_preview_offset > 0))
+                {
+                    auto offset = m_direct_preview_offset > 48 ? m_direct_preview_offset - 48 : 0;
+                    while (offset > 0 && offset < end &&
+                           (static_cast<unsigned char>(m_direct_preview[offset]) & 0xc0u) == 0x80u)
+                    {
+                        --offset;
+                    }
+                    m_direct_preview_offset = offset;
+                }
+                if (button({static_cast<float>(width - 70), static_cast<float>(preview_y + 28), 42, 30},
+                           ">", m_direct_preview_offset < end))
+                {
+                    auto offset = std::min(end, m_direct_preview_offset + 48);
+                    while (offset < end &&
+                           (static_cast<unsigned char>(m_direct_preview[offset]) & 0xc0u) == 0x80u)
+                    {
+                        ++offset;
+                    }
+                    m_direct_preview_offset = offset;
+                }
+                clipped_text(m_direct_preview.substr(m_direct_preview_offset), 28, preview_y + 33,
+                             width - 158, 25, 16, ink);
+            }
+        }
+
+        static std::string path_utf8(const std::filesystem::path& path)
+        {
+            const auto value = path.u8string();
+            return std::string(value.begin(), value.end());
+        }
+
+        bool publish_presentation(const std::filesystem::path& destination, const std::string& value)
+        {
+            auto temporary = destination;
+            temporary += ".tmp";
+            std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+            output << value;
+            output.close();
+            return output && launcher::replace_file(temporary, destination);
+        }
+
+        void update_presentation()
+        {
+            if (m_aspect != m_published_aspect)
+            {
+                if (publish_presentation(m_aspect_path, m_aspect))
+                {
+                    m_published_aspect = m_aspect;
+                }
+                else
+                {
+                    m_aspect = m_published_aspect;
+                    m_status = "Could not publish aspect change.";
+                }
+            }
+            if (m_deinterlace != m_published_deinterlace)
+            {
+                if (publish_presentation(m_deinterlace_path, std::to_string(m_deinterlace)))
+                {
+                    m_published_deinterlace = m_deinterlace;
+                }
+                else
+                {
+                    m_deinterlace = m_published_deinterlace;
+                    m_status = "Could not publish deinterlace change.";
+                }
+            }
+        }
+
         void apply_settings(const launcher::t_settings& settings)
         {
             const auto read = [&](const char* key, std::string& value)
@@ -944,6 +1201,21 @@ namespace
                 }
             };
             m_runtime_options = launcher::restore_runtime_settings(settings);
+            m_direct_tool = launcher::bounded_setting(settings, "direct_tool", 0, 0, 2);
+            for (std::size_t i = 0; i < m_direct_args.size(); ++i)
+            {
+                m_direct_args[i].clear();
+                if (const auto found = settings.find("direct_argv_" + std::to_string(i)); found != settings.end())
+                {
+                    if (const auto values = launcher::unpack_names(found->second, false, false);
+                        values && values->size() <= 256)
+                    {
+                        m_direct_args[i] = *values;
+                    }
+                }
+            }
+            m_direct_preview.clear();
+            m_direct_scroll = 0;
             read("python", m_python);
             read("disc", m_disc);
             read("patch", m_patch);
@@ -1020,6 +1292,16 @@ namespace
                 {"patch_mode", patch_modes[m_patch_mode]}, {"prepare_missing", std::to_string(m_prepare_missing)},
                 {"embed", std::to_string(m_embed)}};
             settings.insert(m_runtime_options.begin(), m_runtime_options.end());
+            settings.emplace("direct_tool", std::to_string(m_direct_tool));
+            for (std::size_t i = 0; i < m_direct_args.size(); ++i)
+            {
+                const auto argv = launcher::pack_names(m_direct_args[i]);
+                if (argv.size() > 8192)
+                {
+                    return false;
+                }
+                settings.emplace("direct_argv_" + std::to_string(i), argv);
+            }
             const auto temporary = m_session_dir / "settings.tmp";
             {
                 std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
@@ -1192,15 +1474,49 @@ namespace
                     args.insert(args.end(), {"--bridge", m_bridge});
                 }
             }
+            const auto& mode = m_runtime_options.at("session_mode");
+            const bool graphical = !m_saved_groups.empty() ||
+                (runtime_enabled("window") && (mode == "Full replay" || mode == "Automatic"));
+            start_session(std::move(args), graphical, false);
+        }
+
+        void launch_direct(bool help)
+        {
+            auto args = direct_command_args("direct-launch", help);
+            const auto& values = m_direct_args[static_cast<std::size_t>(m_direct_tool)];
+            const bool graphical = !help && launcher::contains_name(values, "--gs-webgpu-window");
+            args.insert(args.end(), {"--aspect", m_aspect, "--deinterlace", std::to_string(m_deinterlace),
+                "--scale", std::to_string(m_scale), "--texture-upscale", m_upscale ? "2" : "0"});
+            if (!help && !m_card.empty())
+            {
+                args.insert(args.end(), {"--memcard", m_card});
+            }
+            start_session(std::move(args), graphical, true);
+        }
+
+        void start_session(std::vector<std::string> args, bool graphical, bool direct)
+        {
             if (!save_settings())
             {
                 m_status = "Could not save settings; launch refused.";
                 return;
             }
-            const auto& mode = m_runtime_options.at("session_mode");
-            const bool graphical = !m_saved_groups.empty() ||
-                (runtime_enabled("window") && (mode == "Full replay" || mode == "Automatic"));
             m_session_embedded = m_embed && graphical;
+            m_session_graphical = graphical;
+            m_session_direct = direct;
+            if (graphical)
+            {
+                if (!publish_presentation(m_aspect_path, m_aspect) ||
+                    !publish_presentation(m_deinterlace_path, std::to_string(m_deinterlace)))
+                {
+                    m_status = "Cannot prepare presentation settings.";
+                    return;
+                }
+                m_published_aspect = m_aspect;
+                m_published_deinterlace = m_deinterlace;
+                args.insert(args.end(), {"--aspect-file", path_utf8(m_aspect_path),
+                    "--deinterlace-file", path_utf8(m_deinterlace_path)});
+            }
             if (m_session_embedded)
             {
                 if (!m_viewport.ready())
@@ -1223,7 +1539,7 @@ namespace
             }
             m_live.reset();
             m_live_requested.clear();
-            if (live_eligible())
+            if (!direct && live_eligible())
             {
                 if (!m_live.begin(m_session_dir, m_saved_groups))
                 {
@@ -1485,6 +1801,9 @@ namespace
             std::to_string(launcher::process_id());
         const std::filesystem::path m_catalogue_path = m_session_dir / "catalogue.log";
         const std::filesystem::path m_import_path = m_session_dir / "import.log";
+        const std::filesystem::path m_direct_path = m_session_dir / "direct.log";
+        const std::filesystem::path m_aspect_path = m_session_dir / "aspect.mode";
+        const std::filesystem::path m_deinterlace_path = m_session_dir / "deinterlace.mode";
         std::filesystem::path m_log;
         launcher::c_log_buffer m_log_buffer;
         std::streamoff m_log_offset{};
@@ -1508,6 +1827,17 @@ namespace
         bool m_importing{};
         bool m_embed = true;
         bool m_session_embedded{};
+        bool m_session_graphical{};
+        bool m_session_direct{};
+        std::string m_published_aspect;
+        int m_published_deinterlace{};
+        int m_direct_tool{};
+        int m_direct_pending{};
+        int m_direct_scroll{};
+        bool m_direct_help_requested{};
+        std::array<std::vector<std::string>, 3> m_direct_args;
+        std::string m_direct_preview, m_direct_preview_key;
+        std::size_t m_direct_preview_offset{};
         launcher::t_settings m_runtime_options = launcher::runtime_defaults();
         std::array<int, 2> m_runtime_scroll{};
         bool m_running{};

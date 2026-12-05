@@ -65,6 +65,15 @@ int main()
             return 1;
         }
     }
+    const std::vector<std::string> argv{"--trace", "--trace", "", "C:\\Games\\Test"};
+    const auto restored_argv = unpack_names(pack_names(argv), false, false);
+    std::istringstream direct("MIPS_DIRECT_ARGV_V1\r\n2d2d7472616365\r\nEND\r\n");
+    const auto direct_argv = parse_direct_transport(direct);
+    if (!restored_argv || *restored_argv != argv || !direct_argv ||
+        *direct_argv != std::vector<std::string>{"--trace"})
+    {
+        return 1;
+    }
     const t_settings saved{{"disc", "C:\\Games\\Test"}, {"scale", "4"}, {"empty", ""}};
     std::stringstream settings;
     write_settings(settings, saved);

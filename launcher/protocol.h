@@ -45,7 +45,8 @@ namespace launcher
         return result;
     }
 
-    inline std::optional<std::vector<std::string>> unpack_names(std::string_view value)
+    inline std::optional<std::vector<std::string>> unpack_names(std::string_view value,
+                                                               bool unique = true, bool nonempty = true)
     {
         std::vector<std::string> result;
         while (!value.empty())
@@ -59,8 +60,8 @@ namespace launcher
             const auto end = value.data() + colon;
             const auto count = std::from_chars(value.data(), end, length);
             value.remove_prefix(colon + 1);
-            if (count.ec != std::errc{} || count.ptr != end || !length ||
-                length > value.size() || contains_name(result, value.substr(0, length)))
+            if (count.ec != std::errc{} || count.ptr != end || (nonempty && !length) ||
+                length > value.size() || (unique && contains_name(result, value.substr(0, length))))
             {
                 return std::nullopt;
             }
@@ -127,6 +128,47 @@ namespace launcher
             result.push_back(static_cast<char>(byte));
         }
         return result;
+    }
+
+    inline std::optional<std::vector<std::string>> parse_direct_transport(std::istream& stream)
+    {
+        std::string line;
+        if (!std::getline(stream, line))
+        {
+            return std::nullopt;
+        }
+        if (!line.empty() && line.back() == '\r')
+        {
+            line.pop_back();
+        }
+        if (line != "MIPS_DIRECT_ARGV_V1")
+        {
+            return std::nullopt;
+        }
+        std::vector<std::string> result;
+        while (std::getline(stream, line))
+        {
+            if (!line.empty() && line.back() == '\r')
+            {
+                line.pop_back();
+            }
+            if (line == "END")
+            {
+                return stream.peek() == std::char_traits<char>::eof() ?
+                    std::optional<std::vector<std::string>>(std::move(result)) : std::nullopt;
+            }
+            if (line.size() > 65534 || result.size() >= 256)
+            {
+                return std::nullopt;
+            }
+            const auto value = decode_field(line);
+            if (!value)
+            {
+                return std::nullopt;
+            }
+            result.push_back(*value);
+        }
+        return std::nullopt;
     }
 
     inline std::optional<s_catalogue> parse_catalogue(std::istream& stream)

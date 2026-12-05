@@ -69,3 +69,17 @@ ORC JIT requires Full replay, the game window, cache-miss resume and fast overla
 Headless modes do not attach a renderer HWND. Patched modes retain the authenticated
 supervisor's runtime configuration. Scheduled patch toggles are available on the
 Performance tab and are incompatible with acknowledged live control.
+
+### Direct command and live presentation
+
+The Direct tab runs the existing Boot session, Python game runner or native runner
+using an editable literal argument vector. Load defaults derives the same batch
+paths and options used by the legacy launcher. Each tool retains its own argument
+list; Preview returns the actual Windows command line and Copy copies it intact.
+Tool help is routed through the normal process job and Output tab. Direct commands
+are launched without a shell; the legacy structured per-option forms are not yet
+ported, but all runner arguments can be entered explicitly.
+
+Graphical sessions expose live aspect and deinterlace settings through the existing
+atomic presentation files. Changes use the renderer's current polling interface;
+resolution scale and texture upscaling still require a new session.

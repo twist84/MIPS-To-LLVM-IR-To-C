@@ -20,7 +20,8 @@ from r5900_layout import WORKSPACE_DIR, game_directory, game_runtime_dir
 from ps2_launcher_options import (SESSION_MODES, PAD_PROFILES, NUMERIC_SETTINGS,
                                   DIAGNOSTIC_SETTINGS, RUNTIME_SETTINGS, RUNTIME_GATED_FIELDS,
                                   launcher_options, configure_unpatched_jit, prepare_runtime_outputs,
-                                  parse_hybrid_fields)
+                                  parse_hybrid_fields, direct_command, direct_tool_defaults, COMMAND_TOOLS)
+from ps2_direct_options import TOOL_OPTIONS, tool_arguments
 
 
 def field(value):
@@ -204,6 +205,68 @@ def unpatched_command(args, disc, elf, env):
     return ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", *flags]
 
 
+DIRECT_NUMERIC_DEFAULTS = {
+    "MAX_REPLAY_DISPATCHES": "6000000",
+    "BOOT_TIMEOUT_SECONDS": "600",
+    "EXPANSION_PASSES": "8",
+    "EXPANSION_PER_PASS": "128",
+    "EMIT_JOBS": "",
+    "SIF_POLL_LIMIT": "2048",
+    "LOOP_YIELD_RESUMES": "16",
+}
+
+
+def direct_defaults(disc, tool):
+    defaults = direct_tool_defaults(disc, DIRECT_NUMERIC_DEFAULTS)
+    return tool_arguments(tool, defaults[tool], "")
+
+
+def direct_transport(arguments):
+    yield "MIPS_DIRECT_ARGV_V1"
+    for arg in arguments:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in arg):
+            raise ValueError("Direct arguments must not contain control characters")
+        yield field(arg)
+    yield "END"
+
+
+def migrate_direct_options(saved, values):
+    tool = saved.get("tool")
+    if tool in COMMAND_TOOLS:
+        values["direct_tool"] = str(COMMAND_TOOLS.index(tool))
+    raw_tools = saved.get("tool_options")
+    if not isinstance(raw_tools, dict):
+        raw_tools = {}
+    extra = saved.get("arguments")
+    if not raw_tools and not isinstance(extra, str):
+        return
+    try:
+        defaults = direct_tool_defaults(Path(values.get("disc", "PS2_GAME")), DIRECT_NUMERIC_DEFAULTS)
+        for index, name in enumerate(COMMAND_TOOLS):
+            raw = raw_tools.get(name)
+            if not isinstance(raw, dict):
+                if name != tool or not isinstance(extra, str) or not extra.strip():
+                    continue
+                raw = {"extra": extra}
+                # Old manual argv already contains its own positionals.
+                for group in TOOL_OPTIONS[name].values():
+                    for option in group:
+                        raw[option.name] = False if option.kind == "flag" else ""
+            typed = {option.name: raw[option.name]
+                     for group in TOOL_OPTIONS[name].values() for option in group
+                     if type(raw.get(option.name)) is (bool if option.kind == "flag" else str)}
+            additional = raw.get("extra", "")
+            if not isinstance(additional, str):
+                additional = ""
+            argv = tool_arguments(name, {**defaults[name], **typed}, additional)
+            list(direct_transport(argv))
+            packed = pack_names(argv)
+            if len(argv) <= 256 and len(packed.encode("utf-8")) <= 8192:
+                values["direct_argv_" + str(index)] = packed
+    except (OSError, ValueError, TypeError, KeyError):
+        values["migration_note"] = "Some saved Direct arguments could not be migrated."
+
+
 def catalogue_lines(catalogue):
     boot_groups = {group.name for group in catalogue.patch.groups
                    if any(write.timing == 0 for write in group.writes)}
@@ -274,6 +337,7 @@ def legacy_settings_lines(saved):
         except (OSError, ValueError, KeyError, TypeError):
             values["migration_note"] = "Previous patch selection could not be verified."
     migrate_runtime_options(saved, values)
+    migrate_direct_options(saved, values)
     yield "MIPS_LAUNCHER_SETTINGS_V1"
     for key, value in values.items():
         yield key + "\t" + field(value)
@@ -287,7 +351,7 @@ def patched_command(args, catalogue, disc, env):
     command = [sys.executable, str(WORKSPACE_DIR / "tools_r5900/launch_ps2_gui_patch.py"),
                "--disc-folder", str(disc), "--patch-dir", str(args.patch_dir.resolve()),
                "--catalogue-key", args.catalogue_key, "--mode", args.patch_mode,
-               "--runner", str(args.runner.resolve(strict=True))]
+               "--runner", str(args.runner.resolve())]
     if args.patch_mode == "hybrid-jit":
         if not args.bridge:
             raise ValueError("Hybrid JIT requires a native ORC bridge")
@@ -365,7 +429,8 @@ def run_live_supervisor(command, env, session, names):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("catalogue", "launch", "import-settings"))
+    parser.add_argument("action", choices=("catalogue", "launch", "import-settings",
+                                           "direct-defaults", "direct-preview", "direct-launch"))
     parser.add_argument("--disc-folder", type=Path, default=Path("PS2_GAME"))
     parser.add_argument("--patch-dir", type=Path, default=Path("runtime/patches"))
     parser.add_argument("--runner", type=Path)
@@ -377,6 +442,11 @@ def main():
     parser.add_argument("--prepare-missing", action="store_true")
     parser.add_argument("--live-session", type=Path)
     parser.add_argument("--runtime-option", action="append", default=[])
+    parser.add_argument("--direct-tool", choices=COMMAND_TOOLS, default=COMMAND_TOOLS[0])
+    parser.add_argument("--direct-arg", action="append", default=[])
+    parser.add_argument("--direct-help", action="store_true")
+    parser.add_argument("--aspect-file", type=Path)
+    parser.add_argument("--deinterlace-file", type=Path)
     parser.add_argument("--toggle-fields", default="")
     parser.add_argument("--data-toggle-fields", default="")
     parser.add_argument("--catalogue-key")
@@ -393,8 +463,21 @@ def main():
             saved = json.loads((WORKSPACE_DIR / "runtime/ps2-launcher-settings.json").read_text(encoding="utf-8"))
             print("\n".join(legacy_settings_lines(saved)), flush=True)
             return 0
-        disc = args.disc_folder.resolve(strict=True)
-        elf = resolve_boot_elf(disc)
+        if args.action == "direct-defaults":
+            print("\n".join(direct_transport(direct_defaults(args.disc_folder, args.direct_tool))), flush=True)
+            return 0
+        if args.action in ("direct-preview", "direct-launch"):
+            if args.direct_tool == "Native runner" and args.runner is None:
+                raise ValueError("Choose a native runner")
+            list(direct_transport(args.direct_arg))
+            direct = direct_command(args.direct_tool, args.runner, args.direct_arg, args.direct_help)
+            if args.action == "direct-preview":
+                print("\n".join(direct_transport([subprocess.list2cmdline(direct)])), flush=True)
+                return 0
+            disc, elf = None, None
+        else:
+            disc = args.disc_folder.resolve(strict=True)
+            elf = resolve_boot_elf(disc)
         if args.action == "catalogue":
             catalogue = inspect_catalogue(elf, args.patch_dir.resolve())
             if catalogue is None:
@@ -406,6 +489,13 @@ def main():
         env.update(EE_WEBGPU_ASPECT=args.aspect, PS2_SCALE=args.scale,
                    PS2_TEXTURE_UPSCALE=args.texture_upscale, EE_WEBGPU_DEINTERLACE=args.deinterlace,
                    PYTHONUNBUFFERED="1", PS2_LAUNCHER_LIVE_PROGRESS="1")
+        for key, path in (("EE_WEBGPU_ASPECT_FILE", args.aspect_file),
+                          ("EE_WEBGPU_DEINTERLACE_FILE", args.deinterlace_file)):
+            if path is not None:
+                path = path.resolve(strict=True)
+                if not path.is_file():
+                    raise ValueError("Presentation setting file is not a regular file")
+                env[key] = str(path)
         if args.parent_hwnd is not None:
             if not 0 < args.parent_hwnd <= (1 << 64) - 1:
                 raise ValueError("Invalid parent HWND")
@@ -413,13 +503,20 @@ def main():
             print(f"Native launcher: embedded parent HWND={args.parent_hwnd}", flush=True)
         else:
             print("Native launcher: separate game window", flush=True)
-        unpatched_mode = parse_runtime_options(args.runtime_option)["session_mode"] if not args.group else None
-        if args.memcard and unpatched_mode != "Recover translation cache":
+        unpatched_mode = (parse_runtime_options(args.runtime_option)["session_mode"]
+                          if args.action == "launch" and not args.group else None)
+        if args.memcard and unpatched_mode != "Recover translation cache" and not args.direct_help:
             card = args.memcard.resolve(strict=True)
             if not card.is_file() or card.stat().st_size != 8650752:
                 raise ValueError("Choose an 8,650,752-byte raw memory card image")
             env["PS2_MEMCARD"] = str(card)
-        if args.group:
+        if args.action == "direct-launch":
+            if args.group or args.live_session or args.catalogue_key:
+                raise ValueError("Direct sessions do not use launcher patch selection")
+            if args.parent_hwnd is not None and (args.direct_help or "--gs-webgpu-window" not in direct):
+                raise ValueError("Direct embedding requires --gs-webgpu-window")
+            command = direct
+        elif args.group:
             if not args.catalogue_key or not args.runner:
                 raise ValueError("Patched launch requires a refreshed catalogue and runner")
             catalogue = inspect_catalogue(elf, args.patch_dir.resolve())

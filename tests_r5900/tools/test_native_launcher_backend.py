@@ -10,7 +10,8 @@ from unittest.mock import patch
 import tempfile
 import json
 from ps2_live_group_control import c_live_group_control
-from native_launcher_backend import live_catalogue_lines, parse_runtime_options, unpatched_command
+from native_launcher_backend import (live_catalogue_lines, parse_runtime_options, unpatched_command,
+                                     direct_defaults, direct_transport)
 
 
 class NativeLauncherBackendTests(unittest.TestCase):
@@ -111,6 +112,19 @@ class NativeLauncherBackendTests(unittest.TestCase):
                             ["session_mode=unknown"]):
                 with self.assertRaises(ValueError):
                     parse_runtime_options(invalid)
+
+    def test_direct_transport_and_defaults(self):
+        self.assertEqual(list(direct_transport(["--trace", "--trace", "C:/Games/Test"])),
+                         ["MIPS_DIRECT_ARGV_V1", "2d2d7472616365", "2d2d7472616365",
+                          "433a2f47616d65732f54657374", "END"])
+        with self.assertRaises(ValueError):
+            list(direct_transport(["bad\nargument"]))
+        # Avoid needing a retail ELF: the default builder has a placeholder path.
+        with tempfile.TemporaryDirectory() as folder:
+            with patch("ps2_launcher_options.resolve_boot_elf", side_effect=ValueError("no ELF")):
+                argv = direct_defaults(Path(folder), "Native runner")
+                self.assertIn("--gs-webgpu-window", argv)
+                self.assertIn("--max-dispatches=6000000", argv)
 
     def test_legacy_settings_migration(self):
         lines = list(legacy_settings_lines({
