@@ -64,6 +64,7 @@ def legacy_settings_lines(saved):
     if isinstance(budget, str) and budget.isascii() and budget.isdecimal() and 0 <= int(budget) <= 128:
         values["discovery"] = budget
     values["idle_skip"] = str(int(saved.get("hybrid_idle", True) is True))
+    values["embed"] = str(int(saved.get("embed_game_window", True) is True))
     # Import patch selection only for the exact current catalogue identity.
     # Never implicitly convert an authenticated/optimized launch into Hybrid JIT.
     if saved.get("patch_launch_mode") == "Hybrid JIT":
@@ -94,6 +95,7 @@ def main():
     parser.add_argument("--runner", type=Path)
     parser.add_argument("--bridge", type=Path)
     parser.add_argument("--memcard", type=Path)
+    parser.add_argument("--parent-hwnd", type=int)
     parser.add_argument("--group")
     parser.add_argument("--catalogue-key")
     parser.add_argument("--aspect", choices=("4:3", "16:9", "21:9", "32:9", "native", "1:1"), default="4:3")
@@ -122,6 +124,10 @@ def main():
         env.update(EE_WEBGPU_ASPECT=args.aspect, PS2_SCALE=args.scale,
                    PS2_TEXTURE_UPSCALE=args.texture_upscale, EE_WEBGPU_DEINTERLACE=args.deinterlace,
                    PYTHONUNBUFFERED="1")
+        if args.parent_hwnd is not None:
+            if not 0 < args.parent_hwnd <= (1 << 64) - 1:
+                raise ValueError("Invalid parent HWND")
+            env["PS2_GS_PARENT_HWND"] = str(args.parent_hwnd)
         if args.memcard:
             card = args.memcard.resolve(strict=True)
             if not card.is_file() or card.stat().st_size != 8650752:

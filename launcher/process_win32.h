@@ -25,6 +25,7 @@ namespace launcher
         bool start(const std::vector<std::string>& args, const std::filesystem::path& log,
                    std::string& error);
         bool active() const;
+        bool owns_window(void* window_handle) const;
         std::optional<unsigned long> poll();
         void terminate();
 

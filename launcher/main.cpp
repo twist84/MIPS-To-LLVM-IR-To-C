@@ -5,6 +5,7 @@
 #include "process_win32.h"
 #include "protocol.h"
 #include "settings.h"
+#include "viewport_win32.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -122,7 +123,7 @@ namespace
     class c_launcher
     {
     public:
-        c_launcher()
+        c_launcher() : m_viewport(GetWindowHandle())
         {
             std::filesystem::create_directories(m_session_dir);
             if (std::filesystem::is_regular_file(m_settings_path))
@@ -219,17 +220,23 @@ namespace
                 }
                 else
                 {
+                    m_running = false;
+                    m_viewport.reset();
                     m_status = "Session exited: " + std::to_string(*code);
                 }
+            }
+            if (m_running && m_embed)
+            {
+                m_viewport.update(m_process, m_status);
             }
             const int width = GetScreenWidth();
             const int height = GetScreenHeight();
             const bool idle = !m_process.active();
             ClearBackground(background);
             draw_text("Native PS2 Launcher", 20, 18, 26, ink);
-            draw_text("Native frontend  |  separate game window", 20, 50, 16, muted);
-            constexpr const char* tabs[] = {"Game", "Patches", "Performance", "Output"};
-            for (int i = 0; i < 4; ++i)
+            draw_text("Native frontend  |  raylib / WebGPU", 20, 50, 16, muted);
+            constexpr const char* tabs[] = {"Game", "Game view", "Patches", "Performance", "Output"};
+            for (int i = 0; i < 5; ++i)
             {
                 if (button({20.0f + static_cast<float>(i * 152), 78, 144, 33},
                            tabs[i], true, m_tab == i))
@@ -246,9 +253,13 @@ namespace
             }
             else if (m_tab == 1)
             {
-                draw_patches(width, footer, idle);
+                draw_game_view(width, footer);
             }
             else if (m_tab == 2)
+            {
+                draw_patches(width, footer, idle);
+            }
+            else if (m_tab == 3)
             {
                 draw_performance(idle);
             }
@@ -256,14 +267,42 @@ namespace
             {
                 draw_log(20, 125, width - 40, footer - 136);
             }
+            m_viewport.layout(20, 168, width - 40, std::max(1, footer - 184),
+                              width, height, m_running && m_embed && m_tab == 1);
             DrawRectangle(0, footer - 5, width, 57, background);
-            if (button({20, static_cast<float>(footer), 126, 34}, "Launch", idle))
+            if (button({20, static_cast<float>(footer), 126, 34}, idle ? "Launch" : "Close game",
+                       idle || (m_running && m_embed && m_viewport.connected())))
             {
-                launch();
+                if (idle)
+                {
+                    launch();
+                }
+                else
+                {
+                    request_exit();
+                }
             }
-            if (button({154, static_cast<float>(footer), 126, 34}, "Force stop", !idle))
+            const Rectangle force_rect{154, static_cast<float>(footer), 126, 34};
+            button(force_rect, "Hold to stop", !idle);
+            if (!idle && CheckCollisionPointRec(GetMousePosition(), force_rect) &&
+                IsMouseButtonDown(MOUSE_BUTTON_LEFT))
             {
-                m_process.terminate();
+                if (m_force_start < 0.0)
+                {
+                    m_force_start = GetTime();
+                }
+                const double elapsed = GetTime() - m_force_start;
+                DrawRectangle(155, footer + 30, static_cast<int>(124.0 * std::min(1.0, elapsed / 2.0)),
+                              3, accent);
+                if (elapsed >= 2.0)
+                {
+                    m_process.terminate();
+                    m_force_start = -1.0;
+                }
+            }
+            else
+            {
+                m_force_start = -1.0;
             }
             if (button({288, static_cast<float>(footer), 126, 34}, "Save settings", idle))
             {
@@ -279,7 +318,14 @@ namespace
 
         void request_exit()
         {
-            m_status = "Close the game window or explicitly Force stop before exiting.";
+            if (m_running && m_embed && m_viewport.request_close(m_process))
+            {
+                m_status = "Requested graceful game close.";
+            }
+            else
+            {
+                m_status = "Close the game window or hold Stop before exiting.";
+            }
         }
 
     private:
@@ -326,6 +372,10 @@ namespace
             {
                 import_settings();
             }
+            if (button({248, 550, 240, 34}, m_embed ? "Embedded game: On" : "Embedded game: Off", idle))
+            {
+                m_embed = !m_embed;
+            }
             draw_text("Import copies supported settings only; the original JSON is not modified.", 20, 594, 16, muted);
             if (!m_migration_note.empty())
             {
@@ -345,6 +395,25 @@ namespace
                     value = *result;
                 }
                 m_focus = -1;
+            }
+        }
+
+        void draw_game_view(int width, int footer)
+        {
+            if (button({20, 125, 150, 32}, m_viewport.fullscreen() ? "Restore window" : "Fullscreen",
+                       m_running && m_embed && m_viewport.connected()))
+            {
+                if (!m_viewport.request_fullscreen(m_process))
+                {
+                    m_status = "Fullscreen request is unavailable or pending.";
+                }
+            }
+            draw_text("F11 toggles fullscreen while the game or launcher has focus.", 184, 133, 16, muted);
+            DrawRectangle(20, 168, width - 40, std::max(1, footer - 184), BLACK);
+            if (!m_running || !m_embed)
+            {
+                draw_text(m_running ? "Game runs in a separate window." : "Launch a game to begin.",
+                          40, 188, 18, muted);
             }
         }
 
@@ -512,6 +581,7 @@ namespace
             m_deinterlace = launcher::bounded_setting(settings, "deinterlace", 0, 0, 9);
             m_discovery = launcher::bounded_setting(settings, "discovery", 128, 0, 128);
             m_idle_skip = launcher::bounded_setting(settings, "idle_skip", 1, 0, 1) != 0;
+            m_embed = launcher::bounded_setting(settings, "embed", 1, 0, 1) != 0;
             m_speed = launcher::bounded_setting(settings, "speed", 100, 0, 200);
             if (m_speed != 0 && m_speed != 50 && m_speed != 100 && m_speed != 150 && m_speed != 200)
             {
@@ -535,7 +605,8 @@ namespace
                 {"scale", std::to_string(m_scale)}, {"upscale", std::to_string(m_upscale)},
                 {"deinterlace", std::to_string(m_deinterlace)}, {"speed", std::to_string(m_speed)},
                 {"discovery", std::to_string(m_discovery)}, {"idle_skip", std::to_string(m_idle_skip)},
-                {"patch_key", m_saved_key}, {"patch_group", m_saved_group}};
+                {"patch_key", m_saved_key}, {"patch_group", m_saved_group},
+                {"embed", std::to_string(m_embed)}};
             const auto temporary = m_session_dir / "settings.tmp";
             {
                 std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
@@ -675,6 +746,18 @@ namespace
                 args.insert(args.end(), {"--catalogue-key", m_catalogue.key,
                     "--group=" + group.name, "--runner", m_runner, "--bridge", m_bridge});
             }
+            if (m_embed)
+            {
+                if (!m_viewport.ready())
+                {
+                    m_status = "Embedded viewport unavailable; disable embedding in Game settings.";
+                    return;
+                }
+                m_viewport.reset();
+                m_viewport.layout(20, 168, GetScreenWidth() - 40, std::max(1, GetScreenHeight() - 236),
+                                  GetScreenWidth(), GetScreenHeight(), false);
+                args.insert(args.end(), {"--parent-hwnd", m_viewport.handle_string()});
+            }
             if (!save_settings())
             {
                 m_status = "Could not save settings; launch refused.";
@@ -686,7 +769,8 @@ namespace
             if (m_process.start(args, m_log, m_status))
             {
                 m_status = "Session running; see live log.";
-                m_tab = 3;
+                m_running = true;
+                m_tab = m_embed ? 1 : 4;
             }
         }
 
@@ -733,6 +817,7 @@ namespace
             }
         }
 
+        launcher::c_viewport m_viewport;
         launcher::c_process m_process;
         launcher::s_catalogue m_catalogue;
         std::string m_python = "python.exe";
@@ -766,6 +851,9 @@ namespace
         int m_tab{};
         bool m_idle_skip = true;
         bool m_importing{};
+        bool m_embed = true;
+        bool m_running{};
+        double m_force_start = -1.0;
     };
 }
 
@@ -782,20 +870,22 @@ int main()
     SetWindowMinSize(1000, 760);
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
-    c_launcher app;
-    for (;;)
     {
-        if (WindowShouldClose())
+        c_launcher app;
+        for (;;)
         {
-            if (!app.active())
+            if (WindowShouldClose())
             {
-                break;
+                if (!app.active())
+                {
+                    break;
+                }
+                app.request_exit();
             }
-            app.request_exit();
+            BeginDrawing();
+            app.frame();
+            EndDrawing();
         }
-        BeginDrawing();
-        app.frame();
-        EndDrawing();
     }
     release_fonts();
     mips_raylib_close_window();

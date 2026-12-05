@@ -122,6 +122,24 @@ namespace launcher
         return m_process_handle != nullptr;
     }
 
+    bool c_process::owns_window(void* window_handle) const
+    {
+        DWORD pid = 0;
+        if (!m_job_handle || !GetWindowThreadProcessId(static_cast<HWND>(window_handle), &pid))
+        {
+            return false;
+        }
+        const HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
+        if (!process)
+        {
+            return false;
+        }
+        BOOL member = FALSE;
+        const bool result = IsProcessInJob(process, m_job_handle, &member) != FALSE && member != FALSE;
+        CloseHandle(process);
+        return result;
+    }
+
     void c_process::reset()
     {
         if (m_job_handle)
