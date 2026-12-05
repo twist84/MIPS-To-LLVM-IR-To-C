@@ -49,3 +49,21 @@ Existing marker collisions and reparse points are refused. The stage does not
 claim directories, publish artifacts or switch production callers. The tests
 compare against hashlib and the existing Python layout implementation, including
 SHA padding/block boundaries, Unicode names and identical XOR/different SHA inputs.
+
+## B3: runtime configuration and core launch planning
+
+The native library validates all 46 persisted runtime option keys, defaults,
+toggles, duplicate detection and transport limits. The `runtime-options` CLI
+returns the parsed configuration. `session-core` computes the session flags,
+controller settings, numeric limits, diagnostic addresses and non-path runtime
+environment without starting a process. `toggle-fields` and `pad-script`
+provide native validation of the existing scheduling and input syntax.
+
+The core planner explicitly refuses active path-dependent settings and ORC
+until their full filesystem-aware planner is implemented. It retains the
+reference's mode-specific gating. Numeric values are bounded to uint64 where
+Python previously allowed arbitrarily large integers; guest addresses and
+trace IDs accept plain decimal/base-prefixed digits rather than Python's
+underscore or Unicode digit extensions. The native parser is not yet wired
+into the launcher. Differential tests cover defaults and all session modes,
+profile gating, diagnostic ranges, invalid values and deferred settings.
