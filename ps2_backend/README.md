@@ -692,3 +692,25 @@ Journal replacement is atomic under cooperative locks, not guaranteed
 power-loss durable. The reference-derived fixture compares the journal
 bytes and the lifted IR with Python across two launches. Production
 promotion of this cache-local journal remains part of integration.
+
+
+### Backend integration CI execution
+
+The LLVM jobs cache only the headless R5900 ee_recomp and ee_game_runner
+executables, not generated IR, test results, CMake build trees or native
+backend binaries. Exact keys bind the pinned R5900 revision, parent
+common tree and build definitions, hosted runner image, toolchain binary
+fingerprints, configuration and relevant environment. A receipt binds
+both binary hashes and sizes; both cold and restored artifacts are
+verified before running tests. A new cache is saved only after the full
+integration suite passes. No restore-key fallback is used.
+
+The native generation integration script accepts --jobs (default 1) and
+--fixture for isolated diagnostic execution. CI runs all five fixtures
+with two subprocess workers: baseline generation and patch suite,
+unpatched live discovery/persistence, paired tables, structural rewrites,
+and patched discovery. Each process owns its own temporary directory
+and Python reference globals. All fixtures run even if one fails; the
+parent returns failure if any fails. The previous assertions are retained
+and timing is reported per fixture. LLVM emitter builds use four jobs;
+R5900 cold builds use up to four jobs. No guest execution tests are cached.

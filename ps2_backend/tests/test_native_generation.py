@@ -1,4 +1,6 @@
 """Real ELF lowering and dispatch through the source-bound native generation."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -8,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools_r5900"), str(ROOT / "tests_r5900/tools")]
@@ -29,20 +32,33 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def main():
-    cli, recomp = (Path(p).resolve() for p in sys.argv[1:3])
-    compiler = Path(sys.argv[3]).absolute()
-    runner = Path(sys.argv[4]).resolve()
-    bridge = Path(sys.argv[5]).resolve()
+
+def prepare_fixture_tools(root, tools):
+    # Isolate mutable certificate manifests from other fixtures and the
+    # repository. Copy only the source inputs needed for provenance.
+    data_workspace = root / "file-data-source"
+    data_tools = data_workspace / "tools_r5900"
+    data_tools.mkdir(parents=True)
+    for name in ("run_game.py", "verify_ir.py", "shared_ee_ir.py",
+                 "link_native_objects.py", "native_alu_certificate.py"):
+        shutil.copyfile(tools / name, data_tools / name)
+    data_manifest = data_workspace / "common/ps2_patch_data_words.json"
+    data_manifest.parent.mkdir()
+    for name in ("ps2_patch_structural_rewrites.json", "ps2_patch_data_words.json"):
+        shutil.copyfile(ROOT / "common" / name, data_manifest.parent / name)
+    return data_workspace, data_tools, data_manifest
+
+
+def run(args):
+    result = subprocess.run([str(a) for a in args], capture_output=True,
+                            encoding="utf-8", errors="replace", timeout=300)
+    assert result.returncode == 0, result
+    return result.stdout
+
+
+def generation(cli, recomp, compiler, runner, bridge):
     source = ROOT / "r5900"
     tools = ROOT / "tools_r5900"
-
-    def run(args):
-        result = subprocess.run([str(a) for a in args], capture_output=True,
-                                encoding="utf-8", errors="replace", timeout=300)
-        assert result.returncode == 0, result
-        return result.stdout
-
     with tempfile.TemporaryDirectory(prefix="native-generation-") as temp:
         root = Path(temp).resolve()
         elf = root / "fixture.elf"
@@ -618,16 +634,7 @@ def main():
         # A separate trusted source fixture exercises the same manifest
         # policy as retail without changing the repository's retail table.
         # Identical tool bytes preserve the existing generation provenance.
-        data_workspace = root / "file-data-source"
-        data_tools = data_workspace / "tools_r5900"
-        data_tools.mkdir(parents=True)
-        for name in ("run_game.py", "verify_ir.py", "shared_ee_ir.py",
-                     "link_native_objects.py", "native_alu_certificate.py"):
-            shutil.copyfile(tools / name, data_tools / name)
-        data_manifest = data_workspace / "common/ps2_patch_data_words.json"
-        data_manifest.parent.mkdir()
-        shutil.copyfile(ROOT / "common/ps2_patch_structural_rewrites.json",
-                        data_manifest.parent / "ps2_patch_structural_rewrites.json")
+        data_workspace, data_tools, data_manifest = prepare_fixture_tools(root, tools)
         data_manifest.write_text(json.dumps({"schema": "ps2-file-data-words-v1",
             "images": {digest(elf): {"original_words": {"0x001000E0": "0x3f800000"}}}}),
             encoding="utf-8")
@@ -738,268 +745,6 @@ def main():
             result = subprocess.run([str(x) for x in [*combined_args, bad, 16, 120000,
                 patches, digest(pnach), *groups]], capture_output=True)
             assert result.returncode != 0 and not bad.exists()
-        # Paired guarded JR table: use the existing reference's synthetic
-        # layout in a separate authenticated native generation.
-        table_root = root / "paired-table"
-        table_root.mkdir()
-        table_elf = table_root / "original.elf"
-        make_vsync_elf(table_elf, 1)
-        table_image = bytearray(table_elf.read_bytes())
-        table_image.extend(bytes(0x1d0 - len(table_image)))
-        struct.pack_into("<I", table_image, 52 + 16, 0xd0)
-        fixture = {
-            8: 0x0c040010, 12: 0x24020000, 36: 0x0c040010, 40: 0x24020000,
-            44: 0x0c040010, 48: 0x24020001, 52: 0x02001021, 56: 8, 60: 0,
-            64: 0x2c410002, 68: 0x10200008, 72: 0,
-            76: 0x3c030010, 80: 0x00021080, 84: 0x246300c0,
-            88: 0x00431021, 92: 0x8c420000, 96: 0x00400008, 100: 0,
-            104: 0x26100008, 108: 0x03e00008, 112: 0,
-            128: 0x26100001, 132: 0x03e00008, 136: 0,
-            144: 0x26100004, 148: 0x03e00008, 152: 0,
-            192: 0x00100080, 196: 0x00100090,
-        }
-        for offset, word in fixture.items():
-            struct.pack_into("<I", table_image, 0x100 + offset, word)
-        table_elf.write_bytes(table_image)
-        table_ir = table_root / "ee/ir"
-        run([recomp, table_elf, table_ir])
-        table_meta = table_ir / "ee_functions.json"
-        shared_ee_ir.normalize_metadata(table_meta, table_elf)
-        table_metadata = json.loads(table_meta.read_text(encoding="utf-8"))
-        table_hashes = {fn["ir_path"]: digest(table_ir / fn["ir_path"]) for fn in table_metadata["functions"]}
-        shared_ee_ir.publish(table_meta, run_game.ir_generation_inputs(table_elf, source), table_hashes)
-        table_cache = table_root / "cache"
-        table_cache.mkdir()
-        table_generation = table_cache / "generation-base"
-        run([cli, "prepare-generation", table_elf, table_meta, recomp, source, tools, compiler,
-             table_generation, 0, 2])
-        run([cli, "activate-generation", table_elf, table_meta, recomp, source, tools, compiler,
-             table_cache, 0, table_generation.name, digest(table_generation / "generation.json")])
-        table_patches = table_root / "patches"
-        table_patches.mkdir()
-        _, table_identity = game_identity(table_elf)
-        table_pnach = table_patches / (table_identity["crc"] + ".pnach")
-        table_raw = b"[switch]\npatch=1,EE,20100080,extended,26100002\n"
-        table_pnach.write_bytes(table_raw)
-        table_projection, table_projected = project.projection_report(table_image,
-            parse_pnach(table_raw), ["switch"], normalize=True, project=True)
-        reference_table = table_root / "python-table"
-        table_records = stage_replacements(reference_table, table_projected, table_projection,
-            table_metadata, recomp, run, original=bytes(table_image), allow_jump_tables=True)
-        assert [r["entry"] for r in table_records] == [0x100080, 0x100090]
-        table_args = [cli, "run-active-jit", table_elf, table_meta, recomp, source, tools,
-                      compiler, table_cache, 0, runner, digest(runner)]
-        table_session = table_root / "native-table"
-        table_receipt = json.loads(run([*table_args, table_session, 128, 120000,
-            table_patches, digest(table_pnach), bridge, digest(bridge), "switch"]))
-        table_stage = table_session / "projected/admission"
-        assert table_receipt["projected_link"]["linked_functions"] == 0
-        assert table_receipt["projected_link"]["lowered_functions"] == 2
-        assert not table_receipt["timed_out"] and table_receipt["exit_code"] not in (1, 2)
-        assert (table_stage / "inventory.txt").read_bytes() == (reference_table / "inventory.txt").read_bytes()
-        assert (table_session / "code-vsync.txt").read_bytes() == (reference_table / "vsync.txt").read_bytes()
-        for record in table_records:
-            for prefix, arm in (("owner", record), ("original", record["original_pair"])):
-                name = f"{prefix}-{record['entry']:08x}"
-                assert digest(table_stage / name / "module.ll") == arm["ir_sha256"]
-                assert (table_stage / name / "plan.txt").read_bytes().split() == (
-                    reference_table / name / "plan.txt").read_bytes().split()
-                assert (table_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
-        # The same certificate can link both sparse AOT arms. Compare
-        # their plans and bounded execution against the ORC session.
-        paired_overlay_args = list(table_args)
-        paired_overlay_args[1] = "run-active-overlay"
-        paired_overlay_session = table_root / "native-paired-overlay"
-        paired_overlay = json.loads(run([*paired_overlay_args, paired_overlay_session, 128, 120000,
-            table_patches, digest(table_pnach), "switch"]))
-        paired_link = paired_overlay["projected_link"]
-        paired_admission = paired_link["admission"]
-        paired_stage = paired_overlay_session / "projected/admission"
-        assert paired_link["linked_functions"] == 2
-        assert paired_admission["original_linked_functions"] == 2
-        assert digest(Path(paired_admission["original_library"])) == paired_admission["original_library_sha256"]
-        assert digest(Path(paired_admission["library"])) == paired_link["library_sha256"]
-        assert (paired_stage / "inventory.txt").read_bytes() == (table_stage / "inventory.txt").read_bytes()
-        assert (paired_overlay_session / "code-vsync.txt").read_bytes() == (table_session / "code-vsync.txt").read_bytes()
-        for record in table_records:
-            for prefix in ("owner", "original"):
-                name = f"{prefix}-{record['entry']:08x}"
-                assert (paired_stage / name / "plan.txt").read_bytes() == (table_stage / name / "plan.txt").read_bytes()
-                assert (paired_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
-        assert not paired_overlay["timed_out"] and paired_overlay["exit_code"] == table_receipt["exit_code"]
-        pair_jit_report = json.loads((table_session / "runner-report.json").read_text())
-        pair_overlay_report = json.loads((paired_overlay_session / "runner-report.json").read_text())
-        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
-                    "guest_instruction_attempts", "gpr_lo", "history"):
-            assert pair_overlay_report[key] == pair_jit_report[key], key
-        # A changed slot cannot be treated as discovery evidence; the
-        # original/projected table identity must be exactly the same.
-        for label, raw in (
-                ("slot", table_raw + b"patch=1,EE,201000C0,extended,00100090\n"),
-                ("cfg", table_raw.replace(b"26100002", b"08040024"))):
-            table_pnach.write_bytes(raw)
-            refused = table_root / ("denied-" + label)
-            result = subprocess.run([str(x) for x in [*table_args, refused, 128, 120000,
-                table_patches, digest(table_pnach), bridge, digest(bridge), "switch"]], capture_output=True)
-            assert result.returncode != 0, result
-            assert not (refused / "runner.log").exists()
-        table_pnach.write_bytes(table_raw)
-        # Manifest-bound structural split with a borrowed trampoline.
-        # Use an independent source fixture; do not add synthetic entries
-        # to the retail certificate inventory.
-        import ee_patch_structure
-        structure_root = root / "structural"
-        structure_root.mkdir()
-        structure_elf = structure_root / "original.elf"
-        make_elf(structure_elf)
-        structure_image = bytearray(structure_elf.read_bytes())
-        structure_words = {
-            8: 0x03e08021, 12: 0x0c040010, 16: 0,
-            20: 0x0c04001c, 24: 0, 28: 0x0200f821, 32: 0x03e00008, 36: 0,
-            64: 0x24020007, 68: 0x24420001, 72: 0x24420001, 76: 0x24420001,
-            80: 0x24420001, 84: 0x24420001, 88: 0x03e00008, 92: 0,
-            112: 0x24420001, 116: 0, 120: 0x03e00008, 124: 0,
-        }
-        for offset, word in structure_words.items():
-            struct.pack_into("<I", structure_image, 0x100 + offset, word)
-        structure_elf.write_bytes(structure_image)
-        structure_ir = structure_root / "ee/ir"
-        run([recomp, structure_elf, structure_ir])
-        structure_meta = structure_ir / "ee_functions.json"
-        shared_ee_ir.normalize_metadata(structure_meta, structure_elf)
-        structure_metadata = json.loads(structure_meta.read_text(encoding="utf-8"))
-        structure_hashes = {fn["ir_path"]: digest(structure_ir / fn["ir_path"])
-                            for fn in structure_metadata["functions"]}
-        shared_ee_ir.publish(structure_meta, run_game.ir_generation_inputs(structure_elf, source),
-                             structure_hashes)
-        structure_cache = structure_root / "cache"
-        structure_cache.mkdir()
-        structure_generation = structure_cache / "generation-base"
-        run([cli, "prepare-generation", structure_elf, structure_meta, recomp, source, tools, compiler,
-             structure_generation, 0, 2])
-        run([cli, "activate-generation", structure_elf, structure_meta, recomp, source, tools, compiler,
-             structure_cache, 0, structure_generation.name, digest(structure_generation / "generation.json")])
-        structure_patches = structure_root / "patches"
-        structure_patches.mkdir()
-        _, structure_identity = game_identity(structure_elf)
-        structure_pnach = structure_patches / (structure_identity["crc"] + ".pnach")
-        structure_changes = {0x100040: 0x03e00008, 0x100044: 0x24020007,
-                             0x100048: 0x03e00008, 0x10004c: 0x24420002,
-                             0x100050: 0x24420001, 0x100054: 0x0804001e,
-                             0x100058: 0, 0x10005c: 0, 0x100070: 0x08040014}
-        structure_raw = ("[split]\n" + "".join(
-            f"patch=1,EE,{pc:08X},word,{word:08X}\n" for pc, word in sorted(structure_changes.items())
-        )).encode("ascii")
-        structure_pnach.write_bytes(structure_raw)
-        structure_projection, structure_projected = project.projection_report(
-            bytes(structure_image), parse_pnach(structure_raw), ["split"], normalize=True, project=True)
-        structure_manifest = data_manifest.parent / "ps2_patch_structural_rewrites.json"
-        retail_manifest = structure_manifest.read_bytes()
-        manifest = {"schema": "ps2-structural-rewrites-v1", "images": {digest(structure_elf): [{
-            "owner": "0x00100040", "helper": "0x00100048", "tail": "0x00100050",
-            "tail_end": "0x0010005c", "end": "0x00100060", "hook_owner": "0x00100070",
-            "hook_pc": "0x00100070", "hook_old_word": "0x24420001",
-            "original_blocks": ["0x00100040"],
-            "original_sha256": hashlib.sha256(structure_image[0x140:0x160]).hexdigest(),
-            "variants": {hashlib.sha256(structure_projected[0x140:0x160]).hexdigest(): {
-                "hook_word": "0x08040014", "borrow_tail": True}}
-        }]}}
-        structure_manifest.write_text(json.dumps(manifest), encoding="utf-8")
-        structure_reference = structure_root / "python-structure"
-        old_workspace = ee_patch_structure.WORKSPACE_DIR
-        try:
-            ee_patch_structure.WORKSPACE_DIR = data_workspace
-            structure_records = stage_replacements(structure_reference, structure_projected,
-                structure_projection, structure_metadata, recomp, run, original=bytes(structure_image),
-                allow_injected=True)
-        finally:
-            ee_patch_structure.WORKSPACE_DIR = old_workspace
-        assert [r["entry"] for r in structure_records] == [0x100040, 0x100048, 0x100070]
-        structure_args = [cli, "run-active-jit", structure_elf, structure_meta, recomp, source, data_tools,
-                          compiler, structure_cache, 0, runner, digest(runner)]
-        structure_session = structure_root / "native-structure"
-        structural = json.loads(run([*structure_args, structure_session, 16, 120000,
-            structure_patches, digest(structure_pnach), bridge, digest(bridge), "split"]))
-        structural_stage = structure_session / "projected/admission"
-        assert structural["code_patch"]["structural_manifest_sha256"] == digest(structure_manifest)
-        assert structural["projected_link"]["lowered_functions"] == 3
-        assert structural["projected_link"]["linked_functions"] == 0
-        assert not structural["timed_out"] and structural["exit_code"] not in (1, 2)
-        assert (structural_stage / "inventory.txt").read_bytes() == (structure_reference / "inventory.txt").read_bytes()
-        assert (structure_session / "code-vsync.txt").read_bytes() == (structure_reference / "vsync.txt").read_bytes()
-        for record in structure_records:
-            name = f"owner-{record['entry']:08x}"
-            assert digest(structural_stage / name / "module.ll") == record["ir_sha256"]
-            assert (structural_stage / name / "plan.txt").read_bytes().split() == (
-                structure_reference / name / "plan.txt").read_bytes().split()
-            assert (structural_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
-        for label, raw in (("unknown-variant", structure_raw.replace(b"24420002", b"24420003")),
-                           ("wrong-hook", structure_raw.replace(b"08040014", b"08040015")),
-                           ("partial-mask", structure_raw.replace(b"0010005C,word,00000000",
-                                                                  b"0010005C,byte,00000000"))):
-            structure_pnach.write_bytes(raw)
-            refused = structure_root / ("denied-" + label)
-            result = subprocess.run([str(x) for x in [*structure_args, refused, 16, 120000,
-                structure_patches, digest(structure_pnach), bridge, digest(bridge), "split"]], capture_output=True)
-            assert result.returncode != 0 and not refused.exists(), result
-        structure_manifest.write_bytes(retail_manifest)
-        # Ordinary misses during a patched ORC session use the original
-        # ELF and publish only acknowledged evidence, never a new AOT map.
-        from ee_jit_discovery import DiscoveryJournal
-        from ee_live_jit import stage_miss
-        discovery_root = root / "patched-discovery"
-        discovery_root.mkdir()
-        discovery_elf = discovery_root / "original.elf"
-        make_call_elf(discovery_elf)
-        discovery_image = bytearray(discovery_elf.read_bytes())
-        struct.pack_into("<I", discovery_image, 0x10c, 0x24840001)
-        discovery_elf.write_bytes(discovery_image)
-        discovery_ir = discovery_root / "ee/ir"
-        run([recomp, discovery_elf, discovery_ir, "--function=0x00100008"])
-        discovery_meta = discovery_ir / "ee_functions.json"
-        shared_ee_ir.normalize_metadata(discovery_meta, discovery_elf)
-        discovery_metadata = json.loads(discovery_meta.read_text(encoding="utf-8"))
-        discovery_sources = run_game.ir_generation_inputs(discovery_elf, source)
-        discovery_hashes = {fn["ir_path"]: digest(discovery_ir / fn["ir_path"])
-                            for fn in discovery_metadata["functions"]}
-        shared_ee_ir.publish(discovery_meta, discovery_sources, discovery_hashes)
-        discovery_baseline = {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
-        discovery_cache = discovery_root / "cache"
-        discovery_cache.mkdir()
-        discovery_generation = discovery_cache / "generation-base"
-        run([cli, "prepare-generation", discovery_elf, discovery_meta, recomp, source, tools, compiler,
-             discovery_generation, 0, 2])
-        run([cli, "activate-generation", discovery_elf, discovery_meta, recomp, source, tools, compiler,
-             discovery_cache, 0, discovery_generation.name, digest(discovery_generation / "generation.json")])
-        discovery_pointer = (discovery_cache / "native-active.json").read_bytes()
-        discovery_patches = discovery_root / "patches"
-        discovery_patches.mkdir()
-        _, discovery_identity = game_identity(discovery_elf)
-        discovery_pnach = discovery_patches / (discovery_identity["crc"] + ".pnach")
-        discovery_pnach.write_bytes(b"[Code]\npatch=1,EE,0010000C,word,24840002\n")
-        discovery_args = [cli, "run-active-jit-discover", discovery_elf, discovery_meta,
-                          recomp, source, tools, compiler, discovery_cache, 0, runner, digest(runner)]
-        reference_journal = DiscoveryJournal(discovery_root / "python-journal.json", discovery_elf, discovery_sources)
-        reference_miss = stage_miss(discovery_root / "python-miss", 0x100030, recomp,
-            discovery_elf, discovery_meta, {0x100008}, reference_journal, run, shared_ee_ir.module_path)
-        reference_journal.record(reference_miss["entry"], reference_miss["words"], reference_miss["ir_sha256"])
-        for index in range(2):
-            discovery_session = discovery_root / f"session-{index}"
-            discovery = json.loads(run([*discovery_args, discovery_session, 16, 120000,
-                discovery_patches, digest(discovery_pnach), bridge, digest(bridge), 1, "Code"]))
-            assert discovery["replacement_responses"] == 0 and not discovery["timed_out"]
-            assert discovery["exit_code"] not in (1, 2)
-            assert len(discovery["ordinary_discovery_admissions"]) == 1
-            admission = discovery["ordinary_discovery_admissions"][0]
-            assert admission["record"]["entry"] == 0x100030
-            assert admission["record"]["ir_sha256"] == reference_miss["ir_sha256"]
-            assert admission["blocks"] == reference_miss["blocks"]
-            assert (discovery_cache / "jit-discovery.json").read_bytes() == reference_journal.path.read_bytes()
-            assert discovery["ordinary_discovery_journal"] == json.loads(reference_journal.path.read_bytes())
-            assert (discovery_session / "hot-expand/jit-1/accepted.txt").read_bytes() == b"1048624\n"
-            assert discovery["report"] is not None
-        assert discovery_pointer == (discovery_cache / "native-active.json").read_bytes()
-        assert discovery_baseline == {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
         execute(session, ok=False)
         # Corrupt provenance history without changing the ELF or IR.
         stale = json.loads(original_provenance)
@@ -1011,6 +756,17 @@ def main():
         provenance.write_bytes(original_provenance)
         assert meta.read_bytes() == original_meta
         assert not (work / "translation-cache.json").exists()
+    print("source-bound real EE dispatch: 192/192 executions; exact cross-profile transcripts", flush=True)
+
+
+def live_discovery(cli, recomp, compiler, runner, bridge):
+    source = ROOT / "r5900"
+    tools = ROOT / "tools_r5900"
+    with tempfile.TemporaryDirectory(prefix="native-live-discovery-") as temp:
+        root = Path(temp).resolve()
+        env = {k: v for k, v in os.environ.items()
+               if not k.upper().startswith(("PS2_", "EE_WEBGPU_")) and k.upper() != "LLVM_PROFILE_FILE"}
+        env["PS2_HOST_AUDIO"] = "0"
         # Real cache-miss lift, differential against the existing append path.
         caller = root / "caller.elf"
         make_call_elf(caller)
@@ -1262,8 +1018,337 @@ def main():
         link_miss(replacement, ok=False)
         stage_call(stage, "0x00100030", ok=False)
         assert {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()} == original_files
-    print("source-bound real EE dispatch: 192/192 executions; exact cross-profile transcripts")
-    print("native cache-miss staging: exact Python append parity; baseline unchanged")
+    print("native cache-miss staging: exact Python append parity; baseline unchanged", flush=True)
+
+
+def paired_table(cli, recomp, compiler, runner, bridge):
+    source = ROOT / "r5900"
+    tools = ROOT / "tools_r5900"
+    with tempfile.TemporaryDirectory(prefix="native-paired-table-") as temp:
+        root = Path(temp).resolve()
+        # Paired guarded JR table: use the existing reference's synthetic
+        # layout in a separate authenticated native generation.
+        table_root = root / "paired-table"
+        table_root.mkdir()
+        table_elf = table_root / "original.elf"
+        make_vsync_elf(table_elf, 1)
+        table_image = bytearray(table_elf.read_bytes())
+        table_image.extend(bytes(0x1d0 - len(table_image)))
+        struct.pack_into("<I", table_image, 52 + 16, 0xd0)
+        fixture = {
+            8: 0x0c040010, 12: 0x24020000, 36: 0x0c040010, 40: 0x24020000,
+            44: 0x0c040010, 48: 0x24020001, 52: 0x02001021, 56: 8, 60: 0,
+            64: 0x2c410002, 68: 0x10200008, 72: 0,
+            76: 0x3c030010, 80: 0x00021080, 84: 0x246300c0,
+            88: 0x00431021, 92: 0x8c420000, 96: 0x00400008, 100: 0,
+            104: 0x26100008, 108: 0x03e00008, 112: 0,
+            128: 0x26100001, 132: 0x03e00008, 136: 0,
+            144: 0x26100004, 148: 0x03e00008, 152: 0,
+            192: 0x00100080, 196: 0x00100090,
+        }
+        for offset, word in fixture.items():
+            struct.pack_into("<I", table_image, 0x100 + offset, word)
+        table_elf.write_bytes(table_image)
+        table_ir = table_root / "ee/ir"
+        run([recomp, table_elf, table_ir])
+        table_meta = table_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(table_meta, table_elf)
+        table_metadata = json.loads(table_meta.read_text(encoding="utf-8"))
+        table_hashes = {fn["ir_path"]: digest(table_ir / fn["ir_path"]) for fn in table_metadata["functions"]}
+        shared_ee_ir.publish(table_meta, run_game.ir_generation_inputs(table_elf, source), table_hashes)
+        table_cache = table_root / "cache"
+        table_cache.mkdir()
+        table_generation = table_cache / "generation-base"
+        run([cli, "prepare-generation", table_elf, table_meta, recomp, source, tools, compiler,
+             table_generation, 0, 2])
+        run([cli, "activate-generation", table_elf, table_meta, recomp, source, tools, compiler,
+             table_cache, 0, table_generation.name, digest(table_generation / "generation.json")])
+        table_patches = table_root / "patches"
+        table_patches.mkdir()
+        _, table_identity = game_identity(table_elf)
+        table_pnach = table_patches / (table_identity["crc"] + ".pnach")
+        table_raw = b"[switch]\npatch=1,EE,20100080,extended,26100002\n"
+        table_pnach.write_bytes(table_raw)
+        table_projection, table_projected = project.projection_report(table_image,
+            parse_pnach(table_raw), ["switch"], normalize=True, project=True)
+        reference_table = table_root / "python-table"
+        table_records = stage_replacements(reference_table, table_projected, table_projection,
+            table_metadata, recomp, run, original=bytes(table_image), allow_jump_tables=True)
+        assert [r["entry"] for r in table_records] == [0x100080, 0x100090]
+        table_args = [cli, "run-active-jit", table_elf, table_meta, recomp, source, tools,
+                      compiler, table_cache, 0, runner, digest(runner)]
+        table_session = table_root / "native-table"
+        table_receipt = json.loads(run([*table_args, table_session, 128, 120000,
+            table_patches, digest(table_pnach), bridge, digest(bridge), "switch"]))
+        table_stage = table_session / "projected/admission"
+        assert table_receipt["projected_link"]["linked_functions"] == 0
+        assert table_receipt["projected_link"]["lowered_functions"] == 2
+        assert not table_receipt["timed_out"] and table_receipt["exit_code"] not in (1, 2)
+        assert (table_stage / "inventory.txt").read_bytes() == (reference_table / "inventory.txt").read_bytes()
+        assert (table_session / "code-vsync.txt").read_bytes() == (reference_table / "vsync.txt").read_bytes()
+        for record in table_records:
+            for prefix, arm in (("owner", record), ("original", record["original_pair"])):
+                name = f"{prefix}-{record['entry']:08x}"
+                assert digest(table_stage / name / "module.ll") == arm["ir_sha256"]
+                assert (table_stage / name / "plan.txt").read_bytes().split() == (
+                    reference_table / name / "plan.txt").read_bytes().split()
+                assert (table_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
+        # The same certificate can link both sparse AOT arms. Compare
+        # their plans and bounded execution against the ORC session.
+        paired_overlay_args = list(table_args)
+        paired_overlay_args[1] = "run-active-overlay"
+        paired_overlay_session = table_root / "native-paired-overlay"
+        paired_overlay = json.loads(run([*paired_overlay_args, paired_overlay_session, 128, 120000,
+            table_patches, digest(table_pnach), "switch"]))
+        paired_link = paired_overlay["projected_link"]
+        paired_admission = paired_link["admission"]
+        paired_stage = paired_overlay_session / "projected/admission"
+        assert paired_link["linked_functions"] == 2
+        assert paired_admission["original_linked_functions"] == 2
+        assert digest(Path(paired_admission["original_library"])) == paired_admission["original_library_sha256"]
+        assert digest(Path(paired_admission["library"])) == paired_link["library_sha256"]
+        assert (paired_stage / "inventory.txt").read_bytes() == (table_stage / "inventory.txt").read_bytes()
+        assert (paired_overlay_session / "code-vsync.txt").read_bytes() == (table_session / "code-vsync.txt").read_bytes()
+        for record in table_records:
+            for prefix in ("owner", "original"):
+                name = f"{prefix}-{record['entry']:08x}"
+                assert (paired_stage / name / "plan.txt").read_bytes() == (table_stage / name / "plan.txt").read_bytes()
+                assert (paired_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
+        assert not paired_overlay["timed_out"] and paired_overlay["exit_code"] == table_receipt["exit_code"]
+        pair_jit_report = json.loads((table_session / "runner-report.json").read_text())
+        pair_overlay_report = json.loads((paired_overlay_session / "runner-report.json").read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert pair_overlay_report[key] == pair_jit_report[key], key
+        # A changed slot cannot be treated as discovery evidence; the
+        # original/projected table identity must be exactly the same.
+        for label, raw in (
+                ("slot", table_raw + b"patch=1,EE,201000C0,extended,00100090\n"),
+                ("cfg", table_raw.replace(b"26100002", b"08040024"))):
+            table_pnach.write_bytes(raw)
+            refused = table_root / ("denied-" + label)
+            result = subprocess.run([str(x) for x in [*table_args, refused, 128, 120000,
+                table_patches, digest(table_pnach), bridge, digest(bridge), "switch"]], capture_output=True)
+            assert result.returncode != 0, result
+            assert not (refused / "runner.log").exists()
+        table_pnach.write_bytes(table_raw)
+
+
+def structural_rewrite(cli, recomp, compiler, runner, bridge):
+    source = ROOT / "r5900"
+    tools = ROOT / "tools_r5900"
+    with tempfile.TemporaryDirectory(prefix="native-structural-rewrite-") as temp:
+        root = Path(temp).resolve()
+        data_workspace, data_tools, data_manifest = prepare_fixture_tools(root, tools)
+        # Manifest-bound structural split with a borrowed trampoline.
+        # Use an independent source fixture; do not add synthetic entries
+        # to the retail certificate inventory.
+        import ee_patch_structure
+        structure_root = root / "structural"
+        structure_root.mkdir()
+        structure_elf = structure_root / "original.elf"
+        make_elf(structure_elf)
+        structure_image = bytearray(structure_elf.read_bytes())
+        structure_words = {
+            8: 0x03e08021, 12: 0x0c040010, 16: 0,
+            20: 0x0c04001c, 24: 0, 28: 0x0200f821, 32: 0x03e00008, 36: 0,
+            64: 0x24020007, 68: 0x24420001, 72: 0x24420001, 76: 0x24420001,
+            80: 0x24420001, 84: 0x24420001, 88: 0x03e00008, 92: 0,
+            112: 0x24420001, 116: 0, 120: 0x03e00008, 124: 0,
+        }
+        for offset, word in structure_words.items():
+            struct.pack_into("<I", structure_image, 0x100 + offset, word)
+        structure_elf.write_bytes(structure_image)
+        structure_ir = structure_root / "ee/ir"
+        run([recomp, structure_elf, structure_ir])
+        structure_meta = structure_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(structure_meta, structure_elf)
+        structure_metadata = json.loads(structure_meta.read_text(encoding="utf-8"))
+        structure_hashes = {fn["ir_path"]: digest(structure_ir / fn["ir_path"])
+                            for fn in structure_metadata["functions"]}
+        shared_ee_ir.publish(structure_meta, run_game.ir_generation_inputs(structure_elf, source),
+                             structure_hashes)
+        structure_cache = structure_root / "cache"
+        structure_cache.mkdir()
+        structure_generation = structure_cache / "generation-base"
+        run([cli, "prepare-generation", structure_elf, structure_meta, recomp, source, tools, compiler,
+             structure_generation, 0, 2])
+        run([cli, "activate-generation", structure_elf, structure_meta, recomp, source, tools, compiler,
+             structure_cache, 0, structure_generation.name, digest(structure_generation / "generation.json")])
+        structure_patches = structure_root / "patches"
+        structure_patches.mkdir()
+        _, structure_identity = game_identity(structure_elf)
+        structure_pnach = structure_patches / (structure_identity["crc"] + ".pnach")
+        structure_changes = {0x100040: 0x03e00008, 0x100044: 0x24020007,
+                             0x100048: 0x03e00008, 0x10004c: 0x24420002,
+                             0x100050: 0x24420001, 0x100054: 0x0804001e,
+                             0x100058: 0, 0x10005c: 0, 0x100070: 0x08040014}
+        structure_raw = ("[split]\n" + "".join(
+            f"patch=1,EE,{pc:08X},word,{word:08X}\n" for pc, word in sorted(structure_changes.items())
+        )).encode("ascii")
+        structure_pnach.write_bytes(structure_raw)
+        structure_projection, structure_projected = project.projection_report(
+            bytes(structure_image), parse_pnach(structure_raw), ["split"], normalize=True, project=True)
+        structure_manifest = data_manifest.parent / "ps2_patch_structural_rewrites.json"
+        retail_manifest = structure_manifest.read_bytes()
+        manifest = {"schema": "ps2-structural-rewrites-v1", "images": {digest(structure_elf): [{
+            "owner": "0x00100040", "helper": "0x00100048", "tail": "0x00100050",
+            "tail_end": "0x0010005c", "end": "0x00100060", "hook_owner": "0x00100070",
+            "hook_pc": "0x00100070", "hook_old_word": "0x24420001",
+            "original_blocks": ["0x00100040"],
+            "original_sha256": hashlib.sha256(structure_image[0x140:0x160]).hexdigest(),
+            "variants": {hashlib.sha256(structure_projected[0x140:0x160]).hexdigest(): {
+                "hook_word": "0x08040014", "borrow_tail": True}}
+        }]}}
+        structure_manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        structure_reference = structure_root / "python-structure"
+        old_workspace = ee_patch_structure.WORKSPACE_DIR
+        try:
+            ee_patch_structure.WORKSPACE_DIR = data_workspace
+            structure_records = stage_replacements(structure_reference, structure_projected,
+                structure_projection, structure_metadata, recomp, run, original=bytes(structure_image),
+                allow_injected=True)
+        finally:
+            ee_patch_structure.WORKSPACE_DIR = old_workspace
+        assert [r["entry"] for r in structure_records] == [0x100040, 0x100048, 0x100070]
+        structure_args = [cli, "run-active-jit", structure_elf, structure_meta, recomp, source, data_tools,
+                          compiler, structure_cache, 0, runner, digest(runner)]
+        structure_session = structure_root / "native-structure"
+        structural = json.loads(run([*structure_args, structure_session, 16, 120000,
+            structure_patches, digest(structure_pnach), bridge, digest(bridge), "split"]))
+        structural_stage = structure_session / "projected/admission"
+        assert structural["code_patch"]["structural_manifest_sha256"] == digest(structure_manifest)
+        assert structural["projected_link"]["lowered_functions"] == 3
+        assert structural["projected_link"]["linked_functions"] == 0
+        assert not structural["timed_out"] and structural["exit_code"] not in (1, 2)
+        assert (structural_stage / "inventory.txt").read_bytes() == (structure_reference / "inventory.txt").read_bytes()
+        assert (structure_session / "code-vsync.txt").read_bytes() == (structure_reference / "vsync.txt").read_bytes()
+        for record in structure_records:
+            name = f"owner-{record['entry']:08x}"
+            assert digest(structural_stage / name / "module.ll") == record["ir_sha256"]
+            assert (structural_stage / name / "plan.txt").read_bytes().split() == (
+                structure_reference / name / "plan.txt").read_bytes().split()
+            assert (structural_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
+        for label, raw in (("unknown-variant", structure_raw.replace(b"24420002", b"24420003")),
+                           ("wrong-hook", structure_raw.replace(b"08040014", b"08040015")),
+                           ("partial-mask", structure_raw.replace(b"0010005C,word,00000000",
+                                                                  b"0010005C,byte,00000000"))):
+            structure_pnach.write_bytes(raw)
+            refused = structure_root / ("denied-" + label)
+            result = subprocess.run([str(x) for x in [*structure_args, refused, 16, 120000,
+                structure_patches, digest(structure_pnach), bridge, digest(bridge), "split"]], capture_output=True)
+            assert result.returncode != 0 and not refused.exists(), result
+        structure_manifest.write_bytes(retail_manifest)
+
+
+def patched_discovery(cli, recomp, compiler, runner, bridge):
+    source = ROOT / "r5900"
+    tools = ROOT / "tools_r5900"
+    with tempfile.TemporaryDirectory(prefix="native-patched-discovery-") as temp:
+        root = Path(temp).resolve()
+        # Ordinary misses during a patched ORC session use the original
+        # ELF and publish only acknowledged evidence, never a new AOT map.
+        from ee_jit_discovery import DiscoveryJournal
+        from ee_live_jit import stage_miss
+        discovery_root = root / "patched-discovery"
+        discovery_root.mkdir()
+        discovery_elf = discovery_root / "original.elf"
+        make_call_elf(discovery_elf)
+        discovery_image = bytearray(discovery_elf.read_bytes())
+        struct.pack_into("<I", discovery_image, 0x10c, 0x24840001)
+        discovery_elf.write_bytes(discovery_image)
+        discovery_ir = discovery_root / "ee/ir"
+        run([recomp, discovery_elf, discovery_ir, "--function=0x00100008"])
+        discovery_meta = discovery_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(discovery_meta, discovery_elf)
+        discovery_metadata = json.loads(discovery_meta.read_text(encoding="utf-8"))
+        discovery_sources = run_game.ir_generation_inputs(discovery_elf, source)
+        discovery_hashes = {fn["ir_path"]: digest(discovery_ir / fn["ir_path"])
+                            for fn in discovery_metadata["functions"]}
+        shared_ee_ir.publish(discovery_meta, discovery_sources, discovery_hashes)
+        discovery_baseline = {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
+        discovery_cache = discovery_root / "cache"
+        discovery_cache.mkdir()
+        discovery_generation = discovery_cache / "generation-base"
+        run([cli, "prepare-generation", discovery_elf, discovery_meta, recomp, source, tools, compiler,
+             discovery_generation, 0, 2])
+        run([cli, "activate-generation", discovery_elf, discovery_meta, recomp, source, tools, compiler,
+             discovery_cache, 0, discovery_generation.name, digest(discovery_generation / "generation.json")])
+        discovery_pointer = (discovery_cache / "native-active.json").read_bytes()
+        discovery_patches = discovery_root / "patches"
+        discovery_patches.mkdir()
+        _, discovery_identity = game_identity(discovery_elf)
+        discovery_pnach = discovery_patches / (discovery_identity["crc"] + ".pnach")
+        discovery_pnach.write_bytes(b"[Code]\npatch=1,EE,0010000C,word,24840002\n")
+        discovery_args = [cli, "run-active-jit-discover", discovery_elf, discovery_meta,
+                          recomp, source, tools, compiler, discovery_cache, 0, runner, digest(runner)]
+        reference_journal = DiscoveryJournal(discovery_root / "python-journal.json", discovery_elf, discovery_sources)
+        reference_miss = stage_miss(discovery_root / "python-miss", 0x100030, recomp,
+            discovery_elf, discovery_meta, {0x100008}, reference_journal, run, shared_ee_ir.module_path)
+        reference_journal.record(reference_miss["entry"], reference_miss["words"], reference_miss["ir_sha256"])
+        for index in range(2):
+            discovery_session = discovery_root / f"session-{index}"
+            discovery = json.loads(run([*discovery_args, discovery_session, 16, 120000,
+                discovery_patches, digest(discovery_pnach), bridge, digest(bridge), 1, "Code"]))
+            assert discovery["replacement_responses"] == 0 and not discovery["timed_out"]
+            assert discovery["exit_code"] not in (1, 2)
+            assert len(discovery["ordinary_discovery_admissions"]) == 1
+            admission = discovery["ordinary_discovery_admissions"][0]
+            assert admission["record"]["entry"] == 0x100030
+            assert admission["record"]["ir_sha256"] == reference_miss["ir_sha256"]
+            assert admission["blocks"] == reference_miss["blocks"]
+            assert (discovery_cache / "jit-discovery.json").read_bytes() == reference_journal.path.read_bytes()
+            assert discovery["ordinary_discovery_journal"] == json.loads(reference_journal.path.read_bytes())
+            assert (discovery_session / "hot-expand/jit-1/accepted.txt").read_bytes() == b"1048624\n"
+            assert discovery["report"] is not None
+        assert discovery_pointer == (discovery_cache / "native-active.json").read_bytes()
+        assert discovery_baseline == {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
+
+
+FIXTURES = {
+    "generation": generation,
+    "live-discovery": live_discovery,
+    "paired-table": paired_table,
+    "structural-rewrite": structural_rewrite,
+    "patched-discovery": patched_discovery,
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("cli", "recomp", "compiler", "runner", "bridge"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
+                        help="Run independent fixtures in separate processes")
+    parser.add_argument("--fixture", choices=tuple(FIXTURES),
+                        help="Run one fixture for diagnosis; default runs every fixture")
+    args = parser.parse_args()
+    paths = tuple(getattr(args, name).resolve() for name in
+                  ("cli", "recomp", "compiler", "runner", "bridge"))
+    if args.fixture:
+        started = time.monotonic()
+        print(f"START {args.fixture}", flush=True)
+        FIXTURES[args.fixture](*paths)
+        print(f"PASS {args.fixture} ({time.monotonic() - started:.2f}s)", flush=True)
+        return
+
+    # Separate processes isolate Python reference globals, native runner
+    # environment and temporary directories. No fixture is skipped after
+    # a failure; report each result and fail the integration step.
+    def execute(name):
+        return subprocess.run([sys.executable, str(Path(__file__).resolve()),
+                               *(str(path) for path in paths), "--fixture", name]).returncode
+
+    failed = []
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        pending = {pool.submit(execute, name): name for name in FIXTURES}
+        for future in as_completed(pending):
+            name = pending[future]
+            if future.result() != 0:
+                failed.append(name)
+    if failed:
+        raise SystemExit("Failed native generation fixtures: " + ", ".join(sorted(failed)))
+    print(f"Native generation integration: {len(FIXTURES)}/{len(FIXTURES)} fixtures passed", flush=True)
 
 
 if __name__ == "__main__":
