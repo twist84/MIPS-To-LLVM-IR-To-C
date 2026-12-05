@@ -84,9 +84,9 @@ namespace
             {
                 const auto manifest = ps2_backend::read_manifest(argv[3]);
                 ps2_backend::t_options expected;
-                for (const auto& [name, hash] : manifest.object())
+                for (const auto& [name, hash] : ps2_backend::json_object(manifest))
                 {
-                    expected.emplace(name, hash.string());
+                    expected.emplace(name, ps2_backend::json_text(hash));
                 }
                 std::cout << ps2_backend::options_json(ps2_backend::verify_module_inventory(argv[2], expected)) << '\n';
                 return std::cout ? 0 : 1;

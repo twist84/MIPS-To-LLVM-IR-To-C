@@ -67,7 +67,7 @@ def main():
             marker.write_text("{}", encoding="utf-8")
             for bad in [b"{}", b'{"schema":null}', b'{"schema":1,"schema":2}',
                         b'{"schema":"\xff"}', b'{"schema":"\\ud800"}',
-                        b'{"schema":01}', b'{"schema":NaN}', b'{} trailing']:
+                        b'{"schema":01}', b'{"schema":NaN}', b'{} trailing', b'{}\0trailing', b'\xef\xbb\xbf{}']:
                 index.write_bytes(bad)
                 invoke(folder, expected, False)
             index.write_bytes(original_index)

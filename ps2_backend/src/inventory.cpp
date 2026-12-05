@@ -82,13 +82,13 @@ namespace ps2_backend
             return true;
         }
 
-        t_options hash_map(const s_json& data, std::string_view suffix)
+        t_options hash_map(const t_json& data, std::string_view suffix)
         {
             t_options result;
-            for (const auto& [name, hash] : data.object())
+            for (const auto& [name, hash] : json_object(data))
             {
-                require(valid_name(name, suffix) && valid_sha256(hash.string()), "invalid module identity");
-                result.emplace(name, hash.string());
+                require(valid_name(name, suffix) && valid_sha256(json_text(hash)), "invalid module identity");
+                result.emplace(name, json_text(hash));
             }
             require(!result.empty(), "empty module inventory");
             return result;
@@ -152,7 +152,7 @@ namespace ps2_backend
         return {hash.finish(), total};
     }
 
-    s_json read_manifest(const std::filesystem::path& raw)
+    t_json read_manifest(const std::filesystem::path& raw)
     {
         const auto path = std::filesystem::absolute(raw).lexically_normal();
         ordinary_file(path);
@@ -203,9 +203,9 @@ namespace ps2_backend
         {
             index_hash = digest_regular_file(index).sha256;
             const auto data = read_manifest(index);
-            require(data.at("schema").string() == "ps2-shared-modules-v1" &&
-                data.at("kind").string() == kind &&
-                data.at("inventory_sha256").string() == inventory_hash &&
+            require(json_text(data.at("schema")) == "ps2-shared-modules-v1" &&
+                json_text(data.at("kind")) == kind &&
+                json_text(data.at("inventory_sha256")) == inventory_hash &&
                 hash_map(data.at("modules"), suffix) == expected, "shared index differs from expected inventory");
         }
         for (const auto& entry : std::filesystem::directory_iterator(folder))
@@ -244,20 +244,20 @@ namespace ps2_backend
         const auto marker = generation / "matched-comparison.json";
         const auto receipt_hash = digest_regular_file(marker).sha256;
         const auto receipt = read_manifest(marker);
-        const auto& key = receipt.at("key").string();
+        const auto& key = json_text(receipt.at("key"));
         const auto encoded = canonical_json(receipt.at("inputs"));
         c_sha256 sha;
         sha.update(std::span<const std::uint8_t>(
             reinterpret_cast<const std::uint8_t*>(encoded.data()), encoded.size()));
-        require(receipt.at("schema").string() == "ps2-matched-patch-ir-v1" &&
-            receipt.at("complete").boolean() && !receipt.at("runtime_executed").boolean() &&
+        require(json_text(receipt.at("schema")) == "ps2-matched-patch-ir-v1" &&
+            json_boolean(receipt.at("complete")) && !json_boolean(receipt.at("runtime_executed")) &&
             key == sha.finish() && filename(generation) == "matched-" + key.substr(0, 24),
             "invalid matched generation identity");
         s_matched_inventory result;
         result.key = key;
-        const auto found_native = receipt.object().find("native");
-        result.native = found_native != receipt.object().end() &&
-            !std::holds_alternative<std::nullptr_t>(found_native->second.value);
+        const auto found_native = json_object(receipt).find("native");
+        result.native = found_native != json_object(receipt).end() &&
+            !found_native->second.is_null();
         const auto add = [](std::uint64_t& total, std::uint64_t value)
         {
             require(value <= std::numeric_limits<std::uint64_t>::max() - total,
@@ -271,18 +271,18 @@ namespace ps2_backend
             const auto meta_path = ir / "ee_functions.json";
             const auto& row = receipt.at("arms").at(arm);
             const auto hashes = hash_map(row.at("ir_sha256"), ".ll");
-            const auto meta_hash = row.at("metadata_sha256").string();
+            const auto meta_hash = json_text(row.at("metadata_sha256"));
             require(valid_sha256(meta_hash) && digest_regular_file(meta_path).sha256 == meta_hash,
                 "matched IR metadata digest differs");
             const auto meta = read_manifest(meta_path);
-            const auto& functions = meta.at("functions").array();
-            require(row.at("modules").unsigned_number() == hashes.size() &&
-                meta.at("function_count").unsigned_number() == hashes.size() &&
+            const auto& functions = json_array(meta.at("functions"));
+            require(json_unsigned(row.at("modules")) == hashes.size() &&
+                json_unsigned(meta.at("function_count")) == hashes.size() &&
                 functions.size() == hashes.size(), "matched IR metadata count differs");
             std::set<std::string> owned;
             for (const auto& function : functions)
             {
-                const auto& name = function.at("ir_path").string();
+                const auto& name = json_text(function.at("ir_path"));
                 require(hashes.contains(name) && owned.insert(name).second, "matched IR ownership differs");
             }
             verify_module_inventory(ir, hashes);
@@ -294,27 +294,27 @@ namespace ps2_backend
             }
 
             const auto& native = found_native->second;
-            require(native.at("complete").boolean() &&
-                std::holds_alternative<std::nullptr_t>(native.at("sample_unchanged").value),
+            require(json_boolean(native.at("complete")) &&
+                native.at("sample_unchanged").is_null(),
                 "incomplete or sampled native inventory");
             const auto objects = generation / arm / "objects";
             const auto object_path = objects / "objects.json";
-            const auto manifest_hash = native.at("manifest_sha256").at(arm).string();
+            const auto manifest_hash = json_text(native.at("manifest_sha256").at(arm));
             require(valid_sha256(manifest_hash) && digest_regular_file(object_path).sha256 == manifest_hash,
                 "object manifest digest differs");
             const auto manifest = read_manifest(object_path);
-            const auto backend = manifest.object().find("backend");
-            const auto& rows = manifest.at("objects").array();
-            require(manifest.at("complete").boolean() &&
-                (backend == manifest.object().end() || backend->second.string() == "llvm") &&
-                manifest.at("path_format").string() == "manifest-relative-v1" &&
+            const auto backend = json_object(manifest).find("backend");
+            const auto& rows = json_array(manifest.at("objects"));
+            require(json_boolean(manifest.at("complete")) &&
+                (backend == json_object(manifest).end() || json_text(backend->second) == "llvm") &&
+                json_text(manifest.at("path_format")) == "manifest-relative-v1" &&
                 rows.size() == hashes.size() &&
-                manifest.at("object_count").unsigned_number() == rows.size() &&
-                manifest.at("input_module_count").unsigned_number() == rows.size(),
+                json_unsigned(manifest.at("object_count")) == rows.size() &&
+                json_unsigned(manifest.at("input_module_count")) == rows.size(),
                 "invalid matched object manifest");
-            for (const auto& [name, value] : native.at("target").object())
+            for (const auto& [name, value] : json_object(native.at("target")))
             {
-                require(manifest.at(name) == value, "native target identity differs");
+                require(canonical_json(manifest.at(name)) == canonical_json(value), "native target identity differs");
             }
             t_options object_hashes;
             std::map<std::string, std::uint64_t> sizes;
@@ -322,21 +322,21 @@ namespace ps2_backend
             std::uint64_t bytes = 0;
             for (const auto& object : rows)
             {
-                const auto& input_path = object.at("input").string();
+                const auto& input_path = json_text(object.at("input"));
                 const auto separator = input_path.find_last_of("/\\");
                 const auto input = input_path.substr(separator == input_path.npos ? 0 : separator + 1);
-                const auto& name = object.at("object").string();
-                const auto& hash = object.at("sha256").string();
-                const auto size = object.at("size_bytes").unsigned_number();
+                const auto& name = json_text(object.at("object"));
+                const auto& hash = json_text(object.at("sha256"));
+                const auto size = json_unsigned(object.at("size_bytes"));
                 require(valid_name(input, ".ll") && hashes.contains(input) &&
-                    inputs.insert(input).second && hashes.at(input) == object.at("ir_sha256").string() &&
+                    inputs.insert(input).second && json_text(hashes.at(input) == object.at("ir_sha256")) &&
                     name == input.substr(0, input.size() - 3) + ".o" &&
                     valid_sha256(hash) && size > 0 && object_hashes.emplace(name, hash).second,
                     "invalid matched object row");
                 sizes.emplace(name, size);
                 add(bytes, size);
             }
-            require(bytes == manifest.at("object_bytes").unsigned_number(), "object byte total differs");
+            require(bytes == json_unsigned(manifest.at("object_bytes")), "object byte total differs");
             verify_module_inventory(objects, object_hashes, sizes);
             require(digest_regular_file(object_path).sha256 == manifest_hash, "object manifest changed");
             add(result.object_modules, static_cast<std::uint64_t>(rows.size()));

@@ -16,7 +16,7 @@ namespace ps2_backend
     // Read-only, rejects redirected filesystem entries and changes observed
     // during hashing. These checks are not a substitute for a publication lock.
     s_file_digest digest_regular_file(const std::filesystem::path& path);
-    s_json read_manifest(const std::filesystem::path& path);
+    t_json read_manifest(const std::filesystem::path& path);
     bool valid_sha256(std::string_view value);
 
     // Verify a matched patch inventory against an independently supplied

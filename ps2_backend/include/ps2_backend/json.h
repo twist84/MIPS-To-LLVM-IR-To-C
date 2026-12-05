@@ -1,38 +1,25 @@
 #pragma once
 
+#include <nlohmann/json.hpp>
+
 #include <cstdint>
-#include <map>
 #include <string>
 #include <string_view>
-#include <variant>
-#include <vector>
 
 namespace ps2_backend
 {
-    struct s_json_number
-    {
-        std::string text;
-        bool operator==(const s_json_number&) const = default;
-    };
+    using t_json = nlohmann::json;
 
-    struct s_json
-    {
-        using t_array = std::vector<s_json>;
-        using t_object = std::map<std::string, s_json>;
-        std::variant<std::nullptr_t, bool, s_json_number, std::string, t_array, t_object> value;
+    // Strict UTF-8 JSON, no duplicate keys, bounded nesting and input.
+    t_json parse_json(std::string_view text);
+    // Exact types: never coerce strings, floats, booleans or negative counts.
+    const t_json::object_t& json_object(const t_json& value);
+    const t_json::array_t& json_array(const t_json& value);
+    const std::string& json_text(const t_json& value);
+    std::uint64_t json_unsigned(const t_json& value);
+    bool json_boolean(const t_json& value);
 
-        const t_object& object() const;
-        const t_array& array() const;
-        const std::string& string() const;
-        std::uint64_t unsigned_number() const;
-        bool boolean() const;
-        const s_json& at(std::string_view key) const;
-        bool operator==(const s_json&) const = default;
-    };
-
-    // Strict UTF-8 JSON, no duplicate object keys, bounded nesting and input.
-    s_json parse_json(std::string_view text);
-    // Match Python json.dumps(sort_keys=True, separators=(",", ":"))
-    // for integer-valued receipt identities. Refuse float representations.
-    std::string canonical_json(const s_json& value);
+    // Python json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    // for integer-valued receipt identities. Floating-point values are refused.
+    std::string canonical_json(const t_json& value);
 }

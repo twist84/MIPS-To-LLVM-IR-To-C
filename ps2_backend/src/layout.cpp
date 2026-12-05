@@ -1,9 +1,9 @@
 #include "ps2_backend/layout.h"
 #include "ps2_backend/sha256.h"
+#include "ps2_backend/json.h"
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -131,96 +131,14 @@ namespace ps2_backend
 #endif
         }
 
-        // The legacy writer emits a flat object of two ASCII strings and an
-        // unsigned integer. Accept arbitrary field order/JSON whitespace,
-        // but reject duplicate/unknown fields and noncanonical encodings.
+        // Require the exact three-field identity object with strict types.
         bool matching_marker(std::string_view input, const s_elf_identity& identity)
         {
-            const auto skip = [&]()
-            {
-                const auto first = input.find_first_not_of(" \t\r\n");
-                input.remove_prefix(first == input.npos ? input.size() : first);
-            };
-            const auto take = [&](char ch)
-            {
-                skip();
-                if (input.empty() || input.front() != ch)
-                {
-                    return false;
-                }
-                input.remove_prefix(1);
-                return true;
-            };
-            const auto string = [&]() -> std::string_view
-            {
-                if (!take('"'))
-                {
-                    return {};
-                }
-                const auto end = input.find('"');
-                if (end == input.npos)
-                {
-                    return {};
-                }
-                const auto value = input.substr(0, end);
-                input.remove_prefix(end + 1);
-                return value;
-            };
-            if (!take('{'))
-            {
-                return false;
-            }
-            unsigned seen = 0;
-            for (unsigned i = 0; i < 3; ++i)
-            {
-                if (i != 0 && !take(','))
-                {
-                    return false;
-                }
-                const auto key = string();
-                if (!take(':'))
-                {
-                    return false;
-                }
-                unsigned bit = 0;
-                if (key == "crc" && string() == identity.crc)
-                {
-                    bit = 1;
-                }
-                else if (key == "sha256" && string() == identity.sha256)
-                {
-                    bit = 2;
-                }
-                else if (key == "size")
-                {
-                    skip();
-                    std::uint64_t size{};
-                    const auto end = input.find_first_not_of("0123456789");
-                    const auto digits = input.substr(0, end);
-                    if (digits.empty() || (digits.size() > 1 && digits.front() == '0'))
-                    {
-                        return false;
-                    }
-                    const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), size);
-                    if (parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size() &&
-                        size == identity.size)
-                    {
-                        bit = 4;
-                        input.remove_prefix(digits.size());
-                    }
-                }
-                if (bit == 0 || (seen & bit) != 0)
-                {
-                    return false;
-                }
-                seen |= bit;
-            }
-            if (!take('}'))
-            {
-                return false;
-            }
-            skip();
-            return seen == 7 && input.empty();
+            const auto marker = parse_json(input);
+            return marker.is_object() && marker.size() == 3 &&
+                json_text(marker.at("crc")) == identity.crc &&
+                json_text(marker.at("sha256")) == identity.sha256 &&
+                json_unsigned(marker.at("size")) == identity.size;
         }
 
         void inspect_marker(const std::filesystem::path& directory, const s_elf_identity& identity)

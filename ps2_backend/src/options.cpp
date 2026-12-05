@@ -1,4 +1,5 @@
 #include "ps2_backend/options.h"
+#include "ps2_backend/json.h"
 
 #include <algorithm>
 #include <array>
@@ -167,32 +168,6 @@ namespace ps2_backend
             {
                 result.push_back(digits[(address >> shift) & 15u]);
             }
-            return result;
-        }
-
-        std::string quote_json(std::string_view value)
-        {
-            constexpr char digits[] = "0123456789abcdef";
-            std::string result = "\"";
-            for (unsigned char ch : value)
-            {
-                if (ch == '"' || ch == '\\')
-                {
-                    result.push_back('\\');
-                    result.push_back(static_cast<char>(ch));
-                }
-                else if (ch < 32)
-                {
-                    result += "\\u00";
-                    result.push_back(digits[ch >> 4]);
-                    result.push_back(digits[ch & 15u]);
-                }
-                else
-                {
-                    result.push_back(static_cast<char>(ch));
-                }
-            }
-            result.push_back('"');
             return result;
         }
 
@@ -489,36 +464,16 @@ namespace ps2_backend
 
     std::string json_string(std::string_view value)
     {
-        return quote_json(value);
+        return t_json(std::string(value)).dump();
     }
 
     std::string options_json(const t_options& options)
     {
-        std::string result = "{";
-        for (const auto& [key, value] : options)
-        {
-            if (result.size() > 1)
-            {
-                result += ",";
-            }
-            result += quote_json(key) + ":" + quote_json(value);
-        }
-        return result + "}";
+        return t_json(options).dump();
     }
 
     std::string session_options_json(const s_session_options& options)
     {
-        std::string result = "{\"arguments\":[";
-        bool first = true;
-        for (const auto& arg : options.arguments)
-        {
-            if (!first)
-            {
-                result += ",";
-            }
-            first = false;
-            result += quote_json(arg);
-        }
-        return result + "],\"environment\":" + options_json(options.environment) + "}";
+        return t_json{{"arguments", options.arguments}, {"environment", options.environment}}.dump();
     }
 }

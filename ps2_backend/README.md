@@ -44,7 +44,8 @@ prints the exact legacy directory key, checking both generated and runtime marke
 SHA-256 and PCSX2 XOR are computed together in bounded blocks. The filename uses
 the Python sanitizer, including Unicode uppercase expansions and Windows reserved
 names. Invalid UTF-8 is refused; markers must use the legacy flat JSON schema
-with canonical string/integer encodings (field order and whitespace are flexible).
+with strict string/unsigned integer types (field order, valid JSON escapes and
+whitespace are flexible).
 Existing marker collisions and reparse points are refused. The stage does not
 claim directories, publish artifacts or switch production callers. The tests
 compare against hashlib and the existing Python layout implementation, including
@@ -123,6 +124,12 @@ separate. The synthetic differential tests compare complete receipts and hashes.
 
 ## B6a: manifest parsing and shared inventory verification
 
+The native backend uses the upstream nlohmann/json v3.12.0 amalgamated header,
+pinned to commit 55f93686c01528224f448c19128836e7df245f72 through CMake FetchContent.
+The default build path is `_deps/nlohmann_json-src/single_include/nlohmann/json.hpp`;
+`JSON_MultipleHeaders=OFF`, with upstream tests and install disabled. No JSON
+header is checked into the parent repository. Initial configure requires GitHub
+access (or a pre-populated `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON`).
 The native backend reads strict UTF-8 JSON with decoded escape sequences,
 duplicate-key rejection, 128-level nesting limit and 256 MiB input limit.
 `verify-inventory DIRECTORY EXPECTED_HASHES_JSON` validates local or shared
@@ -143,7 +150,8 @@ name, completion and no-execution flags, both function inventories, object
 manifest hashes, target fields, input-to-object ownership and file byte counts.
 The canonical serializer matches Python's sorted ASCII-escaped compact JSON
 for integer-valued receipt identities, including supplementary Unicode; floating
-point identity fields are refused rather than guessed. Actual local/shared
+point identity fields (including integers outside the library's native 64-bit
+range) are refused rather than guessed. Actual local/shared
 module bytes are authenticated with B6a. It explicitly reports
 runtime_launch_allowed=false. This is internal historical integrity, not a
 comparison with the current ELF, compiler, source/toolchain or coverage state.

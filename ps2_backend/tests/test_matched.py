@@ -66,6 +66,12 @@ def main():
             invoke(False)
         write(marker, dict(receipt, inputs=dict(inputs, opt=1)))
         invoke(False)
+        for invalid in (1.0, 2**64, -2**63 - 1):
+            altered = dict(inputs, opt=invalid)
+            altered_key = hashlib.sha256(json.dumps(altered, sort_keys=True,
+                separators=(",", ":")).encode()).hexdigest()
+            write(marker, dict(receipt, inputs=altered, key=altered_key))
+            invoke(False)
         write(marker, dict(receipt, native=dict(receipt["native"], sample_unchanged=1)))
         invoke(False)
         write(marker, dict(receipt, native=None))
