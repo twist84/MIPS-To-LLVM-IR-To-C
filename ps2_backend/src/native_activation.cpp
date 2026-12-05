@@ -435,6 +435,7 @@ namespace ps2_backend
             t_json receipt;
             std::vector<std::uint8_t> image;
             std::set<std::uint32_t> changed;
+            std::set<std::uint32_t> boot_changed;
             bool immediate_alu_only{};
         };
 
@@ -497,7 +498,8 @@ namespace ps2_backend
         }
 
         s_code_patch prepare_code_patch(const std::filesystem::path& elf,
-            const std::filesystem::path& metadata, const s_data_patch_selection& selection)
+            const std::filesystem::path& metadata, const s_data_patch_selection& selection,
+            bool allow_boot)
         {
             require(!selection.groups.empty() && valid_sha256(selection.sha256), "explicit executable patch required");
             const auto catalogue = inspect_catalogue(elf, selection.directory);
@@ -523,15 +525,19 @@ namespace ps2_backend
                 owners.insert(unique.begin(), unique.end());
             }
             std::vector<s_patch_write> words;
+            bool timed = false;
             for (const auto& span : spans)
             {
-                require(span.write.timing == 1 && owners.contains(span.write.address),
-                    "executable patch requires timing-1 owned instructions");
+                require((span.write.timing == 1 || (allow_boot && span.write.timing == 0)) &&
+                    owners.contains(span.write.address),
+                    "executable patch requires owned instructions with supported timing");
+                timed = timed || span.write.timing == 0;
                 words.push_back(span.write);
             }
             const auto rows = analyze_projection(data, words);
-            std::string plan = "ps2-executable-vsync-v2\n" + std::to_string(rows.size()) + "\n";
-            std::set<std::uint32_t> changed;
+            std::string plan = timed ? "ps2-executable-vsync-v3\n" : "ps2-executable-vsync-v2\n";
+            plan += std::to_string(rows.size()) + "\n";
+            std::set<std::uint32_t> changed, boot_changed;
             bool immediate_alu_only = true;
             for (std::size_t i = 0; i < rows.size(); ++i)
             {
@@ -541,12 +547,22 @@ namespace ps2_backend
                 if (row.old_word != row.write.value)
                 {
                     changed.insert(row.write.address);
+                    if (row.write.timing == 0)
+                    {
+                        boot_changed.insert(row.write.address);
+                    }
                     immediate_alu_only = immediate_alu_only &&
                         immediate_alu_replacement(row.old_word, row.write.value);
                 }
                 plan += hex_word(row.write.address) + " " + hex_word(row.old_word) + " " +
-                    hex_word(row.write.value) + " " + hex_word(spans[i].byte_mask) + "\n";
+                    hex_word(row.write.value) + " " + hex_word(spans[i].byte_mask);
+                if (timed)
+                {
+                    plan += " " + std::to_string(row.write.timing);
+                }
+                plan += "\n";
             }
+            require(!timed || !boot_changed.empty(), "boot selection has no changed boot words");
             auto image = project_words(data, words);
             require(digest_regular_file(elf).sha256 == catalogue->identity.sha256 &&
                 digest_regular_file(metadata).sha256 == meta_hash &&
@@ -559,7 +575,7 @@ namespace ps2_backend
                 {"metadata_sha256", meta_hash}, {"patch_sha256", selection.sha256},
                 {"groups", preview.groups}, {"words", rows.size()}, {"plan", plan},
                 {"plan_sha256", plan_hash}, {"projected_elf_sha256", hash_bytes(image)}},
-                std::move(image), std::move(changed), immediate_alu_only};
+                std::move(image), std::move(changed), std::move(boot_changed), immediate_alu_only};
         }
 
         std::set<std::uint32_t> sparse_patch_owners(const s_code_patch& patch, const t_json& original)
@@ -576,6 +592,8 @@ namespace ps2_backend
                     ++block_owners[patch_pc(pc)];
                 }
                 bool hit = false;
+                bool boot = false;
+                bool vsync = false;
                 for (const auto& pc : json_array(fn.at("owned_instruction_pcs")))
                 {
                     const auto address = patch_pc(pc);
@@ -583,10 +601,13 @@ namespace ps2_backend
                     {
                         covered.insert(address);
                         hit = true;
+                        boot = boot || patch.boot_changed.contains(address);
+                        vsync = vsync || !patch.boot_changed.contains(address);
                     }
                 }
                 if (hit)
                 {
+                    require(!(boot && vsync), "boot and VSync changes share a compiled owner");
                     require(json_unsigned(fn.at("unsupported_count")) == 0 &&
                         affected.insert(patch_pc(fn.at("vaddr"))).second,
                         "unsupported or duplicate sparse patch owner");
@@ -910,7 +931,7 @@ namespace ps2_backend
         const auto ram_patch = combined_ram ?
             prepare_data_patch(executable_elf, metadata, *combined_ram) : t_json(nullptr);
         const auto code = executable_patch ? std::optional<s_code_patch>(
-            prepare_code_patch(executable_elf, metadata, *data_patch)) : std::nullopt;
+            prepare_code_patch(executable_elf, metadata, *data_patch, overlay_patch || orc_bridge.has_value())) : std::nullopt;
         if (sparse_patch)
         {
             (void)sparse_patch_owners(*code, read_manifest(metadata));
@@ -955,7 +976,7 @@ namespace ps2_backend
             plan.close();
             require(static_cast<bool>(plan) &&
                 patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
-                (code ? prepare_code_patch(executable_elf, metadata, *data_patch).receipt :
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch, overlay_patch || orc_bridge.has_value()).receipt :
                     prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "RAM patch plan changed");
             request.arguments.insert(request.arguments.end(),
@@ -968,7 +989,7 @@ namespace ps2_backend
                     base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value());
                 require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                     compiler, emitter, cache, profile, {}) == selection &&
-                    prepare_code_patch(executable_elf, metadata, *data_patch).receipt == patch,
+                    prepare_code_patch(executable_elf, metadata, *data_patch, overlay_patch || orc_bridge.has_value()).receipt == patch,
                     "original or projected patch inputs changed");
                 if (overlay_patch || orc_bridge)
                 {
@@ -1168,7 +1189,7 @@ namespace ps2_backend
         if (data_patch)
         {
             require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
-                (code ? prepare_code_patch(executable_elf, metadata, *data_patch).receipt :
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch, overlay_patch || orc_bridge.has_value()).receipt :
                     prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "patch inputs changed during execution");
             if (combined_ram)

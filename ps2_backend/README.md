@@ -527,3 +527,19 @@ classes remain outside this increment. The integration fixture compares
 ADDIU-to-ORI projected IR and admission across full projection, sparse
 AOT and ORC, and checks safe refusal of disallowed replacements. Bounded
 admission/report parity does not establish sustained active-patch gameplay.
+
+
+### B7d-c3b: certified boot timing increment
+
+Sparse AOT and ORC preparation accept timing-0 executable writes within
+the existing immediate-ALU gate. A selection with boot writes emits the
+runner's ps2-executable-vsync-v3 plan with a timing column for every word;
+VSync-only plans remain V2. At least one boot word must change. Changed
+boot and VSync instructions must not share a compiled owner, and all
+original/projected entry, instruction, symbol and dispatch ownership
+checks remain mandatory. The existing runner activates boot owners
+before the first guest dispatch; no ABI or protocol changes are needed.
+Full-library paths remain timing-1-only. Boot controls remain restart-only.
+The integration fixture exercises boot-only AOT and ORC, independent
+mixed timing owners, actual pre-VBlank arithmetic, and refusal of shared
+owners and no-op boot selections.
