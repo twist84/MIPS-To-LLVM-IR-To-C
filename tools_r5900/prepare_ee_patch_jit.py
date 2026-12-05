@@ -54,41 +54,30 @@ def owner_inventory(metadata):
     return owners, all_blocks, all_words
 
 
-# Retail SDBZ HUD/scouter/gauge data proven by the audited patch tables.
-# The retail ELF has one WAX load section, so neither segment flags nor
-# absence of a known code owner alone establish that a word is data.
-# Bind the explicit mapped data addresses and original values to the ELF.
-SDBZ_DATA_ELF_SHA256 = "1b213a85a2c305dc0f893c007a502c93e0851d1bb7db6164f9e0b72adb074a16"
-SDBZ_FILE_DATA_WORDS = dict(
-    (int(address, 16), int(word, 16))
-    for address, word in (item.split(":") for item in """
-    004939A0:41B80000 004939A8:00000000
-    0049CFC0:009B00C0 0049CFC4:00510076 0049CFC8:013E002C
-    0049CFCC:01880163 0049CFD0:01D201AD 0049CFE0:00530079
-    0049CFE4:0009002E 0049CFE8:01AC0187 0049CFEC:01F601D1
-    0049CFF0:00530078 0049CFF4:0009002E 0049D000:41915555
-    0049D004:41C2AAAB 0049D008:41F40000 0049D00C:4212AAAB
-    0049D010:41915555 0049D014:41C2AAAB 0049D018:41F40000
-    0049D01C:4212AAAB 0049D020:42EE0000 0049D024:42A40000
-    0049D028:42340000 0049D02C:41000000 0049D030:438D0000
-    0049D034:438D0000 0049D038:438D0000 0049D03C:438D0000
-    0049D040:40E80000 0049D044:41190000 0049D048:413F0000
-    0049D04C:41650000 0049D060:007E00AC 0049D064:01270051
-    0049D068:01820154 0049D6B8:00BF00CD 0049D6BC:012600B1
-    0049D6C0:01420134 004FCE68:40400000 004FCE6C:43720000
-    004FCE88:40C00000 004FCE8C:43780000 004FD410:01260010
-    004FD414:01270011 004FD418:01EF00D9 004FD420:40140000
-    004FD428:43420000 004FD42C:438D0000 004FD434:01260050
-    004FD438:01270051 004FD43C:01AF00D9 004FD440:00AB007D
-    004FD444:01810153 004FD448:012600D9 004FD450:429E0000
-    004FD454:43928000 004FD45C:01B30000 004FD460:01000000
-    """.split())
-)
+# A writable executable load segment is not proof of code or data.
+# The manifest contains explicitly audited data tables keyed by original ELF
+# SHA256; original word values and complete native ownership are checked below.
+def known_file_data_words(elf_sha256):
+    path = WORKSPACE_DIR / "common" / "ps2_patch_data_words.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if manifest.get("schema") != "ps2-file-data-words-v1":
+        raise ValueError("invalid file-backed data manifest")
+    image = manifest["images"].get(elf_sha256)
+    if image is None:
+        return {}
+    words = {}
+    for address, word in image["original_words"].items():
+        pc, value = int(address, 0), int(word, 0)
+        if pc in words or not 0 < pc < 0x02000000 or pc & 3 or not 0 <= value <= 0xffffffff:
+            raise ValueError("invalid file-backed data manifest word")
+        words[pc] = value
+    return words
 
 
 def certified_file_data(receipt, inventory):
     """Only known retail data words, authenticated against the full AOT inventory."""
-    if receipt.get("original_elf", {}).get("sha256") != SDBZ_DATA_ELF_SHA256:
+    known_words = known_file_data_words(receipt.get("original_elf", {}).get("sha256"))
+    if not known_words:
         return set()
     _, all_blocks, all_words = inventory
     masks = {int(span["address"], 0): int(span["byte_mask"], 0)
@@ -96,12 +85,12 @@ def certified_file_data(receipt, inventory):
     result = set()
     for row in receipt["writes"]:
         pc = int(row["address"], 0)
-        if pc not in SDBZ_FILE_DATA_WORDS:
+        if pc not in known_words:
             continue
         if (row["timing"] != 1 or row["status"] != "file_backed" or
                 row.get("executable") is not True or
                 masks.get(pc) != 0xffffffff or
-                int(row["old_word"], 0) != SDBZ_FILE_DATA_WORDS[pc] or
+                int(row["old_word"], 0) != known_words[pc] or
                 pc in all_words or pc in all_blocks):
             raise ValueError(f"retail file-backed data word 0x{pc:08X} fails identity or code ownership")
         result.add(pc)
@@ -176,12 +165,23 @@ def audit_group_ownership(data, patch, metadata, names=()):
         if names and group.name not in names:
             continue
         row["ownership_eligible"] = False
-        if kind != "executable":
-            row["reason"] = "not a timing-0/1 executable-only selection"
+        if kind not in ("executable", "mixed"):
+            row["reason"] = "not a supported executable or mixed selection"
             continue
         try:
-            receipt, _ = projection_report(data, patch, [group.name],
+            code_patch, ram_writes, mixed = partition_mixed_selection(data, patch, [group.name], [])
+            receipt, _ = projection_report(data, code_patch, [group.name],
                                            normalize=True, project=False)
+            file_data = certified_file_data(receipt, inventory)
+            row["file_backed_data_words"] = [fmt(pc) for pc in sorted(file_data)]
+            row["ram_words"] = [{"address": fmt(w.address), "width": w.width,
+                                 "value": fmt(w.value),
+                                 "instruction_owners": sorted({fmt(owner)
+                                     for pc in range(w.address & ~3, (w.address + w.width + 3) & ~3, 4)
+                                     for owner in all_words.get(pc, ())})}
+                                for w in ram_writes]
+            code_receipt = dict(receipt, writes=[w for w in receipt["writes"]
+                                                if int(w["address"], 0) not in file_data])
             details = []
             for write in receipt["writes"]:
                 pc = int(write["address"], 0)
@@ -196,7 +196,17 @@ def audit_group_ownership(data, patch, metadata, names=()):
             row["normalized_words"] = details
             row["unowned_changed_words"] = [item["address"] for item in details
                                             if item["changed"] and not item["instruction_owners"]]
-            selected = replacement_owners(metadata, receipt, inventory=inventory)
+            affected = set().union(*(all_words.get(int(w["address"], 0), set())
+                                     for w in code_receipt["writes"]
+                                     if w["old_word"] != w["new_word"]))
+            owners = inventory[0]
+            row["original_owner_inventory"] = [
+                {"entry": fmt(entry), "instruction_pcs": [fmt(pc) for pc in sorted(owners[entry][1])],
+                 "block_pcs": [fmt(pc) for pc in sorted(owners[entry][2])],
+                 "unsupported_count": owners[entry][0]["unsupported_count"]}
+                for entry in sorted(affected)]
+            selected = replacement_owners(metadata, code_receipt, inventory=inventory,
+                                          allow_injected=True)
             row["replacement_owners"] = [fn["vaddr"] for fn, _, _ in selected]
             row["ownership_eligible"] = True
         except (ValueError, KeyError) as error:
@@ -698,6 +708,7 @@ STAGE_TOOLING = (
     "tools_r5900/resolve_ps2_boot.py",
     "common/elf_patch_projection.py",
     "common/ps2_patches.py",
+    "common/ps2_patch_data_words.json",
 )
 
 

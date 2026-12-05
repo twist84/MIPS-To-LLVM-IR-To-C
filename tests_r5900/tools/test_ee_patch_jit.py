@@ -266,13 +266,16 @@ class PatchJitTest(unittest.TestCase):
 
     def test_certified_file_backed_data(self):
         from prepare_ee_patch_jit import (certified_file_data, owner_inventory,
-                                          SDBZ_DATA_ELF_SHA256, SDBZ_FILE_DATA_WORDS)
+                                          known_file_data_words)
+        retail_sha256 = "1b213a85a2c305dc0f893c007a502c93e0851d1bb7db6164f9e0b72adb074a16"
+        known_words = known_file_data_words(retail_sha256)
+        self.assertEqual(len(known_words), 59)
         inventory = owner_inventory({"function_count": 1, "functions": [
             function(0x1000, [0x1000, 0x1004], [0x1000])]})
         pc = 0x004FD410
-        receipt = {"original_elf": {"sha256": SDBZ_DATA_ELF_SHA256},
+        receipt = {"original_elf": {"sha256": retail_sha256},
                    "writes": [{"address": hex(pc), "timing": 1, "status": "file_backed",
-                               "executable": True, "old_word": hex(SDBZ_FILE_DATA_WORDS[pc]),
+                               "executable": True, "old_word": hex(known_words[pc]),
                                "new_word": "0x0166FFD0"}],
                    "executable_spans": [{"address": hex(pc), "byte_mask": "0xffffffff"}]}
         self.assertEqual(certified_file_data(receipt, inventory), {pc})
