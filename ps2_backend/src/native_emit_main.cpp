@@ -1,6 +1,7 @@
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/file_lock.h"
 #include "ps2_backend/live_miss.h"
+#include "ps2_backend/append_publication.h"
 
 #include <exception>
 #include <charconv>
@@ -110,7 +111,7 @@ namespace
                 return std::cout ? 0 : 1;
             }
             if ((command == "run-active" && argc == 15) ||
-                (command == "run-active-live" && argc == 17))
+                ((command == "run-active-live" || command == "run-active-live-persist") && argc == 17))
             {
                 const auto hash = std::filesystem::path(argv[11]).u8string();
                 std::cout << ps2_backend::run_active_generation(argv[2], argv[3], argv[4],
@@ -119,7 +120,15 @@ namespace
                     std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
                     argv[12], parse_number(argv[13], 1000000000u),
                     parse_number(argv[14], 86400000u), argc == 17 ? parse_number(argv[15], 128) : 0,
-                    argc == 17 ? parse_number(argv[16], 64) : 1).dump() << '\n';
+                    argc == 17 ? parse_number(argv[16], 64) : 1, command == "run-active-live-persist").dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "recover-append" && argc == 8)
+            {
+                const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
+                const auto hash = std::filesystem::path(argv[7]).u8string();
+                std::cout << ps2_backend::recover_live_append(argv[2], argv[3], argv[4], argv[5], argv[6],
+                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size())).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "stage-miss" && argc == 9)
@@ -162,6 +171,8 @@ namespace
                 "       ps2_backend_llvm_cli check-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE\n"
                 "       ps2_backend_llvm_cli run-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS\n"
                 "       ps2_backend_llvm_cli run-active-live ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS MISS_BUDGET WORKERS\n"
+                "       ps2_backend_llvm_cli run-active-live-persist (same arguments as run-active-live)\n"
+                "       ps2_backend_llvm_cli recover-append ELF META RECOMP SOURCE TOOLS JOURNAL_SHA256\n"
                 "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n"
                 "       ps2_backend_llvm_cli link-miss ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE STAGE STAGE_SHA256 FRESH_DIRECTORY WORKERS\n";
             return command == "--help" ? 0 : 2;

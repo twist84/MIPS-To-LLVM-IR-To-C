@@ -380,3 +380,26 @@ objects, full-generation architectural parity and STOP on budget exhaustion.
 Durable append publication remains separate. Full replacement libraries and
 verified object copies are retained for diagnostics; this is not yet sparse
 live-overlay linking or a production cache admission mechanism.
+
+## B7c-c3: opt-in persistent discovery append
+
+run-active-live-persist accepts the same arguments as run-active-live. It
+requires a stopped report, no timeout or fatal runner exit, and one ordered
+resume acknowledgement from the existing runner log per replacement. The
+final compiled replacement is retained as a separate native generation.
+Shared IR publication uses a complete append journal in the actual EE work
+root (.native-append). It records exact old/new metadata and provenance,
+current source identities and only newly appended IR. Recovery accepts only
+known old/new states and never replaces baseline modules or unknown bytes.
+recover-append ELF META RECOMP SOURCE TOOLS JOURNAL_SHA256 completes an
+interrupted prepared journal under the shared lock. An incomplete journal
+without journal.json is not automatically recovered; no authoritative files
+have been modified by the preparation phase. The transaction protects against
+process interruption, not guaranteed power-loss durability. Once verified,
+shared history is Python-compatible and the native pointer is activated
+without recompilation. If activation fails after shared publication, the old
+pointer is stale and refuses launch; prepare/activate a new generation.
+Session artifacts are preserved (final batch/link objects are copied to the
+new generation). Legacy translation-cache.json remains untouched. Tests cover
+persistent two-miss publication, warm no-miss replay and interrupted-append
+roll-forward on a separate clone. This is still bounded headless execution.

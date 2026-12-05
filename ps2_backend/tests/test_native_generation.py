@@ -286,6 +286,8 @@ def main():
         multi_map = json.loads(multi_meta.read_text())
         multi_hashes = {fn["ir_path"]: digest(multi_ir / fn["ir_path"]) for fn in multi_map["functions"]}
         shared_ee_ir.publish(multi_meta, run_game.ir_generation_inputs(multi, source), multi_hashes)
+        multi_old_meta = multi_meta.read_bytes()
+        multi_old_prov = (multi_ir / ".shared-ir-provenance.json").read_bytes()
         multi_original = {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()}
         multi_cache = root / "multi-cache"
         multi_cache.mkdir()
@@ -337,6 +339,71 @@ def main():
         assert (limited / "hot-expand/response-2.txt").read_bytes() == b"2\nSTOP\n"
         assert (multi_cache / "native-active.json").read_bytes() == multi_pointer
         assert {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()} == multi_original
+        # Opt-in persistence: both admitted misses become a shared append
+        # and the final linked replacement becomes the next active generation.
+        persisted = root / "multi-persisted"
+        persisted_args = list(multi_args)
+        persisted_args[1] = "run-active-live-persist"
+        persisted_receipt = json.loads(run([*persisted_args, persisted, 16, 120000, 2, 2]))
+        published = persisted_receipt["publication"]
+        assert published["appended_functions"] == 2
+        assert published["inputs"]["ir_hashes"] == full_receipt["inputs"]["ir_hashes"]
+        assert json.loads(multi_meta.read_text()) == json.loads(multi_oracle_meta.read_text())
+        current = shared_ee_ir.current_state(multi_meta, run_game.ir_generation_inputs(multi, source),
+                                             published["inputs"]["ir_hashes"])
+        assert current["history"][multi_original["ee_functions.json"]]["count"] == 1
+        assert current["history"][digest(multi_meta)]["count"] == 3
+        assert not (multi_work / ".native-append").exists()
+        assert not (multi_work / "translation-cache.json").exists()
+        warm_session = root / "multi-warm"
+        warm = json.loads(run([*multi_args, warm_session, 16, 120000, 2, 2]))
+        assert warm["replacement_responses"] == 0 and warm["publication"] is None
+        warm_report = json.loads((warm_session / "runner-report.json").read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert warm_report[key] == expected[key], key
+        # Reconstruct a prepared journal on a separate clone, simulating
+        # interruption after one module and before metadata replacement.
+        recover_work = root / "recover-ee"
+        recover_ir = recover_work / "ir"
+        recover_ir.mkdir(parents=True)
+        recover_meta = recover_ir / "ee_functions.json"
+        # The canonical ELF path is relative to metadata; both clones have
+        # identical directory depth and share the original ELF.
+        for fn in multi_map["functions"]:
+            name = fn["ir_path"]
+            shutil.copyfile(multi_ir / name, recover_ir / name)
+        journal = recover_work / ".native-append"
+        (journal / "modules").mkdir(parents=True)
+        # Original bytes are available in the first independent session
+        # provenance only through the baseline clone captured before append.
+        # Use exactly the original Python metadata bytes saved below.
+        (journal / "old-metadata.json").write_bytes(multi_old_meta)
+        (journal / "old-provenance.json").write_bytes(multi_old_prov)
+        recover_meta.write_bytes(multi_old_meta)
+        (recover_ir / ".shared-ir-provenance.json").write_bytes(multi_old_prov)
+        shutil.copyfile(multi_meta, journal / "new-metadata.json")
+        shutil.copyfile(multi_ir / ".shared-ir-provenance.json", journal / "new-provenance.json")
+        appended = [name for name in published["inputs"]["ir_hashes"] if name not in multi_hashes]
+        for name in appended:
+            shutil.copyfile(multi_ir / name, journal / "modules" / name)
+        shutil.copyfile(multi_ir / appended[0], recover_ir / appended[0])
+        journal_plan = {"schema": "ps2-native-append-journal-v1", "complete": True,
+                        "metadata": recover_meta.as_posix(),
+                        "guest_sources": published["inputs"]["guest_sources"],
+                        "host_sources": published["inputs"]["host_sources"]}
+        for label in ("old", "new"):
+            for kind in ("metadata", "provenance"):
+                journal_plan[f"{label}_{kind}_sha256"] = digest(journal / f"{label}-{kind}.json")
+        journal_marker = journal / "journal.json"
+        journal_marker.write_text(json.dumps(journal_plan))
+        recover_args = [cli, "recover-append", multi, recover_meta, recomp, source, tools]
+        wrong = subprocess.run([str(x) for x in [*recover_args, "0" * 64]], capture_output=True)
+        assert wrong.returncode != 0 and journal_marker.is_file()
+        recovered = json.loads(run([*recover_args, digest(journal_marker)]))
+        assert recovered["appended_functions"] == 2
+        assert recovered["inputs"]["ir_hashes"] == published["inputs"]["ir_hashes"]
+        assert not journal.exists()
         link_miss(replacement, ok=False)
         stage_call(stage, "0x00100030", ok=False)
         assert {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()} == original_files
