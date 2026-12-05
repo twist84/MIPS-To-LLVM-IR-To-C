@@ -34,8 +34,10 @@ def main():
     tools = ROOT / "tools_r5900"
 
     def run(args):
-        return subprocess.run([str(a) for a in args], check=True, capture_output=True,
-                              encoding="utf-8", errors="replace", timeout=300).stdout
+        result = subprocess.run([str(a) for a in args], capture_output=True,
+                                encoding="utf-8", errors="replace", timeout=300)
+        assert result.returncode == 0, result
+        return result.stdout
 
     with tempfile.TemporaryDirectory(prefix="native-generation-") as temp:
         root = Path(temp).resolve()
@@ -230,6 +232,39 @@ def main():
             bad = root / ("bad-code-" + group)
             result = subprocess.run([str(x) for x in [*code_args, bad, 16, 120000,
                 patches, digest(pnach), group]], capture_output=True)
+            assert result.returncode != 0 and not bad.exists()
+        combined_args = list(patch_args)
+        combined_args[1] = "run-active-combined"
+        combined_session = root / "combined-session"
+        combined = json.loads(run([*combined_args, combined_session, 16, 120000,
+                                   patches, digest(pnach), "Code", "--", "RAM"]))
+        assert combined["code_patch"] == code_receipt["code_patch"]
+        assert combined["data_patch"] == patched_receipt["data_patch"]
+        assert (combined_session / "code-vsync.txt").read_bytes() == patch_runtime.plan_bytes(projection)
+        assert (combined_session / "data-vsync.txt").read_bytes() == expected_plan
+        combined_log = (combined_session / "runner.log").read_text(errors="replace")
+        assert "EE data patch VSync summary:" in combined_log and "EE patch VSync summary:" in combined_log
+        direct_report = root / "combined-direct-report.json"
+        direct_combined = subprocess.run([str(runner), str(elf), str(library),
+            "--max-dispatches=16", "--loop-budget=0", "--loop-yield-resumes=0",
+            "--memcard-discard-writes", "--hle-startup", "--ee-clock=reference-compat", "--kseg-ram",
+            f"--patch-vsync-plan={combined_session / 'code-vsync.txt'}",
+            f"--patch-vsync-library={combined['projected_link']['library']}",
+            f"--patch-data-vsync-plan={combined_session / 'data-vsync.txt'}",
+            f"--report={direct_report}"], cwd=root, env=env, capture_output=True, timeout=120)
+        assert direct_report.is_file(), direct_combined.stderr
+        assert combined["exit_code"] == direct_combined.returncode and not combined["timed_out"]
+        actual = json.loads((combined_session / "runner-report.json").read_text())
+        expected = json.loads(direct_report.read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        for index, groups in enumerate((["Code", "--", "Code"], ["Code", "--", "Boot"],
+                                        ["Code", "--"], ["RAM", "--", "Code"],
+                                        ["Code", "RAM"])):
+            bad = root / f"bad-combined-{index}"
+            result = subprocess.run([str(x) for x in [*combined_args, bad, 16, 120000,
+                patches, digest(pnach), *groups]], capture_output=True)
             assert result.returncode != 0 and not bad.exists()
         execute(session, ok=False)
         # Corrupt provenance history without changing the ELF or IR.

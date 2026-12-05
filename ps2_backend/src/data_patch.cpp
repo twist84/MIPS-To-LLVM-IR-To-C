@@ -64,19 +64,10 @@ namespace ps2_backend
         }
     }
 
-    t_json prepare_data_patch(const std::filesystem::path& elf,
-        const std::filesystem::path& metadata, const s_data_patch_selection& selection)
+    void validate_data_patch_writes(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, std::span<const s_patch_write> writes)
     {
-        require(!selection.groups.empty() && valid_sha256(selection.sha256),
-            "explicit authenticated RAM patch selection required");
-        const auto catalogue = inspect_catalogue(elf, selection.directory);
-        require(catalogue.has_value() && catalogue->patch.sha256 == selection.sha256 &&
-            digest_regular_file(catalogue->path).sha256 == selection.sha256,
-            "CRC-matched patch source differs");
-        const auto preview = preview_selection(*catalogue, selection.groups);
-        const auto writes = select_groups(catalogue->patch, preview.groups);
         require(!writes.empty() && writes.size() <= 4096, "invalid RAM patch count");
-        const auto meta_hash = digest_regular_file(metadata).sha256;
         const auto meta = read_manifest(metadata);
         const auto data = read_elf_bytes(elf);
         const auto mapping = load_segments(data);
@@ -104,6 +95,22 @@ namespace ps2_backend
                 require(!wanted.contains(pc), "RAM patch overlaps an owned instruction");
             }
         }
+    }
+
+    t_json prepare_data_patch(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const s_data_patch_selection& selection)
+    {
+        require(!selection.groups.empty() && valid_sha256(selection.sha256),
+            "explicit authenticated RAM patch selection required");
+        const auto catalogue = inspect_catalogue(elf, selection.directory);
+        require(catalogue.has_value() && catalogue->patch.sha256 == selection.sha256 &&
+            digest_regular_file(catalogue->path).sha256 == selection.sha256,
+            "CRC-matched patch source differs");
+        const auto preview = preview_selection(*catalogue, selection.groups);
+        const auto writes = select_groups(catalogue->patch, preview.groups);
+        require(!writes.empty() && writes.size() <= 4096, "invalid RAM patch count");
+        const auto meta_hash = digest_regular_file(metadata).sha256;
+        validate_data_patch_writes(elf, metadata, writes);
         std::string plan = "ps2-data-vsync-v1\n" + std::to_string(writes.size()) + "\n";
         for (const auto& write : writes)
         {

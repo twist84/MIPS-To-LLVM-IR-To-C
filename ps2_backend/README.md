@@ -435,3 +435,18 @@ against Python and direct/supervised runner parity. This is deliberately a
 strict same-ownership pilot: full projected lowering is used, CFG-changing
 patches, injected code, combined RAM/code, live controls and retail effects
 are not yet validated. No claim of production patch admission is made.
+
+## B7d-b2: combined fixed-generation patch supervision
+
+run-active-combined takes the run-active arguments plus PATCH_DIRECTORY,
+PATCH_SHA256, executable group names, --, and RAM group names. It checks
+one PNACH identity and the full selection for conflicts, prepares the
+existing executable and RAM plan formats, and checks the RAM writes against
+both original and projected exact instruction ownership. The projected
+ELF, map, plan, library and subreceipt digests remain bound throughout the
+session. Corrects the executable-only post-run check to use the executable
+validator rather than the RAM validator. Integration tests now surface
+subprocess stdout/stderr on failure and compare combined direct and
+supervised execution. Still restricted to fixed-generation, same-ownership
+headless sessions; hybrid/sparse preparation, live controls and retail
+VSync validation remain outstanding.

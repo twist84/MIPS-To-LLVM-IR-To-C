@@ -614,6 +614,7 @@ namespace ps2_backend
             verify_digest(library, linked.at("library_sha256"), linked.at("library_size"));
             return t_json{{"library", utf8(library)}, {"library_sha256", linked.at("library_sha256")},
                 {"library_size", linked.at("library_size")}, {"batch_sha256", batch_hash},
+                {"metadata_sha256", linked.at("metadata_sha256")},
                 {"link_sha256", digest_regular_file(dest / "link/native-link.json").sha256},
                 {"reused_guest_objects", batch.at("reused_objects")},
                 {"reused_runtime_objects", linked.at("reused_runtime_objects")}};
@@ -628,9 +629,11 @@ namespace ps2_backend
         const std::filesystem::path& runner, std::string_view runner_sha256,
         const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
         unsigned miss_budget, unsigned workers, bool persist_discovery,
-        const std::optional<s_data_patch_selection>& data_patch, bool executable_patch)
+        const std::optional<s_data_patch_selection>& data_patch, bool executable_patch,
+        const std::optional<s_data_patch_selection>& combined_ram)
     {
-        require(!data_patch || (miss_budget == 0 && !persist_discovery), "RAM patch requires fixed generation");
+        require(!data_patch || (miss_budget == 0 && !persist_discovery), "patch session requires fixed generation");
+        require(!combined_ram || (data_patch && executable_patch), "combined patch requires executable selection");
         require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
         require(max_dispatches > 0 && max_dispatches <= 1000000000u &&
             timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
@@ -655,6 +658,20 @@ namespace ps2_backend
         const auto elf_hash = digest_regular_file(executable_elf).sha256;
         const auto active_hash = digest_regular_file(cache / "native-active.json").sha256;
         require(!executable_patch || data_patch.has_value(), "missing executable patch selection");
+        if (combined_ram)
+        {
+            require(combined_ram->sha256 == data_patch->sha256 &&
+                std::filesystem::canonical(combined_ram->directory) ==
+                std::filesystem::canonical(data_patch->directory), "combined PNACH source differs");
+            const auto catalogue = inspect_catalogue(executable_elf, data_patch->directory);
+            require(catalogue && catalogue->patch.sha256 == data_patch->sha256,
+                "combined catalogue differs");
+            auto groups = data_patch->groups;
+            groups.insert(groups.end(), combined_ram->groups.begin(), combined_ram->groups.end());
+            (void)preview_selection(*catalogue, groups);
+        }
+        const auto ram_patch = combined_ram ?
+            prepare_data_patch(executable_elf, metadata, *combined_ram) : t_json(nullptr);
         const auto code = executable_patch ? std::optional<s_code_patch>(
             prepare_code_patch(executable_elf, metadata, *data_patch)) : std::nullopt;
         const auto patch = code ? code->receipt :
@@ -671,6 +688,25 @@ namespace ps2_backend
             "--report=" + utf8(report)};
         const auto patch_plan = dest / (code ? "code-vsync.txt" : "data-vsync.txt");
         t_json projected_link = nullptr;
+        const auto ram_plan = dest / "data-vsync.txt";
+        const auto validate_combined = [&]()
+        {
+            if (combined_ram)
+            {
+                require(prepare_data_patch(executable_elf, metadata, *combined_ram) == ram_patch,
+                    "combined RAM source differs");
+                const auto catalogue = inspect_catalogue(executable_elf, combined_ram->directory);
+                require(catalogue && catalogue->patch.sha256 == combined_ram->sha256,
+                    "combined RAM catalogue differs");
+                const auto writes = select_groups(catalogue->patch, combined_ram->groups);
+                const auto projected = dest / "projected/patched.elf";
+                const auto projected_meta = dest / "projected/ir/matched-metadata.json";
+                require(patch.at("projected_elf_sha256") == digest_regular_file(projected).sha256 &&
+                    projected_link.at("metadata_sha256") == digest_regular_file(projected_meta).sha256,
+                    "combined projected identity differs");
+                validate_data_patch_writes(projected, projected_meta, writes);
+            }
+        };
         if (data_patch)
         {
             std::ofstream plan(patch_plan, std::ios::binary);
@@ -694,6 +730,16 @@ namespace ps2_backend
                     prepare_code_patch(executable_elf, metadata, *data_patch).receipt == patch,
                     "original or projected patch inputs changed");
                 request.arguments.push_back("--patch-vsync-library=" + json_text(projected_link.at("library")));
+                if (combined_ram)
+                {
+                    validate_combined();
+                    std::ofstream plan_ram(ram_plan, std::ios::binary);
+                    plan_ram << json_text(ram_patch.at("plan"));
+                    plan_ram.close();
+                    require(static_cast<bool>(plan_ram) && ram_patch.at("plan_sha256") ==
+                        digest_regular_file(ram_plan).sha256, "combined RAM plan write failed");
+                    request.arguments.push_back("--patch-data-vsync-plan=" + utf8(ram_plan));
+                }
             }
         }
         request.environment = {{"PS2_HOST_AUDIO", "0"}};
@@ -822,13 +868,22 @@ namespace ps2_backend
         if (data_patch)
         {
             require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
-                prepare_data_patch(executable_elf, metadata, *data_patch) == patch,
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch).receipt :
+                    prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "patch inputs changed during execution");
+            if (combined_ram)
+            {
+                validate_combined();
+                require(ram_patch.at("plan_sha256") == digest_regular_file(ram_plan).sha256,
+                    "combined RAM plan changed");
+            }
             if (code)
             {
                 verify_digest(from_utf8(json_text(projected_link.at("library"))),
                     projected_link.at("library_sha256"), projected_link.at("library_size"));
-                require(projected_link.at("link_sha256") ==
+                require(patch.at("projected_elf_sha256") == digest_regular_file(dest / "projected/patched.elf").sha256 &&
+                    projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256 &&
+                    projected_link.at("link_sha256") ==
                     digest_regular_file(dest / "projected/link/native-link.json").sha256 &&
                     projected_link.at("batch_sha256") ==
                     digest_regular_file(dest / "projected/batch/native-batch.json").sha256,
@@ -950,7 +1005,7 @@ namespace ps2_backend
             {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
             {"miss_budget", miss_budget}, {"replacement_responses", responses},
             {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
-            {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? t_json(nullptr) : patch},
+            {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? ram_patch : patch},
             {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},
             {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
             {"runtime_launch_allowed", false}};
