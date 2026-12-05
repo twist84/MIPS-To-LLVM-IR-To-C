@@ -174,3 +174,23 @@ all local modules even without shared provenance. Source text is bounded
 at 64 MiB; redirected paths are refused. Profile 5, historical preserved-IR
 migration, shared alias selection, append recovery and native execution are
 not authorized here. No archive, lock, publication or rebuilding occurs.
+
+## B6d-a: native LLVM 22 object emission
+
+Enable `MIPS_BUILD_PS2_BACKEND_LLVM=ON` alongside `MIPS_BUILD_PS2_BACKEND=ON`
+and provide the existing LLVM 22 development SDK with `LLVM_DIR`. The ordinary
+backend remains SDK-independent. The separate `ps2_backend_llvm_cli` exposes
+`native-target` (LLVM's actual host CPU, sorted feature map, triple and version)
+and `emit-one INPUT.ll FRESH_DIRECTORY PROFILE`. It parses and verifies the
+source, retargets to the host, applies the existing 0–5 optimisation policy and
+emits relocatable native code through LLVM C++ APIs. Profile 4 runs O2 IR;
+profile 5 uses the native CPU and selective VU0 FMAC O2 IR.
+
+A fresh isolated directory receives the object and `native-emission.json`.
+No production objects.json, translation cache, or linked guest library is
+published. SDK and llvmlite object bytes/versions need not be identical; this
+experimental receipt keeps the emitter identity separate. Tests link emitted
+objects using the existing SDK Clang and execute a synthetic function under
+all six profiles, then verify the selective pipeline and failure cases.
+Production profile-5 cache authentication, batch/reuse emission and linking
+remain separate stages.

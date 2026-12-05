@@ -37,3 +37,107 @@ jobs:
         run: cmake --build build-ps2-backend --parallel 2
       - name: Differential tests
         run: ctest --test-dir build-ps2-backend --output-on-failure --no-tests=error
+
+  llvm-linux:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup-cmake
+      - name: Resolve installed LLVM SDK cache key
+        id: sdk-key
+        run: |
+          # The snapshot contains only newly installed package files.
+          # Never restore it onto a different hosted runner image.
+          echo "image=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+      - name: Restore installed LLVM SDK
+        id: sdk-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/foundation-sdk.tar.zst
+          key: foundation-installed-sdk-22-v1-${{ runner.arch }}-${{ steps.sdk-key.outputs.image }}-${{ hashFiles('tools_r5900/ci/foundation_sdk.sh') }}
+      - name: Install LLVM SDK and capture installation
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        id: sdk-install
+        run: |
+          bash tools_r5900/ci/foundation_sdk.sh install "$RUNNER_TEMP/foundation-sdk.tar.zst"
+          if [[ -s "$RUNNER_TEMP/foundation-sdk.tar.zst" ]]; then
+            echo "snapshot=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Activate cached LLVM SDK
+        if: steps.sdk-cache.outputs.cache-hit == 'true'
+        run: bash tools_r5900/ci/foundation_sdk.sh restore "$RUNNER_TEMP/foundation-sdk.tar.zst"
+      - name: Verify LLVM SDK installation
+        run: bash tools_r5900/ci/foundation_sdk.sh verify
+      - name: Save installed LLVM SDK
+        if: steps.sdk-install.outputs.snapshot == 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/foundation-sdk.tar.zst
+          key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
+      - name: Configure and build native LLVM emitter
+        run: |
+          cmake -S . -B build-ps2-backend-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF \
+            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON \
+            -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
+          cmake --build build-ps2-backend-llvm --parallel 2
+      - name: Link and execute native object fixtures
+        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_emit$'
+
+  llvm-windows:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup-msvc
+      - uses: ./.github/actions/setup-cmake
+      - name: Restore installed Windows LLVM development SDK
+        id: windows-sdk
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/llvm-sdk-22
+          key: foundation-windows-sdk-v1-${{ runner.arch }}-22.1.8-d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234
+      - name: Install pinned Windows LLVM development SDK
+        if: steps.windows-sdk.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          & ./tools_r5900/ci/install_windows_llvm_sdk.ps1 -Root (Join-Path $env:RUNNER_TEMP 'llvm-sdk-22')
+      - name: Verify Windows LLVM development SDK
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'llvm-sdk-22'
+          $expected = 'd96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234'
+          if ((Get-Content (Join-Path $root 'foundation-sdk-receipt.txt') -Raw).Trim() -ne $expected) { throw 'SDK receipt mismatch' }
+          foreach ($relative in @('bin/clang.exe', 'bin/lld-link.exe', 'include/llvm/IR/Module.h',
+                                  'lib/cmake/llvm/LLVMConfig.cmake', 'lib/LLVMCore.lib',
+                                  'lib/LLVMIRReader.lib', 'lib/LLVMSupport.lib')) {
+              if (!(Test-Path (Join-Path $root $relative) -PathType Leaf)) { throw "Missing $relative" }
+          }
+          $version = & "$root/bin/clang.exe" --version
+          if ($LASTEXITCODE -ne 0 -or ($version -join "`n") -notmatch 'clang version 22\.1\.8\b') { throw 'Unexpected Clang version' }
+          $version
+          "$root/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "FOUNDATION_LLVM_SDK=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Save installed Windows LLVM development SDK
+        if: steps.windows-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/llvm-sdk-22
+          key: ${{ steps.windows-sdk.outputs.cache-primary-key }}
+      - name: Configure and build native LLVM emitter
+        shell: pwsh
+        run: |
+          cmake -S . -B build-ps2-backend-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_C_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang.exe" `
+            "-DCMAKE_CXX_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" `
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF `
+            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON `
+            "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-ps2-backend-llvm --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Link and execute native object fixtures
+        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_emit$'
