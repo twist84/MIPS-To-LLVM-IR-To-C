@@ -284,3 +284,19 @@ the previous pointer untouched. No legacy active pointer or translation cache
 is changed. A crash-left staging directory is refused rather than reclaimed.
 Selection is experimental and reports runtime_launch_allowed=false; full
 external SDK authentication and launch-time lifetime ownership remain pending.
+
+## B7a: native process ownership foundation
+
+`supervise REQUEST_JSON` accepts absolute executable, working_directory and
+fresh log paths, literal arguments, explicit PS2_/EE_WEBGPU_/LLVM_PROFILE_FILE
+settings, timeout_ms (zero unlimited), and optional shared_metadata. It strips
+inherited runtime settings without altering the parent environment. Windows
+uses CreateProcessW suspended, an explicit inherited handle list and a
+kill-on-close job. Linux uses a separate process group and signals that group
+on timeout or leader exit. The same shared IR lock can be held during the
+whole synchronous session. stdout/stderr are combined into the log; the CLI
+returns a JSON exit receipt even for a nonzero child exit. This is a process
+primitive, not game-cache admission. Linux process groups do not contain
+children that deliberately change groups, and abrupt Linux supervisor death
+is not yet guaranteed to terminate descendants. Nonblocking launcher controls,
+actual runner admission, and live cache-miss handling are subsequent stages.

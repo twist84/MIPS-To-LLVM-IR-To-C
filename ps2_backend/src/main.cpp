@@ -7,6 +7,7 @@
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/provenance.h"
 #include "ps2_backend/link_plan.h"
+#include "ps2_backend/process.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -54,7 +55,8 @@ namespace
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
             "       ps2_backend_cli verify-matched GENERATION\n"
             "       ps2_backend_cli source-fingerprints ELF RECOMP SOURCE TOOLS CERTIFICATES\n"
-            "       ps2_backend_cli verify-translation ELF RECOMP SOURCE TOOLS CERTIFICATES CACHE META LIBRARY PROFILE\n";
+            "       ps2_backend_cli verify-translation ELF RECOMP SOURCE TOOLS CERTIFICATES CACHE META LIBRARY PROFILE\n"
+            "       ps2_backend_cli supervise REQUEST_JSON\n";
         if (command == "--help")
         {
             std::cout << usage;
@@ -73,6 +75,7 @@ namespace
               (command == "source-fingerprints" && argc == 7) ||
               (command == "verify-translation" && argc == 11) ||
               (command == "link-plan" && argc == 8) ||
+              (command == "supervise" && argc == 3) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
@@ -81,6 +84,46 @@ namespace
         }
         try
         {
+            if (command == "supervise")
+            {
+                const auto manifest = ps2_backend::read_manifest(argv[2]);
+                const auto path = [](const ps2_backend::t_json& value)
+                {
+                    const auto& text = ps2_backend::json_text(value);
+                    if (text.empty() || text.find('\0') != text.npos)
+                    {
+                        throw std::runtime_error("invalid process path");
+                    }
+                    return std::filesystem::path(std::u8string(
+                        reinterpret_cast<const char8_t*>(text.data()), text.size()));
+                };
+                ps2_backend::s_process_request request;
+                request.executable = path(manifest.at("executable"));
+                request.working_directory = path(manifest.at("working_directory"));
+                request.log = path(manifest.at("log"));
+                for (const auto& value : ps2_backend::json_array(manifest.at("arguments")))
+                {
+                    request.arguments.push_back(ps2_backend::json_text(value));
+                }
+                for (const auto& [key, value] : ps2_backend::json_object(manifest.at("environment")))
+                {
+                    request.environment.emplace(key, ps2_backend::json_text(value));
+                }
+                const auto timeout = ps2_backend::json_unsigned(manifest.at("timeout_ms"));
+                if (timeout > 86400000u)
+                {
+                    throw std::runtime_error("process timeout exceeds one day");
+                }
+                request.timeout_ms = static_cast<std::uint32_t>(timeout);
+                if (manifest.contains("shared_metadata"))
+                {
+                    request.shared_metadata = path(manifest.at("shared_metadata"));
+                }
+                const auto result = ps2_backend::supervise_process(request);
+                std::cout << ps2_backend::t_json{{"exit_code", result.exit_code},
+                    {"timed_out", result.timed_out}, {"runtime_launch_allowed", false}}.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "link-plan")
             {
                 std::cout << ps2_backend::plan_data_link(argv[2], argv[3], utf8_argument(argv[4]),
