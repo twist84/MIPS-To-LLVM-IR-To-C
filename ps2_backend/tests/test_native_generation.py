@@ -15,6 +15,9 @@ from test_recomp_discovery_cache import make_elf
 from test_game_runner import make_call_elf
 import run_game
 import shared_ee_ir
+import audit_ps2_patch_spans as audit
+from common.ps2_patches import parse_pnach, select_groups
+from r5900_layout import game_identity
 
 
 def digest(path):
@@ -142,6 +145,54 @@ def main():
         assert session_receipt["log_sha256"] == digest(session / "runner.log")
         actual = json.loads((session / "runner-report.json").read_text())
         expected = json.loads(report.read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        # Fixed-generation RAM-only supervision: same runner and authenticated
+        # original code. Compare plan bytes with the legacy ownership audit.
+        patches = root / "patches"
+        patches.mkdir()
+        _, identity = game_identity(elf)
+        pnach = patches / (identity["crc"] + ".pnach")
+        pnach.write_text("gametitle=Fixture\n[RAM]\npatch=1,EE,00300000,word,12345678\n"
+                         "patch=1,EE,00300004,byte,12\n"
+                         "[Code]\npatch=1,EE,00100008,word,00000000\n"
+                         "[Boot]\npatch=0,EE,00300000,word,12345678\n", encoding="utf-8")
+        patch_args = list(launch)
+        patch_args[1] = "run-active-data"
+        def patch_run(path, group, sha=None, ok=True):
+            result = subprocess.run([str(a) for a in [*patch_args, path, 16, 120000,
+                patches, sha or digest(pnach), group]], capture_output=True,
+                encoding="utf-8", errors="replace", timeout=180)
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+        for group in ("Code", "Boot", "Unknown"):
+            bad = root / ("bad-patch-" + group)
+            patch_run(bad, group, ok=False)
+            assert not bad.exists()
+        patch_run(root / "wrong-patch", "RAM", "0" * 64, ok=False)
+        assert not (root / "wrong-patch").exists()
+        patched = root / "patched-session"
+        patched_receipt = patch_run(patched, "RAM")
+        expected_plan = audit.data_plan_bytes(audit.classify(elf.read_bytes(),
+            select_groups(parse_pnach(pnach.read_bytes()), ["RAM"]), metadata))
+        assert (patched / "data-vsync.txt").read_bytes() == expected_plan
+        assert patched_receipt["data_patch"]["plan_sha256"] == digest(patched / "data-vsync.txt")
+        assert not patched_receipt["timed_out"]
+        patched_log = (patched / "runner.log").read_text(errors="replace")
+        assert "EE data patch VSync: 2 writes prepared (inactive)" in patched_log, patched_log
+        assert "EE data patch VSync summary:" in patched_log, patched_log
+        # Same bounded run with the existing runner's direct plan arguments.
+        patch_direct_report = root / "patched-direct-report.json"
+        patch_direct = subprocess.run([str(runner), str(elf), str(library),
+            "--max-dispatches=16", "--loop-budget=0", "--loop-yield-resumes=0",
+            "--memcard-discard-writes", "--hle-startup", "--ee-clock=reference-compat",
+            "--kseg-ram", f"--patch-data-vsync-plan={patched / 'data-vsync.txt'}",
+            f"--report={patch_direct_report}"], cwd=root, env=env, capture_output=True, timeout=120)
+        assert patch_direct_report.is_file(), patch_direct.stderr
+        assert patched_receipt["exit_code"] == patch_direct.returncode
+        actual = json.loads((patched / "runner-report.json").read_text())
+        expected = json.loads(patch_direct_report.read_text())
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert actual[key] == expected[key], key

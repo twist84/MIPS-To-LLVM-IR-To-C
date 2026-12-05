@@ -2,6 +2,7 @@
 
 #include "ps2_backend/json.h"
 #include "ps2_backend/link_plan.h"
+#include "ps2_backend/data_patch.h"
 
 #include <filesystem>
 #include <cstdint>
@@ -58,7 +59,8 @@ namespace ps2_backend
         const std::filesystem::path& directory, unsigned profile,
         const std::filesystem::path& runner, std::string_view runner_sha256,
         const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
-        unsigned miss_budget = 0, unsigned workers = 1, bool persist_discovery = false);
+        unsigned miss_budget = 0, unsigned workers = 1, bool persist_discovery = false,
+        const std::optional<s_data_patch_selection>& data_patch = {});
 
     // Link a staged, append-only miss against the authenticated active batch.
     // The result is immutable and session-local, never an active generation.

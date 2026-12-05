@@ -403,3 +403,19 @@ Session artifacts are preserved (final batch/link objects are copied to the
 new generation). Legacy translation-cache.json remains untouched. Tests cover
 persistent two-miss publication, warm no-miss replay and interrupted-append
 roll-forward on a separate clone. This is still bounded headless execution.
+
+## B7d-a: authenticated fixed-generation RAM patch supervision
+
+run-active-data accepts the run-active arguments plus PATCH_DIRECTORY,
+PATCH_SHA256 and one or more explicit group names. The source must be the
+CRC-matched PNACH with the independently supplied digest. Selection uses the
+native catalogue, rejects incompatible/overlapping groups, requires only
+bounded timing-1 BSS/unmapped RAM writes, and checks exact instruction
+ownership from the authenticated original metadata (not just block entries).
+It emits the existing ps2-data-vsync-v1 format and invokes the real runner
+with HLE startup and reference-compatible timing. Both locks remain held;
+patch/plan identities are checked before and after the session. No hot
+expansion, persistence, boot writes, executable patches, graphical launch or
+live toggles in this path. The synthetic fixture verifies plan parity with
+Python, refusal cases, runner plan admission and direct/supervised report
+parity. It is a bounded admission test, not proof of retail VSync effects.

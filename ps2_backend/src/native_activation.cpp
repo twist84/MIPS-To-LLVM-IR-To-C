@@ -433,8 +433,10 @@ namespace ps2_backend
         const std::filesystem::path& directory, unsigned profile,
         const std::filesystem::path& runner, std::string_view runner_sha256,
         const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
-        unsigned miss_budget, unsigned workers, bool persist_discovery)
+        unsigned miss_budget, unsigned workers, bool persist_discovery,
+        const std::optional<s_data_patch_selection>& data_patch)
     {
+        require(!data_patch || (miss_budget == 0 && !persist_discovery), "RAM patch requires fixed generation");
         require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
         require(max_dispatches > 0 && max_dispatches <= 1000000000u &&
             timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
@@ -458,6 +460,7 @@ namespace ps2_backend
         const auto executable_elf = std::filesystem::canonical(elf);
         const auto elf_hash = digest_regular_file(executable_elf).sha256;
         const auto active_hash = digest_regular_file(cache / "native-active.json").sha256;
+        const auto patch = data_patch ? prepare_data_patch(executable_elf, metadata, *data_patch) : t_json(nullptr);
         require(std::filesystem::create_directory(dest), "session directory appeared");
         s_process_request request;
         request.executable = executable;
@@ -468,6 +471,20 @@ namespace ps2_backend
             "--max-dispatches=" + std::to_string(max_dispatches),
             "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
             "--report=" + utf8(report)};
+        const auto patch_plan = dest / "data-vsync.txt";
+        if (data_patch)
+        {
+            std::ofstream plan(patch_plan, std::ios::binary);
+            plan << json_text(patch.at("plan"));
+            plan.close();
+            require(static_cast<bool>(plan) &&
+                patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
+                prepare_data_patch(executable_elf, metadata, *data_patch) == patch,
+                "RAM patch plan changed");
+            request.arguments.insert(request.arguments.end(),
+                {"--hle-startup", "--ee-clock=reference-compat", "--kseg-ram",
+                 "--patch-data-vsync-plan=" + utf8(patch_plan)});
+        }
         request.environment = {{"PS2_HOST_AUDIO", "0"}};
         request.timeout_ms = timeout_ms;
         // Both locks are already held; never reacquire the same OS lock.
@@ -591,6 +608,12 @@ namespace ps2_backend
             };
         }
         const auto result = supervise_process(request);
+        if (data_patch)
+        {
+            require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
+                prepare_data_patch(executable_elf, metadata, *data_patch) == patch,
+                "RAM patch inputs changed during execution");
+        }
         t_json replacement_chain = t_json::array();
         if (!chain.empty())
         {
@@ -706,7 +729,7 @@ namespace ps2_backend
             {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
             {"miss_budget", miss_budget}, {"replacement_responses", responses},
             {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
-            {"replacement_chain", replacement_chain}, {"publication", publication},
+            {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", patch},
             {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
             {"runtime_launch_allowed", false}};
         const auto temporary = dest / "session.json.tmp";
