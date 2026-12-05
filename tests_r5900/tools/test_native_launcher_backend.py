@@ -119,12 +119,20 @@ class NativeLauncherBackendTests(unittest.TestCase):
                           "433a2f47616d65732f54657374", "END"])
         with self.assertRaises(ValueError):
             list(direct_transport(["bad\nargument"]))
-        # Avoid needing a retail ELF: the default builder has a placeholder path.
+        # Exercise the full argument builder without requiring retail game data.
         with tempfile.TemporaryDirectory() as folder:
-            with patch("ps2_launcher_options.resolve_boot_elf", side_effect=ValueError("no ELF")):
-                argv = direct_defaults(Path(folder), "Native runner")
+            root = Path(folder)
+            elf = root / "SLUS_000.00"
+            with patch("ps2_launcher_options.resolve_boot_elf", return_value=elf), \
+                 patch("ps2_launcher_options.game_directory", return_value=root / "generated"), \
+                 patch("ps2_launcher_options.game_runtime_dir", return_value=root / "runtime"):
+                argv = direct_defaults(root, "Native runner")
+                self.assertIn(str(elf), argv)
                 self.assertIn("--gs-webgpu-window", argv)
                 self.assertIn("--max-dispatches=6000000", argv)
+            with patch("ps2_launcher_options.resolve_boot_elf", side_effect=ValueError("no ELF")):
+                with self.assertRaises(ValueError):
+                    direct_defaults(root, "Native runner")
 
     def test_legacy_settings_migration(self):
         lines = list(legacy_settings_lines({
