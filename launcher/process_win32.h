@@ -10,6 +10,7 @@
 namespace launcher
 {
     unsigned long process_id();
+    void size_default_window(void* window_handle, float dpi_scale);
     std::optional<s_window_placement> get_window_placement(void* window_handle);
     bool restore_window_placement(void* window_handle, const s_window_placement& saved);
     std::optional<std::string> browse_path(void* parent_handle, bool directory,

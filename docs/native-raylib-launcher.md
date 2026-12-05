@@ -110,3 +110,26 @@ the single Output tab; no guest/runtime source or runner rebuild is required.
 The Windows build/protocol tests cover hover timing, text editing, status
 parsing and window settings. Windows visual validation of the actual controls,
 restored placement and live retail status remains necessary.
+
+### Structured Direct options and high-DPI layout
+
+Direct has two views of the same command. Click the Literal argv / Structured
+form control to switch. The structured view loads the current shared option
+metadata without requiring an installed game, and groups the fields using the
+same metadata as the Python launcher. It supports required and optional values,
+flags, choices, repeated arguments, file/folder pickers and output save pickers.
+Load defaults resolves the game-specific paths; unspecified options are omitted
+rather than silently inserting defaults. Editing preserves the exact order of
+existing arguments and does not delete unrecognised switches. The form refuses
+ambiguous positional layouts, duplicate non-repeat options or split value
+switches; use Literal argv for those commands. Both views share persistence,
+preview and execution.
+
+The native launcher scales its logical UI from the current monitor's reported
+DPI, bounded by its minimum logical content size. Drawing, clipping, hit testing,
+text selection, tooltips and viewport placement use the same logical coordinate
+space. The default window is sized within the monitor work area; saved native
+placement still takes precedence. DPI awareness flags and the existing renderer
+embedding contract are unchanged. Unit coverage checks scale and coordinate
+round trips; mixed-DPI monitor movement and the embedded HWND still need a
+Windows visual test.

@@ -5,6 +5,7 @@
 #include <shobjidl.h>
 
 #include <limits>
+#include <cmath>
 #include <string>
 
 namespace launcher
@@ -105,6 +106,33 @@ namespace launcher
             return {};
         }
         return std::filesystem::path(directory) / L"Fonts";
+    }
+
+    void size_default_window(void* window_handle, float dpi_scale)
+    {
+        if (!std::isfinite(dpi_scale) || dpi_scale <= 1.0f)
+        {
+            return;
+        }
+        const auto handle = static_cast<HWND>(window_handle);
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        RECT outer{}, client{};
+        if (!GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor) ||
+            !GetWindowRect(handle, &outer) || !GetClientRect(handle, &client))
+        {
+            return;
+        }
+        const int border_width = static_cast<int>(outer.right - outer.left - client.right);
+        const int border_height = static_cast<int>(outer.bottom - outer.top - client.bottom);
+        const int work_width = static_cast<int>(monitor.rcWork.right - monitor.rcWork.left);
+        const int work_height = static_cast<int>(monitor.rcWork.bottom - monitor.rcWork.top);
+        const float scale = std::clamp(dpi_scale, 1.0f, 3.0f);
+        const int width = std::min(work_width, static_cast<int>(std::lround(1440.0f * scale)) + border_width);
+        const int height = std::min(work_height, static_cast<int>(std::lround(900.0f * scale)) + border_height);
+        const int x = static_cast<int>(monitor.rcWork.left) + (work_width - width) / 2;
+        const int y = static_cast<int>(monitor.rcWork.top) + (work_height - height) / 2;
+        SetWindowPos(handle, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     std::optional<s_window_placement> get_window_placement(void* window_handle)

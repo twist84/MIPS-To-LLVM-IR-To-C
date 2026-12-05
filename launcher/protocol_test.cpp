@@ -8,6 +8,7 @@
 #include "session_status.h"
 #include "window_settings.h"
 #include "direct_options.h"
+#include "ui_metrics.h"
 
 #include <iostream>
 
@@ -251,6 +252,18 @@ int main()
         project_direct(*metadata, {"game.elf", "lib.dll", "--trace", "--trace"}) ||
         project_direct(*metadata, {"game.elf", "lib.dll", "--"}) ||
         form != std::vector<std::string>{"game.elf", "lib.dll", "--custom=foo", "--iop-irx=b.irx", "--mode=b"})
+    {
+        return 1;
+    }
+    const auto normal = s_ui_metrics::from_window(1440, 900, 1.0f);
+    const auto high = s_ui_metrics::from_window(2880, 1800, 2.0f);
+    const auto constrained = s_ui_metrics::from_window(1280, 800, 2.0f);
+    if (normal.scale != 1.0f || normal.width != 1440 ||
+        high.scale != 2.0f || high.width != 1440 || high.height != 900 ||
+        high.pixel(168.0f) != 336 || high.logical(336.0f) != 168.0f ||
+        constrained.width < s_ui_metrics::minimum_width ||
+        constrained.height < s_ui_metrics::minimum_height ||
+        constrained.scale >= 2.0f)
     {
         return 1;
     }

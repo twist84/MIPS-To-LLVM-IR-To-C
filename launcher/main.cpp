@@ -15,6 +15,7 @@
 #include "text_edit.h"
 #include "session_status.h"
 #include "direct_options.h"
+#include "ui_metrics.h"
 
 #include <algorithm>
 #include <array>
@@ -61,7 +62,7 @@ namespace
         {
             return fallback;
         }
-        // Rasterize at twice the normal control size for smooth filtering.
+        // Rasterize at three times the normal control size for high-DPI filtering.
         // Include Latin-1 and common UI punctuation in addition to ASCII.
         std::vector<int> glyphs;
         for (int cp = 32; cp <= 255; ++cp)
@@ -71,7 +72,7 @@ namespace
         glyphs.insert(glyphs.end(), {0x2013, 0x2014, 0x2018, 0x2019,
                                     0x201c, 0x201d, 0x2022, 0x2026});
         Font font = LoadFontFromMemory(".ttf", bytes.data(), static_cast<int>(bytes.size()),
-                                       32, glyphs.data(), static_cast<int>(glyphs.size()));
+                                       48, glyphs.data(), static_cast<int>(glyphs.size()));
         if (font.texture.id == 0 || font.texture.id == GetFontDefault().texture.id)
         {
             return fallback;
@@ -104,9 +105,79 @@ namespace
         }
     }
 
+    launcher::s_ui_metrics ui_metrics;
+
+    void refresh_ui_metrics()
+    {
+        ui_metrics = launcher::s_ui_metrics::from_window(GetScreenWidth(), GetScreenHeight(),
+                                                         GetWindowScaleDPI().x);
+    }
+
+    int ui_width() { return ui_metrics.width; }
+    int ui_height() { return ui_metrics.height; }
+
+    Vector2 ui_mouse()
+    {
+        const auto mouse = GetMousePosition();
+        return {ui_metrics.logical(mouse.x), ui_metrics.logical(mouse.y)};
+    }
+
+    Rectangle pixel_rect(Rectangle rect)
+    {
+        const int left = ui_metrics.pixel(rect.x), top = ui_metrics.pixel(rect.y);
+        return {static_cast<float>(left), static_cast<float>(top),
+                static_cast<float>(ui_metrics.pixel(rect.x + rect.width) - left),
+                static_cast<float>(ui_metrics.pixel(rect.y + rect.height) - top)};
+    }
+
+    void ui_rectangle_rec(Rectangle rect, Color color)
+    {
+        DrawRectangleRec(pixel_rect(rect), color);
+    }
+
+    void ui_rectangle(int x, int y, int width, int height, Color color)
+    {
+        ui_rectangle_rec({static_cast<float>(x), static_cast<float>(y),
+                          static_cast<float>(width), static_cast<float>(height)}, color);
+    }
+
+    void ui_rectangle_lines_ex(Rectangle rect, float thickness, Color color)
+    {
+        DrawRectangleLinesEx(pixel_rect(rect), thickness * ui_metrics.scale, color);
+    }
+
+    void ui_rectangle_lines(int x, int y, int width, int height, Color color)
+    {
+        ui_rectangle_lines_ex({static_cast<float>(x), static_cast<float>(y),
+                              static_cast<float>(width), static_cast<float>(height)}, 1.0f, color);
+    }
+
+    void ui_line(int x1, int y1, int x2, int y2, Color color)
+    {
+        DrawLineEx({static_cast<float>(ui_metrics.pixel(static_cast<float>(x1))),
+                    static_cast<float>(ui_metrics.pixel(static_cast<float>(y1)))},
+                   {static_cast<float>(ui_metrics.pixel(static_cast<float>(x2))),
+                    static_cast<float>(ui_metrics.pixel(static_cast<float>(y2)))},
+                   ui_metrics.scale, color);
+    }
+
+    void ui_draw_text(Font font, const char* text, Vector2 position, float size, float spacing, Color color)
+    {
+        DrawTextEx(font, text, {position.x * ui_metrics.scale, position.y * ui_metrics.scale},
+                   size * ui_metrics.scale, spacing * ui_metrics.scale, color);
+    }
+
+    void ui_scissor(int x, int y, int width, int height)
+    {
+        const auto rect = pixel_rect({static_cast<float>(x), static_cast<float>(y),
+                                      static_cast<float>(width), static_cast<float>(height)});
+        BeginScissorMode(static_cast<int>(rect.x), static_cast<int>(rect.y),
+                         static_cast<int>(rect.width), static_cast<int>(rect.height));
+    }
+
     void draw_text(const char* text, int x, int y, int size, Color color)
     {
-        DrawTextEx(ui_font, text, {static_cast<float>(x), static_cast<float>(y)},
+        ui_draw_text(ui_font, text, {static_cast<float>(x), static_cast<float>(y)},
                    static_cast<float>(size), 0.0f, color);
     }
 
@@ -117,8 +188,8 @@ namespace
         {
             return;
         }
-        BeginScissorMode(x, y, width, height);
-        DrawTextEx(monospace ? log_font : ui_font, text.c_str(),
+        ui_scissor(x, y, width, height);
+        ui_draw_text(monospace ? log_font : ui_font, text.c_str(),
                    {static_cast<float>(x), static_cast<float>(y)},
                    static_cast<float>(size), 0.0f, color);
         EndScissorMode();
@@ -131,7 +202,7 @@ namespace
     {
         if (accept_ui_input && IsWindowFocused() &&
             !IsMouseButtonDown(MOUSE_BUTTON_LEFT) &&
-            CheckCollisionPointRec(GetMousePosition(), rect))
+            CheckCollisionPointRec(ui_mouse(), rect))
         {
             hover_tip.offer(identity, help, GetTime());
         }
@@ -180,13 +251,13 @@ namespace
         }
         tip_width = std::clamp(tip_width, 60, maximum);
         const int tip_height = static_cast<int>(lines.size()) * 20 + 12;
-        const auto mouse = GetMousePosition();
+        const auto mouse = ui_mouse();
         const int x = std::clamp(static_cast<int>(mouse.x) + 14, 6, width - tip_width - 6);
         const int below = static_cast<int>(mouse.y) + 24;
         const int y = std::clamp(below + tip_height <= height - 6 ? below :
             static_cast<int>(mouse.y) - tip_height - 8, 6, height - tip_height - 6);
-        DrawRectangle(x, y, tip_width, tip_height, panel);
-        DrawRectangleLines(x, y, tip_width, tip_height, muted);
+        ui_rectangle(x, y, tip_width, tip_height, panel);
+        ui_rectangle_lines(x, y, tip_width, tip_height, muted);
         for (std::size_t i = 0; i < lines.size(); ++i)
         {
             clipped_text(lines[i], x + 10, y + 6 + static_cast<int>(i) * 20,
@@ -198,9 +269,9 @@ namespace
                 std::string_view help = {})
     {
         offer_tip(rect, text, help);
-        const bool hover = accept_ui_input && enabled && CheckCollisionPointRec(GetMousePosition(), rect);
-        DrawRectangleRec(rect, selected || hover ? accent : panel);
-        DrawRectangleLinesEx(rect, 1.0f, border);
+        const bool hover = accept_ui_input && enabled && CheckCollisionPointRec(ui_mouse(), rect);
+        ui_rectangle_rec(rect, selected || hover ? accent : panel);
+        ui_rectangle_lines_ex(rect, 1.0f, border);
         clipped_text(text, static_cast<int>(rect.x) + 8, static_cast<int>(rect.y) + 7,
                      static_cast<int>(rect.width) - 16, static_cast<int>(rect.height) - 8,
                      16, enabled ? ink : muted);
@@ -422,7 +493,8 @@ namespace
 
         void layout_viewport()
         {
-            const int width = GetScreenWidth(), height = GetScreenHeight();
+            refresh_ui_metrics();
+            const int width = ui_width(), height = ui_height();
             if (width <= 0 || height <= 0 || IsWindowMinimized())
             {
                 return;
@@ -440,9 +512,10 @@ namespace
         void frame(bool interactive = true)
         {
             accept_ui_input = interactive;
+            refresh_ui_metrics();
             hover_tip.begin_frame();
-            const int width = GetScreenWidth();
-            const int height = GetScreenHeight();
+            const int width = ui_width();
+            const int height = ui_height();
             const bool idle = !m_process.active();
             ClearBackground(background);
             draw_text("Native PS2 Launcher", 20, 18, 26, ink);
@@ -505,7 +578,7 @@ namespace
             {
                 draw_log(20, 125, width - 40, footer - 136);
             }
-            DrawRectangle(0, footer - 5, width, 57, background);
+            ui_rectangle(0, footer - 5, width, 57, background);
             if (button({20, static_cast<float>(footer), 126, 34}, idle ? "Launch" : "Close game",
                        idle || (m_running && m_session_embedded && m_viewport.connected()), false,
                        idle ? "Start the selected session or Direct invocation." : "Request a graceful close of the embedded game."))
@@ -521,7 +594,7 @@ namespace
             }
             const Rectangle force_rect{154, static_cast<float>(footer), 126, 34};
             button(force_rect, "Hold to stop", !idle, false, "Hold for two seconds to forcibly terminate the session and its child processes.");
-            if (interactive && !idle && CheckCollisionPointRec(GetMousePosition(), force_rect) &&
+            if (interactive && !idle && CheckCollisionPointRec(ui_mouse(), force_rect) &&
                 IsMouseButtonDown(MOUSE_BUTTON_LEFT))
             {
                 if (m_force_start < 0.0)
@@ -529,7 +602,7 @@ namespace
                     m_force_start = GetTime();
                 }
                 const double elapsed = GetTime() - m_force_start;
-                DrawRectangle(155, footer + 30, static_cast<int>(124.0 * std::min(1.0, elapsed / 2.0)),
+                ui_rectangle(155, footer + 30, static_cast<int>(124.0 * std::min(1.0, elapsed / 2.0)),
                               3, accent);
                 if (elapsed >= 2.0)
                 {
@@ -796,7 +869,7 @@ namespace
                 m_fullscreen_requested = true;
             }
             draw_text("F11 toggles fullscreen while the game or launcher has focus.", 184, 133, 16, muted);
-            DrawRectangle(20, 168, width - 40, std::max(1, footer - 184), BLACK);
+            ui_rectangle(20, 168, width - 40, std::max(1, footer - 184), BLACK);
             if (!m_running || !m_session_embedded)
             {
                 draw_text(m_running ? "Game runs in a separate window." : "Launch a game to begin.",
@@ -845,14 +918,14 @@ namespace
             const int table_height = std::min(std::max(84, 30 + count * 29),
                                               std::max(84, footer - top - 150));
             const int visible = std::max(1, (table_height - 30) / 29);
-            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
+            if (accept_ui_input && CheckCollisionPointRec(ui_mouse(),
                 {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(table_height)}))
             {
                 m_scroll -= static_cast<int>(GetMouseWheelMove());
             }
             m_scroll = std::clamp(m_scroll, 0, std::max(0, count - visible));
             const int kind_x = 390, aspect_x = 540, description_x = 620;
-            DrawRectangle(20, top, width - 40, table_height, panel);
+            ui_rectangle(20, top, width - 40, table_height, panel);
             draw_text("Group", 28, top + 6, 16, muted);
             draw_text("Kind / writes", kind_x, top + 6, 16, muted);
             draw_text("Aspect", aspect_x, top + 6, 16, muted);
@@ -862,25 +935,25 @@ namespace
                 const auto& group = m_catalogue.groups[static_cast<std::size_t>(i)];
                 const int row_y = top + 30 + (i - m_scroll) * 29;
                 const Rectangle rect{20, static_cast<float>(row_y), static_cast<float>(width - 40), 29};
-                const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
+                const bool hover = CheckCollisionPointRec(ui_mouse(), rect);
                 const bool available = idle ? supported(group) : m_running && m_live.can_toggle(group.name);
                 const bool checked = m_running && m_session_direct ? false :
                     m_running && m_live.active() ? m_live.checked(group.name) :
                     m_saved_key == m_catalogue.key && is_selected(group.name);
                 if (checked || (hover && available))
                 {
-                    DrawRectangleRec(rect, accent);
+                    ui_rectangle_rec(rect, accent);
                 }
                 else if (i % 2)
                 {
-                    DrawRectangleRec(rect, background);
+                    ui_rectangle_rec(rect, background);
                 }
                 const Color color = available ? ink : muted;
-                DrawRectangleLines(29, row_y + 7, 15, 15, color);
+                ui_rectangle_lines(29, row_y + 7, 15, 15, color);
                 if (checked)
                 {
-                    DrawLine(32, row_y + 14, 36, row_y + 18, color);
-                    DrawLine(36, row_y + 18, 42, row_y + 10, color);
+                    ui_line(32, row_y + 14, 36, row_y + 18, color);
+                    ui_line(36, row_y + 18, 42, row_y + 10, color);
                 }
                 clipped_text(group.name, 52, row_y + 5, kind_x - 60, 24, 16, color);
                 clipped_text(group.kind + " / " + std::to_string(group.writes), kind_x,
@@ -977,9 +1050,9 @@ namespace
             }
             draw_text("Scheduled patch toggles (comma-separated VBlank fields)", 20, 405, 16, muted);
             edit("Executable toggle fields", m_runtime_options.at("hybrid_toggle"), 200, 438,
-                 GetScreenWidth() - 280, idle, 240, "Comma-separated VBlank fields for executable patch toggles; strictly increasing, 2 or greater.");
+                 ui_width() - 280, idle, 240, "Comma-separated VBlank fields for executable patch toggles; strictly increasing, 2 or greater.");
             edit("RAM toggle fields", m_runtime_options.at("hybrid_data_toggle"), 201, 478,
-                 GetScreenWidth() - 280, idle, 240, "Comma-separated VBlank fields for RAM patch toggles; strictly increasing, 2 or greater.");
+                 ui_width() - 280, idle, 240, "Comma-separated VBlank fields for RAM patch toggles; strictly increasing, 2 or greater.");
             draw_text("Scheduled toggles require an eligible selection and zero discovery.",
                       20, 524, 16, muted);
         }
@@ -1027,7 +1100,7 @@ namespace
             const int top = 195;
             const int visible = std::max(1, (footer - top - 6) / 38);
             const int maximum = std::max(0, count - visible);
-            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
+            if (accept_ui_input && CheckCollisionPointRec(ui_mouse(),
                 {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(footer - top)}))
             {
                 const int wheel = static_cast<int>(GetMouseWheelMove());
@@ -1220,7 +1293,7 @@ namespace
             constexpr int top = 210;
             const int visible = std::max(1, (footer - 88 - top - 10) / 36);
             const int maximum = std::max(0, static_cast<int>(rows.size()) - visible);
-            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
+            if (accept_ui_input && CheckCollisionPointRec(ui_mouse(),
                 {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(footer - 88 - top)}))
             {
                 const int wheel = static_cast<int>(GetMouseWheelMove());
@@ -1414,7 +1487,7 @@ namespace
                 const int visible = std::max(1, (preview_y - top - 10) / 36);
                 const int count = static_cast<int>(args.size());
                 const int maximum = std::max(0, count - visible);
-                if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(),
+                if (accept_ui_input && CheckCollisionPointRec(ui_mouse(),
                     {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(preview_y - top)}))
                 {
                     const int wheel = static_cast<int>(GetMouseWheelMove());
@@ -1443,7 +1516,7 @@ namespace
                 (preview ? "Invocation preview (use arrows or Copy for the full command)" :
                            "Preview is not current");
             draw_text(caption.c_str(), 20, preview_y, 16, muted);
-            DrawRectangle(20, preview_y + 26, width - 40, 36, panel);
+            ui_rectangle(20, preview_y + 26, width - 40, 36, panel);
             if (preview)
             {
                 const auto end = m_direct_preview.size();
@@ -1665,7 +1738,7 @@ namespace
                                  static_cast<float>(width), 29};
             offer_tip({20, static_cast<float>(y), static_cast<float>(label_width + width), 29},
                       label, help);
-            const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
+            const bool hover = CheckCollisionPointRec(ui_mouse(), rect);
             const int text_x = 28 + label_width;
             const int text_width = std::max(1, width - 16);
             const auto measure = [&](std::size_t first, std::size_t last)
@@ -1679,7 +1752,7 @@ namespace
             };
             const auto hit = [&]()
             {
-                const float x = GetMousePosition().x - static_cast<float>(text_x);
+                const float x = ui_mouse().x - static_cast<float>(text_x);
                 std::size_t position = m_edit_offset;
                 for (; position < value.size();)
                 {
@@ -1711,9 +1784,9 @@ namespace
                     m_edit_drag = false;
                 }
             }
-            DrawRectangleRec(rect, panel);
+            ui_rectangle_rec(rect, panel);
             const bool focused = enabled && m_focus == id;
-            DrawRectangleLinesEx(rect, 1, focused ? accent : border);
+            ui_rectangle_lines_ex(rect, 1, focused ? accent : border);
             if (focused)
             {
                 m_editor.clamp(value);
@@ -1796,18 +1869,18 @@ namespace
                 {
                     m_edit_offset = launcher::utf8_next(value, m_edit_offset);
                 }
-                BeginScissorMode(text_x, y + 3, text_width, 23);
+                ui_scissor(text_x, y + 3, text_width, 23);
                 const int left = static_cast<int>(measure(m_edit_offset, m_editor.first()));
                 const int right = static_cast<int>(measure(m_edit_offset, m_editor.last()));
                 if (right > left)
                 {
-                    DrawRectangle(text_x + left, y + 4, right - left, 21, accent);
+                    ui_rectangle(text_x + left, y + 4, right - left, 21, accent);
                 }
                 draw_text(value.substr(m_edit_offset).c_str(), text_x, y + 7, 16, ink);
                 if (std::fmod(GetTime(), 1.0) < 0.65)
                 {
                     const int caret = text_x + static_cast<int>(measure(m_edit_offset, m_editor.caret()));
-                    DrawLine(caret, y + 4, caret, y + 25, ink);
+                    ui_line(caret, y + 4, caret, y + 25, ink);
                 }
                 EndScissorMode();
             }
@@ -1971,8 +2044,9 @@ namespace
                 m_viewport.reset();
                 m_layout_failed = false;
                 trace("Preparing visible embedded viewport.");
-                if (!m_viewport.layout(20, 168, GetScreenWidth() - 40, std::max(1, GetScreenHeight() - 236),
-                                       GetScreenWidth(), GetScreenHeight(), true))
+                refresh_ui_metrics();
+                if (!m_viewport.layout(20, 168, ui_width() - 40, std::max(1, ui_height() - 236),
+                                       ui_width(), ui_height(), true))
                 {
                     trace("Initial embedded viewport layout refused.");
                     m_status = "Cannot prepare embedded viewport.";
@@ -2088,12 +2162,12 @@ namespace
             {
                 return;
             }
-            DrawRectangleRec(track, background);
+            ui_rectangle_rec(track, background);
             const float thumb_size = limit == 0 ? length :
                 std::clamp(length * static_cast<float>(page) / static_cast<float>(total),
                            std::min(24.0f, length), length);
             const float travel = length - thumb_size;
-            const auto mouse = GetMousePosition();
+            const auto mouse = ui_mouse();
             const float coordinate = horizontal ? mouse.x : mouse.y;
             const auto position = [&]()
             {
@@ -2131,7 +2205,7 @@ namespace
                 thumb.y = position();
                 thumb.height = thumb_size;
             }
-            DrawRectangleRec(thumb, limit ? border : panel);
+            ui_rectangle_rec(thumb, limit ? border : panel);
         }
 
         void draw_log(int x, int y, int width, int height)
@@ -2174,7 +2248,7 @@ namespace
             m_log_top = m_log_follow ? bottom : std::clamp(m_log_top, 0, bottom);
             m_log_x = std::clamp(m_log_x, 0, max_x);
             const Rectangle area{fx, static_cast<float>(y), static_cast<float>(width), static_cast<float>(height)};
-            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(), area))
+            if (accept_ui_input && CheckCollisionPointRec(ui_mouse(), area))
             {
                 const auto wheel = GetMouseWheelMoveV();
                 const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
@@ -2203,17 +2277,17 @@ namespace
                 }
                 m_log_x = std::clamp(m_log_x, 0, max_x);
             }
-            DrawRectangle(x, y, width, height, panel);
+            ui_rectangle(x, y, width, height, panel);
             log_scrollbar({static_cast<float>(x + width - bar), static_cast<float>(y),
                            static_cast<float>(bar), static_cast<float>(height - bar)},
                           total, count, m_log_top, 1);
             log_scrollbar({fx, static_cast<float>(y + height - bar),
                            static_cast<float>(width - bar), static_cast<float>(bar)},
                           m_log_buffer.width(), text_width, m_log_x, 2);
-            BeginScissorMode(x + 6, y + 5, text_width, height - bar - 10);
+            ui_scissor(x + 6, y + 5, text_width, height - bar - 10);
             for (int i = m_log_top; i < std::min(total, m_log_top + count); ++i)
             {
-                DrawTextEx(log_font, lines[static_cast<std::size_t>(i)].text.c_str(),
+                ui_draw_text(log_font, lines[static_cast<std::size_t>(i)].text.c_str(),
                            {static_cast<float>(x + 6 - m_log_x),
                             static_cast<float>(y + 5 + (i - m_log_top) * line_height)},
                            14.0f, 0.0f, muted);
@@ -2314,7 +2388,8 @@ int main()
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     InitWindow(1440, 900, "Native PS2 Launcher");
     initialise_fonts();
-    SetWindowMinSize(1000, 760);
+    SetWindowMinSize(launcher::s_ui_metrics::minimum_width, launcher::s_ui_metrics::minimum_height);
+    launcher::size_default_window(GetWindowHandle(), GetWindowScaleDPI().x);
     SetExitKey(KEY_NULL);
     {
         c_launcher app;
