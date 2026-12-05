@@ -67,3 +67,17 @@ trace IDs accept plain decimal/base-prefixed digits rather than Python's
 underscore or Unicode digit extensions. The native parser is not yet wired
 into the launcher. Differential tests cover defaults and all session modes,
 profile gating, diagnostic ranges, invalid values and deferred settings.
+
+## B4: filesystem-aware unpatched planning
+
+`session-plan WORKSPACE DISC BRIDGE|- SPEED HWND|- [key=value ...]` resolves the
+boot ELF and checks identity markers, maps default IOP and probe destinations to
+the per-game layout, validates existing IOP libraries and first-capture mode,
+validates ORC and embedding prerequisites, and returns the legacy session flags
+and environment plus a deduplicated list of output directories to prepare.
+It is read-only: no child process, directories or artifacts are created.
+Relative paths resolve against the workspace; current-user tilde expansion is
+supported, named-user and ambiguous drive-relative paths are refused. Non-directory
+output ancestors are rejected early. Inherited environment sanitization and the
+outer presentation/memory-card options are deferred to launch supervision.
+The Python batch orchestration remains the active production path.

@@ -1,6 +1,10 @@
 #include "ps2_backend/disc.h"
 #include "ps2_backend/layout.h"
 #include "ps2_backend/options.h"
+#include "ps2_backend/session.h"
+
+#include <charconv>
+#include <stdexcept>
 
 #include <exception>
 #include <iostream>
@@ -33,7 +37,8 @@ namespace
             "       ps2_backend_cli identity ELF\n"
             "       ps2_backend_cli layout ELF [workspace]\n"
             "       ps2_backend_cli runtime-options|session-core [key=value ...]\n"
-            "       ps2_backend_cli toggle-fields|pad-script VALUE\n";
+            "       ps2_backend_cli toggle-fields|pad-script VALUE\n"
+            "       ps2_backend_cli session-plan WORKSPACE DISC BRIDGE|- SPEED HWND|- [key=value ...]\n";
         if (command == "--help")
         {
             std::cout << usage;
@@ -42,6 +47,7 @@ namespace
         if (!((command == "resolve-boot" && argc <= 3) ||
               (command == "identity" && argc == 3) || (command == "layout" && (argc == 3 || argc == 4)) ||
               command == "runtime-options" || command == "session-core" ||
+              (command == "session-plan" && argc >= 7) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
             std::cerr << usage;
@@ -49,6 +55,36 @@ namespace
         }
         try
         {
+            if (command == "session-plan")
+            {
+                ps2_backend::s_session_request request;
+                request.workspace = argv[2];
+                request.disc = argv[3];
+                if (utf8_argument(argv[4]) != "-")
+                {
+                    request.bridge = argv[4];
+                }
+                request.speed = utf8_argument(argv[5]);
+                const auto hwnd = utf8_argument(argv[6]);
+                if (hwnd != "-")
+                {
+                    std::uint64_t value{};
+                    const auto parsed = std::from_chars(hwnd.data(), hwnd.data() + hwnd.size(), value);
+                    if (parsed.ec != std::errc{} || parsed.ptr != hwnd.data() + hwnd.size())
+                    {
+                        throw std::runtime_error("invalid parent HWND");
+                    }
+                    request.parent_hwnd = value;
+                }
+                std::vector<std::string> args;
+                for (int i = 7; i < argc; ++i)
+                {
+                    args.push_back(utf8_argument(argv[i]));
+                }
+                request.runtime = ps2_backend::parse_runtime_options(args);
+                std::cout << ps2_backend::unpatched_plan_json(ps2_backend::plan_unpatched_session(request)) << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "runtime-options" || command == "session-core")
             {
                 std::vector<std::string> args;
