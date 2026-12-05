@@ -100,11 +100,11 @@ class PatchTests(unittest.TestCase):
         patch = parse_pnach(path.read_bytes())
         baseline = parse_pnach(FIXTURE.read_bytes())
         self.assertEqual([g.name for g in patch.groups], [g.name for g in baseline.groups])
-        self.assertEqual([len(g.writes) for g in patch.groups], [142, 141, 145, 9])
+        self.assertEqual([len(g.writes) for g in patch.groups], [142, 144, 148, 9])
         for ratio, count, health, sprite_offset, frame_jump in (
                 ("16:9", 142, 0x0166FFD0, 0x3C09C280, 0x0810A91A),
-                ("21:9", 141, 0x01B6FF80, 0x3C09C310, 0x080B40B5),
-                ("32:9", 145, 0x0266FED0, 0x3C09C3A0, 0x0810A91A)):
+                ("21:9", 144, 0x01B6FF80, 0x3C09C310, 0x080B40B5),
+                ("32:9", 148, 0x0266FED0, 0x3C09C3A0, 0x0810A91A)):
             with self.subTest(ratio=ratio):
                 name = "Widescreen " + ratio
                 writes = select_groups(patch, [name, "Native progressive 480p"])
@@ -114,6 +114,15 @@ class PatchTests(unittest.TestCase):
                     self.assertEqual(actual[w.address], (w.value, w.timing, w.width))
                 self.assertEqual(actual[0x004FD410], (health, 1, 4))
                 self.assertEqual(actual[0x002D0290], (sprite_offset, 1, 4))
+                if ratio != "16:9":
+                    offset = {"21:9": 144, "32:9": 320}[ratio]
+                    import struct
+                    for address, origin in ((0x005D41A0, 30 - offset),
+                                            (0x005D41A8, 264 + offset),
+                                            (0x004939A0, 23 - offset),
+                                            (0x004939A8, 270 + offset)):
+                        word = struct.unpack("<I", struct.pack("<f", origin))[0]
+                        self.assertEqual(actual[address], (word, 1, 4))
                 self.assertEqual(actual[0x002CE694], (frame_jump, 1, 4))
                 self.assertEqual(actual[0x002D02CC], (0x03E00008, 1, 4))
                 if ratio == "21:9":

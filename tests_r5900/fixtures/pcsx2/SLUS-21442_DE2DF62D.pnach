@@ -400,6 +400,12 @@ patch=1,EE,202D02E8,extended,46010000
 patch=1,EE,202D02EC,extended,00000000
 patch=1,EE,2030973C,extended,3443C000
 
+// Refresh cached icon-grid X origins in both content variants.
+// Keep the original relative icon table and all Y coordinates unchanged.
+patch=1,EE,205D41A0,extended,C2E40000
+patch=1,EE,205D41A8,extended,43CC0000
+patch=1,EE,204939A8,extended,43CF0000
+
 [Widescreen 32:9]
 author=Twist.
 description=32:9 camera, UI, overlays, 4:3 FMV pillarboxes, edge HUD and scouters. Select exactly one widescreen group; fresh boot required.
@@ -564,6 +570,12 @@ patch=1,EE,202D02EC,extended,00000000
 patch=1,EE,20305A48,extended,3442C000
 patch=1,EE,20305AF4,extended,3442C000
 patch=1,EE,2030973C,extended,3443C000
+
+// Refresh cached icon-grid X origins in both content variants.
+// Keep the original relative icon table and all Y coordinates unchanged.
+patch=1,EE,205D41A0,extended,C3910000
+patch=1,EE,205D41A8,extended,44120000
+patch=1,EE,204939A8,extended,44138000
 
 [Native progressive 480p]
 author=Twist.
