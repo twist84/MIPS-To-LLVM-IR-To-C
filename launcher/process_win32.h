@@ -8,6 +8,10 @@
 namespace launcher
 {
     unsigned long process_id();
+    std::optional<std::string> browse_path(void* parent_handle, bool directory,
+                                           const std::string& initial);
+    bool replace_file(const std::filesystem::path& temporary,
+                      const std::filesystem::path& destination);
     std::filesystem::path windows_fonts_directory();
 
     class c_process

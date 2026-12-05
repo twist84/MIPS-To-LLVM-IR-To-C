@@ -5,6 +5,7 @@ Authentication, projection and native patch execution remain in the existing
 supervisors. This is not an independent PNACH parser or trust boundary.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -34,11 +35,62 @@ def catalogue_lines(catalogue):
     yield "END"
 
 
+def legacy_settings_lines(saved):
+    """Migrate only the settings the native frontend can represent."""
+    if not isinstance(saved, dict):
+        raise ValueError("Legacy settings are not an object")
+    values = {}
+    for key, old in (("disc", "disc"), ("patch", "patch_directory"),
+                     ("runner", "executable"), ("bridge", "hybrid_bridge"), ("card", "card")):
+        value = saved.get(old)
+        if isinstance(value, str) and len(value.encode("utf-8")) <= 8192 and not any(
+                ord(ch) < 32 or ord(ch) == 127 for ch in value):
+            values[key] = value
+    aspect = saved.get("display_aspect")
+    if isinstance(aspect, str):
+        values["aspect"] = {"4:3 (PS2)": "4:3", "Native pixels": "native"}.get(aspect, aspect)
+    scale = saved.get("resolution_scale")
+    if scale in ("1x", "2x", "3x", "4x"):
+        values["scale"] = scale[0]
+    values["upscale"] = str(int(saved.get("texture_upscale") == "2x (Scale2x)"))
+    deinterlace = ("Automatic", "Off", "Weave (TFF)", "Weave (BFF)", "Bob (TFF)",
+                   "Bob (BFF)", "Blend (TFF)", "Blend (BFF)", "Adaptive (TFF)", "Adaptive (BFF)")
+    if saved.get("deinterlace") in deinterlace:
+        values["deinterlace"] = str(deinterlace.index(saved["deinterlace"]))
+    speed = saved.get("speed")
+    if speed in ("50%", "100%", "150%", "200%", "Unlimited"):
+        values["speed"] = "0" if speed == "Unlimited" else speed[:-1]
+    budget = saved.get("hybrid_discovery")
+    if isinstance(budget, str) and budget.isascii() and budget.isdecimal() and 0 <= int(budget) <= 128:
+        values["discovery"] = budget
+    values["idle_skip"] = str(int(saved.get("hybrid_idle", True) is True))
+    # Import patch selection only for the exact current catalogue identity.
+    # Never implicitly convert an authenticated/optimized launch into Hybrid JIT.
+    if saved.get("patch_launch_mode") == "Hybrid JIT":
+        try:
+            from ps2_patch_catalogue import sanitize_selections
+            catalogue = inspect_catalogue(resolve_boot_elf(Path(values.get("disc", "PS2_GAME"))),
+                                          Path(values.get("patch", "runtime/patches")))
+            if catalogue:
+                selection = sanitize_selections(saved.get("patch_preview_selections")).get(catalogue.key, [])
+                if len(selection) == 1:
+                    preview_selection(catalogue, selection)
+                    values.update(patch_key=catalogue.key, patch_group=selection[0])
+                elif selection:
+                    values["migration_note"] = "Multiple saved groups: reselect in the native launcher."
+        except (OSError, ValueError, KeyError, TypeError):
+            values["migration_note"] = "Previous patch selection could not be verified."
+    yield "MIPS_LAUNCHER_SETTINGS_V1"
+    for key, value in values.items():
+        yield key + "\t" + field(value)
+    yield "END"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("catalogue", "launch"))
-    parser.add_argument("--disc-folder", required=True, type=Path)
-    parser.add_argument("--patch-dir", required=True, type=Path)
+    parser.add_argument("action", choices=("catalogue", "launch", "import-settings"))
+    parser.add_argument("--disc-folder", type=Path, default=Path("PS2_GAME"))
+    parser.add_argument("--patch-dir", type=Path, default=Path("runtime/patches"))
     parser.add_argument("--runner", type=Path)
     parser.add_argument("--bridge", type=Path)
     parser.add_argument("--memcard", type=Path)
@@ -47,10 +99,16 @@ def main():
     parser.add_argument("--aspect", choices=("4:3", "16:9", "21:9", "32:9", "native", "1:1"), default="4:3")
     parser.add_argument("--scale", choices=("1", "2", "3", "4"), default="1")
     parser.add_argument("--texture-upscale", choices=("0", "2"), default="0")
-    parser.add_argument("--deinterlace", choices=("0", "1"), default="0")
+    parser.add_argument("--deinterlace", choices=tuple(map(str, range(10))), default="0")
+    parser.add_argument("--speed", choices=("0", "50", "100", "150", "200"), default="100")
+    parser.add_argument("--idle-skip", choices=("0", "1"), default="1")
     parser.add_argument("--discover-misses", type=int, choices=range(129), default=128)
     args = parser.parse_args()
     try:
+        if args.action == "import-settings":
+            saved = json.loads((WORKSPACE_DIR / "runtime/ps2-launcher-settings.json").read_text(encoding="utf-8"))
+            print("\n".join(legacy_settings_lines(saved)), flush=True)
+            return 0
         disc = args.disc_folder.resolve(strict=True)
         elf = resolve_boot_elf(disc)
         if args.action == "catalogue":
@@ -83,15 +141,17 @@ def main():
                        "--catalogue-key", args.catalogue_key, "--mode", "hybrid-jit",
                        "--runner", str(args.runner.resolve(strict=True)),
                        "--bridge", str(args.bridge.resolve(strict=True)),
-                       "--discover-misses", str(args.discover_misses), "--idle-skip",
+                       "--discover-misses", str(args.discover_misses),
                        "--group=" + args.group]
+            if args.idle_skip == "1":
+                command.append("--idle-skip")
             if args.memcard:
                 command += ["--memcard", env["PS2_MEMCARD"]]
         else:
             # Fixed batch arguments only; user paths travel through the
             # existing environment protocol, not a generated shell command.
             env.update(PS2_DISC_ROOT=str(disc), EE_WEBGPU_WINDOW="1", EE_WEBGPU_SNAPSHOT="1",
-                       PS2_SPEED_PERCENT="100", PRECOMPILE_ALL="1",
+                       PS2_SPEED_PERCENT=args.speed, PRECOMPILE_ALL="1",
                        MAX_REPLAY_DISPATCHES="4294967295", BOOT_TIMEOUT_SECONDS="86400")
             command = ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", "--full", "--neutral"]
         return subprocess.call(command, cwd=WORKSPACE_DIR, env=env)

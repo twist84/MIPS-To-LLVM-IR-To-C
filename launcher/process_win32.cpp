@@ -2,6 +2,7 @@
 #include "protocol.h"
 
 #include <windows.h>
+#include <shobjidl.h>
 
 #include <limits>
 #include <string>
@@ -29,6 +30,70 @@ namespace launcher
             }
             return result;
         }
+    }
+
+    bool replace_file(const std::filesystem::path& temporary,
+                      const std::filesystem::path& destination)
+    {
+        return MoveFileExW(temporary.c_str(), destination.c_str(),
+                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    }
+
+    std::optional<std::string> browse_path(void* parent_handle, bool directory,
+                                           const std::string& initial)
+    {
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if (FAILED(init))
+        {
+            return std::nullopt;
+        }
+        std::optional<std::string> result;
+        IFileOpenDialog* dialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                        IID_PPV_ARGS(&dialog))))
+        {
+            FILEOPENDIALOGOPTIONS options{};
+            if (SUCCEEDED(dialog->GetOptions(&options)) &&
+                SUCCEEDED(dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                                             (directory ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST))))
+            {
+                const auto wide = widen(initial);
+                if (!wide.empty())
+                {
+                    std::error_code error;
+                    auto folder = std::filesystem::absolute(std::filesystem::path(wide), error);
+                    if (!error && !directory)
+                    {
+                        folder = folder.parent_path();
+                    }
+                    IShellItem* item = nullptr;
+                    if (!error && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr,
+                                                                         IID_PPV_ARGS(&item))))
+                    {
+                        dialog->SetFolder(item);
+                        item->Release();
+                    }
+                }
+                if (SUCCEEDED(dialog->Show(static_cast<HWND>(parent_handle))))
+                {
+                    IShellItem* item = nullptr;
+                    if (SUCCEEDED(dialog->GetResult(&item)))
+                    {
+                        PWSTR value = nullptr;
+                        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &value)))
+                        {
+                            const auto utf8 = std::filesystem::path(value).u8string();
+                            result = std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+                            CoTaskMemFree(value);
+                        }
+                        item->Release();
+                    }
+                }
+            }
+            dialog->Release();
+        }
+        CoUninitialize();
+        return result;
     }
 
     std::filesystem::path windows_fonts_directory()

@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "settings.h"
 
 #include <iostream>
 
@@ -31,6 +32,21 @@ int main()
             std::cerr << "Malformed catalogue accepted\n";
             return 1;
         }
+    }
+    const t_settings saved{{"disc", "C:\\Games\\Test"}, {"scale", "4"}, {"empty", ""}};
+    std::stringstream settings;
+    write_settings(settings, saved);
+    const auto restored = read_settings(settings);
+    if (!restored || *restored != saved ||
+        bounded_setting(*restored, "scale", 1, 1, 4) != 4 ||
+        bounded_setting(*restored, "scale", 1, 1, 3) != 1)
+    {
+        return 1;
+    }
+    std::istringstream duplicate("MIPS_LAUNCHER_SETTINGS_V1\nscale\t34\nscale\t31\nEND\n");
+    if (read_settings(duplicate))
+    {
+        return 1;
     }
     return 0;
 }

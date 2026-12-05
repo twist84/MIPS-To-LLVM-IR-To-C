@@ -4,6 +4,7 @@
 
 #include "process_win32.h"
 #include "protocol.h"
+#include "settings.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -124,13 +125,63 @@ namespace
         c_launcher()
         {
             std::filesystem::create_directories(m_session_dir);
+            if (std::filesystem::is_regular_file(m_settings_path))
+            {
+                std::ifstream stream(m_settings_path);
+                if (const auto saved = launcher::read_settings(stream))
+                {
+                    apply_settings(*saved);
+                }
+                else
+                {
+                    m_status = "Invalid native settings; using defaults.";
+                }
+            }
+            else if (std::filesystem::is_regular_file("runtime/ps2-launcher-settings.json"))
+            {
+                import_settings();
+            }
+            if (!m_importing && !m_saved_group.empty())
+            {
+                refresh();
+            }
+        }
+
+        ~c_launcher()
+        {
+            if (!m_importing)
+            {
+                save_settings();
+            }
         }
 
         void frame()
         {
             if (const auto code = m_process.poll())
             {
-                if (m_refreshing)
+                if (m_importing)
+                {
+                    m_importing = false;
+                    std::ifstream input(m_import_path);
+                    const auto imported = *code == 0 ? launcher::read_settings(input) : std::nullopt;
+                    if (imported)
+                    {
+                        apply_settings(*imported);
+                        m_log.clear();
+                        m_tail.clear();
+                        m_status = "Imported supported Python launcher settings.";
+                        save_settings();
+                        if (!m_saved_group.empty())
+                        {
+                            refresh();
+                        }
+                    }
+                    else
+                    {
+                        m_status = "Settings import refused; see output.";
+                    }
+                }
+                else if (m_refreshing)
                 {
                     std::ifstream input(m_catalogue_path);
                     const auto result = *code == 0 ? launcher::parse_catalogue(input) : std::nullopt;
@@ -141,6 +192,28 @@ namespace
                     {
                         m_tail.clear();
                         m_log.clear();
+                        if (m_saved_key == m_catalogue.key)
+                        {
+                            for (std::size_t i = 0; i < m_catalogue.groups.size(); ++i)
+                            {
+                                const auto& group = m_catalogue.groups[i];
+                                if (group.name == m_saved_group && supported(group))
+                                {
+                                    m_selected = static_cast<int>(i);
+                                    if (!group.aspect.empty())
+                                    {
+                                        m_aspect = group.aspect;
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        if (m_selected < 0 && !m_saved_group.empty())
+                        {
+                            m_saved_group.clear();
+                            m_saved_key.clear();
+                            m_status = "Saved patch selection changed; select a group again.";
+                        }
                     }
                     m_refreshing = false;
                 }
@@ -154,104 +227,49 @@ namespace
             const bool idle = !m_process.active();
             ClearBackground(background);
             draw_text("Native PS2 Launcher", 20, 18, 26, ink);
-            draw_text("Raylib preview  |  separate game window", 20, 50, 16, muted);
-            const int input_width = width - 220;
-            edit("Python", m_python, 0, 82, input_width, idle);
-            edit("Disc directory", m_disc, 1, 116, input_width, idle);
-            edit("PNACH directory", m_patch, 2, 150, input_width, idle);
-            edit("Native runner", m_runner, 3, 184, input_width, idle);
-            edit("ORC bridge", m_bridge, 4, 218, input_width, idle);
-            edit("Memory card", m_card, 5, 252, input_width, idle);
-            const int y = 294;
-            const char* aspects[] = {"4:3", "16:9", "21:9", "32:9", "native", "1:1"};
-            for (int i = 0; i < 6; ++i)
+            draw_text("Native frontend  |  separate game window", 20, 50, 16, muted);
+            constexpr const char* tabs[] = {"Game", "Patches", "Performance", "Output"};
+            for (int i = 0; i < 4; ++i)
             {
-                if (button({20.0f + static_cast<float>(i * 73), static_cast<float>(y), 69, 31},
-                           aspects[i], idle, m_aspect == aspects[i]))
+                if (button({20.0f + static_cast<float>(i * 152), 78, 144, 33},
+                           tabs[i], true, m_tab == i))
                 {
-                    m_aspect = aspects[i];
+                    m_tab = i;
+                    m_focus = -1;
                 }
             }
-            if (button({472, static_cast<float>(y), 112, 31},
-                       ("Scale " + std::to_string(m_scale) + "x").c_str(), idle))
+
+            const int footer = height - 52;
+            if (m_tab == 0)
             {
-                m_scale = m_scale % 4 + 1;
+                draw_game(width, idle);
             }
-            if (button({592, static_cast<float>(y), 154, 31},
-                       m_upscale ? "Scale2x: On" : "Scale2x: Off", idle))
+            else if (m_tab == 1)
             {
-                m_upscale = !m_upscale;
+                draw_patches(width, footer, idle);
             }
-            if (button({754, static_cast<float>(y), 184, 31},
-                       m_deinterlace ? "Deinterlace: Off" : "Deinterlace: Auto", idle))
+            else if (m_tab == 2)
             {
-                m_deinterlace = !m_deinterlace;
+                draw_performance(idle);
             }
-            if (button({20, 337, 155, 31}, "Refresh patches", idle))
+            else
             {
-                refresh();
+                draw_log(20, 125, width - 40, footer - 136);
             }
-            if (button({183, 337, 150, 31}, "Unpatched", idle, m_selected < 0))
-            {
-                m_selected = -1;
-            }
-            draw_text("Hybrid JIT: select one patch group", 348, 345, 16, muted);
-            const int table_top = 380;
-            const int table_height = std::max(110, height - table_top - 230);
-            const int visible = std::max(1, (table_height - 30) / 25);
-            const int group_count = static_cast<int>(m_catalogue.groups.size());
-            const int max_scroll = std::max(0, group_count - visible);
-            if (CheckCollisionPointRec(GetMousePosition(),
-                {20, static_cast<float>(table_top), static_cast<float>(width - 40), static_cast<float>(table_height)}))
-            {
-                m_scroll -= static_cast<int>(GetMouseWheelMove());
-            }
-            m_scroll = std::clamp(m_scroll, 0, max_scroll);
-            DrawRectangle(20, table_top, width - 40, table_height, panel);
-            draw_text("Group", 28, table_top + 6, 16, muted);
-            draw_text("Kind / writes", 365, table_top + 6, 16, muted);
-            draw_text("Aspect", 510, table_top + 6, 16, muted);
-            draw_text("Description", 590, table_top + 6, 16, muted);
-            for (int i = m_scroll; i < std::min(group_count, m_scroll + visible); ++i)
-            {
-                const auto& group = m_catalogue.groups[static_cast<std::size_t>(i)];
-                const int row_y = table_top + 28 + (i - m_scroll) * 25;
-                const Rectangle rect{20, static_cast<float>(row_y), static_cast<float>(width - 40), 25};
-                const bool supported = group.kind == "mixed" || group.kind == "executable" || group.kind == "ram";
-                const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
-                if (m_selected == i || (hover && supported && idle))
-                {
-                    DrawRectangleRec(rect, accent);
-                }
-                else if (i % 2)
-                {
-                    DrawRectangleRec(rect, background);
-                }
-                const Color color = supported ? ink : muted;
-                clipped_text(group.name, 28, row_y + 4, 329, 21, 15, color);
-                clipped_text(group.kind + " / " + std::to_string(group.writes), 365, row_y + 4, 140, 21, 15, color);
-                clipped_text(group.aspect, 510, row_y + 4, 75, 21, 15, color);
-                clipped_text(group.description, 590, row_y + 4, width - 615, 21, 15, color);
-                if (hover && supported && idle && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-                {
-                    m_selected = i;
-                    if (!group.aspect.empty())
-                    {
-                        m_aspect = group.aspect;
-                    }
-                }
-            }
-            const int bottom = table_top + table_height + 10;
-            if (button({20, static_cast<float>(bottom), 140, 32}, "Launch", idle))
+            DrawRectangle(0, footer - 5, width, 57, background);
+            if (button({20, static_cast<float>(footer), 126, 34}, "Launch", idle))
             {
                 launch();
             }
-            if (button({168, static_cast<float>(bottom), 140, 32}, "Force stop", !idle))
+            if (button({154, static_cast<float>(footer), 126, 34}, "Force stop", !idle))
             {
                 m_process.terminate();
             }
-            clipped_text(m_status, 320, bottom + 8, width - 340, 24, 16, ink);
-            draw_log(20, bottom + 44, width - 40, height - bottom - 64);
+            if (button({288, static_cast<float>(footer), 126, 34}, "Save settings", idle))
+            {
+                m_status = save_settings() ? "Settings saved." : "Could not save settings.";
+            }
+            clipped_text(m_status, 426, footer + 8, width - 446, 25, 16, ink);
         }
 
         bool active() const
@@ -265,6 +283,283 @@ namespace
         }
 
     private:
+        static bool supported(const launcher::s_patch_group& group)
+        {
+            return group.kind == "mixed" || group.kind == "executable" || group.kind == "ram";
+        }
+
+        void draw_game(int width, bool idle)
+        {
+            draw_text("Game and runtime paths", 20, 125, 22, ink);
+            const int input_width = width - 330;
+            path_edit("Python", m_python, 0, 163, input_width, idle, false);
+            path_edit("Disc directory", m_disc, 1, 203, input_width, idle, true);
+            path_edit("PNACH directory", m_patch, 2, 243, input_width, idle, true);
+            path_edit("Native runner", m_runner, 3, 283, input_width, idle, false);
+            path_edit("ORC bridge", m_bridge, 4, 323, input_width, idle, false);
+            path_edit("Memory card", m_card, 5, 363, input_width, idle, false);
+            draw_text("Presentation", 20, 416, 22, ink);
+            const char* aspects[] = {"4:3", "16:9", "21:9", "32:9", "native", "1:1"};
+            for (int i = 0; i < 6; ++i)
+            {
+                if (button({20.0f + static_cast<float>(i * 93), 453, 85, 33},
+                           aspects[i], idle, m_aspect == aspects[i]))
+                {
+                    m_aspect = aspects[i];
+                }
+            }
+            if (button({20, 496, 140, 34}, ("Scale " + std::to_string(m_scale) + "x").c_str(), idle))
+            {
+                m_scale = m_scale % 4 + 1;
+            }
+            if (button({168, 496, 170, 34}, m_upscale ? "Scale2x: On" : "Scale2x: Off", idle))
+            {
+                m_upscale = !m_upscale;
+            }
+            constexpr const char* modes[] = {"Auto", "Off", "Weave TFF", "Weave BFF", "Bob TFF",
+                "Bob BFF", "Blend TFF", "Blend BFF", "Adaptive TFF", "Adaptive BFF"};
+            if (button({346, 496, 230, 34}, (std::string("Deinterlace: ") + modes[m_deinterlace]).c_str(), idle))
+            {
+                m_deinterlace = (m_deinterlace + 1) % 10;
+            }
+            if (button({20, 550, 220, 34}, "Import Python settings", idle))
+            {
+                import_settings();
+            }
+            draw_text("Import copies supported settings only; the original JSON is not modified.", 20, 594, 16, muted);
+            if (!m_migration_note.empty())
+            {
+                clipped_text(m_migration_note, 20, 620, width - 40, 25, 16, muted);
+            }
+        }
+
+        void path_edit(const char* label, std::string& value, int id, int y, int width,
+                       bool idle, bool directory)
+        {
+            edit(label, value, id, y, width, idle);
+            if (button({static_cast<float>(198 + width), static_cast<float>(y), 112, 29},
+                       "Browse...", idle))
+            {
+                if (const auto result = launcher::browse_path(GetWindowHandle(), directory, value))
+                {
+                    value = *result;
+                }
+                m_focus = -1;
+            }
+        }
+
+        void draw_patches(int width, int footer, bool idle)
+        {
+            if (button({20, 125, 155, 33}, "Refresh patches", idle))
+            {
+                refresh();
+            }
+            if (button({183, 125, 150, 33}, "Unpatched", idle, m_selected < 0 && m_saved_group.empty()))
+            {
+                m_selected = -1;
+                m_saved_group.clear();
+                m_saved_key.clear();
+            }
+            draw_text("Hybrid JIT | select one group | fresh boot required for video presets",
+                      348, 133, 16, muted);
+            const int top = 174;
+            const int count = static_cast<int>(m_catalogue.groups.size());
+            const int table_height = std::min(std::max(84, 30 + count * 29),
+                                              std::max(84, footer - top - 150));
+            const int visible = std::max(1, (table_height - 30) / 29);
+            if (CheckCollisionPointRec(GetMousePosition(),
+                {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(table_height)}))
+            {
+                m_scroll -= static_cast<int>(GetMouseWheelMove());
+            }
+            m_scroll = std::clamp(m_scroll, 0, std::max(0, count - visible));
+            const int kind_x = 390, aspect_x = 540, description_x = 620;
+            DrawRectangle(20, top, width - 40, table_height, panel);
+            draw_text("Group", 28, top + 6, 16, muted);
+            draw_text("Kind / writes", kind_x, top + 6, 16, muted);
+            draw_text("Aspect", aspect_x, top + 6, 16, muted);
+            draw_text("Description", description_x, top + 6, 16, muted);
+            for (int i = m_scroll; i < std::min(count, m_scroll + visible); ++i)
+            {
+                const auto& group = m_catalogue.groups[static_cast<std::size_t>(i)];
+                const int row_y = top + 30 + (i - m_scroll) * 29;
+                const Rectangle rect{20, static_cast<float>(row_y), static_cast<float>(width - 40), 29};
+                const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
+                const bool available = supported(group);
+                if (m_selected == i || (hover && available && idle))
+                {
+                    DrawRectangleRec(rect, accent);
+                }
+                else if (i % 2)
+                {
+                    DrawRectangleRec(rect, background);
+                }
+                const Color color = available ? ink : muted;
+                clipped_text(group.name, 28, row_y + 5, kind_x - 36, 24, 16, color);
+                clipped_text(group.kind + " / " + std::to_string(group.writes), kind_x,
+                             row_y + 5, 145, 24, 16, color);
+                clipped_text(group.aspect, aspect_x, row_y + 5, 75, 24, 16, color);
+                clipped_text(group.description, description_x, row_y + 5, width - description_x - 25,
+                             24, 16, color);
+                if (hover && available && idle && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                {
+                    m_selected = i;
+                    m_saved_group = group.name;
+                    m_saved_key = m_catalogue.key;
+                    if (!group.aspect.empty())
+                    {
+                        m_aspect = group.aspect;
+                    }
+                }
+            }
+            const int details_y = top + table_height + 12;
+            if (m_selected >= 0)
+            {
+                const auto& group = m_catalogue.groups[static_cast<std::size_t>(m_selected)];
+                clipped_text(group.name, 20, details_y, width - 40, 28, 18, ink);
+                // The row remains compact; show full text in the details area.
+                std::string line;
+                std::istringstream words(group.description);
+                int y = details_y + 26;
+                for (std::string word; words >> word;)
+                {
+                    const auto next = line.empty() ? word : line + " " + word;
+                    if (!line.empty() && MeasureTextEx(ui_font, next.c_str(), 16.0f, 0.0f).x >
+                        static_cast<float>(width - 40))
+                    {
+                        clipped_text(line, 20, y, width - 40, 20, 16, muted);
+                        y += 20;
+                        line = word;
+                    }
+                    else
+                    {
+                        line = next;
+                    }
+                    if (y > details_y + 66)
+                    {
+                        break;
+                    }
+                }
+                clipped_text(line, 20, y, width - 40, 20, 16, muted);
+            }
+            else
+            {
+                draw_text("No patch selected.", 20, details_y, 16, muted);
+            }
+            draw_log(20, details_y + 94, width - 40, footer - details_y - 104);
+        }
+
+        void draw_performance(bool idle)
+        {
+            draw_text("Execution controls", 20, 125, 22, ink);
+            const int speeds[] = {50, 100, 150, 200, 0};
+            for (int i = 0; i < 5; ++i)
+            {
+                const auto label = speeds[i] == 0 ? std::string("Unlimited") : std::to_string(speeds[i]) + "%";
+                if (button({20.0f + static_cast<float>(i * 122), 164, 114, 34},
+                           label.c_str(), idle, m_speed == speeds[i]))
+                {
+                    m_speed = speeds[i];
+                }
+            }
+            draw_text("Speed applies to unpatched replay. Hybrid JIT retains its authenticated unlimited mode.",
+                      20, 210, 16, muted);
+            draw_text("Ordinary JIT discovery budget", 20, 257, 18, ink);
+            if (button({20, 290, 45, 34}, "-", idle))
+            {
+                m_discovery = std::max(0, m_discovery - 8);
+            }
+            draw_text(std::to_string(m_discovery).c_str(), 84, 297, 20, ink);
+            if (button({150, 290, 45, 34}, "+", idle))
+            {
+                m_discovery = std::min(128, m_discovery + 8);
+            }
+            if (button({203, 290, 90, 34}, "Maximum", idle))
+            {
+                m_discovery = 128;
+            }
+            if (button({20, 346, 345, 34},
+                       m_idle_skip ? "Accelerate AOT polling: On" : "Accelerate AOT polling: Off", idle))
+            {
+                m_idle_skip = !m_idle_skip;
+            }
+            draw_text("Additional runtime and diagnostic controls are being migrated.", 20, 405, 16, muted);
+        }
+
+        void apply_settings(const launcher::t_settings& settings)
+        {
+            const auto read = [&](const char* key, std::string& value)
+            {
+                if (const auto found = settings.find(key); found != settings.end())
+                {
+                    value = found->second;
+                }
+            };
+            read("python", m_python);
+            read("disc", m_disc);
+            read("patch", m_patch);
+            read("runner", m_runner);
+            read("bridge", m_bridge);
+            read("card", m_card);
+            read("aspect", m_aspect);
+            if (m_aspect != "4:3" && m_aspect != "16:9" && m_aspect != "21:9" &&
+                m_aspect != "32:9" && m_aspect != "native" && m_aspect != "1:1")
+            {
+                m_aspect = "4:3";
+            }
+            m_scale = launcher::bounded_setting(settings, "scale", m_scale, 1, 4);
+            m_upscale = launcher::bounded_setting(settings, "upscale", 0, 0, 1) != 0;
+            m_deinterlace = launcher::bounded_setting(settings, "deinterlace", 0, 0, 9);
+            m_discovery = launcher::bounded_setting(settings, "discovery", 128, 0, 128);
+            m_idle_skip = launcher::bounded_setting(settings, "idle_skip", 1, 0, 1) != 0;
+            m_speed = launcher::bounded_setting(settings, "speed", 100, 0, 200);
+            if (m_speed != 0 && m_speed != 50 && m_speed != 100 && m_speed != 150 && m_speed != 200)
+            {
+                m_speed = 100;
+            }
+            m_saved_group.clear();
+            m_saved_key.clear();
+            m_migration_note.clear();
+            read("patch_key", m_saved_key);
+            read("patch_group", m_saved_group);
+            read("migration_note", m_migration_note);
+            m_catalogue = {};
+            m_selected = -1;
+        }
+
+        bool save_settings() const
+        {
+            const launcher::t_settings settings{
+                {"python", m_python}, {"disc", m_disc}, {"patch", m_patch}, {"runner", m_runner},
+                {"bridge", m_bridge}, {"card", m_card}, {"aspect", m_aspect},
+                {"scale", std::to_string(m_scale)}, {"upscale", std::to_string(m_upscale)},
+                {"deinterlace", std::to_string(m_deinterlace)}, {"speed", std::to_string(m_speed)},
+                {"discovery", std::to_string(m_discovery)}, {"idle_skip", std::to_string(m_idle_skip)},
+                {"patch_key", m_saved_key}, {"patch_group", m_saved_group}};
+            const auto temporary = m_session_dir / "settings.tmp";
+            {
+                std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+                launcher::write_settings(stream, settings);
+                stream.close();
+                if (!stream)
+                {
+                    return false;
+                }
+            }
+            return launcher::replace_file(temporary, m_settings_path);
+        }
+
+        void import_settings()
+        {
+            m_log = m_import_path;
+            m_importing = m_process.start({m_python, "-u", "tools_r5900/native_launcher_backend.py",
+                                          "import-settings"}, m_log, m_status);
+            if (m_importing)
+            {
+                m_status = "Importing existing Python settings...";
+            }
+        }
+
         void edit(const char* label, std::string& value, int id, int y, int width, bool enabled)
         {
             draw_text(label, 20, y + 7, 16, muted);
@@ -349,6 +644,11 @@ namespace
 
         void launch()
         {
+            if (m_selected < 0 && !m_saved_group.empty())
+            {
+                m_status = "Refresh and verify the saved patch selection before launch.";
+                return;
+            }
             if (m_selected >= 0 && !m_catalogue.groups[static_cast<std::size_t>(m_selected)].aspect.empty())
             {
                 m_aspect = m_catalogue.groups[static_cast<std::size_t>(m_selected)].aspect;
@@ -356,7 +656,10 @@ namespace
             auto args = command("launch");
             args.insert(args.end(), {"--aspect", m_aspect, "--scale", std::to_string(m_scale),
                                      "--texture-upscale", m_upscale ? "2" : "0",
-                                     "--deinterlace", m_deinterlace ? "1" : "0"});
+                                     "--deinterlace", std::to_string(m_deinterlace),
+                                     "--speed", std::to_string(m_speed),
+                                     "--discover-misses", std::to_string(m_discovery),
+                                     "--idle-skip", m_idle_skip ? "1" : "0"});
             if (!m_card.empty())
             {
                 args.insert(args.end(), {"--memcard", m_card});
@@ -372,10 +675,18 @@ namespace
                 args.insert(args.end(), {"--catalogue-key", m_catalogue.key,
                     "--group=" + group.name, "--runner", m_runner, "--bridge", m_bridge});
             }
+            if (!save_settings())
+            {
+                m_status = "Could not save settings; launch refused.";
+                return;
+            }
             m_log = m_session_dir / "session.log";
+            m_tail.clear();
+            m_next_log = 0.0;
             if (m_process.start(args, m_log, m_status))
             {
                 m_status = "Session running; see live log.";
+                m_tab = 3;
             }
         }
 
@@ -386,9 +697,9 @@ namespace
                 return;
             }
             DrawRectangle(x, y, width, height, panel);
-            if (m_refreshing || m_log.empty())
+            if (m_refreshing || m_importing || m_log.empty())
             {
-                draw_text(m_refreshing ? "Reading patch catalogue..." :
+                draw_text(m_importing ? "Importing settings..." : m_refreshing ? "Reading patch catalogue..." :
                           "Game output will appear here after launch.", x + 6, y + 5, 14, muted);
                 return;
             }
@@ -434,9 +745,12 @@ namespace
         std::string m_aspect = "4:3";
         std::string m_status = "Refresh patches or launch unpatched.";
         std::string m_catalogue_disc, m_catalogue_patch;
+        std::string m_saved_key, m_saved_group, m_migration_note;
+        const std::filesystem::path m_settings_path = "runtime/raylib-launcher-settings.txt";
         const std::filesystem::path m_session_dir = std::filesystem::path("runtime/raylib-launcher") /
             std::to_string(launcher::process_id());
         const std::filesystem::path m_catalogue_path = m_session_dir / "catalogue.log";
+        const std::filesystem::path m_import_path = m_session_dir / "import.log";
         std::filesystem::path m_log = m_session_dir / "session.log";
         std::vector<std::string> m_tail;
         double m_next_log{};
@@ -446,7 +760,12 @@ namespace
         int m_scale = 1;
         bool m_refreshing{};
         bool m_upscale{};
-        bool m_deinterlace{};
+        int m_deinterlace{};
+        int m_speed = 100;
+        int m_discovery = 128;
+        int m_tab{};
+        bool m_idle_skip = true;
+        bool m_importing{};
     };
 }
 
