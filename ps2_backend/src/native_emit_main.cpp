@@ -84,10 +84,18 @@ namespace
                     argv[5], argv[6], argv[7], previous).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if (command == "prepare-generation" && argc == 11)
+            {
+                std::cout << ps2_backend::prepare_native_generation(argv[2], argv[3], argv[4],
+                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
+                    argv[8], parse_number(argv[9], 5), parse_number(argv[10], 64)).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
                 "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
-                "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n";
+                "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"
+                "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n";
             return command == "--help" ? 0 : 2;
         }
         catch (const std::exception& error)

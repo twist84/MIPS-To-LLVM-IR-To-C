@@ -253,3 +253,18 @@ match. Reused objects are copied and authenticated by byte count and SHA-256.
 Changed guest IR still regenerates dispatch data and relinks the library.
 This saves code generation, not preprocessing. It does not authenticate an
 entire external toolchain installation or admit production runtime caches.
+
+## B6e-a: source-bound native generation
+
+`prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS`
+requires canonical shared IR with a matching ELF, covered entry point, current
+lowering fingerprints, exact IR inventory and canonical map-history receipt.
+It prepares an isolated batch and linked library, reauthenticates source and
+receipt identities, and writes generation.json only after completion. It does
+not change the legacy cache, claim a layout, or activate a generation. The
+caller must hold the existing shared IR lock; native lock acquisition and
+active pointer promotion are deferred. Certificates are disabled for this
+path. SDK profiles remain separately identified from llvmlite. The new CI
+fixture builds ee_recomp, lowers a synthetic MIPS ELF and uses the existing
+EE ABI driver to compare all registers, dispatch counts, status and guest
+instruction counters across profiles 0, 2 and 5. No retail ELF is required.

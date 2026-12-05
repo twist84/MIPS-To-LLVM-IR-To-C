@@ -22,6 +22,11 @@ namespace ps2_backend
         const std::filesystem::path& tools, bool certificates);
     bool matching_sources(const t_json& saved, const s_fingerprints& current);
 
+    // Require canonical, owned shared IR and current source provenance.
+    // Returns immutable input identity, including the normalized function map.
+    t_json verify_shared_source(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const s_translation_sources& sources);
+
     // Full current-source and artifact inspection. No archive/publication or
     // execution. Profile 5 requires a native CPU-target probe (not yet ported).
     t_json verify_translation_cache(const std::filesystem::path& cache,

@@ -1,5 +1,9 @@
 #include "ps2_backend/provenance.h"
 #include "ps2_backend/sha256.h"
+#include "ps2_backend/projection.h"
+#include "ps2_backend/layout.h"
+#include <charconv>
+#include <limits>
 
 #include <algorithm>
 #include <fstream>
@@ -214,6 +218,90 @@ namespace ps2_backend
             }
         }
         return true;
+    }
+
+    t_json verify_shared_source(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const s_translation_sources& sources)
+    {
+        const auto executable = std::filesystem::canonical(elf);
+        const auto path = std::filesystem::absolute(metadata).lexically_normal();
+        const auto meta_hash = digest_regular_file(path).sha256;
+        auto meta = read_manifest(path);
+        require(meta.at("path_format") == "manifest-relative-v1", "canonical shared metadata required");
+        const auto& elf_name = json_text(meta.at("elf"));
+        require(!elf_name.empty() && elf_name.find('\0') == elf_name.npos, "invalid metadata ELF path");
+        const std::filesystem::path relative(std::u8string(
+            reinterpret_cast<const char8_t*>(elf_name.data()), elf_name.size()));
+        require(std::filesystem::canonical(path.parent_path() / relative) == executable,
+            "metadata refers to a different ELF");
+        const auto identity = game_identity(executable);
+        require(identity.sha256 == sources.guest.current.at("ELF") &&
+            identity.sha256 == sources.host.current.at("ELF"), "ELF source identity differs");
+        const auto bytes = read_elf_bytes(executable);
+        (void)load_segments(bytes);
+        const auto entry = static_cast<std::uint32_t>(bytes[24]) |
+            (static_cast<std::uint32_t>(bytes[25]) << 8) |
+            (static_cast<std::uint32_t>(bytes[26]) << 16) |
+            (static_cast<std::uint32_t>(bytes[27]) << 24);
+        const auto parse_pc = [](const t_json& value)
+        {
+            std::uint64_t result{};
+            if (value.is_string())
+            {
+                auto text = std::string_view(json_text(value));
+                int base = 10;
+                if (text.starts_with("0x") || text.starts_with("0X"))
+                {
+                    text.remove_prefix(2);
+                    base = 16;
+                }
+                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), result, base);
+                require(!text.empty() && parsed.ec == std::errc{} &&
+                    parsed.ptr == text.data() + text.size(), "invalid guest PC");
+            }
+            else
+            {
+                result = json_unsigned(value);
+            }
+            require(result <= std::numeric_limits<std::uint32_t>::max(), "guest PC out of range");
+            return static_cast<std::uint32_t>(result);
+        };
+        require(parse_pc(meta.at("entry_point")) == entry, "metadata entry differs from ELF");
+        const auto hashes = hash_ir(path, meta);
+        auto& functions = meta.at("functions");
+        require(json_unsigned(meta.at("function_count")) == functions.size(), "function count differs");
+        bool covered = false;
+        for (auto& fn : functions)
+        {
+            // Canonical shared provenance uses local basenames only.
+            const auto& name = json_text(fn.at("ir_path"));
+            require(hashes.contains(name), "noncanonical shared IR path");
+            for (const auto& pc : json_array(fn.at("block_pcs")))
+            {
+                covered = covered || parse_pc(pc) == entry;
+            }
+        }
+        require(covered, "ELF entry has no dispatch owner");
+        const auto provenance = path.parent_path() / ".shared-ir-provenance.json";
+        const auto provenance_hash = digest_regular_file(provenance).sha256;
+        const auto state = read_manifest(provenance);
+        const auto map_hash = hash_text(canonical_json(meta));
+        const auto& history = state.at("history").at(meta_hash);
+        require(state.at("schema") == "ee-shared-ir-v1" &&
+            matching_sources(state.at("ir_sources"), sources.guest) &&
+            state.at("metadata_sha256") == meta_hash &&
+            state.at("ir_hashes") == t_json(hashes) &&
+            json_unsigned(history.at("count")) == functions.size() &&
+            history.at("map") == map_hash, "shared EE IR provenance or history differs");
+        require(digest_regular_file(path).sha256 == meta_hash &&
+            digest_regular_file(provenance).sha256 == provenance_hash &&
+            digest_regular_file(executable).sha256 == identity.sha256,
+            "shared source changed during verification");
+        return t_json{{"elf_key", identity.key}, {"elf_identity", parse_json(identity_json(identity))},
+            {"metadata_sha256", meta_hash}, {"provenance_sha256", provenance_hash},
+            {"map_sha256", map_hash}, {"ir_hashes", hashes},
+            {"guest_sources", sources.guest.current}, {"host_sources", sources.host.current},
+            {"entry_point", entry}};
     }
 
     t_json verify_translation_cache(const std::filesystem::path& cache,

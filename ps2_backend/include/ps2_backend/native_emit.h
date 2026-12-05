@@ -31,6 +31,14 @@ namespace ps2_backend
         const std::filesystem::path& directory,
         const std::optional<s_previous_batch>& previous = {});
 
+    // Prepare a source-bound, isolated native generation. No active pointer
+    // or legacy cache is modified; the caller owns the shared IR lock.
+    t_json prepare_native_generation(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& output, unsigned profile, unsigned workers);
+
     t_json emit_native_module(const std::filesystem::path& input,
                               const std::filesystem::path& output, unsigned profile);
 }
