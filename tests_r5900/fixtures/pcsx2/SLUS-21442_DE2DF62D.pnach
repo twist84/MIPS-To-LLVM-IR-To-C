@@ -243,6 +243,44 @@ patch=1,EE,202D02EC,extended,00000000
 patch=1,EE,202E6894,extended,3C02C1D0
 patch=1,EE,202E68A0,extended,3C0243BF
 
+// Extend each ACTION gauge half by 1.25x about its inner edge.
+// All four capacity presets (3-6), fill widths and dividers; label unchanged.
+// Preserve the tested data words exactly.
+patch=1,EE,2049CFC0,extended,008800B6
+patch=1,EE,2049CFC4,extended,002C005A
+patch=1,EE,2049CFC8,extended,0147FFFE
+patch=1,EE,2049CFCC,extended,01A30175
+patch=1,EE,2049CFD0,extended,020001D2
+patch=1,EE,2049CFE0,extended,002E005E
+patch=1,EE,2049CFE4,extended,FFD20000
+patch=1,EE,2049CFE8,extended,01D001A2
+patch=1,EE,2049CFEC,extended,022D01FE
+patch=1,EE,2049CFF0,extended,002E005C
+patch=1,EE,2049CFF4,extended,FFD20000
+patch=1,EE,2049D000,extended,41B5AAAA
+patch=1,EE,2049D004,extended,41F35556
+patch=1,EE,2049D008,extended,42188000
+patch=1,EE,2049D00C,extended,42375556
+patch=1,EE,2049D010,extended,41B5AAAA
+patch=1,EE,2049D014,extended,41F35556
+patch=1,EE,2049D018,extended,42188000
+patch=1,EE,2049D01C,extended,42375556
+patch=1,EE,2049D020,extended,42B68000
+patch=1,EE,2049D024,extended,42340000
+patch=1,EE,2049D028,extended,BFA00000
+patch=1,EE,2049D02C,extended,C23E0000
+patch=1,EE,2049D030,extended,438CE000
+patch=1,EE,2049D034,extended,438CE000
+patch=1,EE,2049D038,extended,438CE000
+patch=1,EE,2049D03C,extended,438CE000
+patch=1,EE,2049D040,extended,41110000
+patch=1,EE,2049D044,extended,413F4000
+patch=1,EE,2049D048,extended,416EC000
+patch=1,EE,2049D04C,extended,418F2000
+patch=1,EE,204FD420,extended,40390000
+patch=1,EE,204FD428,extended,43390000
+patch=1,EE,204FD42C,extended,438CE000
+
 [Widescreen 21:9]
 author=Twist.
 description=21:9 camera, UI, overlays, 4:3 FMV pillarboxes, edge HUD and scouters. Select exactly one widescreen group; fresh boot required.
@@ -415,6 +453,44 @@ patch=1,EE,204939A8,extended,43CF0000
 // 0x002E6894: left X 38 - 144; 0x002E68A0: right X 318 + 144.
 patch=1,EE,202E6894,extended,3C02C2D4
 patch=1,EE,202E68A0,extended,3C0243E7
+
+// Extend each ACTION gauge half by 1.625x about its inner edge.
+// All four capacity presets (3-6), fill widths and dividers; label unchanged.
+// Preserve the tested data words exactly.
+patch=1,EE,2049CFC0,extended,006C00A8
+patch=1,EE,2049CFC4,extended,FFF40030
+patch=1,EE,2049CFC8,extended,0154FFB8
+patch=1,EE,2049CFCC,extended,01CC0190
+patch=1,EE,2049CFD0,extended,02440208
+patch=1,EE,2049CFE0,extended,FFF70035
+patch=1,EE,2049CFE4,extended,FF7FFFBB
+patch=1,EE,2049CFE8,extended,020701CA
+patch=1,EE,2049CFEC,extended,027F0243
+patch=1,EE,2049CFF0,extended,FFF70033
+patch=1,EE,2049CFF4,extended,FF7FFFBB
+patch=1,EE,2049D000,extended,41EC2AAA
+patch=1,EE,2049D004,extended,421E2AAB
+patch=1,EE,2049D008,extended,42464000
+patch=1,EE,2049D00C,extended,426E5556
+patch=1,EE,2049D010,extended,41EC2AAA
+patch=1,EE,2049D014,extended,421E2AAB
+patch=1,EE,2049D018,extended,42464000
+patch=1,EE,2049D01C,extended,426E5556
+patch=1,EE,2049D020,extended,42468000
+patch=1,EE,2049D024,extended,C1280000
+patch=1,EE,2049D028,extended,C28D4000
+patch=1,EE,2049D02C,extended,C302C000
+patch=1,EE,2049D030,extended,438CB000
+patch=1,EE,2049D034,extended,438CB000
+patch=1,EE,2049D038,extended,438CB000
+patch=1,EE,2049D03C,extended,438CB000
+patch=1,EE,2049D040,extended,413C8000
+patch=1,EE,2049D044,extended,4178A000
+patch=1,EE,2049D048,extended,419B3000
+patch=1,EE,2049D04C,extended,41BA1000
+patch=1,EE,204FD420,extended,40708000
+patch=1,EE,204FD428,extended,432B8000
+patch=1,EE,204FD42C,extended,438CB000
 
 [Widescreen 32:9]
 author=Twist.
@@ -591,6 +667,44 @@ patch=1,EE,204939A8,extended,44138000
 // 0x002E6894: left X 38 - 320; 0x002E68A0: right X 318 + 320.
 patch=1,EE,202E6894,extended,3C02C38D
 patch=1,EE,202E68A0,extended,3C02441F
+
+// Extend each ACTION gauge half by 2.375x about its inner edge.
+// All four capacity presets (3-6), fill widths and dividers; label unchanged.
+// Preserve the tested data words exactly.
+patch=1,EE,2049CFC0,extended,0034008C
+patch=1,EE,2049CFC4,extended,FF84FFDC
+patch=1,EE,2049CFC8,extended,016EFF2C
+patch=1,EE,2049CFCC,extended,021E01C6
+patch=1,EE,2049CFD0,extended,02CE0276
+patch=1,EE,2049CFE0,extended,FF89FFE3
+patch=1,EE,2049CFE4,extended,FED9FF31
+patch=1,EE,2049CFE8,extended,0273021C
+patch=1,EE,2049CFEC,extended,032302CB
+patch=1,EE,2049CFF0,extended,FF89FFE1
+patch=1,EE,2049CFF4,extended,FED9FF31
+patch=1,EE,2049D000,extended,422C9555
+patch=1,EE,2049D004,extended,42672AAB
+patch=1,EE,2049D008,extended,4290E000
+patch=1,EE,2049D00C,extended,42AE2AAB
+patch=1,EE,2049D010,extended,422C9555
+patch=1,EE,2049D014,extended,42672AAB
+patch=1,EE,2049D018,extended,4290E000
+patch=1,EE,2049D01C,extended,42AE2AAB
+patch=1,EE,2049D020,extended,C2068000
+patch=1,EE,2049D024,extended,C2F30000
+patch=1,EE,2049D028,extended,C3516000
+patch=1,EE,2049D02C,extended,C394A000
+patch=1,EE,2049D030,extended,438C5000
+patch=1,EE,2049D034,extended,438C5000
+patch=1,EE,2049D038,extended,438C5000
+patch=1,EE,2049D03C,extended,438C5000
+patch=1,EE,2049D040,extended,4189C000
+patch=1,EE,2049D044,extended,41B5B000
+patch=1,EE,2049D048,extended,41E2D000
+patch=1,EE,2049D04C,extended,4207F800
+patch=1,EE,204FD420,extended,40AFC000
+patch=1,EE,204FD428,extended,43108000
+patch=1,EE,204FD42C,extended,438C5000
 
 [Native progressive 480p]
 author=Twist.

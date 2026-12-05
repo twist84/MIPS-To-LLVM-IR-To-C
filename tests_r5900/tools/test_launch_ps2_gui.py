@@ -46,6 +46,9 @@ class c_fake_variable:
     def get(self):
         return self.m_value
 
+    def set(self, value):
+        self.m_value = value
+
 
 def gui_values(settings):
     return {

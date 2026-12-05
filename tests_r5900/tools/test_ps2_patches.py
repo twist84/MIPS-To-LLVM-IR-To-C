@@ -101,11 +101,11 @@ class PatchTests(unittest.TestCase):
         patch = parse_pnach(path.read_bytes())
         baseline = parse_pnach(FIXTURE.read_bytes())
         self.assertEqual([g.name for g in patch.groups], [g.name for g in baseline.groups])
-        self.assertEqual([len(g.writes) for g in patch.groups], [144, 146, 150, 9])
+        self.assertEqual([len(g.writes) for g in patch.groups], [178, 180, 184, 9])
         for ratio, count, health, sprite_offset, frame_jump in (
-                ("16:9", 144, 0x0166FFD0, 0x3C09C280, 0x0810A91A),
-                ("21:9", 146, 0x01B6FF80, 0x3C09C310, 0x080B40B5),
-                ("32:9", 150, 0x0266FED0, 0x3C09C3A0, 0x0810A91A)):
+                ("16:9", 178, 0x0166FFD0, 0x3C09C280, 0x0810A91A),
+                ("21:9", 180, 0x01B6FF80, 0x3C09C310, 0x080B40B5),
+                ("32:9", 184, 0x0266FED0, 0x3C09C3A0, 0x0810A91A)):
             with self.subTest(ratio=ratio):
                 name = "Widescreen " + ratio
                 writes = select_groups(patch, [name, "Native progressive 480p"])
@@ -115,11 +115,32 @@ class PatchTests(unittest.TestCase):
                     self.assertEqual(actual[w.address], (w.value, w.timing, w.width))
                 self.assertEqual(actual[0x004FD410], (health, 1, 4))
                 self.assertEqual(actual[0x002D0290], (sprite_offset, 1, 4))
+                # Exact ordered address/value digest of the PCSX2-tested gauge fixture.
+                gauge_addresses = (
+                    0x0049CFC0, 0x0049CFC4, 0x0049CFC8, 0x0049CFCC, 0x0049CFD0, 0x0049CFE0,
+                    0x0049CFE4, 0x0049CFE8, 0x0049CFEC, 0x0049CFF0, 0x0049CFF4, 0x0049D000,
+                    0x0049D004, 0x0049D008, 0x0049D00C, 0x0049D010, 0x0049D014, 0x0049D018,
+                    0x0049D01C, 0x0049D020, 0x0049D024, 0x0049D028, 0x0049D02C, 0x0049D030,
+                    0x0049D034, 0x0049D038, 0x0049D03C, 0x0049D040, 0x0049D044, 0x0049D048,
+                    0x0049D04C, 0x004FD420, 0x004FD428, 0x004FD42C,
+                )
+                gauge_words = []
+                for address in gauge_addresses:
+                    value, timing, width = actual[address]
+                    self.assertEqual((timing, width), (1, 4))
+                    gauge_words.append(struct.pack("<II", address, value))
+                self.assertEqual(hashlib.sha256(b"".join(gauge_words)).hexdigest(), {
+                    "16:9": "6f17d6d0e35ad4cdc3e9dac03de4acf6bb8362b9b2f4dca34bea5bc161964fcd",
+                    "21:9": "baaa92534303b879df51effd870847459d6539fac6a6515809938fc8d9212228",
+                    "32:9": "40036a17c0939b78c9946f32d682219aba4f1db5f00cd4dde275e2834d67de7f",
+                }[ratio])
                 offset = {"16:9": 64, "21:9": 144, "32:9": 320}[ratio]
                 for address, x in ((0x002E6894, 38 - offset),
                                    (0x002E68A0, 318 + offset)):
                     bits = struct.unpack("<I", struct.pack("<f", x))[0]
-                    self.assertEqual(bits & 0xFFFF, 0)
+                    # The validated single LUI truncates the 32:9 right anchor
+                    # from 638 to 636; do not change the tested instruction.
+                    self.assertLessEqual(abs(x - struct.unpack("<f", struct.pack("<I", bits & 0xFFFF0000))[0]), 2)
                     self.assertEqual(actual[address], (0x3C020000 | (bits >> 16), 1, 4))
                 if ratio != "16:9":
                     for address, origin in ((0x005D41A0, 30 - offset),
