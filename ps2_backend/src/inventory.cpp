@@ -329,7 +329,7 @@ namespace ps2_backend
                 const auto& hash = json_text(object.at("sha256"));
                 const auto size = json_unsigned(object.at("size_bytes"));
                 require(valid_name(input, ".ll") && hashes.contains(input) &&
-                    inputs.insert(input).second && json_text(hashes.at(input) == object.at("ir_sha256")) &&
+                    inputs.insert(input).second && hashes.at(input) == json_text(object.at("ir_sha256")) &&
                     name == input.substr(0, input.size() - 3) + ".o" &&
                     valid_sha256(hash) && size > 0 && object_hashes.emplace(name, hash).second,
                     "invalid matched object row");

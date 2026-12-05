@@ -57,6 +57,7 @@ def main():
             assert invoke("layout", elf, workspace).strip() == key
             original = marker.read_bytes()
             for bad in (dict(identity, size=identity["size"] + 1),
+                        dict(identity, size=float(identity["size"])), dict(identity, size=True),
                         dict(identity, sha256="0" * 64), dict(identity, crc="00000000"),
                         dict(identity, extra=True)):
                 marker.write_text(json.dumps(bad), encoding="utf-8")

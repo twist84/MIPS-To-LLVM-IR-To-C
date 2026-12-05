@@ -71,7 +71,18 @@ def main():
             altered_key = hashlib.sha256(json.dumps(altered, sort_keys=True,
                 separators=(",", ":")).encode()).hexdigest()
             write(marker, dict(receipt, inputs=altered, key=altered_key))
-            invoke(False)
+            # Rename to the recomputed key so the rejection exercises the
+            # numeric identity restriction, not just a directory mismatch.
+            renamed = generation.with_name("matched-" + altered_key[:24])
+            generation.rename(renamed)
+            try:
+                run = subprocess.run([str(cli), "verify-matched", str(renamed)],
+                                     capture_output=True, encoding="utf-8", errors="replace")
+                assert run.returncode == 1 and not run.stdout, run
+                assert "unsupported canonical receipt value" in run.stderr, run
+                count += 1
+            finally:
+                renamed.rename(generation)
         write(marker, dict(receipt, native=dict(receipt["native"], sample_unchanged=1)))
         invoke(False)
         write(marker, dict(receipt, native=None))

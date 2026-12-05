@@ -218,8 +218,8 @@ namespace ps2_backend
 
     std::string identity_json(const s_elf_identity& identity)
     {
-        return "{\n  \"crc\": \"" + identity.crc + "\",\n  \"sha256\": \"" +
-            identity.sha256 + "\",\n  \"size\": " + std::to_string(identity.size) + "\n}\n";
+        return t_json{{"crc", identity.crc}, {"sha256", identity.sha256},
+                      {"size", identity.size}}.dump(2) + "\n";
     }
 
     s_game_layout inspect_game_layout(const std::filesystem::path& workspace,
