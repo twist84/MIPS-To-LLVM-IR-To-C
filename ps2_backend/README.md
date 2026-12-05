@@ -240,3 +240,16 @@ three exports, native entry resolution, owner mapping and synthetic guest
 function execution. Full EE dispatch replay and production linking remain
 separate validation. The Windows SDK build uses its matching static CRT;
 linked game DLLs retain their existing compiler flags.
+
+## B6d-c3: authenticated runtime object reuse
+
+The optional trailing arguments to `link-batch` are now PREVIOUS and
+LINK_RECEIPT_SHA256. Each of the seven runtime sources is preprocessed using
+the original compile flags, and the exact preprocessed snapshot is compiled
+on a miss. A previous v2 experimental link receipt can supply unchanged
+runtime objects only when its independent receipt hash, compiler/host identity,
+source root, compiler environment, preprocessed contents and compile flags
+match. Reused objects are copied and authenticated by byte count and SHA-256.
+Changed guest IR still regenerates dispatch data and relinks the library.
+This saves code generation, not preprocessing. It does not authenticate an
+entire external toolchain installation or admit production runtime caches.

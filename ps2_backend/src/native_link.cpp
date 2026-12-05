@@ -5,6 +5,7 @@
 #include <llvm/Support/Program.h>
 
 #include <array>
+#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 
@@ -64,7 +65,8 @@ namespace ps2_backend
             return result;
         }
 
-        void run_command(const t_json& command, const std::filesystem::path& directory, std::size_t index)
+        void run_command(const t_json& command, const std::filesystem::path& directory, std::size_t index,
+                         const std::optional<std::filesystem::path>& stdout_file = {})
         {
             const auto values = command.get<std::vector<std::string>>();
             require(!values.empty(), "empty compiler argv");
@@ -75,7 +77,7 @@ namespace ps2_backend
                 require(value.find('\0') == value.npos, "invalid compiler argument");
                 args.emplace_back(value);
             }
-            const auto log = directory / ("command-" + std::to_string(index) + ".log");
+            const auto log = stdout_file.value_or(directory / ("command-" + std::to_string(index) + ".log"));
             const auto log_path = utf8(log);
             // Keep stdout reserved for the machine-readable receipt. LLVM
             // uses native process creation, not shell evaluation.
@@ -99,7 +101,7 @@ namespace ps2_backend
     t_json execute_data_link(const std::filesystem::path& metadata,
         const std::filesystem::path& batch, std::string_view receipt_sha256,
         const std::filesystem::path& source, const std::filesystem::path& compiler,
-        const std::filesystem::path& directory)
+        const std::filesystem::path& directory, const std::optional<s_previous_batch>& previous)
     {
         const auto dest = std::filesystem::absolute(directory).lexically_normal();
         const auto root = std::filesystem::canonical(source);
@@ -120,6 +122,43 @@ namespace ps2_backend
             "batch target differs from current LLVM SDK/host");
         const auto plan = plan_data_link(metadata, batch, receipt_sha256, root, compiler, library);
         const auto headers = header_hashes(root);
+        // Capture inputs that can affect native compilation independently of
+        // guest IR. Preprocessed contents also bind transitive SDK headers
+        // and compiler-defined macros, not just repository headers.
+        const auto environment = []()
+        {
+            t_json values = t_json::object();
+            for (const char* name : {"PATH", "INCLUDE", "LIB", "LIBPATH", "CPATH",
+                "CPLUS_INCLUDE_PATH", "CXXFLAGS", "SDKROOT", "LIBRARY_PATH",
+                "COMPILER_PATH", "GCC_EXEC_PREFIX", "VCToolsInstallDir",
+                "WindowsSdkDir", "WindowsSDKVersion", "CL", "_CL_", "SOURCE_DATE_EPOCH"})
+            {
+                const char* value = std::getenv(name);
+                values[name] = value == nullptr ? t_json(nullptr) : t_json(value);
+            }
+            return values;
+        };
+        const auto compiler_environment = environment();
+        const t_json compile_identity{{"compiler_sha256", plan.at("compiler_sha256")},
+            {"target", target}, {"source_root", utf8(root)}, {"environment", compiler_environment}};
+        t_json old_objects = t_json::object();
+        std::filesystem::path old_receipt;
+        if (previous)
+        {
+            old_receipt = std::filesystem::absolute(previous->directory).lexically_normal() / "native-link.json";
+            require(valid_sha256(previous->receipt_sha256) &&
+                digest_regular_file(old_receipt).sha256 == previous->receipt_sha256,
+                "previous link receipt digest differs");
+            const auto old = read_manifest(old_receipt);
+            require(old.at("schema") == "ps2-experimental-data-link-v2" &&
+                json_boolean(old.at("complete")) && !json_boolean(old.at("runtime_launch_allowed")),
+                "invalid previous link receipt");
+            if (old.at("compile_identity") == compile_identity)
+            {
+                old_objects = old.at("runtime_objects");
+                (void)json_object(old_objects);
+            }
+        }
         require(std::filesystem::create_directory(dest), "link directory appeared");
         try
         {
@@ -128,9 +167,75 @@ namespace ps2_backend
             write_file(from_utf8(json_text(plan.at("response_path"))),
                 json_text(plan.at("response_file")));
             std::size_t index = 0;
+            std::size_t reused = 0;
+            t_json runtime_objects = t_json::object();
             for (const auto& command : json_array(plan.at("compile_commands")))
             {
-                run_command(command, dest, index++);
+                if (index == 0)
+                {
+                    // Dispatch data depends on the guest inventory; always
+                    // regenerate it, even if every runtime object is reused.
+                    run_command(command, dest, index++);
+                    continue;
+                }
+                auto argv = command.get<std::vector<std::string>>();
+                require(argv.size() >= 5 && argv[argv.size() - 4] == "-c" &&
+                    argv[argv.size() - 2] == "-o", "unexpected runtime compiler command");
+                const auto source_path = from_utf8(argv[argv.size() - 3]);
+                const auto object_path = from_utf8(argv.back());
+                const auto key = utf8(source_path.stem());
+                const auto object_name = utf8(object_path.filename());
+                require(object_path.parent_path() == dest &&
+                    !runtime_objects.contains(key), "unexpected runtime object path");
+
+                // Compile exactly the preprocessed snapshot used in the key,
+                // preventing a different header expansion from being cached.
+                auto preprocess = argv;
+                preprocess[preprocess.size() - 4] = "-E";
+                preprocess.resize(preprocess.size() - 2);
+                const auto snapshot = dest / (key + ".ii");
+                run_command(t_json(preprocess), dest, index * 2 + 100, snapshot);
+                const auto preprocessed_hash = digest_regular_file(snapshot).sha256;
+                auto flags = argv;
+                flags.resize(flags.size() - 4);
+                const t_json identity{{"argv", flags}, {"source", utf8(source_path)},
+                    {"preprocessed_sha256", preprocessed_hash}};
+                bool hit = false;
+                if (old_objects.contains(key))
+                {
+                    const auto& old = old_objects.at(key);
+                    if (old.at("identity") == identity)
+                    {
+                        // Never accept a receipt-controlled relative path.
+                        // The library filename is fixed for this platform.
+                        const auto old_name = utf8(library.filename()) + "." + key + ".o";
+                        require(old.at("object") == old_name, "invalid previous runtime object path");
+                        const auto prior = old_receipt.parent_path() / from_utf8(old_name);
+                        const auto digest = digest_regular_file(prior);
+                        require(old.at("sha256") == digest.sha256 &&
+                            json_unsigned(old.at("size_bytes")) == digest.size &&
+                            digest.size != 0, "previous runtime object digest differs");
+                        require(std::filesystem::copy_file(prior, object_path), "runtime object copy failed");
+                        require(digest_regular_file(object_path).sha256 == digest.sha256,
+                            "copied runtime object digest differs");
+                        hit = true;
+                        ++reused;
+                    }
+                }
+                if (!hit)
+                {
+                    auto compile = flags;
+                    compile.insert(compile.end(), {"-x", "c++-cpp-output", "-c",
+                        utf8(snapshot), "-o", utf8(object_path)});
+                    run_command(t_json(compile), dest, index * 2 + 101);
+                }
+                const auto digest = digest_regular_file(object_path);
+                require(digest.size != 0 && digest_regular_file(snapshot).sha256 == preprocessed_hash,
+                    "runtime object or preprocessed snapshot differs");
+                runtime_objects[key] = t_json{{"identity", identity}, {"object", object_name},
+                    {"sha256", digest.sha256}, {"size_bytes", digest.size}, {"reused", hit}};
+                std::filesystem::remove(snapshot);
+                ++index;
             }
             run_command(plan.at("link_command"), dest, index);
             const auto result = digest_regular_file(library);
@@ -144,12 +249,23 @@ namespace ps2_backend
             {
                 require(plan.at(field) == check.at(field), "link plan inputs changed");
             }
-            require(header_hashes(root) == headers, "runtime headers changed during link");
-            const t_json receipt{{"schema", "ps2-experimental-data-link-v1"},
+            require(header_hashes(root) == headers && environment() == compiler_environment &&
+                (!previous || digest_regular_file(old_receipt).sha256 == previous->receipt_sha256),
+                "runtime headers, environment or prior receipt changed during link");
+            for (const auto& [key, row] : json_object(runtime_objects))
+            {
+                (void)key;
+                const auto digest = digest_regular_file(dest / from_utf8(json_text(row.at("object"))));
+                require(row.at("sha256") == digest.sha256 && json_unsigned(row.at("size_bytes")) == digest.size,
+                    "runtime object changed before receipt publication");
+            }
+            const t_json receipt{{"schema", "ps2-experimental-data-link-v2"},
                 {"complete", true}, {"metadata_sha256", plan.at("metadata_sha256")},
                 {"batch_sha256", plan.at("batch_sha256")}, {"target", target},
                 {"compiler_sha256", plan.at("compiler_sha256")},
                 {"source_sha256", plan.at("source_sha256")}, {"header_sha256", headers},
+                {"compile_identity", compile_identity}, {"runtime_objects", runtime_objects},
+                {"reused_runtime_objects", reused},
                 {"function_count", plan.at("objects").size()},
                 {"library", utf8(library.filename())}, {"library_sha256", result.sha256},
                 {"library_size", result.size}, {"runtime_launch_allowed", false}};

@@ -28,7 +28,8 @@ namespace ps2_backend
     t_json execute_data_link(const std::filesystem::path& metadata,
         const std::filesystem::path& batch, std::string_view receipt_sha256,
         const std::filesystem::path& source, const std::filesystem::path& compiler,
-        const std::filesystem::path& directory);
+        const std::filesystem::path& directory,
+        const std::optional<s_previous_batch>& previous = {});
 
     t_json emit_native_module(const std::filesystem::path& input,
                               const std::filesystem::path& output, unsigned profile);
