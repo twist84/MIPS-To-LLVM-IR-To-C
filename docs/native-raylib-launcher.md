@@ -77,8 +77,8 @@ using an editable literal argument vector. Load defaults derives the same batch
 paths and options used by the legacy launcher. Each tool retains its own argument
 list; Preview returns the actual Windows command line and Copy copies it intact.
 Tool help is routed through the normal process job and Output tab. Direct commands
-are launched without a shell; the legacy structured per-option forms are not yet
-ported, but all runner arguments can be entered explicitly.
+are launched without a shell; both structured options and literal argv can be
+edited.
 
 Graphical sessions expose live aspect and deinterlace settings through the existing
 atomic presentation files. Changes use the renderer's current polling interface;
@@ -113,10 +113,12 @@ restored placement and live retail status remains necessary.
 
 ### Structured Direct options and high-DPI layout
 
-Direct has two views of the same command. Click the Literal argv / Structured
-form control to switch. The structured view loads the current shared option
+Direct has two views of the same command. The structured form is the default;
+click the View control to switch to literal argv. The selected view is persisted. The structured view loads the current shared option
 metadata without requiring an installed game, and groups the fields using the
-same metadata as the Python launcher. It supports required and optional values,
+same metadata as the Python launcher. Click the group name or the previous-group
+arrow to navigate; scroll the rows using the wheel or the minus/plus buttons.
+It supports required and optional values,
 flags, choices, repeated arguments, file/folder pickers and output save pickers.
 Load defaults resolves the game-specific paths; unspecified options are omitted
 rather than silently inserting defaults. Editing preserves the exact order of

@@ -546,6 +546,11 @@ namespace
                     hover_tip.reset();
                     m_tab = tab_ids[i];
                     m_focus = -1;
+                    if (m_tab == 7 && idle && m_direct_structured &&
+                        m_direct_options[static_cast<std::size_t>(m_direct_tool)].empty())
+                    {
+                        request_direct(3);
+                    }
                 }
             }
 
@@ -572,18 +577,19 @@ namespace
             }
             else if (m_tab == 7)
             {
-                draw_direct(width, footer, idle);
+                draw_direct(width, footer, idle && !m_process.active());
             }
             else
             {
                 draw_log(20, 125, width - 40, footer - 136);
             }
             ui_rectangle(0, footer - 5, width, 57, background);
-            if (button({20, static_cast<float>(footer), 126, 34}, idle ? "Launch" : "Close game",
-                       idle || (m_running && m_session_embedded && m_viewport.connected()), false,
-                       idle ? "Start the selected session or Direct invocation." : "Request a graceful close of the embedded game."))
+            const bool ready_to_launch = !m_process.active();
+            if (button({20, static_cast<float>(footer), 126, 34}, ready_to_launch ? "Launch" : "Close game",
+                       ready_to_launch || (m_running && m_session_embedded && m_viewport.connected()), false,
+                       ready_to_launch ? "Start the selected session or Direct invocation." : "Request a graceful close of the embedded game."))
             {
-                if (idle)
+                if (ready_to_launch)
                 {
                     m_launch_requested = true;
                 }
@@ -1267,16 +1273,22 @@ namespace
                 }
             }
             m_direct_group = std::clamp(m_direct_group, 0, static_cast<int>(groups.size()) - 1);
-            if (button({190, 168, 185, 30}, groups[static_cast<std::size_t>(m_direct_group)].c_str(),
-                       true, false, "Cycle to the next option group."))
+            if (button({190, 168, 32, 30}, "<", true, false, "Previous option group."))
+            {
+                m_direct_group = (m_direct_group + static_cast<int>(groups.size()) - 1) % static_cast<int>(groups.size());
+                m_direct_scroll = 0;
+                m_focus = -1;
+            }
+            if (button({228, 168, 174, 30}, groups[static_cast<std::size_t>(m_direct_group)].c_str(),
+                       true, false, "Next option group."))
             {
                 m_direct_group = (m_direct_group + 1) % static_cast<int>(groups.size());
                 m_direct_scroll = 0;
                 m_focus = -1;
             }
             const auto error = launcher::direct_form_error(options, args);
-            clipped_text(error.empty() ? "Blank options are omitted; defaults are not applied automatically." : error,
-                         390, 175, width - 410, 24, 16, muted);
+            clipped_text(error.empty() ? "Blank options are omitted." : error,
+                         412, 175, width - 605, 24, 16, muted);
             struct s_row { std::size_t option, occurrence; };
             std::vector<s_row> rows;
             for (std::size_t i = 0; i < options.size(); ++i)
@@ -1303,7 +1315,23 @@ namespace
                     m_focus = -1;
                 }
             }
+            if (button({static_cast<float>(width - 92), 168, 32, 30}, "-",
+                       m_direct_scroll > 0, false, "Scroll up through the current group."))
+            {
+                --m_direct_scroll;
+                m_focus = -1;
+            }
+            if (button({static_cast<float>(width - 54), 168, 32, 30}, "+",
+                       m_direct_scroll < maximum, false, "Scroll down through the current group."))
+            {
+                ++m_direct_scroll;
+                m_focus = -1;
+            }
             m_direct_scroll = std::clamp(m_direct_scroll, 0, maximum);
+            const auto row_count = std::to_string(m_direct_scroll + 1) + "-" +
+                std::to_string(std::min(static_cast<int>(rows.size()), m_direct_scroll + visible)) +
+                "/" + std::to_string(rows.size());
+            clipped_text(row_count, width - 185, 175, 86, 24, 16, muted);
             for (int row = m_direct_scroll; row < std::min(static_cast<int>(rows.size()), m_direct_scroll + visible); ++row)
             {
                 const auto entry = rows[static_cast<std::size_t>(row)];
@@ -1367,7 +1395,8 @@ namespace
                     std::string value = present ? launcher::direct_value(option, args[positions[entry.occurrence]]) : "";
                     const auto before = value;
                     const bool directory = option.kind == "directory" || option.kind == "required-directory";
-                    const bool file = option.kind == "file";
+                    const bool file = option.kind == "file" || option.kind == "positional" ||
+                        option.name == "--iop-irx";
                     const bool output = option.kind == "output" || option.kind == "required-output";
                     const bool picker = directory || file || output;
                     const int input_width = width - 410 - (picker ? 100 : 0);
@@ -1434,7 +1463,7 @@ namespace
                 m_status = "Direct invocation copied.";
             }
             auto& args = m_direct_args[static_cast<std::size_t>(m_direct_tool)];
-            if (button({20, 168, 160, 30}, m_direct_structured ? "Structured form" : "Literal argv",
+            if (button({20, 168, 160, 30}, m_direct_structured ? "View: Form" : "View: Literal argv",
                        idle, m_direct_structured, "Switch between structured options and exact argv."))
             {
                 m_direct_structured = !m_direct_structured;
@@ -1603,6 +1632,8 @@ namespace
             };
             m_runtime_options = launcher::restore_runtime_settings(settings);
             m_direct_tool = launcher::bounded_setting(settings, "direct_tool", 0, 0, 2);
+            m_direct_structured = launcher::bounded_setting(settings, "direct_structured", 1, 0, 1) != 0;
+            m_direct_group = 0;
             for (std::size_t i = 0; i < m_direct_args.size(); ++i)
             {
                 m_direct_args[i].clear();
@@ -1698,6 +1729,7 @@ namespace
                 launcher::save_window_settings(settings, *placement);
             }
             settings.emplace("direct_tool", std::to_string(m_direct_tool));
+            settings.emplace("direct_structured", std::to_string(m_direct_structured));
             for (std::size_t i = 0; i < m_direct_args.size(); ++i)
             {
                 const auto argv = launcher::pack_names(m_direct_args[i]);
@@ -2362,7 +2394,7 @@ namespace
         int m_direct_pending{};
         int m_direct_scroll{};
         bool m_direct_help_requested{};
-        bool m_direct_structured{};
+        bool m_direct_structured = true;
         int m_direct_group{};
         std::array<std::vector<launcher::s_direct_option>, 3> m_direct_options;
         std::array<std::vector<std::string>, 3> m_direct_args;

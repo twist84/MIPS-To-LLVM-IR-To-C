@@ -20,8 +20,15 @@ namespace launcher
                                        static_cast<float>(pixel_height) / minimum_height);
             const float requested = std::isfinite(dpi) ? std::clamp(dpi, 1.0f, 3.0f) : 1.0f;
             const float scale = std::max(1.0f, std::min(requested, fit));
-            return {scale, static_cast<int>(std::floor(static_cast<float>(pixel_width) / scale)),
-                           static_cast<int>(std::floor(static_cast<float>(pixel_height) / scale))};
+            const auto logical_extent = [scale](int pixels, int minimum)
+            {
+                // Avoid a one-unit loss at the exact fit boundary from
+                // floating-point division; do not expand a smaller window.
+                return std::max(std::min(pixels, minimum),
+                    static_cast<int>(std::floor(static_cast<float>(pixels) / scale)));
+            };
+            return {scale, logical_extent(pixel_width, minimum_width),
+                           logical_extent(pixel_height, minimum_height)};
         }
 
         int pixel(float value) const
