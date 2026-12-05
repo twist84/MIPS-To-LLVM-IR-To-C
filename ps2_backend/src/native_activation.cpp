@@ -435,7 +435,7 @@ namespace ps2_backend
             t_json receipt;
             std::vector<std::uint8_t> image;
             std::set<std::uint32_t> changed;
-            bool immediate_only{};
+            bool immediate_alu_only{};
         };
 
         std::string hash_bytes(std::span<const std::uint8_t> bytes)
@@ -480,6 +480,22 @@ namespace ps2_backend
             return static_cast<std::uint32_t>(value);
         }
 
+        bool immediate_alu_replacement(std::uint32_t original, std::uint32_t projected)
+        {
+            // Non-trapping, non-control-flow immediate ALU operations:
+            // ADDIU, SLTI, SLTIU, ANDI, ORI, XORI and LUI.
+            // LUI's unused source field must be zero.
+            const auto supported = [](std::uint32_t word)
+            {
+                const auto opcode = word >> 26;
+                return opcode >= 9u && opcode <= 15u &&
+                    (opcode != 15u || ((word >> 21) & 31u) == 0u);
+            };
+            constexpr std::uint32_t register_mask = 0x03ff0000u;
+            return supported(original) && supported(projected) &&
+                (original & register_mask) == (projected & register_mask);
+        }
+
         s_code_patch prepare_code_patch(const std::filesystem::path& elf,
             const std::filesystem::path& metadata, const s_data_patch_selection& selection)
         {
@@ -516,7 +532,7 @@ namespace ps2_backend
             const auto rows = analyze_projection(data, words);
             std::string plan = "ps2-executable-vsync-v2\n" + std::to_string(rows.size()) + "\n";
             std::set<std::uint32_t> changed;
-            bool immediate_only = true;
+            bool immediate_alu_only = true;
             for (std::size_t i = 0; i < rows.size(); ++i)
             {
                 const auto& row = rows[i];
@@ -525,10 +541,8 @@ namespace ps2_backend
                 if (row.old_word != row.write.value)
                 {
                     changed.insert(row.write.address);
-                    // Conservative first sparse gate: ADDIU with unchanged
-                    // source/destination registers and only immediate edits.
-                    immediate_only = immediate_only && (row.old_word >> 26) == 9u &&
-                        (row.old_word >> 16) == (row.write.value >> 16);
+                    immediate_alu_only = immediate_alu_only &&
+                        immediate_alu_replacement(row.old_word, row.write.value);
                 }
                 plan += hex_word(row.write.address) + " " + hex_word(row.old_word) + " " +
                     hex_word(row.write.value) + " " + hex_word(spans[i].byte_mask) + "\n";
@@ -545,13 +559,13 @@ namespace ps2_backend
                 {"metadata_sha256", meta_hash}, {"patch_sha256", selection.sha256},
                 {"groups", preview.groups}, {"words", rows.size()}, {"plan", plan},
                 {"plan_sha256", plan_hash}, {"projected_elf_sha256", hash_bytes(image)}},
-                std::move(image), std::move(changed), immediate_only};
+                std::move(image), std::move(changed), immediate_alu_only};
         }
 
         std::set<std::uint32_t> sparse_patch_owners(const s_code_patch& patch, const t_json& original)
         {
-            require(patch.immediate_only && !patch.changed.empty(),
-                "sparse pilot requires changed ADDIU immediates only");
+            require(patch.immediate_alu_only && !patch.changed.empty(),
+                "sparse patch requires supported immediate ALU replacements with unchanged registers");
             std::map<std::uint32_t, std::size_t> block_owners;
             std::set<std::uint32_t> covered, affected;
             const auto& functions = json_array(original.at("functions"));
@@ -672,6 +686,11 @@ namespace ps2_backend
                     continue;
                 }
                 auto candidate = *by_entry.at(entry);
+                if (sparse)
+                {
+                    require(json_unsigned(candidate.at("unsupported_count")) == 0,
+                        "projected sparse patch owner contains unsupported instructions");
+                }
                 for (const char* key : {"vaddr", "host_symbol", "block_pcs", "owned_instruction_pcs", "insn_count"})
                 {
                     require(candidate.at(key) == fn.at(key), "projected function ownership differs");

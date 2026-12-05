@@ -341,15 +341,56 @@ def main():
         result = subprocess.run([str(x) for x in [*jit_args, denied_bridge, 16, 120000,
             patches, digest(pnach), bridge, "0" * 64, "Code"]], capture_output=True)
         assert result.returncode != 0 and not denied_bridge.exists()
-        # A same-ownership edit outside the pilot's allowed opcode gate
-        # must not enter sparse compilation.
+        # B7d-c3b: replace ADDIU with ORI (same registers, different
+        # immediate semantics). Full projection is the independent IR
+        # reference; the sparse overlay and ORC must admit the same owner.
         old_pnach = pnach.read_bytes()
-        pnach.write_bytes(old_pnach.replace(b"24020009", b"34020009"))
-        denied = root / "sparse-denied"
-        result = subprocess.run([str(x) for x in [*sparse_args, denied, 16, 120000,
-            patches, digest(pnach), "Code"]], capture_output=True)
-        assert result.returncode != 0 and not denied.exists()
-        pnach.write_bytes(old_pnach)
+        try:
+            pnach.write_bytes(old_pnach.replace(b"24020009", b"34028009"))
+            alu_full_session = root / "alu-full"
+            alu_full = json.loads(run([*code_args, alu_full_session, 16, 120000,
+                                       patches, digest(pnach), "Code"]))
+            alu_overlay_session = root / "alu-overlay"
+            alu_overlay = json.loads(run([*overlay_args, alu_overlay_session, 16, 120000,
+                                          patches, digest(pnach), "Code"]))
+            alu_jit_session = root / "alu-jit"
+            alu_jit = json.loads(run([*jit_args, alu_jit_session, 16, 120000,
+                                      patches, digest(pnach), bridge, digest(bridge), "Code"]))
+            assert alu_full["code_patch"] == alu_overlay["code_patch"] == alu_jit["code_patch"]
+            alu_projection, alu_image = project.projection_report(elf.read_bytes(),
+                parse_pnach(pnach.read_bytes()), ["Code"], normalize=True, project=True)
+            assert (alu_full_session / "projected/patched.elf").read_bytes() == alu_image
+            assert (alu_jit_session / "code-vsync.txt").read_bytes() == patch_runtime.plan_bytes(alu_projection)
+            alu_hash = batch_hashes(alu_full_session)[owner_name]
+            assert alu_hash != batch_hashes(code_session)[owner_name]
+            assert batch_hashes(alu_overlay_session) == {owner_name: alu_hash}
+            alu_stage = alu_jit_session / "projected/admission"
+            alu_overlay_stage = alu_overlay_session / "projected/admission"
+            assert digest(alu_stage / owner / "module.ll") == alu_hash
+            assert (alu_stage / "inventory.txt").read_bytes() == (stage / "inventory.txt").read_bytes()
+            assert (alu_stage / owner / "plan.txt").read_bytes() == (alu_overlay_stage / owner / "plan.txt").read_bytes()
+            assert (alu_stage / owner / "accepted.txt").read_bytes() == b"1048640\n"
+            assert (alu_overlay_stage / owner / "accepted.txt").read_bytes() == b"1048640\n"
+            assert alu_jit["projected_link"]["linked_functions"] == 0
+            assert alu_overlay["projected_link"]["linked_functions"] == 1
+            assert not alu_jit["timed_out"] and not alu_overlay["timed_out"]
+            assert alu_jit["exit_code"] == alu_overlay["exit_code"]
+            alu_reports = [json.loads((session / "runner-report.json").read_text())
+                           for session in (alu_jit_session, alu_overlay_session)]
+            for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                        "guest_instruction_attempts", "gpr_lo", "history"):
+                assert alu_reports[0][key] == alu_reports[1][key], key
+            # Control transfers, register changes, and malformed LUI encodings
+            # remain outside the immediate-ALU gate.
+            for label, value in (("branch", b"10000001"), ("register", b"34030009"),
+                                 ("invalid-lui", b"3c220009")):
+                pnach.write_bytes(old_pnach.replace(b"24020009", value))
+                denied = root / ("sparse-denied-" + label)
+                result = subprocess.run([str(x) for x in [*sparse_args, denied, 16, 120000,
+                    patches, digest(pnach), "Code"]], capture_output=True)
+                assert result.returncode != 0 and not denied.exists()
+        finally:
+            pnach.write_bytes(old_pnach)
         combined_args = list(patch_args)
         combined_args[1] = "run-active-combined"
         combined_session = root / "combined-session"

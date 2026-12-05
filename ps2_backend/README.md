@@ -466,11 +466,11 @@ baseline IR. This is sparse lowering, not yet sparse overlay linking or
 Hybrid JIT admission. Full projected lowering remains the reference path.
 The fixture compares the complete projected IR hash inventory and direct
 projected execution, ensuring the changed instructions execute even before
-VSync. Opcode-changing patches are refused before session reservation.
+VSync. The initial ADDIU-only gate has since been extended as described below.
 
 ## B7d-c2: native sparse AOT overlay pilot
 
-run-active-overlay uses the same conservative ADDIU-only owner gate as
+run-active-overlay uses the same conservative immediate-ALU owner gate as
 run-active-code-sparse, but links only affected owners instead of the entire
 guest inventory. It writes the runner's EE_PATCH_JIT_V1 inventory and
 EE_JIT_V1 per-owner plans with exact projected instruction words and block
@@ -483,8 +483,8 @@ The test compares the affected IR with full projection and checks actual
 runner admission and bounded report parity. The fixture may finish before
 VBlank, so it does not establish active-overlay gameplay parity. The existing
 runtime objects are still copied into the sparse link, and both link scratch
-and private library are retained for diagnosis. Hybrid ORC, injected code,
-boot timing, broader opcodes and live group controls remain outstanding.
+and private library are retained for diagnosis. Injected code, boot timing and live group controls remain outstanding;
+ORC and the first broader opcode increment are described below.
 
 ## B7d-c3a: native ORC replacement admission pilot
 
@@ -499,7 +499,7 @@ verified. Corrects sparse AOT's dangling metadata pointer by deriving
 admission from the independently retained validated ordered rows.
 CI builds the existing ORC bridge and compares admission plans, projected
 IR hashes and bounded reports against sparse AOT. This is not yet full
-Hybrid JIT feature parity: only timing-1 ADDIU immediate replacements,
+Hybrid JIT feature parity: the initial timing-1 ADDIU immediate replacements,
 no injected or structural patches, mixed groups, ordinary discovery during
 patched execution, or durable native JIT object caching in this pilot.
 
@@ -511,3 +511,19 @@ are IR filename stems. The sparse-overlay/ORC fixture now selects the exact
 expected module basename from the independently authenticated original map,
 checks its host symbol and compares the exact projected IR digest. This is a
 fixture correction, not a relaxation of the ownership or hash gates.
+
+
+### B7d-c3b: immediate ALU replacement increment
+
+The shared sparse lowering, overlay and ORC preparation gate accepts
+non-trapping immediate ALU replacements (ADDIU, SLTI, SLTIU, ANDI, ORI,
+XORI and LUI), including opcode changes within that class. Both register
+fields must remain unchanged; LUI must have a zero source field. Timing-1,
+file-backed executable ownership, the 128-owner budget, exact projected
+entry/symbol/instruction/dispatch ownership and unique dispatch ownership
+remain required. Projected affected owners must also have no unsupported
+instructions. Control flow, register-changing edits and other instruction
+classes remain outside this increment. The integration fixture compares
+ADDIU-to-ORI projected IR and admission across full projection, sparse
+AOT and ORC, and checks safe refusal of disallowed replacements. Bounded
+admission/report parity does not establish sustained active-patch gameplay.
