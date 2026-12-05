@@ -123,7 +123,7 @@ namespace
                     argc == 17 ? parse_number(argv[16], 64) : 1, command == "run-active-live-persist").dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if (command == "run-active-data" && argc >= 18)
+            if ((command == "run-active-data" || command == "run-active-code") && argc >= 18)
             {
                 const auto text = [](const auto* arg)
                 {
@@ -139,7 +139,7 @@ namespace
                     argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
                     argv[8], parse_number(argv[9], 5), argv[10], text(argv[11]),
                     argv[12], parse_number(argv[13], 1000000000u),
-                    parse_number(argv[14], 86400000u), 0, 1, false, patch).dump() << '\n';
+                    parse_number(argv[14], 86400000u), 0, 1, false, patch, command == "run-active-code").dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "recover-append" && argc == 8)
@@ -192,6 +192,7 @@ namespace
                 "       ps2_backend_llvm_cli run-active-live ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS MISS_BUDGET WORKERS\n"
                 "       ps2_backend_llvm_cli run-active-live-persist (same arguments as run-active-live)\n"
                 "       ps2_backend_llvm_cli run-active-data (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 GROUP [GROUP ...]\n"
+                "       ps2_backend_llvm_cli run-active-code (same arguments as run-active-data)\n"
                 "       ps2_backend_llvm_cli recover-append ELF META RECOMP SOURCE TOOLS JOURNAL_SHA256\n"
                 "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n"
                 "       ps2_backend_llvm_cli link-miss ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE STAGE STAGE_SHA256 FRESH_DIRECTORY WORKERS\n";

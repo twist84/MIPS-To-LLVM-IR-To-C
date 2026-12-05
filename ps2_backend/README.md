@@ -419,3 +419,19 @@ expansion, persistence, boot writes, executable patches, graphical launch or
 live toggles in this path. The synthetic fixture verifies plan parity with
 Python, refusal cases, runner plan admission and direct/supervised report
 parity. It is a bounded admission test, not proof of retail VSync effects.
+
+## B7d-b1: bounded same-ownership executable VSync patch pilot
+
+run-active-code accepts the same arguments as run-active-data. It requires
+explicit timing-1 file-backed executable writes with known exact instruction
+owners, produces the existing typed VSync v2 plan, and prepares a fresh
+projected ELF. The native recompiler lowers the projected image in isolation;
+function count, entries, host symbols, block PCs and instruction ownership
+must match the original. The projected batch reuses unchanged guest objects
+when IR hashes match and reuses runtime objects. The original generation
+remains locked and untouched; the runner receives the original ELF/library
+and the projected library and plan. The fixture checks projection/plan bytes
+against Python and direct/supervised runner parity. This is deliberately a
+strict same-ownership pilot: full projected lowering is used, CFG-changing
+patches, injected code, combined RAM/code, live controls and retail effects
+are not yet validated. No claim of production patch admission is made.

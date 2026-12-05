@@ -16,6 +16,8 @@ from test_game_runner import make_call_elf
 import run_game
 import shared_ee_ir
 import audit_ps2_patch_spans as audit
+import project_ps2_patches as project
+import prepare_ps2_patch_runtime as patch_runtime
 from common.ps2_patches import parse_pnach, select_groups
 from r5900_layout import game_identity
 
@@ -155,8 +157,8 @@ def main():
         _, identity = game_identity(elf)
         pnach = patches / (identity["crc"] + ".pnach")
         pnach.write_text("gametitle=Fixture\n[RAM]\npatch=1,EE,00300000,word,12345678\n"
-                         "patch=1,EE,00300004,byte,12\n"
-                         "[Code]\npatch=1,EE,00100008,word,00000000\n"
+                         "patch=1,EE,00300004,byte,00000012\n"
+                         "[Code]\npatch=1,EE,00100040,word,24020009\n"
                          "[Boot]\npatch=0,EE,00300000,word,12345678\n", encoding="utf-8")
         patch_args = list(launch)
         patch_args[1] = "run-active-data"
@@ -196,6 +198,39 @@ def main():
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert actual[key] == expected[key], key
+        code_session = root / "code-session"
+        code_args = list(patch_args)
+        code_args[1] = "run-active-code"
+        code_receipt = json.loads(run([*code_args, code_session, 16, 120000,
+                                      patches, digest(pnach), "Code"]))
+        projection, projected_image = project.projection_report(elf.read_bytes(),
+            parse_pnach(pnach.read_bytes()), ["Code"], normalize=True, project=True)
+        assert (code_session / "code-vsync.txt").read_bytes() == patch_runtime.plan_bytes(projection)
+        assert (code_session / "projected/patched.elf").read_bytes() == projected_image
+        assert code_receipt["code_patch"]["plan_sha256"] == digest(code_session / "code-vsync.txt")
+        assert code_receipt["projected_link"]["reused_runtime_objects"] == 7
+        assert not code_receipt["timed_out"]
+        code_log = (code_session / "runner.log").read_text(errors="replace")
+        assert "EE patch VSync:" in code_log and "EE patch VSync summary:" in code_log, code_log
+        code_direct_report = root / "code-direct-report.json"
+        code_direct = subprocess.run([str(runner), str(elf), str(library),
+            "--max-dispatches=16", "--loop-budget=0", "--loop-yield-resumes=0",
+            "--memcard-discard-writes", "--hle-startup", "--ee-clock=reference-compat",
+            "--kseg-ram", f"--patch-vsync-plan={code_session / 'code-vsync.txt'}",
+            f"--patch-vsync-library={code_receipt['projected_link']['library']}",
+            f"--report={code_direct_report}"], cwd=root, env=env, capture_output=True, timeout=120)
+        assert code_direct_report.is_file(), code_direct.stderr
+        assert code_receipt["exit_code"] == code_direct.returncode
+        actual = json.loads((code_session / "runner-report.json").read_text())
+        expected = json.loads(code_direct_report.read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        for group in ("RAM", "Boot", "Unknown"):
+            bad = root / ("bad-code-" + group)
+            result = subprocess.run([str(x) for x in [*code_args, bad, 16, 120000,
+                patches, digest(pnach), group]], capture_output=True)
+            assert result.returncode != 0 and not bad.exists()
         execute(session, ok=False)
         # Corrupt provenance history without changing the ELF or IR.
         stale = json.loads(original_provenance)

@@ -7,6 +7,8 @@
 #include "ps2_backend/sha256.h"
 #include "ps2_backend/live_miss.h"
 #include "ps2_backend/append_publication.h"
+#include "ps2_backend/catalogue.h"
+#include <set>
 #include <charconv>
 
 #include <algorithm>
@@ -426,6 +428,198 @@ namespace ps2_backend
         }
     }
 
+    namespace
+    {
+        struct s_code_patch
+        {
+            t_json receipt;
+            std::vector<std::uint8_t> image;
+        };
+
+        std::string hash_bytes(std::span<const std::uint8_t> bytes)
+        {
+            c_sha256 hash;
+            hash.update(bytes);
+            return hash.finish();
+        }
+
+        std::string hex_word(std::uint32_t value)
+        {
+            constexpr char digits[] = "0123456789abcdef";
+            std::string result;
+            for (int shift = 28; shift >= 0; shift -= 4)
+            {
+                result.push_back(digits[(value >> shift) & 15u]);
+            }
+            return result;
+        }
+
+        std::uint32_t patch_pc(const t_json& item)
+        {
+            std::uint64_t value{};
+            if (item.is_string())
+            {
+                auto text = std::string_view(json_text(item));
+                int base = 10;
+                if (text.starts_with("0x") || text.starts_with("0X"))
+                {
+                    text.remove_prefix(2);
+                    base = 16;
+                }
+                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value, base);
+                require(!text.empty() && parsed.ec == std::errc{} &&
+                    parsed.ptr == text.data() + text.size(), "invalid patch owner PC");
+            }
+            else
+            {
+                value = json_unsigned(item);
+            }
+            require(value <= 0xfffffffcu && (value & 3u) == 0, "invalid patch owner PC");
+            return static_cast<std::uint32_t>(value);
+        }
+
+        s_code_patch prepare_code_patch(const std::filesystem::path& elf,
+            const std::filesystem::path& metadata, const s_data_patch_selection& selection)
+        {
+            require(!selection.groups.empty() && valid_sha256(selection.sha256), "explicit executable patch required");
+            const auto catalogue = inspect_catalogue(elf, selection.directory);
+            require(catalogue && catalogue->patch.sha256 == selection.sha256 &&
+                digest_regular_file(catalogue->path).sha256 == selection.sha256, "patch source differs");
+            const auto preview = preview_selection(*catalogue, selection.groups);
+            const auto writes = select_groups(catalogue->patch, preview.groups);
+            const auto data = read_elf_bytes(elf);
+            const auto spans = normalize_executable_writes(data, writes);
+            require(!spans.empty() && spans.size() <= 4096, "invalid executable patch count");
+            const auto meta_hash = digest_regular_file(metadata).sha256;
+            const auto meta = read_manifest(metadata);
+            std::set<std::uint32_t> owners;
+            for (const auto& fn : json_array(meta.at("functions")))
+            {
+                const auto& pcs = json_array(fn.at("owned_instruction_pcs"));
+                require(json_unsigned(fn.at("insn_count")) == pcs.size(), "incomplete instruction ownership");
+                std::set<std::uint32_t> unique;
+                for (const auto& pc : pcs)
+                {
+                    require(unique.insert(patch_pc(pc)).second, "duplicate instruction ownership");
+                }
+                owners.insert(unique.begin(), unique.end());
+            }
+            std::vector<s_patch_write> words;
+            for (const auto& span : spans)
+            {
+                require(span.write.timing == 1 && owners.contains(span.write.address),
+                    "executable patch requires timing-1 owned instructions");
+                words.push_back(span.write);
+            }
+            const auto rows = analyze_projection(data, words);
+            std::string plan = "ps2-executable-vsync-v2\n" + std::to_string(rows.size()) + "\n";
+            for (std::size_t i = 0; i < rows.size(); ++i)
+            {
+                const auto& row = rows[i];
+                require(row.status == "file_backed" && row.executable &&
+                    spans[i].byte_mask != 0, "invalid executable patch projection");
+                plan += hex_word(row.write.address) + " " + hex_word(row.old_word) + " " +
+                    hex_word(row.write.value) + " " + hex_word(spans[i].byte_mask) + "\n";
+            }
+            auto image = project_words(data, words);
+            require(digest_regular_file(elf).sha256 == catalogue->identity.sha256 &&
+                digest_regular_file(metadata).sha256 == meta_hash &&
+                digest_regular_file(catalogue->path).sha256 == selection.sha256 &&
+                discover_pnach(selection.directory, catalogue->identity.crc) == catalogue->path,
+                "executable patch inputs changed");
+            const auto plan_hash = hash_bytes(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(plan.data()), plan.size()));
+            return {t_json{{"schema", "ps2-native-code-patch-v1"}, {"elf_sha256", catalogue->identity.sha256},
+                {"metadata_sha256", meta_hash}, {"patch_sha256", selection.sha256},
+                {"groups", preview.groups}, {"words", rows.size()}, {"plan", plan},
+                {"plan_sha256", plan_hash}, {"projected_elf_sha256", hash_bytes(image)}}, std::move(image)};
+        }
+
+        t_json link_code_patch(const s_code_patch& patch, const std::filesystem::path& metadata,
+            const std::filesystem::path& recompiler, const std::filesystem::path& source,
+            const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+            const std::filesystem::path& base, const std::filesystem::path& dest, unsigned profile, unsigned workers)
+        {
+            require(std::filesystem::create_directory(dest), "cannot reserve projected patch directory");
+            const auto projected = dest / "patched.elf";
+            std::ofstream image(projected, std::ios::binary);
+            image.write(reinterpret_cast<const char*>(patch.image.data()),
+                static_cast<std::streamsize>(patch.image.size()));
+            image.close();
+            require(static_cast<bool>(image) &&
+                patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256,
+                "projected ELF write failed");
+            const auto ir = dest / "ir";
+            s_process_request request;
+            request.executable = std::filesystem::absolute(recompiler).lexically_normal();
+            request.working_directory = dest;
+            request.log = dest / "recompiler.log";
+            request.arguments = {utf8(projected), utf8(ir)};
+            request.timeout_ms = 600000;
+            const auto result = supervise_process(request);
+            require(!result.timed_out && result.exit_code == 0, "projected recompiler failed");
+            const auto projected_meta = ir / "ee_functions.json";
+            auto next = read_manifest(projected_meta);
+            const auto before = read_manifest(metadata);
+            const auto& old = json_array(before.at("functions"));
+            const auto& functions = json_array(next.at("functions"));
+            require(functions.size() == old.size() && json_unsigned(next.at("function_count")) == old.size() &&
+                next.at("entry_point") == before.at("entry_point"), "projected discovery differs from original");
+            std::map<std::uint32_t, const t_json*> by_entry;
+            for (const auto& fn : functions)
+            {
+                require(by_entry.emplace(patch_pc(fn.at("vaddr")), &fn).second, "duplicate projected function entry");
+            }
+            t_json ordered = t_json::array();
+            t_json modules = t_json::array();
+            for (const auto& fn : old)
+            {
+                auto candidate = *by_entry.at(patch_pc(fn.at("vaddr")));
+                for (const char* key : {"vaddr", "host_symbol", "block_pcs", "owned_instruction_pcs", "insn_count"})
+                {
+                    require(candidate.at(key) == fn.at(key), "projected function ownership differs");
+                }
+                const auto raw = from_utf8(json_text(candidate.at("ir_path")));
+                const auto path = (raw.is_absolute() ? raw : ir / raw).lexically_normal();
+                require(path.parent_path() == ir && path.extension() == ".ll" &&
+                    path.filename() == from_utf8(json_text(fn.at("ir_path"))), "projected module name differs");
+                (void)digest_regular_file(path);
+                candidate["ir_path"] = utf8(path.filename());
+                modules.push_back(utf8(path));
+                ordered.push_back(std::move(candidate));
+            }
+            next["functions"] = ordered;
+            const auto normalized = ir / "matched-metadata.json";
+            std::ofstream meta(normalized, std::ios::binary);
+            meta << next.dump(2) << '\n';
+            meta.close();
+            require(static_cast<bool>(meta), "projected metadata write failed");
+            const auto manifest = dest / "inputs.json";
+            std::ofstream inputs(manifest, std::ios::binary);
+            inputs << modules.dump(2) << '\n';
+            inputs.close();
+            require(static_cast<bool>(inputs), "projected input list write failed");
+            const auto previous = read_manifest(base / "generation.json");
+            const auto batch_dir = dest / "batch";
+            const auto batch = emit_native_batch(manifest, batch_dir, emitter, profile, workers,
+                s_previous_batch{base / "batch", json_text(previous.at("batch_sha256"))});
+            const auto batch_hash = digest_regular_file(batch_dir / "native-batch.json").sha256;
+            const auto linked = execute_data_link(normalized, batch_dir, batch_hash, source, compiler,
+                dest / "link", s_previous_batch{base / "link", json_text(previous.at("link_sha256"))});
+            require(patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256 &&
+                patch.receipt.at("metadata_sha256") == digest_regular_file(metadata).sha256 &&
+                linked.at("metadata_sha256") == digest_regular_file(normalized).sha256,
+                "projected link inputs changed");
+            const auto library = dest / "link" / from_utf8(json_text(linked.at("library")));
+            verify_digest(library, linked.at("library_sha256"), linked.at("library_size"));
+            return t_json{{"library", utf8(library)}, {"library_sha256", linked.at("library_sha256")},
+                {"library_size", linked.at("library_size")}, {"batch_sha256", batch_hash},
+                {"link_sha256", digest_regular_file(dest / "link/native-link.json").sha256},
+                {"reused_guest_objects", batch.at("reused_objects")},
+                {"reused_runtime_objects", linked.at("reused_runtime_objects")}};
+        }
+    }
+
     t_json run_active_generation(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
@@ -434,7 +628,7 @@ namespace ps2_backend
         const std::filesystem::path& runner, std::string_view runner_sha256,
         const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
         unsigned miss_budget, unsigned workers, bool persist_discovery,
-        const std::optional<s_data_patch_selection>& data_patch)
+        const std::optional<s_data_patch_selection>& data_patch, bool executable_patch)
     {
         require(!data_patch || (miss_budget == 0 && !persist_discovery), "RAM patch requires fixed generation");
         require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
@@ -460,7 +654,11 @@ namespace ps2_backend
         const auto executable_elf = std::filesystem::canonical(elf);
         const auto elf_hash = digest_regular_file(executable_elf).sha256;
         const auto active_hash = digest_regular_file(cache / "native-active.json").sha256;
-        const auto patch = data_patch ? prepare_data_patch(executable_elf, metadata, *data_patch) : t_json(nullptr);
+        require(!executable_patch || data_patch.has_value(), "missing executable patch selection");
+        const auto code = executable_patch ? std::optional<s_code_patch>(
+            prepare_code_patch(executable_elf, metadata, *data_patch)) : std::nullopt;
+        const auto patch = code ? code->receipt :
+            data_patch ? prepare_data_patch(executable_elf, metadata, *data_patch) : t_json(nullptr);
         require(std::filesystem::create_directory(dest), "session directory appeared");
         s_process_request request;
         request.executable = executable;
@@ -471,7 +669,8 @@ namespace ps2_backend
             "--max-dispatches=" + std::to_string(max_dispatches),
             "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
             "--report=" + utf8(report)};
-        const auto patch_plan = dest / "data-vsync.txt";
+        const auto patch_plan = dest / (code ? "code-vsync.txt" : "data-vsync.txt");
+        t_json projected_link = nullptr;
         if (data_patch)
         {
             std::ofstream plan(patch_plan, std::ios::binary);
@@ -479,11 +678,23 @@ namespace ps2_backend
             plan.close();
             require(static_cast<bool>(plan) &&
                 patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
-                prepare_data_patch(executable_elf, metadata, *data_patch) == patch,
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch).receipt :
+                    prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "RAM patch plan changed");
             request.arguments.insert(request.arguments.end(),
                 {"--hle-startup", "--ee-clock=reference-compat", "--kseg-ram",
-                 "--patch-data-vsync-plan=" + utf8(patch_plan)});
+                 std::string(code ? "--patch-vsync-plan=" : "--patch-data-vsync-plan=") + utf8(patch_plan)});
+            if (code)
+            {
+                const auto base = cache / from_utf8(json_text(selection.at("pointer").at("generation")));
+                projected_link = link_code_patch(*code, metadata, recompiler, source, compiler, emitter,
+                    base, dest / "projected", profile, workers);
+                require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
+                    compiler, emitter, cache, profile, {}) == selection &&
+                    prepare_code_patch(executable_elf, metadata, *data_patch).receipt == patch,
+                    "original or projected patch inputs changed");
+                request.arguments.push_back("--patch-vsync-library=" + json_text(projected_link.at("library")));
+            }
         }
         request.environment = {{"PS2_HOST_AUDIO", "0"}};
         request.timeout_ms = timeout_ms;
@@ -612,7 +823,17 @@ namespace ps2_backend
         {
             require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
                 prepare_data_patch(executable_elf, metadata, *data_patch) == patch,
-                "RAM patch inputs changed during execution");
+                "patch inputs changed during execution");
+            if (code)
+            {
+                verify_digest(from_utf8(json_text(projected_link.at("library"))),
+                    projected_link.at("library_sha256"), projected_link.at("library_size"));
+                require(projected_link.at("link_sha256") ==
+                    digest_regular_file(dest / "projected/link/native-link.json").sha256 &&
+                    projected_link.at("batch_sha256") ==
+                    digest_regular_file(dest / "projected/batch/native-batch.json").sha256,
+                    "projected patch receipts changed");
+            }
         }
         t_json replacement_chain = t_json::array();
         if (!chain.empty())
@@ -729,7 +950,8 @@ namespace ps2_backend
             {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
             {"miss_budget", miss_budget}, {"replacement_responses", responses},
             {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
-            {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", patch},
+            {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? t_json(nullptr) : patch},
+            {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},
             {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
             {"runtime_launch_allowed", false}};
         const auto temporary = dest / "session.json.tmp";
