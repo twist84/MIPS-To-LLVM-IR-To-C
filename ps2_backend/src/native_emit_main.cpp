@@ -123,7 +123,8 @@ namespace
                     argc == 17 ? parse_number(argv[16], 64) : 1, command == "run-active-live-persist").dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if ((command == "run-active-data" || command == "run-active-code" || command == "run-active-combined" || command == "run-active-code-sparse" || command == "run-active-overlay" || command == "run-active-jit") && argc >= 18)
+            if ((command == "run-active-data" || command == "run-active-code" || command == "run-active-combined" || command == "run-active-code-sparse" || command == "run-active-overlay" || command == "run-active-jit" ||
+                 command == "run-active-combined-sparse" || command == "run-active-combined-jit") && argc >= 18)
             {
                 const auto text = [](const auto* arg)
                 {
@@ -133,8 +134,11 @@ namespace
                 ps2_backend::s_data_patch_selection patch{argv[15], text(argv[16]), {}};
                 std::optional<ps2_backend::s_data_patch_selection> combined;
                 std::optional<ps2_backend::s_orc_bridge> bridge;
+                const bool combined_command = command == "run-active-combined" ||
+                    command == "run-active-combined-sparse" || command == "run-active-combined-jit";
+                const bool jit_command = command == "run-active-jit" || command == "run-active-combined-jit";
                 int first_group = 17;
-                if (command == "run-active-jit")
+                if (jit_command)
                 {
                     if (argc < 20)
                     {
@@ -146,7 +150,7 @@ namespace
                 for (int index = first_group; index < argc; ++index)
                 {
                     const auto group = text(argv[index]);
-                    if (command == "run-active-combined" && group == "--")
+                    if (combined_command && group == "--")
                     {
                         if (combined || patch.groups.empty())
                         {
@@ -163,7 +167,7 @@ namespace
                         patch.groups.push_back(group);
                     }
                 }
-                if (command == "run-active-combined" && (!combined || combined->groups.empty()))
+                if (combined_command && (!combined || combined->groups.empty()))
                 {
                     throw std::runtime_error("combined patch requires explicit executable and RAM groups");
                 }
@@ -172,7 +176,8 @@ namespace
                     argv[8], parse_number(argv[9], 5), argv[10], text(argv[11]),
                     argv[12], parse_number(argv[13], 1000000000u),
                     parse_number(argv[14], 86400000u), 0, 1, false, patch, command != "run-active-data", combined,
-                    command == "run-active-code-sparse" || command == "run-active-overlay" || command == "run-active-jit",
+                    command == "run-active-code-sparse" || command == "run-active-overlay" || jit_command ||
+                    command == "run-active-combined-sparse",
                     command == "run-active-overlay", bridge).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
@@ -231,6 +236,8 @@ namespace
                 "       ps2_backend_llvm_cli run-active-overlay (same arguments as run-active-code)\n"
                 "       ps2_backend_llvm_cli run-active-jit (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 BRIDGE BRIDGE_SHA256 GROUP [GROUP ...]\n"
                 "       ps2_backend_llvm_cli run-active-combined (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 CODE_GROUP [CODE_GROUP ...] -- RAM_GROUP [RAM_GROUP ...]\n"
+                "       ps2_backend_llvm_cli run-active-combined-sparse (same arguments as run-active-combined)\n"
+                "       ps2_backend_llvm_cli run-active-combined-jit (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 BRIDGE BRIDGE_SHA256 CODE_GROUP [CODE_GROUP ...] -- RAM_GROUP [RAM_GROUP ...]\n"
                 "       ps2_backend_llvm_cli recover-append ELF META RECOMP SOURCE TOOLS JOURNAL_SHA256\n"
                 "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n"
                 "       ps2_backend_llvm_cli link-miss ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE STAGE STAGE_SHA256 FRESH_DIRECTORY WORKERS\n";

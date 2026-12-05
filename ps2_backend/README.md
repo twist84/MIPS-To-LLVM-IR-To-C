@@ -593,3 +593,30 @@ runtime contract. The integration fixture compares Python and native
 certification, IR, plan and admission, and refuses wrong masks, backward
 branches and wrong tails. Sustained active VBlank execution remains
 outside this admission fixture.
+
+
+### B7d-c3b: file-backed data and combined-session increment
+
+ORC recognizes explicitly audited file-backed data using the existing
+common/ps2_patch_data_words.json policy in the supplied trusted source
+tree. Original ELF SHA-256, exact original word, full mask, timing-1,
+and disjoint original and projected instruction/dispatch ownership are
+required. The receipt binds the manifest digest and selected addresses;
+source revalidation is repeated before launch and after execution. V4
+admission lists the certified data words separately from replacement
+owners. The conservative native gate requires a changed executable owner
+and no boot writes in the selection. Unknown or partially written data
+is not admitted. Synthetic tests use an isolated source fixture and
+compare the Python V4 certificate; retail data remains unqualified.
+
+The CLI additionally supports run-active-combined-sparse (same arguments
+as run-active-combined) and run-active-combined-jit (run-active-jit
+arguments with executable groups, --, then RAM groups). Both reuse the
+existing independently authenticated RAM plan and validate it against
+the original and projected instruction inventories. Sparse full-link
+reuses unchanged objects, ORC admits affected owners only. Sparse AOT
+overlay remains executable-only, as required by the pinned runner.
+Bounded integration checks compare the plans, execution reports and
+rejected group partitions. The conditional-wrapper test's second callee
+is arithmetic-neutral so the existing shared dispatch-driver invariant
+remains unchanged.

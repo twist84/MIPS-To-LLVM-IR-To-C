@@ -18,6 +18,7 @@ import shared_ee_ir
 import audit_ps2_patch_spans as audit
 import project_ps2_patches as project
 import prepare_ps2_patch_runtime as patch_runtime
+import prepare_ee_patch_jit as patch_jit
 from prepare_ee_patch_jit import stage_replacements
 from common.ps2_patches import parse_pnach, select_groups
 from r5900_layout import game_identity
@@ -51,7 +52,8 @@ def main():
                              (0x118, 0x00441021), (0x11c, 0x0200f821),
                              (0x120, 0x24420001), (0x124, 0x03e00008), (0x128, 0),
                              (0x144, 0), (0x148, 0x03e00008), (0x14c, 0),
-                             (0x160, 0x24420001), (0x164, 0x03e00008), (0x168, 0)):
+                             (0x160, 0x24420000), (0x164, 0x03e00008), (0x168, 0),
+                             (0x1e0, 0x3f800000)):
             struct.pack_into("<I", image, offset, word)
         elf.write_bytes(image)
         work = root / "ee"
@@ -612,6 +614,63 @@ def main():
                 assert not (refused / "runner.log").exists()
         finally:
             pnach.write_bytes(old_pnach)
+        # A separate trusted source fixture exercises the same manifest
+        # policy as retail without changing the repository's retail table.
+        # Identical tool bytes preserve the existing generation provenance.
+        data_workspace = root / "file-data-source"
+        data_tools = data_workspace / "tools_r5900"
+        data_tools.mkdir(parents=True)
+        for name in ("run_game.py", "verify_ir.py", "shared_ee_ir.py",
+                     "link_native_objects.py", "native_alu_certificate.py"):
+            shutil.copyfile(tools / name, data_tools / name)
+        data_manifest = data_workspace / "common/ps2_patch_data_words.json"
+        data_manifest.parent.mkdir()
+        data_manifest.write_text(json.dumps({"schema": "ps2-file-data-words-v1",
+            "images": {digest(elf): {"original_words": {"0x001000E0": "0x3f800000"}}}}),
+            encoding="utf-8")
+        data_jit_args = list(jit_args)
+        data_jit_args[data_jit_args.index(tools)] = data_tools
+        data_raw = (b"[FileData]\npatch=1,EE,00100040,word,24020009\n"
+                    b"patch=1,EE,001000E0,word,40000000\n")
+        try:
+            pnach.write_bytes(old_pnach + data_raw)
+            data_projection, data_image = project.projection_report(elf.read_bytes(),
+                parse_pnach(pnach.read_bytes()), ["FileData"], normalize=True, project=True)
+            reference_data_stage = root / "python-file-data"
+            original_workspace = patch_jit.WORKSPACE_DIR
+            try:
+                patch_jit.WORKSPACE_DIR = data_workspace
+                data_records = stage_replacements(reference_data_stage, data_image,
+                    data_projection, metadata, recomp, run, allow_injected=True,
+                    original=elf.read_bytes())
+            finally:
+                patch_jit.WORKSPACE_DIR = original_workspace
+            assert len(data_records) == 1 and data_records[0]["entry"] == 0x100040
+            file_data_session = root / "native-file-data"
+            file_data = json.loads(run([*data_jit_args, file_data_session, 16, 120000,
+                patches, digest(pnach), bridge, digest(bridge), "FileData"]))
+            file_stage = file_data_session / "projected/admission"
+            assert file_data["code_patch"]["file_data_manifest_sha256"] == digest(data_manifest)
+            assert file_data["code_patch"]["file_backed_data_words"] == [0x1000e0]
+            assert (file_data_session / "projected/patched.elf").read_bytes() == data_image
+            assert (file_data_session / "code-vsync.txt").read_bytes() == (reference_data_stage / "vsync.txt").read_bytes()
+            assert (file_stage / "inventory.txt").read_bytes() == (reference_data_stage / "inventory.txt").read_bytes()
+            assert digest(file_stage / owner / "module.ll") == data_records[0]["ir_sha256"]
+            assert (file_stage / owner / "accepted.txt").read_bytes() == b"1048640\n"
+            assert not file_data["timed_out"] and file_data["exit_code"] == jit["exit_code"]
+            for label, arg_list, raw in (
+                    ("unknown-image", jit_args, data_raw),
+                    ("partial-mask", data_jit_args, data_raw.replace(
+                        b"001000E0,word,40000000", b"001000E0,byte,00000001")),
+                    ("boot", data_jit_args, data_raw.replace(b"patch=1,EE,001000E0", b"patch=0,EE,001000E0")),
+                    ("data-only", data_jit_args, data_raw.replace(b"patch=1,EE,00100040,word,24020009\n", b""))):
+                pnach.write_bytes(old_pnach + raw)
+                refused = root / ("file-data-denied-" + label)
+                result = subprocess.run([str(x) for x in [*arg_list, refused, 16, 120000,
+                    patches, digest(pnach), bridge, digest(bridge), "FileData"]], capture_output=True)
+                assert result.returncode != 0 and not refused.exists(), result
+        finally:
+            pnach.write_bytes(old_pnach)
         combined_args = list(patch_args)
         combined_args[1] = "run-active-combined"
         combined_session = root / "combined-session"
@@ -638,6 +697,37 @@ def main():
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert actual[key] == expected[key], key
+        for mode, extra in (("combined-sparse", []), ("combined-jit", [bridge, digest(bridge)])):
+            combined_variant_args = list(combined_args)
+            combined_variant_args[1] = "run-active-" + mode
+            variant_session = root / mode
+            variant = json.loads(run([*combined_variant_args, variant_session, 16, 120000,
+                patches, digest(pnach), *extra, "Code", "--", "RAM"]))
+            assert variant["code_patch"] == combined["code_patch"]
+            assert variant["data_patch"] == combined["data_patch"]
+            assert (variant_session / "code-vsync.txt").read_bytes() == patch_runtime.plan_bytes(projection)
+            assert (variant_session / "data-vsync.txt").read_bytes() == expected_plan
+            assert variant["projected_link"]["lowered_functions"] == 1
+            assert not variant["timed_out"] and variant["exit_code"] == combined["exit_code"]
+            log = (variant_session / "runner.log").read_text(errors="replace")
+            assert "EE data patch VSync summary:" in log and "EE patch VSync summary:" in log
+            if mode == "combined-jit":
+                assert variant["projected_link"]["linked_functions"] == 0
+                variant_stage = variant_session / "projected/admission"
+                assert (variant_stage / "inventory.txt").read_bytes() == (jit_stage / "inventory.txt").read_bytes()
+                assert (variant_stage / owner / "accepted.txt").read_bytes() == b"1048640\n"
+            else:
+                assert batch_hashes(variant_session) == batch_hashes(combined_session)
+            variant_report = json.loads((variant_session / "runner-report.json").read_text())
+            for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                        "guest_instruction_attempts", "gpr_lo", "history"):
+                assert variant_report[key] == actual[key], key
+            for index, groups in enumerate((["Code", "--", "Code"], ["Code", "--", "Boot"],
+                                            ["Code", "--"], ["RAM", "--", "Code"])):
+                refused = root / f"{mode}-denied-{index}"
+                result = subprocess.run([str(x) for x in [*combined_variant_args, refused, 16, 120000,
+                    patches, digest(pnach), *extra, *groups]], capture_output=True)
+                assert result.returncode != 0 and not refused.exists(), result
         for index, groups in enumerate((["Code", "--", "Code"], ["Code", "--", "Boot"],
                                         ["Code", "--"], ["RAM", "--", "Code"],
                                         ["Code", "RAM"])):

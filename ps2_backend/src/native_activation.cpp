@@ -445,6 +445,7 @@ namespace ps2_backend
             bool immediate_alu_only{};
             bool allow_injected{};
             std::map<std::uint32_t, s_code_word> rows;
+            std::set<std::uint32_t> file_data;
         };
 
         std::string hash_bytes(std::span<const std::uint8_t> bytes)
@@ -505,9 +506,33 @@ namespace ps2_backend
                 (original & register_mask) == (projected & register_mask);
         }
 
+        std::map<std::uint32_t, std::uint32_t> known_file_data_words(
+            const t_json& manifest, const std::string& elf_sha256)
+        {
+            require(manifest.at("schema") == "ps2-file-data-words-v1", "invalid file-backed data manifest");
+            const auto& images = json_object(manifest.at("images"));
+            std::map<std::uint32_t, std::uint32_t> result;
+            if (images.contains(elf_sha256))
+            {
+                for (const auto& [address, value] : json_object(images.at(elf_sha256).at("original_words")))
+                {
+                    const auto pc = patch_pc(t_json(address));
+                    const auto& text = json_text(value);
+                    std::uint32_t word{};
+                    require(text.size() == 10 && (text.starts_with("0x") || text.starts_with("0X")),
+                        "invalid file-backed data manifest value");
+                    const auto parsed = std::from_chars(text.data() + 2, text.data() + text.size(), word, 16);
+                    require(parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() &&
+                        pc > 0 && pc < ee_ram_size && result.emplace(pc, word).second,
+                        "invalid file-backed data manifest word");
+                }
+            }
+            return result;
+        }
+
         s_code_patch prepare_code_patch(const std::filesystem::path& elf,
             const std::filesystem::path& metadata, const s_data_patch_selection& selection,
-            bool allow_boot, bool allow_injected)
+            const std::filesystem::path& tools, bool allow_boot, bool allow_injected)
         {
             require(!selection.groups.empty() && valid_sha256(selection.sha256), "explicit executable patch required");
             const auto catalogue = inspect_catalogue(elf, selection.directory);
@@ -532,6 +557,17 @@ namespace ps2_backend
                 }
                 owners.insert(unique.begin(), unique.end());
             }
+            std::map<std::uint32_t, std::uint32_t> known_data;
+            std::string data_manifest_hash;
+            const auto data_manifest = tools.parent_path() / "common/ps2_patch_data_words.json";
+            if (allow_injected)
+            {
+                data_manifest_hash = digest_regular_file(data_manifest).sha256;
+                known_data = known_file_data_words(read_manifest(data_manifest), catalogue->identity.sha256);
+                require(digest_regular_file(data_manifest).sha256 == data_manifest_hash,
+                    "file-backed data manifest changed");
+            }
+            std::set<std::uint32_t> file_data;
             std::vector<s_patch_write> words;
             bool timed = false;
             for (const auto& span : spans)
@@ -553,11 +589,19 @@ namespace ps2_backend
                 const auto& row = rows[i];
                 require(row.status == "file_backed" && row.executable &&
                     spans[i].byte_mask != 0, "invalid executable patch projection");
-                require(owners.contains(row.write.address) || (allow_injected && row.old_word == 0 &&
-                    row.write.timing == 1), "injected word is not originally zero and unowned");
+                if (known_data.contains(row.write.address))
+                {
+                    require(row.write.timing == 1 && spans[i].byte_mask == 0xffffffffu &&
+                        row.old_word == known_data.at(row.write.address) && !owners.contains(row.write.address),
+                        "file-backed data word fails original identity, mask, timing or ownership");
+                    file_data.insert(row.write.address);
+                }
+                require(owners.contains(row.write.address) || file_data.contains(row.write.address) ||
+                    (allow_injected && row.old_word == 0 && row.write.timing == 1),
+                    "injected word is not originally zero and unowned");
                 require(patch_rows.emplace(row.write.address, s_code_word{row.old_word,
                     row.write.value, row.write.timing}).second, "duplicate patch word");
-                if (row.old_word != row.write.value)
+                if (row.old_word != row.write.value && !file_data.contains(row.write.address))
                 {
                     changed.insert(row.write.address);
                     if (row.write.timing == 0)
@@ -576,6 +620,8 @@ namespace ps2_backend
                 plan += "\n";
             }
             require(!timed || !boot_changed.empty(), "boot selection has no changed boot words");
+            require(file_data.empty() || (!timed && !changed.empty()),
+                "file-backed data requires a timing-1 executable replacement selection");
             auto image = project_words(data, words);
             require(digest_regular_file(elf).sha256 == catalogue->identity.sha256 &&
                 digest_regular_file(metadata).sha256 == meta_hash &&
@@ -584,12 +630,19 @@ namespace ps2_backend
                 "executable patch inputs changed");
             const auto plan_hash = hash_bytes(std::span<const std::uint8_t>(
                 reinterpret_cast<const std::uint8_t*>(plan.data()), plan.size()));
-            return {t_json{{"schema", "ps2-native-code-patch-v1"}, {"elf_sha256", catalogue->identity.sha256},
+            t_json receipt{{"schema", "ps2-native-code-patch-v1"}, {"elf_sha256", catalogue->identity.sha256},
                 {"metadata_sha256", meta_hash}, {"patch_sha256", selection.sha256},
                 {"groups", preview.groups}, {"words", rows.size()}, {"plan", plan},
-                {"plan_sha256", plan_hash}, {"projected_elf_sha256", hash_bytes(image)}},
-                std::move(image), std::move(changed), std::move(boot_changed), immediate_alu_only,
-                allow_injected, std::move(patch_rows)};
+                {"plan_sha256", plan_hash}, {"projected_elf_sha256", hash_bytes(image)}};
+            if (!file_data.empty())
+            {
+                require(digest_regular_file(data_manifest).sha256 == data_manifest_hash,
+                    "file-backed data manifest changed");
+                receipt["file_data_manifest_sha256"] = data_manifest_hash;
+                receipt["file_backed_data_words"] = file_data;
+            }
+            return {std::move(receipt), std::move(image), std::move(changed), std::move(boot_changed),
+                immediate_alu_only, allow_injected, std::move(patch_rows), std::move(file_data)};
         }
 
         std::optional<std::uint32_t> direct_jump_target(std::uint32_t pc, std::uint32_t word, unsigned opcode = 2u)
@@ -1181,8 +1234,17 @@ namespace ps2_backend
             {
                 for (const auto& [pc, row] : patch.rows)
                 {
-                    require((row.original == row.projected && all_words.contains(pc)) ||
-                        covered_words.contains(pc), "patch includes uncovered instruction words");
+                    if (patch.file_data.contains(pc))
+                    {
+                        require(!all_words.contains(pc) && !all_blocks.contains(pc) &&
+                            !covered_words.contains(pc) && !published_blocks.contains(pc),
+                            "file-backed data overlaps instruction or dispatch ownership");
+                    }
+                    else
+                    {
+                        require((row.original == row.projected && all_words.contains(pc)) ||
+                            covered_words.contains(pc), "patch includes uncovered instruction words");
+                    }
                 }
             }
             if (sparse)
@@ -1212,12 +1274,14 @@ namespace ps2_backend
             {
                 const auto stage = dest / "admission";
                 require(std::filesystem::create_directory(stage), "cannot reserve patch admission directory");
-                const bool expanded = std::any_of(dispatch_additions.begin(), dispatch_additions.end(),
+                const bool file_data = !patch.file_data.empty();
+                const bool expanded = file_data || std::any_of(dispatch_additions.begin(), dispatch_additions.end(),
                     [](const auto& item)
                     {
                         return !item.second.empty();
                     });
-                std::string inventory = expanded ? "EE_PATCH_JIT_V2\n" : "EE_PATCH_JIT_V1\n";
+                std::string inventory = file_data ? "EE_PATCH_JIT_V4\n" :
+                    expanded ? "EE_PATCH_JIT_V2\n" : "EE_PATCH_JIT_V1\n";
                 inventory += std::to_string(affected.size()) + "\n";
                 t_json plans = t_json::object();
                 // The original recompiler JSON has been replaced by this
@@ -1240,6 +1304,10 @@ namespace ps2_backend
                         {
                             inventory += " " + std::to_string(pc);
                         }
+                    }
+                    if (file_data)
+                    {
+                        inventory += " 0";
                     }
                     inventory += "\n";
                     const auto& fn = *admitted.at(entry);
@@ -1298,6 +1366,14 @@ namespace ps2_backend
                         verify_digest(target, t_json(digest.sha256), t_json(digest.size));
                         plans[owner]["ir_sha256"] = digest.sha256;
                         plans[owner]["ir_size"] = digest.size;
+                    }
+                }
+                if (file_data)
+                {
+                    inventory += std::to_string(patch.file_data.size()) + "\n";
+                    for (const auto pc : patch.file_data)
+                    {
+                        inventory += std::to_string(pc) + "\n";
                     }
                 }
                 const auto file = stage / "inventory.txt";
@@ -1371,7 +1447,8 @@ namespace ps2_backend
                 "ORC bridge digest differs");
         }
         require(!overlay_patch || sparse_patch, "overlay requires sparse lowering");
-        require(!sparse_patch || (executable_patch && !combined_ram), "sparse pilot is executable-only");
+        require(!sparse_patch || executable_patch, "sparse preparation requires executable selection");
+        require(!overlay_patch || !combined_ram, "sparse AOT overlay requires isolated executable selection");
         require(!data_patch || (miss_budget == 0 && !persist_discovery), "patch session requires fixed generation");
         require(!combined_ram || (data_patch && executable_patch), "combined patch requires executable selection");
         require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
@@ -1413,7 +1490,7 @@ namespace ps2_backend
         const auto ram_patch = combined_ram ?
             prepare_data_patch(executable_elf, metadata, *combined_ram) : t_json(nullptr);
         const auto code = executable_patch ? std::optional<s_code_patch>(
-            prepare_code_patch(executable_elf, metadata, *data_patch,
+            prepare_code_patch(executable_elf, metadata, *data_patch, tools,
                         overlay_patch || orc_bridge.has_value(), orc_bridge.has_value())) : std::nullopt;
         if (sparse_patch)
         {
@@ -1459,7 +1536,7 @@ namespace ps2_backend
             plan.close();
             require(static_cast<bool>(plan) &&
                 patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
-                (code ? prepare_code_patch(executable_elf, metadata, *data_patch,
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch, tools,
                         overlay_patch || orc_bridge.has_value(), orc_bridge.has_value()).receipt :
                     prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "RAM patch plan changed");
@@ -1473,7 +1550,7 @@ namespace ps2_backend
                     base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value());
                 require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                     compiler, emitter, cache, profile, {}) == selection &&
-                    prepare_code_patch(executable_elf, metadata, *data_patch,
+                    prepare_code_patch(executable_elf, metadata, *data_patch, tools,
                         overlay_patch || orc_bridge.has_value(), orc_bridge.has_value()).receipt == patch,
                     "original or projected patch inputs changed");
                 if (overlay_patch || orc_bridge)
@@ -1674,7 +1751,7 @@ namespace ps2_backend
         if (data_patch)
         {
             require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
-                (code ? prepare_code_patch(executable_elf, metadata, *data_patch,
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch, tools,
                         overlay_patch || orc_bridge.has_value(), orc_bridge.has_value()).receipt :
                     prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "patch inputs changed during execution");
