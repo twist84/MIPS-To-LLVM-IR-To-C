@@ -3,6 +3,7 @@ project(MIPS_To_LLVM_IR_To_C LANGUAGES C CXX)
 
 option(MIPS_BUILD_R5900 "Build the PlayStation 2 recompiler and runtime" ON)
 option(MIPS_BUILD_R3000A "Build the PlayStation R3000A prototype lifter" ON)
+option(MIPS_BUILD_RAYLIB_LAUNCHER "Build the experimental native PS2 launcher (Windows)" OFF)
 option(MIPS_BUILD_EE_ORC "Build optional native EE LLVM ORC bridge" OFF)
 option(MIPS_BUILD_LLVM_TO_C "Build the experimental LLVM IR-to-C backend" OFF)
 
@@ -75,4 +76,11 @@ endif()
 
 if(MIPS_BUILD_EE_ORC)
     add_subdirectory(ee_orc)
+endif()
+
+if(MIPS_BUILD_RAYLIB_LAUNCHER)
+    if(NOT WIN32 OR NOT MIPS_BUILD_R5900 OR NOT TARGET raylib)
+        message(FATAL_ERROR "Native launcher requires Windows, MIPS_BUILD_R5900=ON, EE_ENABLE_WEBGPU=ON and EE_ENABLE_RAYLIB_WINDOW=ON")
+    endif()
+    add_subdirectory(launcher)
 endif()

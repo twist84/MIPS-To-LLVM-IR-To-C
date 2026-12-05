@@ -1,0 +1,160 @@
+#include "process_win32.h"
+#include "protocol.h"
+
+#include <windows.h>
+
+#include <limits>
+#include <string>
+
+namespace launcher
+{
+    namespace
+    {
+        std::wstring widen(const std::string& text)
+        {
+            if (text.empty() || text.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
+            {
+                return {};
+            }
+            const int size = static_cast<int>(text.size());
+            const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, nullptr, 0);
+            if (count <= 0)
+            {
+                return {};
+            }
+            std::wstring result(static_cast<std::size_t>(count), L'\0');
+            if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, result.data(), count) != count)
+            {
+                return {};
+            }
+            return result;
+        }
+    }
+
+    c_process::~c_process()
+    {
+        reset();
+    }
+
+    bool c_process::active() const
+    {
+        return m_process_handle != nullptr;
+    }
+
+    void c_process::reset()
+    {
+        if (m_job_handle)
+        {
+            CloseHandle(m_job_handle);
+            m_job_handle = nullptr;
+        }
+        if (m_process_handle)
+        {
+            CloseHandle(m_process_handle);
+            m_process_handle = nullptr;
+        }
+    }
+
+    void c_process::terminate()
+    {
+        if (m_job_handle)
+        {
+            TerminateJobObject(m_job_handle, 1);
+        }
+    }
+
+    std::optional<unsigned long> c_process::poll()
+    {
+        if (!active() || WaitForSingleObject(m_process_handle, 0) != WAIT_OBJECT_0)
+        {
+            return std::nullopt;
+        }
+        DWORD code = 1;
+        GetExitCodeProcess(m_process_handle, &code);
+        reset();
+        return code;
+    }
+
+    bool c_process::start(const std::vector<std::string>& args, const std::filesystem::path& log,
+                          std::string& error)
+    {
+        if (active() || args.empty())
+        {
+            error = "A process is already active or no command was supplied.";
+            return false;
+        }
+        std::wstring command;
+        for (const auto& arg : args)
+        {
+            const auto wide = widen(arg);
+            if ((!arg.empty() && wide.empty()) || arg.find('\0') != std::string::npos)
+            {
+                error = "Invalid UTF-8 process argument.";
+                return false;
+            }
+            if (!command.empty())
+            {
+                command.push_back(L' ');
+            }
+            command += quote_argument(wide);
+        }
+        SECURITY_ATTRIBUTES security{};
+        security.nLength = sizeof(security);
+        security.bInheritHandle = TRUE;
+        const HANDLE output = CreateFileW(log.c_str(), GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, &security, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE job = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        bool success = false;
+        PROCESS_INFORMATION process{};
+        if (output != INVALID_HANDLE_VALUE && input != INVALID_HANDLE_VALUE && job &&
+            SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+        {
+            STARTUPINFOW startup{};
+            startup.cb = sizeof(startup);
+            startup.dwFlags = STARTF_USESTDHANDLES;
+            startup.hStdInput = input;
+            startup.hStdOutput = output;
+            startup.hStdError = output;
+            if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE,
+                               CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &process))
+            {
+                if (AssignProcessToJobObject(job, process.hProcess) &&
+                    ResumeThread(process.hThread) != static_cast<DWORD>(-1))
+                {
+                    m_process_handle = process.hProcess;
+                    m_job_handle = job;
+                    job = nullptr;
+                    success = true;
+                }
+                else
+                {
+                    TerminateProcess(process.hProcess, 1);
+                    CloseHandle(process.hProcess);
+                }
+                CloseHandle(process.hThread);
+            }
+        }
+        const DWORD failure = GetLastError();
+        if (output != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(output);
+        }
+        if (input != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(input);
+        }
+        if (job)
+        {
+            CloseHandle(job);
+        }
+        if (!success)
+        {
+            error = "Process launch failed (Win32 " + std::to_string(failure) + ").";
+        }
+        return success;
+    }
+}
