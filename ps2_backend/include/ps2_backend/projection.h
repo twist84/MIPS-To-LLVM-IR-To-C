@@ -2,6 +2,8 @@
 
 #include "ps2_backend/pnach.h"
 
+#include <utility>
+
 namespace ps2_backend
 {
     struct s_load_segment
@@ -41,6 +43,11 @@ namespace ps2_backend
                                                                std::span<const s_patch_write> writes);
     std::string classify_write(std::span<const std::uint8_t> data, const s_elf_mapping& mapping,
                                const s_patch_write& write);
+    // Offline projection returns a new byte vector; the input is never mutated.
+    std::vector<std::uint8_t> project_words(std::span<const std::uint8_t> data,
+                                           std::span<const s_patch_write> writes);
+    std::string projection_report_json(std::span<const std::uint8_t> data,
+        const s_patch_file& patch, std::span<const std::string> names, bool normalize, bool project);
     std::string projection_json(std::span<const s_projection_row> rows);
     std::string normalized_json(std::span<const s_executable_span> spans);
 }

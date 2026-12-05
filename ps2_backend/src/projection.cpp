@@ -1,5 +1,7 @@
 #include "ps2_backend/projection.h"
 #include "ps2_backend/options.h"
+#include "ps2_backend/layout.h"
+#include "ps2_backend/sha256.h"
 
 #include <algorithm>
 #include <array>
@@ -349,6 +351,99 @@ namespace ps2_backend
             }
         }
         return "review";
+    }
+
+    std::vector<std::uint8_t> project_words(std::span<const std::uint8_t> data,
+                                           std::span<const s_patch_write> writes)
+    {
+        if (writes.empty())
+        {
+            throw std::runtime_error("no selected writes");
+        }
+        const auto rows = analyze_projection(data, writes);
+        if (std::any_of(rows.begin(), rows.end(), [](const auto& row)
+            { return row.status != "file_backed"; }))
+        {
+            throw std::runtime_error("unprojectable selected writes");
+        }
+        std::vector<std::uint8_t> output(data.begin(), data.end());
+        for (const auto& row : rows)
+        {
+            for (unsigned i = 0; i < 4; ++i)
+            {
+                output[static_cast<std::size_t>(row.file_offset) + i] =
+                    static_cast<std::uint8_t>(row.write.value >> (8 * i));
+            }
+        }
+        return output;
+    }
+
+    std::string projection_report_json(std::span<const std::uint8_t> data,
+        const s_patch_file& patch, std::span<const std::string> names, bool normalized, bool project)
+    {
+        const auto identity = [](std::span<const std::uint8_t> bytes)
+        {
+            c_sha256 sha;
+            sha.update(bytes);
+            std::uint32_t crc = 0;
+            for (std::size_t i = 0; i + 4 <= bytes.size(); i += 4)
+            {
+                crc ^= read_word(bytes, i);
+            }
+            return identity_json({"", hex_word(crc).substr(2), sha.finish(),
+                static_cast<std::uint64_t>(bytes.size())});
+        };
+        const auto selected = select_groups(patch, names);
+        auto writes = selected;
+        std::vector<s_executable_span> spans;
+        if (normalized)
+        {
+            spans = normalize_executable_writes(data, selected);
+            writes.clear();
+            for (const auto& span : spans)
+            {
+                writes.push_back(span.write);
+            }
+        }
+        const auto rows = analyze_projection(data, writes);
+        const bool projectable = std::all_of(rows.begin(), rows.end(), [](const auto& row)
+            { return row.status == "file_backed"; });
+        std::string result = "{\"schema\":\"";
+        result += normalized ? "ps2-static-patch-projection-v2" : "ps2-static-patch-projection-v1";
+        result += "\",\"original_elf\":" + identity(data) +
+            ",\"patch_sha256\":" + json_string(patch.sha256) + ",\"groups\":[";
+        bool first = true;
+        for (const auto& group : patch.groups)
+        {
+            if (std::find(names.begin(), names.end(), group.name) != names.end())
+            {
+                if (!first)
+                {
+                    result += ",";
+                }
+                first = false;
+                result += json_string(group.name);
+            }
+        }
+        result += "],\"writes\":" + projection_json(rows) +
+            ",\"projectable\":" + (projectable ? "true" : "false") +
+            ",\"projected\":" + (project ? "true" : "false") +
+            ",\"runtime_timing_implemented\":false";
+        if (normalized)
+        {
+            const auto encoded = normalized_json(spans);
+            // This is the serialization of our own typed span object, not an
+            // externally supplied JSON document.
+            const auto end = encoded.find("],\"writes\":");
+            result += ",\"source_writes\":" + patch_writes_json(selected) +
+                ",\"executable_spans\":" + encoded.substr(9, end - 8);
+        }
+        if (project)
+        {
+            const auto output = project_words(data, writes);
+            result += ",\"projected_elf\":" + identity(output);
+        }
+        return result + "}";
     }
 
     std::string projection_json(std::span<const s_projection_row> rows)

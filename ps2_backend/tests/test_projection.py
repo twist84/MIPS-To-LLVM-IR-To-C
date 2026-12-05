@@ -11,7 +11,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools_r5900"), str(ROOT / "tests_r5900/to
 from test_elf_patch_projection import fixture
 from common.elf_patch_projection import analyze_projection, normalize_executable_writes
 from common.ps2_patches import parse_pnach, select_groups
-from ps2_patch_catalogue import inspect_catalogue, preview_selection
+from ps2_patch_catalogue import inspect_catalogue, preview_selection, partition_mixed_selection
+from project_ps2_patches import projection_report
 from r5900_layout import game_identity
 
 
@@ -108,6 +109,25 @@ def main():
                 invoke("catalogue-preview", [elf, root, *names], ok=False)
             else:
                 invoke("catalogue-preview", [elf, root, *names], preview)
+        for code, ram in [(["mixed"], []), (["code"], ["data"]), ([], ["data"]),
+                          (["data"], []), ([], ["code"]), (["mixed"], ["mixed"]),
+                          (["timing"], []), ([], [])]:
+            try:
+                selected, writes, mixed = partition_mixed_selection(base, catalogue.patch, code, ram)
+            except ValueError:
+                invoke("partition", [elf, path, *code, "--", *ram], ok=False)
+            else:
+                invoke("partition", [elf, path, *code, "--", *ram],
+                       {"executable": asdict(selected), "ram": [asdict(w) for w in writes], "mixed": mixed})
+        for mode in ("audit", "normalized-audit", "project", "normalized-project"):
+            for names in (["code"], ["data"], ["mixed"], ["boot"], [], ["timing"]):
+                try:
+                    report, _ = projection_report(base, catalogue.patch, names,
+                        normalize=mode.startswith("normalized-"), project=mode.endswith("project"))
+                except ValueError:
+                    invoke("projection-report", [elf, path, mode, *names], ok=False)
+                else:
+                    invoke("projection-report", [elf, path, mode, *names], report)
         assert elf.read_bytes() == base and path.read_bytes() == raw
     print(f"native ELF projection/catalogue: {count} differential cases passed")
 

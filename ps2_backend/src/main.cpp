@@ -12,6 +12,7 @@
 #include <iostream>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 namespace
 {
@@ -44,7 +45,9 @@ namespace
             "       ps2_backend_cli pnach FILE | pnach-select FILE [GROUP ...]\n"
             "       ps2_backend_cli find-pnach DIRECTORY CRC\n"
             "       ps2_backend_cli projection|normalize ELF PNACH [GROUP ...]\n"
-            "       ps2_backend_cli catalogue ELF DIRECTORY | catalogue-preview ELF DIRECTORY [GROUP ...]\n";
+            "       ps2_backend_cli catalogue ELF DIRECTORY | catalogue-preview ELF DIRECTORY [GROUP ...]\n"
+            "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
+            "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n";
         if (command == "--help")
         {
             std::cout << usage;
@@ -58,6 +61,7 @@ namespace
               (command == "find-pnach" && argc == 4) ||
               ((command == "projection" || command == "normalize" || command == "catalogue-preview") && argc >= 4) ||
               (command == "catalogue" && argc == 4) ||
+              (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
             std::cerr << usage;
@@ -65,6 +69,55 @@ namespace
         }
         try
         {
+            if (command == "projection-report" || command == "partition")
+            {
+                const auto data = ps2_backend::read_elf_bytes(argv[2]);
+                const auto patch = ps2_backend::read_pnach(argv[3]);
+                std::vector<std::string> names;
+                std::vector<std::string> ram;
+                if (command == "projection-report")
+                {
+                    const auto mode = utf8_argument(argv[4]);
+                    if (mode != "audit" && mode != "normalized-audit" &&
+                        mode != "project" && mode != "normalized-project")
+                    {
+                        throw std::runtime_error("invalid projection report mode");
+                    }
+                    for (int i = 5; i < argc; ++i)
+                    {
+                        names.push_back(utf8_argument(argv[i]));
+                    }
+                    std::cout << ps2_backend::projection_report_json(data, patch, names,
+                        mode.starts_with("normalized-"), mode.ends_with("project")) << '\n';
+                }
+                else
+                {
+                    bool separator = false;
+                    for (int i = 4; i < argc; ++i)
+                    {
+                        auto name = utf8_argument(argv[i]);
+                        if (name == "--")
+                        {
+                            if (separator)
+                            {
+                                throw std::runtime_error("duplicate partition separator");
+                            }
+                            separator = true;
+                        }
+                        else
+                        {
+                            (separator ? ram : names).push_back(std::move(name));
+                        }
+                    }
+                    if (!separator)
+                    {
+                        throw std::runtime_error("partition requires -- separator");
+                    }
+                    std::cout << ps2_backend::partition_json(
+                        ps2_backend::partition_mixed_selection(data, patch, names, ram)) << '\n';
+                }
+                return std::cout ? 0 : 1;
+            }
             if (command == "projection" || command == "normalize" ||
                 command == "catalogue" || command == "catalogue-preview")
             {

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace ps2_backend
 {
@@ -53,6 +54,71 @@ namespace ps2_backend
             }
             return result + "]";
         }
+    }
+
+    s_mixed_partition partition_mixed_selection(std::span<const std::uint8_t> data,
+        const s_patch_file& patch, std::span<const std::string> executable_groups,
+        std::span<const std::string> data_groups)
+    {
+        std::vector<std::string> names(executable_groups.begin(), executable_groups.end());
+        names.insert(names.end(), data_groups.begin(), data_groups.end());
+        const auto selected = select_groups(patch, names);
+        const auto mapping = load_segments(data);
+        s_mixed_partition result{{patch.gametitle, {}, patch.sha256}, {}, {}};
+        std::size_t coverage = 0;
+        for (const auto& group : patch.groups)
+        {
+            const bool executable = std::find(executable_groups.begin(), executable_groups.end(),
+                group.name) != executable_groups.end();
+            if (!executable && std::find(data_groups.begin(), data_groups.end(), group.name) == data_groups.end())
+            {
+                continue;
+            }
+            s_patch_group code{group.name, group.metadata, {}};
+            bool has_ram = false;
+            for (const auto& write : group.writes)
+            {
+                const auto kind = classify_write(data, mapping, write);
+                if (kind == "executable" && executable)
+                {
+                    code.writes.push_back(write);
+                }
+                else if (kind == "ram")
+                {
+                    result.ram.push_back(write);
+                    has_ram = true;
+                }
+                else
+                {
+                    throw std::runtime_error("unsupported write in selected group");
+                }
+                ++coverage;
+            }
+            if (executable)
+            {
+                if (code.writes.empty())
+                {
+                    throw std::runtime_error("no executable writes in selected group");
+                }
+                if (has_ram)
+                {
+                    result.mixed.push_back(group.name);
+                }
+                result.executable.groups.push_back(std::move(code));
+            }
+        }
+        if (coverage != selected.size())
+        {
+            throw std::runtime_error("mixed selection coverage differs");
+        }
+        return result;
+    }
+
+    std::string partition_json(const s_mixed_partition& partition)
+    {
+        return "{\"executable\":" + patch_json(partition.executable) +
+            ",\"ram\":" + patch_writes_json(partition.ram) +
+            ",\"mixed\":" + json_names(partition.mixed) + "}";
     }
 
     std::optional<s_catalogue> inspect_catalogue(const std::filesystem::path& elf,

@@ -109,3 +109,14 @@ file order, overlaps, conflicting aspect metadata and legacy video exclusivity.
 Every preview explicitly reports runtime_launch_allowed=false. No projection
 is written to disk, no native owner is authenticated, and no live patch is applied.
 Differential tests use the existing synthetic ELF fixture and Python reference.
+
+## B5c: mixed partition and offline projection receipts
+
+`partition ELF PNACH [CODE ...] -- [RAM ...]` splits selected groups without
+changing their original metadata, hash or order. It rejects missing executable
+coverage and unsupported writes. `projection-report ELF PNACH MODE [GROUP ...]`
+produces the legacy v1/v2 receipt for audit or in-memory projection; supported
+modes are audit, normalized-audit, project and normalized-project. Project mode
+computes the patched ELF identity from an independent byte buffer; it never
+writes to disk. Runtime timing, ownership, admission and publication remain
+separate. The synthetic differential tests compare complete receipts and hashes.
