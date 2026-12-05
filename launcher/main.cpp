@@ -46,6 +46,11 @@ namespace
     class c_launcher
     {
     public:
+        c_launcher()
+        {
+            std::filesystem::create_directories(m_session_dir);
+        }
+
         void frame()
         {
             if (const auto code = m_process.poll())
@@ -57,6 +62,10 @@ namespace
                     m_catalogue = result.value_or(launcher::s_catalogue{});
                     m_selected = -1;
                     m_status = result ? "Patch catalogue ready." : "Catalogue refused; see log.";
+                    if (result)
+                    {
+                        m_tail.clear();
+                    }
                     m_refreshing = false;
                 }
                 else
@@ -112,7 +121,7 @@ namespace
             }
             DrawText("Hybrid JIT: select one patch group", 348, 345, 16, muted);
             const int table_top = 380;
-            const int table_height = std::max(110, height - table_top - 190);
+            const int table_height = std::max(110, height - table_top - 230);
             const int visible = std::max(1, (table_height - 30) / 25);
             const int group_count = static_cast<int>(m_catalogue.groups.size());
             const int max_scroll = std::max(0, group_count - visible);
@@ -206,11 +215,18 @@ namespace
                     if (clipboard)
                     {
                         const std::string pasted(clipboard);
-                        if (pasted.find_first_of("\r\n\t") == std::string::npos && pasted.size() <= 8192)
+                        if (pasted.find_first_of("\r\n\t") == std::string::npos &&
+                            pasted.size() <= 8192 && value.size() <= 8192 - pasted.size())
                         {
                             value += pasted;
                         }
                     }
+                }
+                if ((IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) && IsKeyPressed(KEY_A))
+                {
+                    // Append-only field for the first stage: Ctrl+A clears
+                    // the value so paths can be replaced directly.
+                    value.clear();
                 }
                 if (IsKeyPressed(KEY_BACKSPACE) && !value.empty())
                 {
@@ -278,9 +294,9 @@ namespace
                 }
                 const auto& group = m_catalogue.groups[static_cast<std::size_t>(m_selected)];
                 args.insert(args.end(), {"--catalogue-key", m_catalogue.key,
-                    "--group", group.name, "--runner", m_runner, "--bridge", m_bridge});
+                    "--group=" + group.name, "--runner", m_runner, "--bridge", m_bridge});
             }
-            m_log = "runtime/raylib-launcher-session.log";
+            m_log = m_session_dir / "session.log";
             if (m_process.start(args, m_log, m_status))
             {
                 m_status = "Session running; see live log.";
@@ -336,8 +352,10 @@ namespace
         std::string m_aspect = "4:3";
         std::string m_status = "Refresh patches or launch unpatched.";
         std::string m_catalogue_disc, m_catalogue_patch;
-        const std::filesystem::path m_catalogue_path = "runtime/raylib-launcher-catalogue.log";
-        std::filesystem::path m_log = "runtime/raylib-launcher-session.log";
+        const std::filesystem::path m_session_dir = std::filesystem::path("runtime/raylib-launcher") /
+            std::to_string(launcher::process_id());
+        const std::filesystem::path m_catalogue_path = m_session_dir / "catalogue.log";
+        std::filesystem::path m_log = m_session_dir / "session.log";
         std::vector<std::string> m_tail;
         double m_next_log{};
         int m_focus = -1;

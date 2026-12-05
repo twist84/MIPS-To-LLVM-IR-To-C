@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from ps2_patch_catalogue import inspect_catalogue
+from ps2_patch_catalogue import inspect_catalogue, preview_selection
 from resolve_ps2_boot import resolve_boot_elf
 from r5900_layout import WORKSPACE_DIR
 
@@ -72,6 +72,12 @@ def main():
         if args.group:
             if not args.catalogue_key or not args.runner or not args.bridge:
                 raise ValueError("Hybrid JIT requires a refreshed catalogue, runner and bridge")
+            catalogue = inspect_catalogue(elf, args.patch_dir.resolve())
+            if catalogue is None or catalogue.key != args.catalogue_key:
+                raise ValueError("ELF or PNACH changed; refresh the patch catalogue")
+            selected = preview_selection(catalogue, [args.group])
+            if selected["aspect"]:
+                env["EE_WEBGPU_ASPECT"] = selected["aspect"]
             command = [sys.executable, str(WORKSPACE_DIR / "tools_r5900/launch_ps2_gui_patch.py"),
                        "--disc-folder", str(disc), "--patch-dir", str(args.patch_dir.resolve()),
                        "--catalogue-key", args.catalogue_key, "--mode", "hybrid-jit",

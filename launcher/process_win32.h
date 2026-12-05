@@ -7,6 +7,8 @@
 
 namespace launcher
 {
+    unsigned long process_id();
+
     class c_process
     {
     public:

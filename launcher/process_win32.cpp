@@ -31,6 +31,11 @@ namespace launcher
         }
     }
 
+    unsigned long process_id()
+    {
+        return GetCurrentProcessId();
+    }
+
     c_process::~c_process()
     {
         reset();
