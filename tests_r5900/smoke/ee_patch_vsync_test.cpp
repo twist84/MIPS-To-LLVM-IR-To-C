@@ -195,6 +195,54 @@ int main()
     {
         return fail("mixed field application failed");
     }
-    std::puts("EE VSync patch transaction passed");
+    ee::c_ee_patch_vsync timed;
+    ee::ee_memory timed_ram(0x100u);
+    if (!timed.parse("ps2-executable-vsync-v3\n2\n"
+                     "00000004 26100001 26100002 ffffffff 0\n"
+                     "00000008 26100003 26100004 ffffffff 1\n"))
+    {
+        return fail("timed executable plan refused");
+    }
+    timed_ram.write32(4u, 0x26100001u);
+    timed_ram.write32(8u, 0x26100003u);
+    if (!timed.has_boot() || timed.boot_active() || timed.active() ||
+        timed.apply_field(timed_ram) || timed.configure_groups({{4u, 1u}}) ||
+        !timed.configure_groups({{8u, 1u}}))
+    {
+        return fail("boot/VSync phase or restart gate incorrect");
+    }
+    timed_ram.write32(8u, 0u);
+    if (timed.apply_boot(timed_ram) || timed_ram.read32(4u) != 0x26100001u)
+    {
+        return fail("boot activation failed to check complete original identity");
+    }
+    timed_ram.write32(8u, 0x26100003u);
+    identity = 0x26100001u;
+    uint32_t sync_identity = 0x26100003u;
+    if (!timed.apply_boot(timed_ram) || !timed.boot_active() || timed.active() ||
+        timed.fields_applied() != 0u || !timed.matches(timed_ram) ||
+        timed_ram.read32(4u) != 0x26100002u || timed_ram.read32(8u) != 0x26100003u ||
+        !timed.project_instruction(4u, identity) || identity != 0x26100002u ||
+        !timed.project_instruction(8u, sync_identity) || sync_identity != 0x26100003u ||
+        timed.apply_boot(timed_ram) || timed.restore_original(timed_ram))
+    {
+        return fail("boot activation was not a one-shot pre-VBlank transaction");
+    }
+    if (!timed.apply_group_field(timed_ram, 1u) || !timed.active() ||
+        timed_ram.read32(8u) != 0x26100004u ||
+        !timed.apply_group_field(timed_ram, 0u) ||
+        timed_ram.read32(8u) != 0x26100003u ||
+        timed_ram.read32(4u) != 0x26100002u ||
+        timed.fields_applied() != 2u || timed.restore_original(timed_ram))
+    {
+        return fail("live VSync toggle changed the immutable boot word");
+    }
+    timed_ram.write32(4u, 0u);
+    if (timed.matches(timed_ram) || timed.apply_field(timed_ram) ||
+        timed.apply_group_field(timed_ram, 1u) || timed_ram.read32(4u) != 0u)
+    {
+        return fail("modified boot word was silently rewritten at VBlank");
+    }
+    std::puts("EE VSync and boot patch transactions passed");
     return 0;
 }

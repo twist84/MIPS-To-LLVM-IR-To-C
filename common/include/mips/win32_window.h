@@ -48,7 +48,13 @@ public:
     s_framebuffer_size framebuffer_size() const;
 
 private:
+    bool set_detached_fullscreen(bool enabled);
+    void poll_fullscreen_request();
+
     s_win32_window_aspect m_aspect{};
+    std::intptr_t m_embedded_style = 0;
+    std::uintptr_t m_fullscreen_request = 0;
+    bool m_detached_fullscreen = false;
     void* m_parent_window_handle = nullptr;
     void* m_window_handle = nullptr;
 };

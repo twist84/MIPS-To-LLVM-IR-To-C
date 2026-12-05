@@ -1,6 +1,6 @@
 # PS2 patch support — P1/P2/P3
 
-The initial fixture is the maintainer-supplied DE2DF62D PNACH, stored byte-for-byte under tests_r5900/fixtures/patches. It is not automatically installed or enabled. Only this revision is an initial regression target.
+The maintained DE2DF62D PNACH fixture now contains two independent groups: Widescreen 16:9 (37 timing-1 writes) and Native progressive 480p (9 timing-0 writes). Widescreen combines the original camera, sprite and text corrections, fullscreen fade geometry (x=-86, width=684 before the sprite squeeze), and two movie destination rectangle writes at 0x00114018 and 0x00114028. The latter inset the 512-wide movie by 64 pixels on both sides without changing vertical geometry or texture coordinates; the maintainer confirmed the opening movie displays with black pillarboxes. All existing camera, UI, overlay and progressive write values are unchanged. The former No Interlacing group is superseded by progressive mode and remains absent. Historical P6 results below refer to older patch files. The fixture is not automatically installed or enabled. Only this retail revision is the initial regression target.
 
 P1 is read-only. It discovers CRC-named PNACH files from runtime/patches, lists named groups and metadata and decodes selected EE extended type-2 writes. The timing field (0, 1 or 2) is retained, not executed. Unsupported directives, CPU targets, extended codes, unaligned/out-of-range writes and conflicting selected writes are refused. The original ELF and generated cache are never modified.
 
@@ -10,7 +10,7 @@ Windows CMD, from the repository root:
 if not exist runtime\patches mkdir runtime\patches
 copy /-Y tests_r5900\fixtures\patches\DE2DF62D.pnach runtime\patches\DE2DF62D.pnach
 py -3.12 tools_r5900\inspect_ps2_patches.py PS2_GAME\SLUS_214.42
-py -3.12 tools_r5900\inspect_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9 (3D only)"
+py -3.12 tools_r5900\inspect_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9"
 py -3.12 -W error tests_r5900\tools\test_ps2_patches.py
 ```
 
@@ -23,13 +23,13 @@ P2 implements static ELF-backed inspection and explicit offline projection. P3 w
 Inspect mappings without writing anything:
 
 ```bat
-py -3.12 tools_r5900\project_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9 (3D only)"
+py -3.12 tools_r5900\project_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9"
 ```
 
 Create an isolated offline copy in a fresh directory:
 
 ```bat
-py -3.12 tools_r5900\project_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9 (3D only)" --static-projection --out runtime\SLUS_214.42_DE2DF62D\experiments\patch-p2-widescreen
+py -3.12 tools_r5900\project_ps2_patches.py PS2_GAME\SLUS_214.42 --group "Widescreen 16:9" --static-projection --out runtime\SLUS_214.42_DE2DF62D\experiments\patch-p2-widescreen
 ```
 
 Each row identifies file-backed mapping status, original and replacement words, ELF file offset, executable flag and original timing. Non-file-backed, unmapped, ambiguous and aliased writes or ELF-header modifications are refused. The output includes patched.elf and projection.json; it is not a launchable production cache. No original files are replaced. Do not upload or commit patched.elf (retail content). Return projection.json only.
@@ -250,3 +250,48 @@ original ZIPs and creates verified supplemental archives. Use
 shared-store garbage collection is performed; never manually remove blobs
 while any generation references them. Existing linked runtime pairs and
 PGO use libraries remain independent of the shared store.
+
+
+## Retail native progressive mode (480p)
+
+The SLUS_214.42 / DE2DF62D ELF already contains a progressive video configuration. At 0x00106324, the mode selector in function 0x001062F0 is loaded from 0x005030F0. The value 2 reaches the existing progressive dimension validation at 0x00106490, rather than the interlaced branches. The initializer at 0x00105890 passes interlace=0, CRT mode=0x50, FFMD=0 to SetGsCrt. The presentation path writes SMODE2=0 at 0x001054F8. This path also bypasses the interlaced half-pixel XYOFFSET adjustment at 0x00104FD0.
+
+Maintained boot selection for this exact retail ELF (also in the fixture):
+
+```ini
+[Native progressive 480p]
+author=Twist.
+description=Selects native progressive output with a 512-wide render/display path. Requires a fresh boot; do not combine with legacy No Interlacing patches.
+
+// Initialize stored video-mode selector to 2 (progressive).
+// 0x00106810: lui $v0,0x0050 (3C020050) -> addiu $v0,$zero,2 (24020002)
+patch=0,EE,20106810,extended,24020002
+// 0x0010681C: sw $zero,0x30F0($v1) (AC6030F0) -> sw $v0,0x30F0($v1) (AC6230F0)
+patch=0,EE,2010681C,extended,AC6230F0
+// 0x00106824: sw $zero,0x3148($v0) (AC403148) -> sw $zero,0x3148($v1) (AC603148)
+// Preserve adjacent configuration initialization after replacing the base load.
+patch=0,EE,20106824,extended,AC603148
+
+// Preserve progressive mode during subsequent graphics initialization.
+// 0x00199BF4: addiu $a0,$zero,1 (24040001) -> addiu $a0,$zero,2 (24040002)
+patch=0,EE,20199BF4,extended,24040002
+// 0x00199C08: nop (00000000) -> addiu $a0,$zero,2 (24040002)
+patch=0,EE,20199C08,extended,24040002
+
+// Keep startup and gameplay at the same 512-pixel native width.
+// 0x00106814: addiu $a0,$zero,640 (24040280) -> addiu $a0,$zero,512 (24040200)
+patch=0,EE,20106814,extended,24040200
+// 0x001064B0: addiu $s5,$zero,640 (24150280) -> nop (00000000)
+// Prevent the progressive path from expanding the requested width to 640.
+patch=0,EE,201064B0,extended,00000000
+// 0x001058D8: addiu $v1,$zero,2 (24030002) -> addiu $v1,$zero,1 (24030001)
+// Set the horizontal magnification encoding to 1 (2x).
+patch=0,EE,201058D8,extended,24030001
+// 0x001055D0: addiu $a0,$zero,1279 (240404FF) -> addiu $a0,$zero,1023 (240403FF)
+// DISPLAY.DW = 512 * 2 - 1; shares an owner with No Interlacing.
+patch=0,EE,201055D0,extended,240403FF
+```
+
+The previous timing-1 selector-read experiment did not activate progressive output in retail testing. The sparse patch supervisor now accepts timing-0 executable words, generates a timed V3 plan for mixed selections, and certifies that boot owners preserve dispatch ownership and do not contain changed VSync words. The runner validates original ELF/RAM and admits all owners before applying boot words and exposing their replacement targets at dispatch zero. Other executable and RAM writes remain VBlank-driven. Boot groups are restart-required; V1/V2 plans retain their previous behaviour. Whole-selection executable toggles and legacy paired-library launches refuse boot plans. This is a bounded executable-only boot pilot, not general boot-time data or injected-code support.
+
+Select Native progressive 480p in Hybrid JIT or Sparse AOT, alongside Widescreen 16:9 if desired. Launch from a fresh session. Require the dispatch-zero activation line, guest CRT mode 80 (0x50), and non-interlaced scanout; then verify boot, menus, gameplay, pause/fades, FMV and speed. The 480p compatibility clock retains 60000/1001 cadence, not hardware-calibrated horizontal timing. Retail training-stage visual qualification passed at 1x with texture upscale off and at the maintainer-reported 4x with Scale2x enabled. The latter launcher log confirmed nine timing-0 writes, dispatch-zero boot activation, both CRT requests in mode 80, non-interlaced/full-height scanout, 3119 GS field advances, zero GPU submission failures and process exit 0. Full stage/FMV coverage, physical PS2 compatibility and performance qualification remain outstanding. The maintained fixture has two groups and 46 writes; the legacy No Interlacing group is absent. For older external PNACH files, the GUI still deselects incompatible progressive/No Interlacing groups and refuses stale conflicting selections during preview/launch. Native owner admission remains unchanged.

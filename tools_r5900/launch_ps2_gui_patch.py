@@ -19,7 +19,7 @@ from resolve_ps2_boot import resolve_boot_elf
 
 PRESENTATION_KEYS = ("EE_WEBGPU_ASPECT", "EE_WEBGPU_ASPECT_FILE",
                      "EE_WEBGPU_DEINTERLACE", "EE_WEBGPU_DEINTERLACE_FILE",
-                     "PS2_GS_PARENT_HWND", "PS2_SCALE")
+                     "PS2_GS_PARENT_HWND", "PS2_SCALE", "PS2_TEXTURE_UPSCALE")
 
 
 def require(condition, message):
@@ -207,6 +207,10 @@ def run(args):
     require(catalogue is not None and catalogue.key == args.catalogue_key,
             "ELF/PNACH changed; refresh and select again")
     executable, ram = split_selection(catalogue, args.group)
+    boot = any(write.timing == 0 for group in catalogue.patch.groups
+               if group.name in executable for write in group.writes)
+    require(not boot or args.mode in ("hybrid-jit", "sparse-aot"),
+            "Boot patches require Hybrid JIT or Sparse AOT and a fresh launch.")
     root = (GENERATED_DIR / "patches" / catalogue.game).resolve()
     require(root == (GENERATED_DIR / "patches" / catalogue.game).absolute(),
             "redirected patch artifact directory")

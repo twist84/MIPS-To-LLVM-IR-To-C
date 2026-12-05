@@ -2,7 +2,7 @@
 """Prepare a bounded, isolated executable-patch JIT replacement inventory.
 
 Preflight is non-executing by default. Explicit --execute uses a verified
-original AOT library and a temporary replacement generation. Only timing-1
+original AOT library and a temporary replacement generation. Only timing-0 boot and timing-1 VSync
 executable patches preserving instruction and dispatch ownership are supported.
 """
 import argparse
@@ -56,10 +56,10 @@ def owner_inventory(metadata):
 def replacement_owners(metadata, receipt, *, inventory=None, allow_injected=False,
                        certified_missing=()):
     writes = receipt["writes"]
-    if not writes or any(row["timing"] != 1 or
+    if not writes or any(row["timing"] not in (0, 1) or
                          row["status"] != "file_backed" or
                          row.get("executable") is not True for row in writes):
-        raise ValueError("only file-backed timing-1 executable patches supported")
+        raise ValueError("only file-backed timing-0/1 executable patches supported")
     changed = {int(row["address"], 0) for row in writes
                if int(row["old_word"], 0) != int(row["new_word"], 0)}
     if not changed:
@@ -122,7 +122,7 @@ def audit_group_ownership(data, patch, metadata, names=()):
             continue
         row["ownership_eligible"] = False
         if kind != "executable":
-            row["reason"] = "not a timing-1 executable-only selection"
+            row["reason"] = "not a timing-0/1 executable-only selection"
             continue
         try:
             receipt, _ = projection_report(data, patch, [group.name],
@@ -387,14 +387,43 @@ def stage_table_cases(folder, original, projected, receipt, inventory, recomp, r
     return pairs, covered
 
 
+def certify_boot_owners(receipt, records):
+    """Boot owners must be independent from VSync changes and preserve dispatch."""
+    phases = {int(row["address"], 0): row["timing"] for row in receipt["writes"]
+              if int(row["old_word"], 0) != int(row["new_word"], 0)}
+    boot = {pc for pc, phase in phases.items() if phase == 0}
+    if not boot:
+        if any(row["timing"] == 0 for row in receipt["writes"]):
+            raise ValueError("boot selection has no changed boot words")
+        return
+    covered = set()
+    for record in records:
+        words = {pc for pc, _ in record["words"]} & phases.keys()
+        boot_words = words & boot
+        if not boot_words:
+            continue
+        if words != boot_words:
+            boot_pcs = ", ".join(f"0x{pc:08X}" for pc in sorted(boot_words))
+            vsync_pcs = ", ".join(f"0x{pc:08X}" for pc in sorted(words - boot_words))
+            raise ValueError(
+                f"boot and VSync changes share a compiled owner 0x{record['entry']:08X}: "
+                f"boot=[{boot_pcs}], VSync=[{vsync_pcs}]")
+        if (record["original_owner"] != record["entry"] or record["new_blocks"] or
+                "original_pair" in record):
+            raise ValueError("boot patches require unchanged dispatch ownership")
+        covered.update(boot_words)
+    if covered != boot:
+        raise ValueError("boot patch ownership coverage differs")
+
+
 def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, allow_injected=False,
                        original=None, allow_jump_tables=False, lift_cache=None):
     """Re-lift precisely the affected owners; do not reuse original discovery."""
     inventory = owner_inventory(metadata)
     # Validate the receipt before attempting any isolated lifts.
-    if not receipt['writes'] or any(row['timing'] != 1 or row['status'] != 'file_backed' or
+    if not receipt['writes'] or any(row['timing'] not in (0, 1) or row['status'] != 'file_backed' or
                                     row.get('executable') is not True for row in receipt['writes']):
-        raise ValueError('only file-backed timing-1 executable patches supported')
+        raise ValueError('only file-backed timing-0/1 executable patches supported')
     rows = {int(row["address"], 0): row for row in receipt["writes"]}
     changed = {pc for pc, row in rows.items() if int(row["old_word"], 0) != int(row["new_word"], 0)}
     wrappers = wrapper_candidates(rows, inventory, changed) if allow_injected else {}
@@ -453,6 +482,7 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
         raise ValueError("patch includes uncovered changed instruction words: " +
                          ", ".join(f"0x{pc:08x}" for pc in sorted(changed - covered)))
     records.sort(key=lambda record: record["entry"])
+    certify_boot_owners(receipt, records)
     expanded = any(record["new_blocks"] for record in records)
     # V1 remains the normal exact-owner gate. V2 carries explicit new
     # dispatch PCs and never exports the existing callee's wrapper cases.
@@ -471,10 +501,13 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
     (folder / "inventory.txt").write_text(body, encoding="ascii", newline="\n")
     masks = {int(span["address"], 0): int(span["byte_mask"], 0)
              for span in receipt["executable_spans"]}
+    timed = any(row["timing"] == 0 for row in receipt["writes"])
     (folder / "vsync.txt").write_text(
-        "ps2-executable-vsync-v2\n" + str(len(rows)) + "\n" +
+        ("ps2-executable-vsync-v3\n" if timed else "ps2-executable-vsync-v2\n") +
+        str(len(rows)) + "\n" +
         "".join(f"{int(row['address'], 0):08x} {int(row['old_word'], 0):08x} "
-                f"{int(row['new_word'], 0):08x} {masks[int(row['address'], 0)]:08x}\n"
+                f"{int(row['new_word'], 0):08x} {masks[int(row['address'], 0)]:08x}" +
+                (f" {row['timing']}" if timed else "") + "\n"
                 for row in receipt["writes"]), encoding="ascii", newline="\n")
     return records
 
@@ -911,6 +944,8 @@ def certify_toggle_fields(fields, receipt, records):
             any(type(field) is not int or not 2 <= field <= 0xffffffff for field in fields)):
         raise ValueError("toggle fields must be strictly increasing integers >= 2")
     for row in receipt["writes"]:
+        if row.get("timing") == 0:
+            raise ValueError("boot patch requires restart")
         old, new = int(row["old_word"], 0), int(row["new_word"], 0)
         if old != new and (old >> 16 != new >> 16 or old >> 26 not in (9, 13, 15)):
             raise ValueError("toggle requires reversible immediate-only code changes")
@@ -948,7 +983,8 @@ def live_group_plan(group_rows, ram_addresses, receipt, records):
         try:
             certify_toggle_fields([2], {"writes": rows}, [])
         except ValueError:
-            reasons[name] = "Non-reversible executable change"
+            reasons[name] = ("Boot patch requires restart" if any(row.get("timing") == 0 for row in rows)
+                             else "Non-reversible executable change")
     for names in owners.values():
         if len(names) > 1:
             for name in names:
@@ -1216,6 +1252,7 @@ def main():
                                                  allow_injected=args.allow_injected, original=data,
                                                  allow_jump_tables=args.allow_jump_tables,
                                                  lift_cache=lift_cache)
+                certify_boot_owners(receipt, records)
                 certify_toggle_fields([2] if args.live_control_kind == "executable" else
                                       args.toggle_field, receipt, records)
                 data_plan = combined_data_plan(data, patch, args.group, args.data_group, metadata, records)

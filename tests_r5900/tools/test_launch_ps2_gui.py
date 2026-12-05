@@ -227,6 +227,7 @@ def test_game_tab_command_and_environment():
         vars["fields"]["display_aspect"] = c_fake_variable("4:3 (PS2)")
         vars["fields"]["deinterlace"] = c_fake_variable("Automatic")
         vars["fields"]["resolution_scale"] = c_fake_variable("1x")
+        vars["fields"]["texture_upscale"] = c_fake_variable("Off")
         instance = SimpleNamespace(**vars)
         env = {"EXPANSION_PER_PASS": "99", "PS2_DISC_ROOT": "stale", "PS2_PAD0_SCRIPT": "1:1:cross", "PS2_TRACE_IPU": "1", "PS2_IOP_AOT_VERIFY": "1"}
         command = GUI.Launcher.game_command(instance, env)
@@ -240,6 +241,10 @@ def test_game_tab_command_and_environment():
         assert env["EE_WEBGPU_ASPECT"] == "4:3"
         assert env["EE_WEBGPU_DEINTERLACE"] == "0"
         assert env["PS2_SCALE"] == "1"
+        assert env["PS2_TEXTURE_UPSCALE"] == "0"
+        instance.fields["texture_upscale"] = c_fake_variable("2x (Scale2x)")
+        GUI.Launcher.game_command(instance, env)
+        assert env["PS2_TEXTURE_UPSCALE"] == "2"
         for name, value in GUI.RESOLUTION_SCALES.items():
             instance.fields["resolution_scale"] = c_fake_variable(name)
             GUI.Launcher.game_command(instance, env)
@@ -452,6 +457,7 @@ def test_game_context_menu():
     session = SimpleNamespace(
         tabs=tabs, game_view=game_view, embedded_running=True,
         context_pressed=False, context_armed=False, context_open=False,
+        fullscreen_active=False, fullscreen_transition=None,
         read_context_input=Mock(side_effect=[
             (False, None), (True, None), (False, position),
             (True, position), (True, position), (False, position),
@@ -490,7 +496,7 @@ def test_fullscreen_controls():
     instance = SimpleNamespace(
         tabs=tabs, game_view=game_view, fullscreen_button=button,
         embedded_running=False, fullscreen_active=False, fullscreen_pending=False,
-        compile_paused=False, set_fullscreen=Mock(), status=Mock(),
+        fullscreen_transition=None, compile_paused=False, set_fullscreen=Mock(), status=Mock(),
     )
     tabs.select.return_value = "setup"
     GUI.Launcher.update_fullscreen_button(instance)
@@ -527,6 +533,7 @@ def test_fullscreen_controls():
         read_fullscreen_key=Mock(side_effect=[False, True, True, False, True]),
         fullscreen_key_down=False, toggle_fullscreen=Mock(), after=Mock(),
         fullscreen_active=False, fullscreen_pending=False, escape_key_down=False,
+        fullscreen_transition=None, poll_fullscreen_transition=Mock(),
     )
     hotkey.poll_fullscreen_hotkey = lambda: GUI.Launcher.poll_fullscreen_hotkey(hotkey)
     for _ in range(5):
@@ -534,32 +541,31 @@ def test_fullscreen_controls():
     assert hotkey.toggle_fullscreen.call_count == 2
     assert hotkey.after.call_count == 5
 
-    # Entering/exiting keeps the native viewport intact and restores layout.
+    # Native acknowledgement, not Tk geometry, commits fullscreen state.
     instance.fullscreen_active = False
-    instance.winfo_toplevel = Mock()
-    instance.configure = Mock()
-    instance.rowconfigure = Mock()
+    instance.fullscreen_window = Mock()
     instance.update_fullscreen_button = Mock()
-    for key in ("action_bar", "status_label", "output", "scrollbar", "game_hint", "game_speed", "game_host", "game_viewport"):
-        setattr(instance, key, Mock())
+    instance.game_host = Mock()
     GUI.Launcher.set_fullscreen(instance, True)
-    assert instance.fullscreen_active
-    instance.winfo_toplevel.return_value.attributes.assert_called_with("-fullscreen", True)
-    instance.tabs.grid_remove.assert_not_called()
-    instance.game_host.place_configure.assert_called_with(
-        in_=instance, x=0, y=0, relwidth=1, relheight=1)
-    instance.output.grid_remove.assert_not_called()
+    assert not instance.fullscreen_active and instance.fullscreen_transition is True
+    instance.fullscreen_window.request.assert_called_with(True)
+    instance.fullscreen_window.poll.return_value = None
+    GUI.Launcher.poll_fullscreen_transition(instance)
+    assert instance.fullscreen_transition is True
+    instance.fullscreen_window.poll.return_value = (True, True)
+    GUI.Launcher.poll_fullscreen_transition(instance)
+    assert instance.fullscreen_active and instance.fullscreen_transition is None
     GUI.Launcher.set_fullscreen(instance, False)
-    assert not instance.fullscreen_active
-    instance.winfo_toplevel.return_value.attributes.assert_called_with("-fullscreen", False)
-    instance.tabs.grid.assert_not_called()
-    instance.output.grid.assert_not_called()
-    instance.game_host.place_configure.assert_called_with(
-        in_=instance.game_viewport, x=0, y=0, relwidth=1, relheight=1)
-    instance.game_host.grid_remove.assert_not_called()
-    instance.game_host.place_forget.assert_not_called()
-    assert instance.game_host.tkraise.call_count == 2
-    instance.game_host.destroy.assert_not_called()
+    instance.fullscreen_window.request.assert_called_with(False)
+    instance.fullscreen_window.poll.return_value = (False, True)
+    GUI.Launcher.poll_fullscreen_transition(instance)
+    assert not instance.fullscreen_active and instance.fullscreen_transition is None
+    assert not instance.game_host.mock_calls
+
+    instance.fullscreen_window.request.side_effect = OSError("native failure")
+    GUI.Launcher.set_fullscreen(instance, True)
+    assert not instance.fullscreen_active and instance.fullscreen_transition is None
+    instance.status.set.assert_called_with("Fullscreen transition failed: native failure")
 
 
 def test_launch_close_button():
@@ -590,7 +596,7 @@ def test_launch_close_button():
     session = SimpleNamespace(
         process=process, stop_process=None, close_requested=False,
         embedded_running=True, game_host=Mock(), play=Mock(), status=Mock(),
-        fullscreen_active=False, force_close_timer=None, force_close_press=False,
+        fullscreen_active=False, fullscreen_transition=None, force_close_timer=None, force_close_press=False,
         after=Mock(return_value="hold-timer"), after_cancel=Mock(),
     )
     session.play.instate.return_value = False
@@ -762,7 +768,7 @@ def test_all_settings_persistence():
                     patch_prepare_missing=True, hybrid_bridge="custom/bridge.dll",
                     hybrid_discovery="128", hybrid_toggle="600, 1200",
                     hybrid_data_toggle="800", hybrid_idle=False,
-                    resolution_scale="3x", speed="150%",
+                    resolution_scale="3x", texture_upscale="2x (Scale2x)", speed="150%",
                     patch_directory="custom/patches")
     key = "a" * 64 + ":" + "b" * 64
     settings["patch_preview_selections"] = {key: ["Widescreen", "Unlock"]}
@@ -916,6 +922,7 @@ def test_patch_catalogue_appearance_and_wheel():
     assert GUI.patch_stripe_colour((65535,) * 3, (0,) * 3) == "#ededed"
     assert GUI.patch_stripe_colour((0,) * 3, (65535,) * 3) == "#121212"
     canvas, widget = Mock(), Mock()
+    canvas.xview.return_value = canvas.yview.return_value = (0.25, 0.75)
     GUI.bind_patch_wheel(widget, canvas)
     callbacks = {call.args[0]: call.args[1] for call in widget.bind.call_args_list}
     assert set(callbacks) == {"<MouseWheel>", "<Button-4>", "<Button-5>"}
@@ -934,6 +941,36 @@ def test_patch_catalogue_appearance_and_wheel():
         other = canvas.yview_scroll if horizontal else canvas.xview_scroll
         expected.assert_called_once_with(steps, "units")
         other.assert_not_called()
+
+    for bounds, delta in (((0.0, 1.0), 120), ((0.0, 1.0), -120),
+                          ((0.0, 0.5), 120), ((0.5, 1.0), -120)):
+        canvas.reset_mock()
+        canvas.yview.return_value = bounds
+        assert GUI.scroll_patch_canvas(canvas, SimpleNamespace(num=0, delta=delta, state=0)) == "break"
+        canvas.yview_scroll.assert_not_called()
+
+    # Short or shrinking catalogues must stay anchored at the top-left.
+    canvas.reset_mock()
+    canvas.cget.side_effect = lambda key: {"borderwidth": 1, "highlightthickness": 0}[key]
+    canvas.winfo_width.return_value = 1002
+    canvas.winfo_height.return_value = 302
+    canvas.itemcget.return_value = "1000"
+    table = Mock()
+    table.winfo_reqwidth.return_value = 800
+    table.winfo_reqheight.return_value = 180
+    GUI.resize_patch_canvas(canvas, table, 1)
+    canvas.configure.assert_called_once_with(scrollregion=(0, 0, 1000, 300))
+    canvas.xview_moveto.assert_called_once_with(0.0)
+    canvas.yview_moveto.assert_called_once_with(0.0)
+
+    canvas.reset_mock()
+    table.winfo_reqwidth.return_value = 1200
+    table.winfo_reqheight.return_value = 600
+    GUI.resize_patch_canvas(canvas, table, 1)
+    canvas.itemconfigure.assert_called_once_with(1, width=1200)
+    canvas.configure.assert_called_once_with(scrollregion=(0, 0, 1200, 600))
+    canvas.xview_moveto.assert_not_called()
+    canvas.yview_moveto.assert_not_called()
 
 
 def test_resolution_scale():

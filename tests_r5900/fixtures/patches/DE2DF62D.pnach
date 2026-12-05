@@ -2,9 +2,9 @@
 
 gametitle=USA (NTSC-U) [SLUS-21442] (CRC DE2DF62D)
 
-[Widescreen 16:9 (3D only)]
+[Widescreen 16:9]
 author=Twist.
-description=Renders the 3D scene with a 16:9 aspect ratio. No UI/2D code is touched
+description=Corrects the 3D camera, HUD, menus and fullscreen overlays for 16:9; preserves 4:3 FMV proportions with black pillarboxes.
 gsaspectratio=16:9
 
 // The 3D camera stores its inverse aspect ratio as 0.75 (3/4), loaded with
@@ -25,17 +25,15 @@ patch=1,EE,2040E360,extended,3C023F10
 patch=1,EE,2040E644,extended,3C023F10
 
 // -------------------------------------------------------------------------
-// UI compensation (optional). Enable BOTH of the next two sections together.
+// UI compensation (sprites and text).
 // The UI is authored in a 512x448 space (centre x=256). Every 2D x is squeezed
 // by 0.75 about the centre so the UI keeps its 4:3 proportions on a 16:9 image.
 // There is deliberately NO edge exemption: nothing gets stretched, so HUD plates,
-// faces and menu art keep their shape. Menus end up pillarboxed (4:3), and
-// full-screen fades/dim overlays only cover the centre 4:3 area.
+// faces and menu art keep their shape. Menus end up pillarboxed (4:3).
+// The fullscreen overlay correction below restores coverage across the frame.
 // -------------------------------------------------------------------------
 
-[UI squeeze - sprites (512-wide UI)]
-author=Twist.
-description=Squeezes every 2D sprite x by 0.75 about x=256 (x' = 0.75x + 64). No edge exemption: nothing is stretched; menus are pillarboxed to 4:3
+// Sprite squeeze (512-wide UI).
 
 // hook: func_0019B1F4 (2D vertex emitter) entry; the displaced 'addiu $v1,$zero,1' is re-executed in the cave.
 // 0810A900  j 0x0042A400   -  jump to sprite squeeze cave
@@ -63,9 +61,7 @@ patch=1,EE,2042A41C,extended,46036300
 patch=1,EE,2042A420,extended,08066C7F
 patch=1,EE,2042A424,extended,00000000
 
-[UI text squeeze (use together with the sprite squeeze)]
-author=Twist.
-description=Squeezes menu/HUD text: glyph width x0.75 and x' = 0.75x + 64 (512-wide UI space)
+// Text squeeze.
 
 // font draw-string method calls:
 //   font-size setter(font, w, h) -> redirected to a stub that sets w = 3w>>2
@@ -101,3 +97,66 @@ patch=1,EE,2042A444,extended,00052883
 patch=1,EE,2042A448,extended,24A50040
 patch=1,EE,2042A44C,extended,08044A50
 patch=1,EE,2042A450,extended,00000000
+
+// Fullscreen overlays.
+// Expand the fade geometry
+// from x=0, width=512 to x=-86, width=684 before the sprite squeeze.
+// The squeeze maps the edges to -0.5 and 512.5; vertical geometry is unchanged.
+
+// func_002C1570 fade controller: redirect geometry initialisation to the cave.
+// 0810A915  j 0x0042A454          - jump to fade geometry cave
+patch=1,EE,202C1650,extended,0810A915
+
+// AE880010  sw $t0,0x10($s4)      - store x=-86 instead of the original zero
+patch=1,EE,202C1670,extended,AE880010
+
+// Cave at 0x0042A454; preserve the displaced instruction and original delay slot.
+// 3C044380  lui $a0,0x4380        - re-execute displaced load (256.0f)
+// 3C0443AB  lui $a0,0x43AB        - load expanded half-width (342.0f)
+// 3C08C2AC  lui $t0,0xC2AC        - load expanded left edge (-86.0f)
+// 080B0596  j 0x002C1658          - return to hook+8
+// 00000000  nop                   - delay slot filler
+patch=1,EE,2042A454,extended,3C044380
+patch=1,EE,2042A458,extended,3C0443AB
+patch=1,EE,2042A45C,extended,3C08C2AC
+patch=1,EE,2042A460,extended,080B0596
+patch=1,EE,2042A464,extended,00000000
+
+// FMV pillarbox: inset the common movie destination rectangle by 64
+// guest pixels on either side. Preserve vertical coordinates and UVs.
+// 0x00114018: move $s4,$a0 -> addiu $s4,$a0,64
+patch=1,EE,20114018,extended,24940040
+// 0x00114028: move $s2,$a2 -> addiu $s2,$a2,-64
+patch=1,EE,20114028,extended,24D2FFC0
+
+[Native progressive 480p]
+author=Twist.
+description=Selects native progressive output with a 512-wide render/display path. Requires a fresh boot; do not combine with legacy No Interlacing patches.
+
+// Initialize stored video-mode selector to 2 (progressive).
+// 0x00106810: lui $v0,0x0050 (3C020050) -> addiu $v0,$zero,2 (24020002)
+patch=0,EE,20106810,extended,24020002
+// 0x0010681C: sw $zero,0x30F0($v1) (AC6030F0) -> sw $v0,0x30F0($v1) (AC6230F0)
+patch=0,EE,2010681C,extended,AC6230F0
+// 0x00106824: sw $zero,0x3148($v0) (AC403148) -> sw $zero,0x3148($v1) (AC603148)
+// Preserve adjacent configuration initialization after replacing the base load.
+patch=0,EE,20106824,extended,AC603148
+
+// Preserve progressive mode during subsequent graphics initialization.
+// 0x00199BF4: addiu $a0,$zero,1 (24040001) -> addiu $a0,$zero,2 (24040002)
+patch=0,EE,20199BF4,extended,24040002
+// 0x00199C08: nop (00000000) -> addiu $a0,$zero,2 (24040002)
+patch=0,EE,20199C08,extended,24040002
+
+// Keep startup and gameplay at the same 512-pixel native width.
+// 0x00106814: addiu $a0,$zero,640 (24040280) -> addiu $a0,$zero,512 (24040200)
+patch=0,EE,20106814,extended,24040200
+// 0x001064B0: addiu $s5,$zero,640 (24150280) -> nop (00000000)
+// Prevent the progressive path from expanding the requested width to 640.
+patch=0,EE,201064B0,extended,00000000
+// 0x001058D8: addiu $v1,$zero,2 (24030002) -> addiu $v1,$zero,1 (24030001)
+// Set the horizontal magnification encoding to 1 (2x).
+patch=0,EE,201058D8,extended,24030001
+// 0x001055D0: addiu $a0,$zero,1279 (240404FF) -> addiu $a0,$zero,1023 (240403FF)
+// DISPLAY.DW = 512 * 2 - 1; shares an owner with No Interlacing.
+patch=0,EE,201055D0,extended,240403FF

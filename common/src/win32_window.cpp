@@ -31,6 +31,24 @@ namespace mips
 namespace
 {
 constexpr wchar_t k_aspect_property[] = L"MipsWindowPresentationAspect";
+// Pointer-sized integer mailboxes. The launcher never calls SetParent or
+// SetWindowPos on the renderer's thread. All transitions happen here.
+constexpr wchar_t k_embed_property[] = L"MipsEmbeddedViewport";
+constexpr wchar_t k_fullscreen_request[] = L"MipsFullscreenRequest";
+constexpr wchar_t k_fullscreen_ack[] = L"MipsFullscreenAck";
+
+bool change_parent(HWND child, HWND parent)
+{
+    SetLastError(ERROR_SUCCESS);
+    return SetParent(child, parent) != nullptr || GetLastError() == ERROR_SUCCESS;
+}
+
+bool change_style(HWND window_handle, LONG_PTR style)
+{
+    SetLastError(ERROR_SUCCESS);
+    return SetWindowLongPtrW(window_handle, GWL_STYLE, style) != 0 ||
+        GetLastError() == ERROR_SUCCESS;
+}
 
 s_framebuffer_size fit_aspect(const s_win32_window_aspect& aspect, int width, int height)
 {
@@ -225,6 +243,13 @@ bool c_win32_window::open(int initial_width, int initial_height,
             return false;
         }
         m_parent_window_handle = parent_handle;
+        m_embedded_style = GetWindowLongPtrW(child_handle, GWL_STYLE);
+        m_fullscreen_request = 0;
+        m_detached_fullscreen = false;
+        if (!SetPropW(child_handle, k_embed_property, parent_handle))
+        {
+            std::fprintf(stderr, "raylib: fullscreen mailbox unavailable\n");
+        }
     }
 
     m_window_handle = hwnd;
@@ -269,9 +294,16 @@ void c_win32_window::close()
             RemovePropW(window_handle, k_aspect_property);
             m_aspect.m_previous_proc = 0;
         }
+        auto* window_handle = static_cast<HWND>(m_window_handle);
+        RemovePropW(window_handle, k_embed_property);
+        RemovePropW(window_handle, k_fullscreen_request);
+        RemovePropW(window_handle, k_fullscreen_ack);
         mips_raylib_close_window();
         m_window_handle = nullptr;
         m_parent_window_handle = nullptr;
+        m_embedded_style = 0;
+        m_fullscreen_request = 0;
+        m_detached_fullscreen = false;
     }
 }
 
@@ -284,6 +316,10 @@ bool c_win32_window::sync_embedded_size()
         if (!IsWindow(parent_handle) || !IsWindow(child_handle))
         {
             return false;
+        }
+        if (m_detached_fullscreen)
+        {
+            return true;
         }
         RECT parent_rect{};
         RECT child_rect{};
@@ -335,9 +371,118 @@ void c_win32_window::set_display_aspect(int width, int height, t_window_aspect_f
     }
 }
 
+bool c_win32_window::set_detached_fullscreen(bool enabled)
+{
+    if (enabled == m_detached_fullscreen)
+    {
+        return true;
+    }
+    auto* child_handle = static_cast<HWND>(m_window_handle);
+    auto* parent_handle = static_cast<HWND>(m_parent_window_handle);
+    if (!IsWindow(child_handle) || !IsWindow(parent_handle))
+    {
+        return false;
+    }
+    constexpr UINT flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+    const LONG_PTR embedded_style = m_embedded_style;
+    const LONG_PTR detached_style = (embedded_style &
+        ~(static_cast<LONG_PTR>(WS_CHILD | WS_CAPTION | WS_THICKFRAME))) |
+        WS_POPUP | WS_VISIBLE;
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(child_handle, MONITOR_DEFAULTTONEAREST), &monitor))
+    {
+        return false;
+    }
+    const auto fullscreen_position = [&]()
+    {
+        const auto& rect = monitor.rcMonitor;
+        return SetWindowPos(child_handle, HWND_TOP, rect.left, rect.top,
+            rect.right - rect.left, rect.bottom - rect.top, flags) != FALSE;
+    };
+    const auto embed_position = [&]()
+    {
+        RECT rect{};
+        if (!GetClientRect(parent_handle, &rect))
+        {
+            return false;
+        }
+        const auto size = fit_aspect(m_aspect, rect.right - rect.left,
+            rect.bottom - rect.top);
+        return SetWindowPos(child_handle, nullptr,
+            (rect.right - rect.left - size.m_width) / 2,
+            (rect.bottom - rect.top - size.m_height) / 2,
+            size.m_width, size.m_height, flags | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+    };
+    bool success = false;
+    if (enabled)
+    {
+        success = change_parent(child_handle, nullptr) &&
+            change_style(child_handle, detached_style) && fullscreen_position();
+        if (!success)
+        {
+            const bool restored = change_style(child_handle, embedded_style) &&
+                change_parent(child_handle, parent_handle) && embed_position();
+            if (!restored)
+            {
+                std::fprintf(stderr, "raylib: fullscreen rollback failed\n");
+            }
+        }
+    }
+    else
+    {
+        success = change_style(child_handle, embedded_style) &&
+            change_parent(child_handle, parent_handle) && embed_position();
+        if (!success)
+        {
+            const bool restored = change_parent(child_handle, nullptr) &&
+                change_style(child_handle, detached_style) && fullscreen_position();
+            if (!restored)
+            {
+                std::fprintf(stderr, "raylib: fullscreen rollback failed\n");
+            }
+        }
+    }
+    if (success)
+    {
+        m_detached_fullscreen = enabled;
+        // Keep m_parent_window_handle as the original session viewport.
+        // The surface HWND, native input and guest state never change.
+    }
+    return success;
+}
+
+void c_win32_window::poll_fullscreen_request()
+{
+    if (!embedded() || m_window_handle == nullptr)
+    {
+        return;
+    }
+    auto* child_handle = static_cast<HWND>(m_window_handle);
+    const auto request = reinterpret_cast<std::uintptr_t>(
+        GetPropW(child_handle, k_fullscreen_request));
+    if (request == 0 || request == m_fullscreen_request)
+    {
+        return;
+    }
+    m_fullscreen_request = request;
+    const auto mode = request & 3u;
+    const bool success = (mode == 1u || mode == 2u) &&
+        set_detached_fullscreen(mode == 2u);
+    if (!SetPropW(child_handle, k_fullscreen_ack,
+        reinterpret_cast<HANDLE>(request | (success ? 0u : 4u))))
+    {
+        std::fprintf(stderr, "raylib: fullscreen acknowledgement failed\n");
+    }
+    std::fprintf(stderr, "raylib: detached fullscreen=%u request=%llu success=%u\n",
+        m_detached_fullscreen ? 1u : 0u,
+        static_cast<unsigned long long>(request), success ? 1u : 0u);
+}
+
 void c_win32_window::poll_events()
 {
     PollInputEvents();
+    poll_fullscreen_request();
     if (!embedded() && IsKeyPressed(KEY_F11))
     {
         ToggleBorderlessWindowed();

@@ -36,17 +36,21 @@ def classify_group(data, segments, patch, group):
         writes = select_groups(patch, [group.name])
         kinds = set()
         for write in writes:
-            if write.timing != 1:
+            if write.timing not in (0, 1):
                 return "review"
             start, end = write.address, write.address + write.width
             matches = [s for s in segments if start < s.address + s.memsz and end > s.address]
             if not matches:
+                if write.timing == 0:
+                    return "review"
                 kinds.add("ram")
             elif len(matches) == 1:
                 s = matches[0]
                 if not s.address <= start or end > s.address + s.memsz:
                     return "review"
                 if start >= s.address + s.filesz:
+                    if write.timing == 0:
+                        return "review"
                     kinds.add("ram")
                 elif end <= s.address + s.filesz and s.flags & 1:
                     normalize_executable_writes(data, [write])
@@ -82,9 +86,23 @@ def inspect_catalogue(elf, directory):
     return PatchCatalogue(game, identity, path, patch, groups)
 
 
+PROGRESSIVE_GROUPS = ("Native progressive 480p", "Native progressive 480p - Experimental")
+NO_INTERLACING_GROUP = "No Interlacing"
+
+
+def incompatible_video_groups(name):
+    if name == NO_INTERLACING_GROUP:
+        return PROGRESSIVE_GROUPS
+    if name in PROGRESSIVE_GROUPS:
+        return (NO_INTERLACING_GROUP,) + tuple(group for group in PROGRESSIVE_GROUPS if group != name)
+    return ()
+
+
 def preview_selection(catalogue, names):
     # Select in file order, reject duplicates, empty groups and overlaps.
     names = list(names)
+    if any(other in names for name in names for other in incompatible_video_groups(name)):
+        raise ValueError("Native progressive and No Interlacing are mutually exclusive; select one video mode")
     select_groups(catalogue.patch, names)
     selected = [row for row in catalogue.groups if row["name"] in names]
     if any(row["kind"] in ("empty", "review") for row in selected):

@@ -11,7 +11,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from ps2_direct_options import TOOL_OPTIONS, tool_arguments
-from ps2_patch_catalogue import inspect_catalogue, preview_selection, sanitize_selections
+from ps2_patch_catalogue import (incompatible_video_groups, inspect_catalogue,
+                                 preview_selection, sanitize_selections)
 from r5900_layout import game_directory, game_runtime_dir
 from resolve_ps2_boot import resolve_boot_elf
 
@@ -23,6 +24,7 @@ FORCE_CLOSE_HOLD_MS = 2000
 
 SPEEDS = {"50%": 50, "100%": 100, "150%": 150, "200%": 200, "Unlimited": 0}
 RESOLUTION_SCALES = {f"{scale}x": str(scale) for scale in range(1, 5)}
+TEXTURE_UPSCALES = {"Off": "0", "2x (Scale2x)": "2"}
 
 
 def patch_stripe_colour(background, foreground):
@@ -41,9 +43,32 @@ def scroll_patch_canvas(canvas, event):
     else:
         return "break"
     # Shift-wheel scrolls horizontally; the ordinary wheel scrolls vertically.
-    scroll = canvas.xview_scroll if event.state & 0x0001 else canvas.yview_scroll
-    scroll(steps, "units")
+    horizontal = bool(event.state & 0x0001)
+    view = canvas.xview if horizontal else canvas.yview
+    scroll = canvas.xview_scroll if horizontal else canvas.yview_scroll
+    first, last = view()
+    # A fully visible axis must not move, including with a short catalogue.
+    if (steps < 0 and first > 0.0) or (steps > 0 and last < 1.0):
+        scroll(steps, "units")
     return "break"
+
+
+def resize_patch_canvas(canvas, table, window_id):
+    # Tk can centre a scrollregion smaller than the viewport when confining
+    # its origin. Keep the region at least as large as the drawable area,
+    # so a short list stays anchored at the upper-left instead.
+    inset = int(canvas.cget("borderwidth")) + int(canvas.cget("highlightthickness"))
+    viewport_width = max(1, canvas.winfo_width() - 2 * inset)
+    viewport_height = max(1, canvas.winfo_height() - 2 * inset)
+    width = max(viewport_width, table.winfo_reqwidth())
+    if int(float(canvas.itemcget(window_id, "width"))) != width:
+        canvas.itemconfigure(window_id, width=width)
+    height = max(1, table.winfo_reqheight())
+    canvas.configure(scrollregion=(0, 0, width, max(height, viewport_height)))
+    if width <= viewport_width:
+        canvas.xview_moveto(0.0)
+    if height <= viewport_height:
+        canvas.yview_moveto(0.0)
 
 
 def bind_patch_wheel(widget, canvas):
@@ -415,6 +440,7 @@ OPTION_HELP = {
     ),
     "WebGPU window": "Open the raylib game window with live controller input. Available for Full replay and Automatic.",
     "Deinterlacing": "Reconstruct interlaced fields at presentation: weave, bob, blend or motion-adaptive. TFF/BFF selects top/bottom field first. Changes apply during gameplay; raw captures are unchanged.",
+    "Texture upscaling": "Reconstruct eligible decoded textures at twice their native dimensions. Experimental; may increase GPU cost. Independent of resolution scale. Applies on the next launch.",
     "Resolution scale": "Native GS render resolution multiplier (PS2_SCALE). 1x is native; higher values require more GPU memory and work. The renderer may reduce the scale to fit device limits. Applies on the next launch.",
     "Display aspect": "Host presentation aspect ratio. 4:3 corrects PS2 non-square pixels; Native pixels preserves raw GS dimensions. Changes apply during gameplay; raw captures are unchanged and display captures use the selected aspect.",
     "Speed": "Target emulation speed for the game window. Headless expansion remains unpaced.",
@@ -548,6 +574,7 @@ def default_settings():
         "snapshot": True,
         "speed": "100%",
         "resolution_scale": "1x",
+        "texture_upscale": "Off",
         "display_aspect": "4:3 (PS2)",
         "patch_directory": str(ROOT / "runtime" / "patches"),
         "patch_preview_selections": {},
@@ -682,7 +709,7 @@ def load_settings(path):
         settings["pad_script"] = RUNTIME_SETTINGS["pad_script"][1]
     if not settings["frame_interval"].strip():
         settings["frame_interval"] = RUNTIME_SETTINGS["frame_interval"][1]
-    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("resolution_scale", RESOLUTION_SCALES), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES), ("patch_launch_mode", PATCH_LAUNCH_MODES)):
+    for key, choices in (("mode", SESSION_MODES), ("pad", PAD_PROFILES), ("tool", COMMAND_TOOLS), ("speed", SPEEDS), ("resolution_scale", RESOLUTION_SCALES), ("texture_upscale", TEXTURE_UPSCALES), ("display_aspect", DISPLAY_ASPECTS), ("deinterlace", DEINTERLACE_MODES), ("patch_launch_mode", PATCH_LAUNCH_MODES)):
         if settings[key] not in choices:
             settings[key] = default_settings()[key]
     saved_diagnostics = saved.get("diagnostics")
@@ -842,7 +869,74 @@ def write_display_aspect(path, selection):
     write_presentation_setting(path, DISPLAY_ASPECTS[selection])
 
 
-def fullscreen_key_reader(window, virtual_key=0x7A):
+class c_detached_fullscreen:
+    """Asynchronous native-window mailbox; never reparent from Tk's thread."""
+    def __init__(self, host):
+        self.host = host
+        self.handle = None
+        self.sequence = 0
+        self.pending = None
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+            def api(name, result, *args):
+                fn = getattr(user32, name)
+                fn.restype = result
+                fn.argtypes = args
+                return fn
+
+            self.find_window = api("FindWindowExW", wintypes.HWND, wintypes.HWND,
+                                   wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
+            self.is_window = api("IsWindow", wintypes.BOOL, wintypes.HWND)
+            self.get_property = api("GetPropW", wintypes.HANDLE, wintypes.HWND, wintypes.LPCWSTR)
+            self.set_property = api("SetPropW", wintypes.BOOL, wintypes.HWND,
+                                    wintypes.LPCWSTR, wintypes.HANDLE)
+
+    def child(self):
+        if os.name != "nt":
+            return None
+        parent = self.host.winfo_id()
+        if self.handle and self.is_window(self.handle) and (
+                self.get_property(self.handle, "MipsEmbeddedViewport") == parent):
+            return self.handle
+        handle = self.find_window(parent, None, None, "PlayStation 2 - native WebGPU")
+        self.handle = handle if handle and (
+            self.get_property(handle, "MipsEmbeddedViewport") == parent) else None
+        return self.handle
+
+    def request(self, enabled):
+        handle = self.child()
+        if not handle:
+            raise OSError("Native fullscreen control unavailable; rebuild the runner")
+        self.sequence += 1
+        value = self.sequence * 8 + (2 if enabled else 1)
+        if not self.set_property(handle, "MipsFullscreenRequest", value):
+            raise OSError("Could not send native fullscreen request")
+        self.pending = (value, enabled)
+
+    def poll(self):
+        if self.pending is None:
+            return None
+        handle = self.child()
+        if not handle:
+            return None
+        value, enabled = self.pending
+        ack = self.get_property(handle, "MipsFullscreenAck")
+        if ack not in (value, value | 4):
+            return None
+        self.pending = None
+        return enabled, ack == value
+
+    def reset(self):
+        self.handle = None
+        self.pending = None
+        self.sequence = 0
+
+
+def fullscreen_key_reader(window, virtual_key=0x7A, native_window=lambda: None):
     """Read a key only while the launcher or native child owns foreground focus."""
     if os.name != "nt":
         return lambda: False
@@ -863,14 +957,17 @@ def fullscreen_key_reader(window, virtual_key=0x7A):
     def pressed():
         active = foreground()
         # GA_ROOT includes the Tk Win32 wrapper and the embedded raylib HWND.
-        if not active or ancestor(active, 2) != ancestor(window.winfo_id(), 2):
+        if not active:
+            return False
+        root = ancestor(active, 2)
+        if root != ancestor(window.winfo_id(), 2) and root != native_window():
             return False
         return bool(key_state(virtual_key) & 0x8000)
 
     return pressed
 
 
-def game_context_input_reader(window, host):
+def game_context_input_reader(window, host, native_window=lambda: None):
     """Observe right-clicks over the native child HWND, not the whole desktop."""
     if os.name != "nt":
         return lambda: (False, None)
@@ -901,16 +998,24 @@ def game_context_input_reader(window, host):
         changed = down != was_down
         was_down = down
         active = foreground()
-        if not active or ancestor(active, 2) != ancestor(window.winfo_id(), 2):
+        if not active:
+            return False, None
+        root = ancestor(active, 2)
+        detached = native_window()
+        if root == ancestor(window.winfo_id(), 2):
+            target = host.winfo_id() if host.winfo_ismapped() else None
+        elif detached and root == detached:
+            target = detached
+        else:
             return False, None
         if not changed:
             return down, None
-        # Do not hit-test the other process's HWND from Tk's event thread.
-        # Only read the host viewport rectangle at a button transition.
+        # Read the relevant viewport only on mouse-button transitions.
+        # The detached game owns its top-level HWND and is not topmost.
         point = wintypes.POINT()
         rect = wintypes.RECT()
-        if (host.winfo_ismapped() and get_cursor(ctypes.byref(point)) and
-                get_rect(host.winfo_id(), ctypes.byref(rect)) and
+        if (target and get_cursor(ctypes.byref(point)) and
+                get_rect(target, ctypes.byref(rect)) and
                 rect.left <= point.x < rect.right and rect.top <= point.y < rect.bottom):
             return down, (point.x, point.y)
         return down, None
@@ -918,7 +1023,7 @@ def game_context_input_reader(window, host):
     return read
 
 
-def request_embedded_close(parent_handle):
+def request_embedded_close(parent_handle, native_handle=None):
     """Request a normal close of the native child so the runner can finalize."""
     if os.name != "nt" or not parent_handle:
         return False
@@ -932,7 +1037,7 @@ def request_embedded_close(parent_handle):
     post_message = user32.PostMessageW
     post_message.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
     post_message.restype = wintypes.BOOL
-    child = find_window(parent_handle, None, None, "PlayStation 2 - native WebGPU")
+    child = native_handle or find_window(parent_handle, None, None, "PlayStation 2 - native WebGPU")
     return bool(child and post_message(child, 0x0010, 0, 0))  # WM_CLOSE
 
 
@@ -1009,13 +1114,15 @@ class Launcher(ttk.Frame):
         self.log = None
         self.embedded_running = False
         self.fullscreen_active = False
+        self.fullscreen_transition = None
         self.fullscreen_pending = False
         self.compile_paused = False
         self.output_line_tail = ""
         self.fullscreen_key_down = False
         self.escape_key_down = False
-        self.read_fullscreen_key = fullscreen_key_reader(window)
-        self.read_escape_key = fullscreen_key_reader(window, 0x1B)
+        self.native_game_handle = lambda: self.fullscreen_window.child() if self.embedded_running else None
+        self.read_fullscreen_key = fullscreen_key_reader(window, native_window=self.native_game_handle)
+        self.read_escape_key = fullscreen_key_reader(window, 0x1B, self.native_game_handle)
         self.previous_mode = self.mode.get()
         self.numeric = {
             label: tk.StringVar(value=settings["numeric"][key])
@@ -1061,7 +1168,8 @@ class Launcher(ttk.Frame):
         self.context_pressed = False
         self.context_armed = False
         self.context_open = False
-        self.read_context_input = game_context_input_reader(window, self.game_host)
+        self.fullscreen_window = c_detached_fullscreen(self.game_host)
+        self.read_context_input = game_context_input_reader(window, self.game_host, self.native_game_handle)
         self.create_game_context_menu()
         self.game_hint = ttk.Label(
             self.game_view,
@@ -1105,6 +1213,8 @@ class Launcher(ttk.Frame):
         ttk.Label(self.setup, textvariable=self.speed_status).grid(row=13, column=1, sticky="w")
         self.choice_row(self.setup, 14, "Resolution scale", self.fields["resolution_scale"],
                         RESOLUTION_SCALES)
+        self.choice_row(self.setup, 15, "Texture upscaling", self.fields["texture_upscale"],
+                        TEXTURE_UPSCALES)
         ttk.Label(
             self.performance,
             text="Native dispatch uses the indexed guest-PC lookup from PR #152.",
@@ -1344,10 +1454,7 @@ class Launcher(ttk.Frame):
         window_id = self.patch_canvas.create_window((0, 0), window=self.patch_list, anchor="nw")
 
         def resize_patch_list(_event=None):
-            width = max(self.patch_canvas.winfo_width() - 2, self.patch_list.winfo_reqwidth())
-            if int(float(self.patch_canvas.itemcget(window_id, "width"))) != width:
-                self.patch_canvas.itemconfigure(window_id, width=width)
-            self.patch_canvas.configure(scrollregion=self.patch_canvas.bbox("all"))
+            resize_patch_canvas(self.patch_canvas, self.patch_list, window_id)
 
         self.patch_list.bind("<Configure>", resize_patch_list)
         self.patch_canvas.bind("<Configure>", resize_patch_list)
@@ -1417,6 +1524,10 @@ class Launcher(ttk.Frame):
 
     def request_patch_group(self, name):
         if self.process is None:
+            if self.patch_rows[name][0].get():
+                for other in incompatible_video_groups(name):
+                    if other in self.patch_rows:
+                        self.patch_rows[other][0].set(False)
             self.update_patch_preview()
             if self.patch_catalogue is not None:
                 # Keep even an invalid draft visible; launch still checks
@@ -1595,7 +1706,8 @@ class Launcher(ttk.Frame):
         # Tk cannot receive mouse events sent to the separate native process.
         # Open on release only if both ends of the click are in the viewport.
         down, position = self.read_context_input()
-        available = self.embedded_running and self.tabs.select() == str(self.game_view)
+        available = self.embedded_running and (self.fullscreen_active or
+            self.fullscreen_transition is not None or self.tabs.select() == str(self.game_view))
         show = False
         if not available or self.context_open:
             self.context_armed = False
@@ -1610,7 +1722,9 @@ class Launcher(ttk.Frame):
         self.after(15, self.poll_game_context_input)
 
     def show_game_context_menu(self, x, y):
-        if self.context_open or not self.embedded_running or self.tabs.select() != str(self.game_view):
+        if (self.context_open or not self.embedded_running or
+                (not self.fullscreen_active and self.fullscreen_transition is None and
+                 self.tabs.select() != str(self.game_view))):
             return
         self.game_context_menu.entryconfigure(
             3, label="Exit fullscreen" if self.fullscreen_active else "Fullscreen"
@@ -1640,26 +1754,30 @@ class Launcher(ttk.Frame):
     def poll_fullscreen_hotkey(self):
         # The game is a child HWND in another process, so Tk's ordinary key
         # bindings cannot see keyboard events while raylib owns focus.
+        self.poll_fullscreen_transition()
         pressed = self.read_fullscreen_key()
         if pressed and not self.fullscreen_key_down:
             self.toggle_fullscreen()
         self.fullscreen_key_down = pressed
-        escape = self.read_escape_key() if self.fullscreen_active or self.fullscreen_pending else False
+        escape = self.read_escape_key() if (self.fullscreen_active or
+            self.fullscreen_pending or self.fullscreen_transition is not None) else False
         if escape and not self.escape_key_down:
             self.cancel_fullscreen()
         self.escape_key_down = escape
         self.after(25, self.poll_fullscreen_hotkey)
 
     def cancel_fullscreen(self, _event=None):
-        if self.fullscreen_pending or self.fullscreen_active:
+        if self.fullscreen_pending or self.fullscreen_active or self.fullscreen_transition is True:
             self.fullscreen_pending = False
             self.set_fullscreen(False)
             return "break"
         return None
 
     def toggle_fullscreen(self):
-        if self.fullscreen_active or self.fullscreen_pending:
+        if self.fullscreen_active or self.fullscreen_pending or self.fullscreen_transition is True:
             self.cancel_fullscreen()
+        elif self.fullscreen_transition is False:
+            return
         elif self.embedded_running and self.tabs.select() == str(self.game_view):
             if self.compile_paused:
                 self.fullscreen_pending = True
@@ -1667,21 +1785,32 @@ class Launcher(ttk.Frame):
             else:
                 self.set_fullscreen(True)
 
-    def set_fullscreen(self, enabled):
-        if self.fullscreen_active == enabled:
+    def poll_fullscreen_transition(self):
+        if self.fullscreen_transition is None:
             return
-        window = self.winfo_toplevel()
-        # The viewport is a sibling of the notebook, not its native child.
-        # Keep the notebook and all controls mapped underneath the viewport.
-        # Reconfigure placement directly instead of unmapping/regridding.
-        self.configure(padding=0 if enabled else 18)
-        self.game_host.place_configure(in_=self if enabled else self.game_viewport,
-                                       x=0, y=0, relwidth=1, relheight=1)
-        self.game_host.tkraise()
-        window.attributes("-fullscreen", enabled)
-        self.fullscreen_active = enabled
+        result = self.fullscreen_window.poll()
+        if result is None:
+            return
+        enabled, success = result
+        self.fullscreen_transition = None
+        if success:
+            self.fullscreen_active = enabled
+        else:
+            self.status.set("Native fullscreen transition failed; see runner log")
         self.update_fullscreen_button()
-        # The HWND is unchanged; the runner follows the new parent size.
+
+    def set_fullscreen(self, enabled):
+        if (self.fullscreen_transition == enabled or
+                (self.fullscreen_transition is None and self.fullscreen_active == enabled)):
+            return
+        if not self.embedded_running:
+            return
+        try:
+            self.fullscreen_window.request(enabled)
+        except OSError as error:
+            self.status.set(f"Fullscreen transition failed: {error}")
+            return
+        self.fullscreen_transition = enabled
 
     def show_tool(self, *_):
         for tool, form in self.tool_forms.items():
@@ -1849,6 +1978,9 @@ class Launcher(ttk.Frame):
         except OSError as error:
             messagebox.showerror("Could not save settings", str(error), parent=self)
         self.cancel_force_close_hold()
+        if self.fullscreen_active or self.fullscreen_transition is not None:
+            # Destroying the launcher no longer destroys a detached HWND.
+            self.interrupt_shutdown()
         self.clear_deinterlace_file()
         self.clear_aspect_file()
         self.winfo_toplevel().destroy()
@@ -1989,6 +2121,7 @@ class Launcher(ttk.Frame):
         env.update(overrides, PS2_DISC_ROOT=str(disc),
                    PS2_SPEED_PERCENT=str(SPEEDS[self.speed.get()]),
                    PS2_SCALE=RESOLUTION_SCALES[self.fields["resolution_scale"].get()],
+                   PS2_TEXTURE_UPSCALE=TEXTURE_UPSCALES[self.fields["texture_upscale"].get()],
                    EE_WEBGPU_ASPECT=DISPLAY_ASPECTS[self.fields["display_aspect"].get()],
                    EE_WEBGPU_DEINTERLACE=DEINTERLACE_MODES[self.fields["deinterlace"].get()])
         return ["cmd.exe", "/d", "/c", r"scripts_r5900\run_ps2_game.bat", *args]
@@ -2054,7 +2187,12 @@ class Launcher(ttk.Frame):
         # snapshots and the optional post-capture IOP build to finish.
         if self.embedded_running:
             try:
-                if request_embedded_close(self.game_host.winfo_id()):
+                if self.fullscreen_active or self.fullscreen_transition is not None:
+                    native = self.native_game_handle()
+                    requested = request_embedded_close(self.game_host.winfo_id(), native)
+                else:
+                    requested = request_embedded_close(self.game_host.winfo_id())
+                if requested:
                     self.close_requested = True
                     self.play.configure(text="Hold to force close")
                     self.status.set("Closing game; finalizing session and diagnostics. Hold for 2 seconds only if stuck.")
@@ -2179,6 +2317,7 @@ class Launcher(ttk.Frame):
             if graphical:
                 if not is_direct:
                     env["PS2_SCALE"] = RESOLUTION_SCALES[self.fields["resolution_scale"].get()]
+                    env["PS2_TEXTURE_UPSCALE"] = TEXTURE_UPSCALES[self.fields["texture_upscale"].get()]
                 selection = self.fields["deinterlace"].get()
                 with NamedTemporaryFile(mode="w", encoding="ascii", dir=LOG_PATH.parent,
                                         prefix="deinterlace-", suffix=".mode", delete=False) as output:
@@ -2305,8 +2444,10 @@ class Launcher(ttk.Frame):
             self.clear_aspect_file()
             self.embedded_running = False
             self.fullscreen_pending = False
+            self.fullscreen_transition = None
+            self.fullscreen_active = False
+            self.fullscreen_window.reset()
             self.compile_paused = False
-            self.set_fullscreen(False)
             self.update_fullscreen_button()
             self.close_requested = False
             self.play.configure(text="Launch")

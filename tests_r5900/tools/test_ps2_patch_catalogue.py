@@ -24,17 +24,19 @@ class CatalogueTests(unittest.TestCase):
                    b"[mixed]\npatch=1,EE,00100008,word,00000000\n"
                    b"patch=1,EE,00100024,word,00000000\n"
                    b"[empty]\n//patch=1,EE,00100008,word,00000000\n"
+                   b"[boot]\npatch=0,EE,0010000C,word,00000000\n"
                    b"[timing]\npatch=0,EE,00100028,word,00000000\n"
                    b"[overlap]\npatch=1,EE,00100021,byte,000000BB\n")
             path.write_bytes(raw)
             catalogue = inspect_catalogue(elf, root)
             self.assertEqual([row["kind"] for row in catalogue.groups],
-                             ["executable", "ram", "mixed", "empty", "review", "ram"])
+                             ["executable", "ram", "mixed", "empty", "executable", "review", "ram"])
             self.assertEqual(catalogue.groups[0]["metadata"]["author"], "Author")
             self.assertEqual(preview_selection(catalogue, ["data", "code"]),
                              {"groups": ["code", "data"], "aspect": "16:9",
                               "runtime_launch_allowed": False})
             self.assertEqual(preview_selection(catalogue, [])["groups"], [])
+            self.assertEqual(preview_selection(catalogue, ["boot"])["groups"], ["boot"])
             for names in (["empty"], ["timing"], ["missing"], ["data", "overlap"], ["code", "code"]):
                 with self.subTest(names=names), self.assertRaises(ValueError):
                     preview_selection(catalogue, names)
@@ -48,6 +50,16 @@ class CatalogueTests(unittest.TestCase):
             path.write_bytes(raw + b"patch=1,IOP,00100000,word,00000000\n")
             with self.assertRaises(ValueError):
                 inspect_catalogue(elf, root)
+
+    def test_conflicting_video_modes(self):
+        from ps2_patch_catalogue import incompatible_video_groups, preview_selection
+        self.assertIn("No Interlacing", incompatible_video_groups("Native progressive 480p"))
+        self.assertIn("Native progressive 480p", incompatible_video_groups("No Interlacing"))
+        self.assertEqual(incompatible_video_groups("Widescreen"), ())
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            preview_selection(None, ["Native progressive 480p", "No Interlacing"])
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            preview_selection(None, ["Native progressive 480p - Experimental", "No Interlacing"])
 
 
 if __name__ == "__main__":
