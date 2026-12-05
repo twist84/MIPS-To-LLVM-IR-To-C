@@ -286,10 +286,56 @@ def watch_ll_files(progress, stopped):
         progress.refresh()
 
 
+def report_speed_sample(report, stamp):
+    # Match c_ee_scanout_clock::k_ee_clock_hz. Do not infer a clock
+    # from dispatch counts or an unavailable/failed timing observer.
+    source = report.get("ee_cycle_source")
+    cycles = report.get("ee_cycles")
+    if (report.get("schema") != "ee-game-run-report-v1" or
+            report.get("snapshot_kind") != "in_progress" or
+            source not in ("validated_r5900", "reference_compatibility") or
+            report.get("timing_observer_failed") is not False or
+            type(cycles) is not int or cycles < 0):
+        return None
+    return stamp, cycles, source
+
+
+def sampled_guest_speed(previous, current):
+    if previous is None or current is None or previous[2] != current[2]:
+        return None
+    elapsed = (current[0] - previous[0]) / 1_000_000_000
+    delta = current[1] - previous[1]
+    if not 1 <= elapsed <= 20 or delta < 0:
+        return None
+    return round(delta * 100 / (294_912_000 * elapsed))
+
+
 def watch_live_report(report_path, stopped, started):
     last = None
+    previous = None
+    native = os.environ.get("PS2_NATIVE_LAUNCHER_PROGRESS") == "1"
     while not stopped.wait(5):
+        stamp = None
+        if native:
+            try:
+                stamp = report_path.stat().st_mtime_ns
+            except OSError:
+                pass
         report = read_report(report_path)
+        if native and stamp is not None and isinstance(report, dict):
+            try:
+                stable = report_path.stat().st_mtime_ns == stamp
+            except OSError:
+                stable = False
+            if stable:
+                current = report_speed_sample(report, stamp)
+                if current is None:
+                    previous = None
+                elif previous is None or current[0] != previous[0]:
+                    speed = sampled_guest_speed(previous, current)
+                    if speed is not None:
+                        print(f"EE sampled speed: {speed}%", flush=True)
+                    previous = current
         dispatches = report.get("dispatches") if isinstance(report, dict) else None
         elapsed = int(time.monotonic() - started)
         if type(dispatches) is int and dispatches != last:

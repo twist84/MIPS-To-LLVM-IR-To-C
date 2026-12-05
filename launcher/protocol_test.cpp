@@ -5,6 +5,7 @@
 #include "runtime_settings.h"
 #include "hover_tip.h"
 #include "text_edit.h"
+#include "session_status.h"
 
 #include <iostream>
 
@@ -164,6 +165,41 @@ int main()
     }
     editor.select_all(field);
     if (editor.replace(field, std::string(8193, 'x')) || field != "Xst")
+    {
+        return 1;
+    }
+    c_session_status session;
+    session.reset();
+    session.observe("=== Expansion pass 1/8 (up to 128 new functions) ===", 0.0);
+    session.observe("LLVM IR [20/100] 20.0%", 0.0);
+    if (session.stage() != "Expansion pass 1/8" || session.detail() != "LLVM IR [20/100] 20.0%")
+    {
+        return 1;
+    }
+    session.observe("=== Final traced replay: boot.log ===", 1.0);
+    session.observe("EE speed: 52% actual / Unlimited", 2.0);
+    if (session.speed(3.0) != "52% actual / Unlimited" || !session.speed(8.0).empty())
+    {
+        return 1;
+    }
+    session.observe("EE speed: 100% actual / 100% target", 9.0);
+    if (session.speed(9.0) != "100% actual / 100% target")
+    {
+        return 1;
+    }
+    session.observe("live cache-miss: PC=0x1234, request=1", 10.0);
+    if (!session.speed(10.0).empty() || session.stage() != "Resolving guest cache miss")
+    {
+        return 1;
+    }
+    session.observe("EE sampled speed: 48%", 11.0);
+    session.observe("EE speed: 45% actual / bogus", 12.0);
+    if (session.speed(12.0) != "48% estimated" || !session.speed(24.0).empty())
+    {
+        return 1;
+    }
+    session.reset();
+    if (!session.speed(12.0).empty())
     {
         return 1;
     }

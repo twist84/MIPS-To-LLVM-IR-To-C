@@ -13,6 +13,7 @@
 #include "runtime_settings.h"
 #include "hover_tip.h"
 #include "text_edit.h"
+#include "session_status.h"
 
 #include <algorithm>
 #include <array>
@@ -421,6 +422,15 @@ namespace
             ClearBackground(background);
             draw_text("Native PS2 Launcher", 20, 18, 26, ink);
             draw_text("Native frontend  |  raylib / WebGPU", 20, 50, 16, muted);
+            if (m_running)
+            {
+                const auto speed = m_session_status.speed(GetTime());
+                const std::string stage = "Session: " + m_session_status.stage();
+                const std::string detail = !speed.empty() ? "Guest speed: " + std::string(speed) :
+                    !m_session_status.detail().empty() ? m_session_status.detail() : "Guest speed: awaiting sample";
+                clipped_text(stage, 510, 20, width - 530, 24, 18, ink);
+                clipped_text(detail, 510, 48, width - 530, 22, 16, muted);
+            }
             constexpr const char* tabs[] = {"Game", "Game view", "Patches", "Performance",
                                              "Runtime", "Diagnostics", "Direct", "Output"};
             constexpr const char* tab_help[] = {"Disc, runtime paths and presentation settings.",
@@ -1770,6 +1780,7 @@ namespace
         {
             m_log = path;
             m_log_buffer.clear();
+            m_session_status.reset();
             m_log_offset = 0;
             m_log_top = 0;
             m_log_x = 0;
@@ -1800,8 +1811,12 @@ namespace
             {
                 open_log(std::filesystem::path(m_log));
             }
-            const auto measure = [](const std::string& line)
+            const auto measure = [&](const std::string& line)
             {
+                if (m_running)
+                {
+                    m_session_status.observe(line, GetTime());
+                }
                 return static_cast<int>(std::ceil(MeasureTextEx(log_font, line.c_str(), 14.0f, 0.0f).x));
             };
             const std::size_t discarded_before = m_log_buffer.discarded();
@@ -2006,6 +2021,7 @@ namespace
         const std::filesystem::path m_deinterlace_path = m_session_dir / "deinterlace.mode";
         std::filesystem::path m_log;
         launcher::c_log_buffer m_log_buffer;
+        launcher::c_session_status m_session_status;
         std::streamoff m_log_offset{};
         double m_next_log{};
         int m_log_top{};

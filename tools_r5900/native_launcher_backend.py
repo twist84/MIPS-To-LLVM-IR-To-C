@@ -488,7 +488,8 @@ def main():
                if not k.startswith(("PS2_", "EE_WEBGPU_")) and k != "LLVM_PROFILE_FILE"}
         env.update(EE_WEBGPU_ASPECT=args.aspect, PS2_SCALE=args.scale,
                    PS2_TEXTURE_UPSCALE=args.texture_upscale, EE_WEBGPU_DEINTERLACE=args.deinterlace,
-                   PYTHONUNBUFFERED="1", PS2_LAUNCHER_LIVE_PROGRESS="1")
+                   PYTHONUNBUFFERED="1", PS2_LAUNCHER_LIVE_PROGRESS="1",
+                   PS2_NATIVE_LAUNCHER_PROGRESS="1")
         for key, path in (("EE_WEBGPU_ASPECT_FILE", args.aspect_file),
                           ("EE_WEBGPU_DEINTERLACE_FILE", args.deinterlace_file)):
             if path is not None:
