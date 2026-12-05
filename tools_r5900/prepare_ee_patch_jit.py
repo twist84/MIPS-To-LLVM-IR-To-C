@@ -155,31 +155,100 @@ def direct_target(pc, word, opcode):
             if word >> 26 == opcode else None)
 
 
-def injected_span(rows, extra, all_words, target, resume, *, wrapper=False):
-    """Only explicit bounded, originally zero, straight-line J-tail caves."""
+def straight_injected_word(value, *, wrapper=False):
+    """Bounded arithmetic/data-movement instruction, never a control transfer or RA write."""
+    op = value >> 26
+    if op in (9, 13, 15):
+        return (value >> 16) & 31 != 31
+    if op == 0:
+        fn, rd = value & 63, (value >> 11) & 31
+        if fn in (0, 2, 3, 18, 24, 26, 33, 35):
+            return rd != 31
+        return False
+    if not wrapper and op == 49:  # LWC1
+        return True
+    if not wrapper and op == 17:
+        return (((value >> 21) & 31) == 4 or
+                (((value >> 21) & 31) == 16 and (value & 63) in (0, 1, 2)))
+    return False
+
+
+def validate_zero_span(rows, extra, all_words, target):
     if (not extra or target != min(extra) or len(extra) < 3 or len(extra) > 64 or
             extra != set(range(target, max(extra) + 4, 4)) or
             any(pc in all_words or pc not in rows or
-                int(rows[pc]["old_word"], 0) != 0 for pc in extra)):
+                int(rows[pc]["old_word"], 0) != 0 or rows[pc]["timing"] != 1 for pc in extra)):
         raise ValueError("injected code is not an explicitly patched unowned zero span")
+
+
+def injected_span(rows, extra, all_words, target, resume, *, wrapper=False):
+    """Explicit bounded, originally zero, straight-line J-tail caves."""
+    validate_zero_span(rows, extra, all_words, target)
     tail = max(extra) - 4
     word = lambda pc: int(rows[pc]["new_word"], 0)
-    if direct_target(tail, word(tail), 2) != resume or word(tail + 4) != 0:
-        raise ValueError("injected code does not have the expected J tail and NOP delay slot")
-
-    def straight(value):
-        op = value >> 26
-        if op == 9 or (not wrapper and op == 15):
-            return (value >> 16) & 31 != 31
-        if op == 0:
-            return (value & 63) in (0, 2, 3, 33) and (value >> 11) & 31 != 31
-        # Sprite trampoline supports MTC1 and basic single-precision
-        # arithmetic; the emitter must still report zero unsupported ops.
-        return not wrapper and op == 17 and (
-            ((value >> 21) & 31) == 4 or
-            (((value >> 21) & 31) == 16 and (value & 63) in (0, 1, 2)))
-    if any(not straight(word(pc)) for pc in extra if pc < tail):
+    if direct_target(tail, word(tail), 2) != resume or (
+            word(tail + 4) != 0 and (wrapper or not straight_injected_word(word(tail + 4)))):
+        raise ValueError("injected code does not have the expected J tail and certified delay slot")
+    if any(not straight_injected_word(word(pc), wrapper=wrapper) for pc in extra if pc < tail):
         raise ValueError("injected code contains a non-certified prefix instruction")
+
+
+def certify_conditional_wrapper(record, entry, calls, rows, inventory):
+    """Prove a two-tail forward branch whose predicate is a bitmask of JAL's RA.
+
+    The original targets stay independently dispatchable. Only new cave
+    blocks can be published; all other original ownership remains intact.
+    """
+    owners, all_blocks, all_words = inventory
+    targets = {target for _, target in calls}
+    if len(calls) != 2 or len(targets) != 2:
+        raise ValueError("ambiguous injected call target: expected exactly two distinct original callees")
+    original_words = set().union(*(owners[target][1] for target in targets))
+    original_blocks = set().union(*(owners[target][2] for target in targets))
+    actual_words = {pc for pc, _ in record["words"]}
+    actual_blocks = set(record["blocks"])
+    if not original_words <= actual_words or not original_blocks <= actual_blocks:
+        raise ValueError("conditional wrapper does not retain both original callees")
+    extra = actual_words - original_words
+    validate_zero_span(rows, extra, all_words, entry)
+    word = lambda pc: int(rows[pc]["new_word"], 0)
+    branches = [pc for pc in sorted(extra) if word(pc) >> 26 in (4, 5)]
+    if len(branches) != 1:
+        raise ValueError("conditional wrapper requires exactly one forward BEQ/BNE")
+    branch = branches[0]
+    if branch - 4 not in extra:
+        raise ValueError("conditional wrapper lacks RA predicate")
+    predicate, instruction = word(branch - 4), word(branch)
+    reg = (predicate >> 16) & 31
+    mask = predicate & 0xffff
+    if (predicate >> 26 != 12 or (predicate >> 21) & 31 != 31 or
+            reg in (0, 31) or mask == 0 or (instruction >> 21) & 31 != reg or
+            (instruction >> 16) & 31 != 0):
+        raise ValueError("conditional wrapper branch is not controlled by ANDI of RA")
+    offset = instruction & 0xffff
+    if not 0 < offset < 0x8000:
+        raise ValueError("conditional wrapper requires a forward branch")
+    taken, fallthrough = branch + 4 + 4 * offset, branch + 8
+    if not fallthrough < taken <= max(extra) - 4 or taken - 8 < fallthrough:
+        raise ValueError("conditional wrapper branch leaves its bounded cave")
+    first_tail, second_tail = taken - 8, max(extra) - 4
+    first_target = direct_target(first_tail, word(first_tail), 2)
+    second_target = direct_target(second_tail, word(second_tail), 2)
+    if ({first_target, second_target} != targets or
+            word(first_tail + 4) != 0 or word(second_tail + 4) != 0):
+        raise ValueError("conditional wrapper tail destinations differ from original callees")
+    excluded = {branch - 4, branch, first_tail, first_tail + 4, second_tail, second_tail + 4}
+    if any(not straight_injected_word(word(pc), wrapper=True) for pc in extra - excluded):
+        raise ValueError("conditional wrapper contains a non-certified arithmetic instruction")
+    for source, target in calls:
+        nonzero = bool((source + 8) & mask)
+        branch_taken = nonzero if instruction >> 26 == 5 else not nonzero
+        if (second_target if branch_taken else first_target) != target:
+            raise ValueError("conditional wrapper RA predicate redirects a call to the wrong original callee")
+    expected = {entry, taken, fallthrough}
+    if actual_blocks != original_blocks | expected or expected & all_blocks.keys():
+        raise ValueError("conditional wrapper dispatch coverage differs")
+    return expected
 
 
 def certify_replacement(entry, record, original_words, original_blocks, rows, inventory,
@@ -206,16 +275,21 @@ def certify_replacement(entry, record, original_words, original_blocks, rows, in
     source, target = candidates[0]
     resume = source + 8
     injected_span(rows, extra, all_words, target, resume)
+    displaced = int(rows[source]["old_word"], 0)
+    replacement = int(rows[target]["new_word"], 0)
+    # A fade hook may replace the displaced LUI's immediate rather than
+    # replay its obsolete constant; its destination register must match.
+    retains_instruction = (displaced == replacement or
+                           displaced >> 26 == 15 and displaced >> 16 == replacement >> 16)
     if (resume not in original_words or new_blocks != {target, resume} or
-            any(pc in all_blocks for pc in new_blocks) or
-            int(rows[source]["old_word"], 0) != int(rows[target]["new_word"], 0)):
+            any(pc in all_blocks for pc in new_blocks) or not retains_instruction):
         raise ValueError("trampoline must retain the displaced instruction and original continuation")
     return new_blocks
 
 
 def wrapper_candidates(rows, inventory, changed):
     owners, all_blocks, all_words = inventory
-    result = {}
+    calls = {}
     for source in sorted(changed & all_words.keys()):
         row = rows[source]
         old_target = direct_target(source, int(row["old_word"], 0), 3)
@@ -230,15 +304,16 @@ def wrapper_candidates(rows, inventory, changed):
         if (function["unsupported_count"] != 0 or words & changed or
                 any(all_blocks[pc] != {old_target} for pc in blocks)):
             raise ValueError("wrapper callee is not unchanged and independently dispatchable")
-        if target in result and result[target] != old_target:
-            raise ValueError(f"ambiguous injected call target 0x{target:08X}: "
-                             f"original callees 0x{result[target]:08X}, 0x{old_target:08X}; "
-                             f"call site 0x{source:08X}")
-        result[target] = old_target
-    return result
+        calls.setdefault(target, []).append((source, old_target))
+    # Preserve the original single-target representation; multiple distinct
+    # callees require an independent bounded conditional certificate.
+    return {entry: sites[0][1] if len({target for _, target in sites}) == 1 else tuple(sites)
+            for entry, sites in calls.items()}
 
 
 def certify_wrapper(record, entry, old_target, rows, inventory):
+    if isinstance(old_target, tuple):
+        return certify_conditional_wrapper(record, entry, old_target, rows, inventory)
     owners, all_blocks, all_words = inventory
     _, original_words, original_blocks = owners[old_target]
     actual_words = {pc for pc, _ in record["words"]}

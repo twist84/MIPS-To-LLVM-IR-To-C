@@ -264,6 +264,48 @@ class PatchJitTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unowned"):
             replacement_owners(metadata, modified, allow_injected=True)
 
+    def test_shared_conditional_font_wrapper(self):
+        from prepare_ee_patch_jit import certify_wrapper, owner_inventory, wrapper_candidates
+        inventory = owner_inventory({"function_count": 3, "functions": [
+            function(0x2000, [0x2000, 0x2020], [0x2000]),
+            function(0x3000, [0x3000, 0x3004, 0x3008], [0x3000]),
+            function(0x6000, [0x6000, 0x6004, 0x6008], [0x6000])]})
+        entry = 0x5000
+        jump = lambda pc, op=2: (op << 26) | (pc >> 2)
+        def row(pc, old, new):
+            return {"address": hex(pc), "old_word": hex(old), "new_word": hex(new),
+                    "timing": 1, "status": "file_backed", "executable": True}
+        prefix = [0x2401000f, 0x00a10018, 0x00061100, 0x00461023,
+                  0x00002812, 0x00052903, 0x2401000e, 0x0041001a,
+                  0x33e20020, 0x14400004, 0x00003012, 0x24a50050,
+                  jump(0x3000), 0, jump(0x6000), 0]
+        rows = {entry + 4*i: row(entry + 4*i, 0, word) for i, word in enumerate(prefix)}
+        rows[0x2000] = row(0x2000, jump(0x3000, 3), jump(entry, 3))
+        rows[0x2020] = row(0x2020, jump(0x6000, 3), jump(entry, 3))
+        calls = wrapper_candidates(rows, inventory, set(rows))
+        self.assertEqual(calls, {entry: ((0x2000, 0x3000), (0x2020, 0x6000))})
+        extra = set(range(entry, entry + 4*len(prefix), 4))
+        original = {0x3000, 0x3004, 0x3008, 0x6000, 0x6004, 0x6008}
+        blocks = {entry, entry + 44, entry + 56}
+        record = {"words": [(pc, 0) for pc in sorted(extra | original)],
+                  "blocks": sorted(blocks | {0x3000, 0x6000})}
+        self.assertEqual(certify_wrapper(record, entry, calls[entry], rows, inventory), blocks)
+        changed = copy.deepcopy(rows)
+        changed[entry + 32]["new_word"] = hex(0x33e20010)
+        with self.assertRaisesRegex(ValueError, "wrong original callee"):
+            certify_wrapper(record, entry, calls[entry], changed, inventory)
+        changed = copy.deepcopy(rows)
+        changed[entry + 36]["new_word"] = hex(0x1440ffff)
+        with self.assertRaisesRegex(ValueError, "forward branch"):
+            certify_wrapper(record, entry, calls[entry], changed, inventory)
+        changed = copy.deepcopy(rows)
+        changed[entry + 40]["old_word"] = "0x1"
+        with self.assertRaisesRegex(ValueError, "zero span"):
+            certify_wrapper(record, entry, calls[entry], changed, inventory)
+        with self.assertRaisesRegex(ValueError, "dispatch coverage"):
+            certify_wrapper(dict(record, blocks=[entry, 0x3000, 0x6000]),
+                            entry, calls[entry], rows, inventory)
+
     def test_indirect_entry_evidence_is_bounded_and_ownership_aware(self):
         import struct
         from common.elf_patch_projection import LoadSegment
