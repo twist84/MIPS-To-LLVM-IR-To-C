@@ -8,8 +8,11 @@
 #include "settings.h"
 #include "viewport_win32.h"
 #include "live_resize_win32.h"
+#include "log_buffer.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -175,8 +178,6 @@ namespace
                     if (imported)
                     {
                         apply_settings(*imported);
-                        m_log.clear();
-                        m_tail.clear();
                         m_status = "Imported supported Python launcher settings.";
                         save_settings();
                         if (!m_saved_group.empty())
@@ -186,6 +187,8 @@ namespace
                     }
                     else
                     {
+                        open_log(m_import_path);
+                        m_tab = 4;
                         m_status = "Settings import refused; see output.";
                     }
                 }
@@ -198,8 +201,6 @@ namespace
                     m_status = result ? "Patch catalogue ready." : "Catalogue refused; see log.";
                     if (result)
                     {
-                        m_tail.clear();
-                        m_log.clear();
                         if (m_saved_key == m_catalogue.key)
                         {
                             for (std::size_t i = 0; i < m_catalogue.groups.size(); ++i)
@@ -222,6 +223,11 @@ namespace
                             m_saved_key.clear();
                             m_status = "Saved patch selection changed; select a group again.";
                         }
+                    }
+                    if (!result)
+                    {
+                        open_log(m_catalogue_path);
+                        m_tab = 4;
                     }
                     m_refreshing = false;
                 }
@@ -255,6 +261,7 @@ namespace
                 m_launch_requested = false;
                 launch();
             }
+            update_log();
             layout_viewport();
         }
 
@@ -566,7 +573,6 @@ namespace
             {
                 draw_text("No patch selected.", 20, details_y, 16, muted);
             }
-            draw_log(20, details_y + 94, width - 40, footer - details_y - 104);
         }
 
         void draw_performance(bool idle)
@@ -673,9 +679,8 @@ namespace
 
         void import_settings()
         {
-            m_log = m_import_path;
             m_importing = m_process.start({m_python, "-u", "tools_r5900/native_launcher_backend.py",
-                                          "import-settings"}, m_log, m_status);
+                                          "import-settings"}, m_import_path, m_status);
             if (m_importing)
             {
                 m_status = "Importing existing Python settings...";
@@ -756,8 +761,7 @@ namespace
             m_scroll = 0;
             m_catalogue_disc = m_disc;
             m_catalogue_patch = m_patch;
-            m_log = m_catalogue_path;
-            m_refreshing = m_process.start(command("catalogue"), m_log, m_status);
+            m_refreshing = m_process.start(command("catalogue"), m_catalogue_path, m_status);
             if (m_refreshing)
             {
                 m_status = "Inspecting PNACH...";
@@ -822,9 +826,7 @@ namespace
                 args.insert(args.end(), {"--parent-hwnd", m_viewport.handle_string()});
                 trace("Embedded viewport prepared; HWND=" + m_viewport.handle_string());
             }
-            m_log = m_session_dir / "session.log";
-            m_tail.clear();
-            m_next_log = 0.0;
+            open_log(m_session_dir / "session.log");
             trace(m_embed ? "Starting embedded session." : "Starting separate-window session.");
             if (m_process.start(args, m_log, m_status))
             {
@@ -839,46 +841,214 @@ namespace
             }
         }
 
-        void draw_log(int x, int y, int width, int height)
+        void open_log(const std::filesystem::path& path)
         {
-            if (height < 20)
+            m_log = path;
+            m_log_buffer.clear();
+            m_log_offset = 0;
+            m_log_top = 0;
+            m_log_x = 0;
+            m_log_follow = true;
+            m_log_drag = 0;
+            m_next_log = 0.0;
+        }
+
+        void update_log()
+        {
+            if (m_log.empty() || GetTime() < m_next_log)
             {
                 return;
             }
-            DrawRectangle(x, y, width, height, panel);
-            if (m_refreshing || m_importing || m_log.empty())
+            m_next_log = GetTime() + 0.25;
+            std::ifstream stream(m_log, std::ios::binary);
+            if (!stream)
             {
-                draw_text(m_importing ? "Importing settings..." : m_refreshing ? "Reading patch catalogue..." :
-                          "Game output will appear here after launch.", x + 6, y + 5, 14, muted);
                 return;
             }
-            if (accept_ui_input && GetTime() >= m_next_log)
+            stream.seekg(0, std::ios::end);
+            const std::streamoff size = stream.tellg();
+            if (size < 0)
             {
-                m_next_log = GetTime() + 0.25;
-                std::ifstream stream(m_log, std::ios::binary);
-                m_tail.clear();
-                if (stream)
+                return;
+            }
+            if (size < m_log_offset)
+            {
+                open_log(std::filesystem::path(m_log));
+            }
+            const auto measure = [](const std::string& line)
+            {
+                return static_cast<int>(std::ceil(MeasureTextEx(log_font, line.c_str(), 14.0f, 0.0f).x));
+            };
+            const std::size_t discarded_before = m_log_buffer.discarded();
+            stream.seekg(m_log_offset);
+            std::array<char, 16384> bytes{};
+            // Bound work per update, even for very large existing logs.
+            for (int i = 0; i < 16 && m_log_offset < size; ++i)
+            {
+                const auto wanted = std::min<std::streamoff>(
+                    static_cast<std::streamoff>(bytes.size()), size - m_log_offset);
+                stream.read(bytes.data(), wanted);
+                const auto read = stream.gcount();
+                if (read <= 0)
                 {
-                    stream.seekg(0, std::ios::end);
-                    const auto end = stream.tellg();
-                    const auto offset = end > std::streamoff(16384) ? end - std::streamoff(16384) : std::streampos(0);
-                    stream.seekg(offset);
-                    for (std::string line; std::getline(stream, line);)
+                    break;
+                }
+                m_log_offset += read;
+                m_log_buffer.append(std::string_view(bytes.data(), static_cast<std::size_t>(read)), measure);
+            }
+            if (!m_running && m_log_offset == size)
+            {
+                m_log_buffer.finish(measure);
+            }
+            const auto discarded = m_log_buffer.discarded() - discarded_before;
+            m_log_top -= static_cast<int>(std::min(discarded, static_cast<std::size_t>(std::max(0, m_log_top))));
+        }
+
+        void log_scrollbar(Rectangle track, int total, int page, int& offset, int axis)
+        {
+            const int limit = std::max(0, total - page);
+            const bool horizontal = axis == 2;
+            const float length = horizontal ? track.width : track.height;
+            const float origin = horizontal ? track.x : track.y;
+            if (length <= 0.0f)
+            {
+                return;
+            }
+            DrawRectangleRec(track, background);
+            const float thumb_size = limit == 0 ? length :
+                std::clamp(length * static_cast<float>(page) / static_cast<float>(total),
+                           std::min(24.0f, length), length);
+            const float travel = length - thumb_size;
+            const auto mouse = GetMousePosition();
+            const float coordinate = horizontal ? mouse.x : mouse.y;
+            const auto position = [&]()
+            {
+                return origin + (limit ? travel * static_cast<float>(offset) /
+                                                 static_cast<float>(limit) : 0.0f);
+            };
+            if (accept_ui_input && limit > 0 && travel > 0.0f)
+            {
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, track))
+                {
+                    const float start = position();
+                    m_log_drag = axis;
+                    m_log_grab = coordinate >= start && coordinate <= start + thumb_size ?
+                        coordinate - start : thumb_size * 0.5f;
+                }
+                if (m_log_drag == axis && IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+                {
+                    const float fraction = std::clamp((coordinate - origin - m_log_grab) / travel,
+                                                      0.0f, 1.0f);
+                    offset = static_cast<int>(std::lround(fraction * static_cast<float>(limit)));
+                    if (!horizontal)
                     {
-                        if (!line.empty() && line.back() == '\r')
-                        {
-                            line.pop_back();
-                        }
-                        m_tail.push_back(std::move(line));
+                        m_log_follow = offset == limit;
                     }
                 }
             }
-            const int count = std::max(0, (height - 10) / 17);
-            const int start = std::max(0, static_cast<int>(m_tail.size()) - count);
-            for (int i = start; i < static_cast<int>(m_tail.size()); ++i)
+            Rectangle thumb = track;
+            if (horizontal)
             {
-                clipped_text(m_tail[static_cast<std::size_t>(i)], x + 6, y + 5 + (i - start) * 17,
-                             width - 12, 17, 14, muted, true);
+                thumb.x = position();
+                thumb.width = thumb_size;
+            }
+            else
+            {
+                thumb.y = position();
+                thumb.height = thumb_size;
+            }
+            DrawRectangleRec(thumb, limit ? border : panel);
+        }
+
+        void draw_log(int x, int y, int width, int height)
+        {
+            if (height < 100 || width < 200)
+            {
+                return;
+            }
+            const float fx = static_cast<float>(x), fy = static_cast<float>(y);
+            if (button({fx, fy, 155, 30}, m_log_follow ? "Follow output: On" : "Follow output: Off",
+                       true, m_log_follow))
+            {
+                m_log_follow = !m_log_follow;
+            }
+            if (button({fx + 163, fy, 85, 30}, "Latest"))
+            {
+                m_log_follow = true;
+            }
+            const auto& lines = m_log_buffer.lines();
+            std::string info = std::to_string(lines.size()) + " lines";
+            if (m_log_buffer.discarded())
+            {
+                info += " | " + std::to_string(m_log_buffer.discarded()) +
+                        " older lines on disk";
+            }
+            clipped_text(info, x + 260, y + 7, width - 265, 24, 16, muted);
+            if (accept_ui_input && !IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+            {
+                m_log_drag = 0;
+            }
+            y += 40;
+            height -= 40;
+            constexpr int line_height = 17;
+            constexpr int bar = 14;
+            const int text_width = width - bar - 12;
+            const int count = std::max(1, (height - bar - 10) / line_height);
+            const int total = static_cast<int>(lines.size());
+            const int bottom = std::max(0, total - count);
+            const int max_x = std::max(0, m_log_buffer.width() - text_width);
+            m_log_top = m_log_follow ? bottom : std::clamp(m_log_top, 0, bottom);
+            m_log_x = std::clamp(m_log_x, 0, max_x);
+            const Rectangle area{fx, static_cast<float>(y), static_cast<float>(width), static_cast<float>(height)};
+            if (accept_ui_input && CheckCollisionPointRec(GetMousePosition(), area))
+            {
+                const auto wheel = GetMouseWheelMoveV();
+                const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+                int next = m_log_top;
+                if (shift)
+                {
+                    m_log_x -= static_cast<int>(std::lround(wheel.y * 80.0f));
+                }
+                else
+                {
+                    next -= static_cast<int>(std::lround(wheel.y * 3.0f));
+                }
+                m_log_x -= static_cast<int>(std::lround(wheel.x * 80.0f));
+                if (IsKeyPressed(KEY_UP)) { --next; }
+                if (IsKeyPressed(KEY_DOWN)) { ++next; }
+                if (IsKeyPressed(KEY_PAGE_UP)) { next -= count; }
+                if (IsKeyPressed(KEY_PAGE_DOWN)) { next += count; }
+                if (IsKeyPressed(KEY_HOME)) { next = 0; }
+                if (IsKeyPressed(KEY_END)) { next = bottom; m_log_follow = true; }
+                if (IsKeyPressed(KEY_LEFT)) { m_log_x -= 80; }
+                if (IsKeyPressed(KEY_RIGHT)) { m_log_x += 80; }
+                if (next != m_log_top)
+                {
+                    m_log_top = std::clamp(next, 0, bottom);
+                    m_log_follow = m_log_top == bottom;
+                }
+                m_log_x = std::clamp(m_log_x, 0, max_x);
+            }
+            DrawRectangle(x, y, width, height, panel);
+            log_scrollbar({static_cast<float>(x + width - bar), static_cast<float>(y),
+                           static_cast<float>(bar), static_cast<float>(height - bar)},
+                          total, count, m_log_top, 1);
+            log_scrollbar({fx, static_cast<float>(y + height - bar),
+                           static_cast<float>(width - bar), static_cast<float>(bar)},
+                          m_log_buffer.width(), text_width, m_log_x, 2);
+            BeginScissorMode(x + 6, y + 5, text_width, height - bar - 10);
+            for (int i = m_log_top; i < std::min(total, m_log_top + count); ++i)
+            {
+                DrawTextEx(log_font, lines[static_cast<std::size_t>(i)].text.c_str(),
+                           {static_cast<float>(x + 6 - m_log_x),
+                            static_cast<float>(y + 5 + (i - m_log_top) * line_height)},
+                           14.0f, 0.0f, muted);
+            }
+            EndScissorMode();
+            if (lines.empty())
+            {
+                draw_text(m_log.empty() ? "Game output will appear here after launch." : "Waiting for output...",
+                          x + 6, y + 5, 14, muted);
             }
         }
 
@@ -901,9 +1071,15 @@ namespace
             std::to_string(launcher::process_id());
         const std::filesystem::path m_catalogue_path = m_session_dir / "catalogue.log";
         const std::filesystem::path m_import_path = m_session_dir / "import.log";
-        std::filesystem::path m_log = m_session_dir / "session.log";
-        std::vector<std::string> m_tail;
+        std::filesystem::path m_log;
+        launcher::c_log_buffer m_log_buffer;
+        std::streamoff m_log_offset{};
         double m_next_log{};
+        int m_log_top{};
+        int m_log_x{};
+        int m_log_drag{};
+        float m_log_grab{};
+        bool m_log_follow = true;
         int m_focus = -1;
         int m_selected = -1;
         int m_scroll{};

@@ -1,5 +1,6 @@
 #include "protocol.h"
 #include "settings.h"
+#include "log_buffer.h"
 
 #include <iostream>
 
@@ -45,6 +46,34 @@ int main()
     }
     std::istringstream duplicate("MIPS_LAUNCHER_SETTINGS_V1\nscale\t34\nscale\t31\nEND\n");
     if (read_settings(duplicate))
+    {
+        return 1;
+    }
+    c_log_buffer log(3);
+    const auto measure = [](const std::string& line) { return static_cast<int>(line.size()); };
+    log.append("first\r", measure);
+    log.append("\nsecond\nthird", measure);
+    if (log.lines().size() != 2 || log.lines().front().text != "first" || log.width() != 6)
+    {
+        return 1;
+    }
+    log.append("\n4\n5\n", measure);
+    if (log.lines().size() != 3 || log.lines().front().text != "third" ||
+        log.discarded() != 2 || log.width() != 5)
+    {
+        return 1;
+    }
+    log.append("unterminated", measure);
+    log.finish(measure);
+    log.finish(measure);
+    if (log.lines().back().text != "unterminated" || log.discarded() != 3)
+    {
+        return 1;
+    }
+    log.clear();
+    log.append(std::string(20000, 'x') + "\nnext\n", measure);
+    if (log.lines().size() != 2 || log.lines().back().text != "next" ||
+        !log.lines().front().text.ends_with(" [display line truncated]"))
     {
         return 1;
     }
