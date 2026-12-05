@@ -210,3 +210,14 @@ still an experimental inventory, not the production objects.json format.
 The caller must provide exclusive access to the output parent and immutable
 inputs during emission; crash-interrupted directories without completion
 receipts are not reusable. No runtime admission is granted.
+
+## B6d-c1: experimental data-dispatch link plan
+
+`link-plan META BATCH RECEIPT_SHA256 SOURCE COMPILER OUTPUT` validates the
+experimental batch and its current IR/object bytes, preserving function order
+and multi-owner PCs. It generates the existing header-free data dispatch
+source, ordered object response file, and literal compiler/linker argv for
+the six runtime sources and data-dispatch glue. The compiler and runtime
+source digests are included. Windows requires the GNU-style clang++ driver.
+The plan is read-only, not a production link receipt: no compiler is executed,
+no cache is published, and target/ABI/toolchain admission remains outstanding.

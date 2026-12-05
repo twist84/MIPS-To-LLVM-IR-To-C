@@ -6,6 +6,7 @@
 #include "ps2_backend/catalogue.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/provenance.h"
+#include "ps2_backend/link_plan.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -71,6 +72,7 @@ namespace
               (command == "verify-matched" && argc == 3) ||
               (command == "source-fingerprints" && argc == 7) ||
               (command == "verify-translation" && argc == 11) ||
+              (command == "link-plan" && argc == 8) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
@@ -79,6 +81,12 @@ namespace
         }
         try
         {
+            if (command == "link-plan")
+            {
+                std::cout << ps2_backend::plan_data_link(argv[2], argv[3], utf8_argument(argv[4]),
+                    argv[5], argv[6], argv[7]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "source-fingerprints" || command == "verify-translation")
             {
                 const auto mode = utf8_argument(argv[6]);
