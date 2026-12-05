@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from ps2_direct_options import TOOL_OPTIONS, tool_arguments
-from ps2_patch_catalogue import (incompatible_video_groups, inspect_catalogue,
+from ps2_patch_catalogue import (CONSOLIDATED_VIDEO_GROUPS, incompatible_video_groups, inspect_catalogue,
                                  preview_selection, sanitize_selections)
 from r5900_layout import game_directory, game_runtime_dir
 from resolve_ps2_boot import resolve_boot_elf
@@ -53,6 +53,19 @@ def scroll_patch_canvas(canvas, event):
     return "break"
 
 
+PATCH_COLUMN_MINS = (240, 110, 48, 65, 55, 240, 180)
+PATCH_DESCRIPTION_COLUMN = 5
+PATCH_CELL_PAD_X = 4
+PATCH_CELL_PAD_Y = 2
+
+
+def patch_table_widths(viewport_width, fixed_width):
+    """Give all remaining space to the description, retaining a readable minimum."""
+    description_width = max(PATCH_COLUMN_MINS[PATCH_DESCRIPTION_COLUMN],
+                            viewport_width - fixed_width)
+    return fixed_width + description_width, description_width - 2 * PATCH_CELL_PAD_X
+
+
 def resize_patch_canvas(canvas, table, window_id):
     # Tk can centre a scrollregion smaller than the viewport when confining
     # its origin. Keep the region at least as large as the drawable area,
@@ -60,7 +73,30 @@ def resize_patch_canvas(canvas, table, window_id):
     inset = int(canvas.cget("borderwidth")) + int(canvas.cget("highlightthickness"))
     viewport_width = max(1, canvas.winfo_width() - 2 * inset)
     viewport_height = max(1, canvas.winfo_height() - 2 * inset)
-    width = max(viewport_width, table.winfo_reqwidth())
+    # Measure only non-description columns. Using the previous requested
+    # table width would prevent shrinking after a wide description reflow.
+    widths = list(PATCH_COLUMN_MINS)
+    descriptions = []
+    for child in table.grid_slaves():
+        info = child.grid_info()
+        if int(info.get("columnspan", 1)) != 1:
+            continue  # Decorative full-row stripe.
+        column = int(info["column"])
+        if column == PATCH_DESCRIPTION_COLUMN:
+            if int(info["row"]) > 0:
+                descriptions.append(child)
+            else:
+                widths[column] = max(widths[column], child.winfo_reqwidth())
+        else:
+            padding = info.get("padx", 0)
+            # All table cells use symmetric pixel padding.
+            widths[column] = max(widths[column], child.winfo_reqwidth() + 2 * int(padding))
+    fixed_width = sum(width for column, width in enumerate(widths)
+                      if column != PATCH_DESCRIPTION_COLUMN)
+    width, wrap = patch_table_widths(viewport_width, fixed_width)
+    for label in descriptions:
+        if int(float(label.cget("wraplength"))) != wrap:
+            label.configure(wraplength=wrap)
     if int(float(canvas.itemcget(window_id, "width"))) != width:
         canvas.itemconfigure(window_id, width=width)
     height = max(1, table.winfo_reqheight())
@@ -78,7 +114,7 @@ def bind_patch_wheel(widget, canvas):
         widget.bind(sequence, lambda event: scroll_patch_canvas(canvas, event), add="+")
 
 
-DISPLAY_ASPECTS = {"4:3 (PS2)": "4:3", "16:9": "16:9", "Native pixels": "native", "1:1": "1:1"}
+DISPLAY_ASPECTS = {"4:3 (PS2)": "4:3", "16:9": "16:9", "21:9": "21:9", "32:9": "32:9", "Native pixels": "native", "1:1": "1:1"}
 DEINTERLACE_MODES = {
     "Automatic": "0", "Off": "1",
     "Weave (TFF)": "2", "Weave (BFF)": "3",
@@ -1449,13 +1485,15 @@ class Launcher(ttk.Frame):
         self.patch_list = ttk.Frame(self.patch_canvas, style="PatchList.TFrame")
         for widget in (self.patch_canvas, self.patch_list):
             bind_patch_wheel(widget, self.patch_canvas)
-        for column, width in enumerate((240, 110, 60, 100, 65, 300, 180)):
-            self.patch_list.columnconfigure(column, minsize=width, weight=int(column == 5))
+        for column, width in enumerate(PATCH_COLUMN_MINS):
+            self.patch_list.columnconfigure(column, minsize=width,
+                                            weight=int(column == PATCH_DESCRIPTION_COLUMN))
         window_id = self.patch_canvas.create_window((0, 0), window=self.patch_list, anchor="nw")
 
         def resize_patch_list(_event=None):
             resize_patch_canvas(self.patch_canvas, self.patch_list, window_id)
 
+        self.resize_patch_list = resize_patch_list
         self.patch_list.bind("<Configure>", resize_patch_list)
         self.patch_canvas.bind("<Configure>", resize_patch_list)
         ttk.Button(page, text="Refresh", command=self.refresh_patch_preview).grid(
@@ -1611,7 +1649,7 @@ class Launcher(ttk.Frame):
             saved = self.patch_selections.get(catalogue.key, [])
             for index, row in enumerate(catalogue.groups):
                 name, meta = row["name"], row["metadata"]
-                supported = row["kind"] in ("executable", "ram")
+                supported = row["kind"] in ("executable", "ram", "mixed")
                 variable = tk.BooleanVar(value=supported and name in saved)
                 status = tk.StringVar()
                 stripe = index % 2
@@ -1625,23 +1663,28 @@ class Launcher(ttk.Frame):
                 checkbox = ttk.Checkbutton(self.patch_list, text=name, variable=variable,
                                            style=f"{prefix}.TCheckbutton",
                                            command=lambda name=name: self.request_patch_group(name))
-                checkbox.grid(row=index + 1, column=0, sticky="nw", padx=4, pady=3)
+                checkbox.grid(row=index + 1, column=0, sticky="nw",
+                              padx=PATCH_CELL_PAD_X, pady=PATCH_CELL_PAD_Y)
                 bind_patch_wheel(checkbox, self.patch_canvas)
                 for column, (value, wrap) in enumerate((
-                        (row["kind"], 100), (str(row["write_count"]), 52),
-                        (meta.get("author", ""), 92), (meta.get("gsaspectratio", ""), 57),
-                        (meta.get("description", ""), 420)), start=1):
+                        (row["kind"], 100), (str(row["write_count"]), 40),
+                        (meta.get("author", ""), 57), (meta.get("gsaspectratio", ""), 47),
+                        (meta.get("description", ""),
+                         PATCH_COLUMN_MINS[PATCH_DESCRIPTION_COLUMN] - 2 * PATCH_CELL_PAD_X)), start=1):
                     label = ttk.Label(self.patch_list, text=value, wraplength=wrap,
                                       style=f"{prefix}.TLabel", justify="left")
-                    label.grid(row=index + 1, column=column, sticky="nw", padx=4, pady=3)
+                    label.grid(row=index + 1, column=column, sticky="nw",
+                               padx=PATCH_CELL_PAD_X, pady=PATCH_CELL_PAD_Y)
                     bind_patch_wheel(label, self.patch_canvas)
                 label = ttk.Label(self.patch_list, textvariable=status, wraplength=240,
                                   style=f"{prefix}.TLabel", justify="left")
-                label.grid(row=index + 1, column=6, sticky="nw", padx=4, pady=3)
+                label.grid(row=index + 1, column=6, sticky="nw",
+                           padx=PATCH_CELL_PAD_X, pady=PATCH_CELL_PAD_Y)
                 bind_patch_wheel(label, self.patch_canvas)
                 Tooltip(checkbox, f"{row['kind']}; {row['write_count']} writes. " +
                         meta.get("description", ""))
                 self.patch_rows[name] = (variable, checkbox, status, supported)
+            self.patch_list.after_idle(self.resize_patch_list)
             self.sync_patch_rows()
             self.update_patch_preview()
         except (OSError, ValueError) as error:
@@ -2137,6 +2180,14 @@ class Launcher(ttk.Frame):
             raise ValueError("ELF or PNACH changed; refresh the patch catalogue.")
         if not selected["groups"]:
             raise ValueError("Select patch groups or choose Unpatched launch mode.")
+        mixed = any(row["kind"] == "mixed" and row["name"] in selected["groups"]
+                    for row in getattr(current, "groups", ()))
+        if mixed and self.patch_launch_mode.get() != "Hybrid JIT":
+            raise ValueError("Mixed executable/RAM selections require Hybrid JIT and a fresh boot.")
+        aspect = selected.get("aspect")
+        if aspect is not None:
+            self.fields["display_aspect"].set(next(name for name, value in DISPLAY_ASPECTS.items()
+                                                   if value == aspect))
         self.patch_selections[current.key] = selected["groups"]
         disc = Path(self.disc.get()).expanduser().resolve()
         directory = Path(self.fields["patch_directory"].get()).expanduser().resolve()
@@ -2336,7 +2387,11 @@ class Launcher(ttk.Frame):
                     "Unpatched", "Unpatched (ORC JIT)"):
                 self.patch_run_selection = [arg[len("--group="):] for arg in command
                                             if arg.startswith("--group=")]
-                if (self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
+                mixed = any(row["kind"] == "mixed" and row["name"] in self.patch_run_selection
+                            for row in self.patch_catalogue.groups)
+                restart_only = mixed or any(name in CONSOLIDATED_VIDEO_GROUPS
+                                            for name in self.patch_run_selection)
+                if (not restart_only and self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
                         int(self.hybrid_discovery.get()) == 0 and
                         not self.hybrid_toggle.get().strip() and
                         not self.hybrid_data_toggle.get().strip()):

@@ -1,0 +1,64 @@
+{
+  "schema": "ps2-structural-rewrites-v1",
+  "images": {
+    "1b213a85a2c305dc0f893c007a502c93e0851d1bb7db6164f9e0b72adb074a16": [
+      {
+        "description": "Super Dragon Ball Z USA: split scouter drawing function, extract drawing helper, optionally reuse retired epilogue for position hook",
+        "owner": "0x002D01C0",
+        "end": "0x002D02F0",
+        "original_sha256": "ba308388795913f1d2ea59aa216b1fd8bdc1326a280f34713cd669091431ad9d",
+        "original_blocks": [
+          "0x002D01C0",
+          "0x002D01E8",
+          "0x002D01F4",
+          "0x002D01F8",
+          "0x002D020C",
+          "0x002D0214",
+          "0x002D0218",
+          "0x002D0228",
+          "0x002D0238",
+          "0x002D0244",
+          "0x002D0248",
+          "0x002D0258",
+          "0x002D0268",
+          "0x002D0270",
+          "0x002D0280",
+          "0x002D0290",
+          "0x002D02A0",
+          "0x002D02A8",
+          "0x002D02B8",
+          "0x002D02C8",
+          "0x002D02D0"
+        ],
+        "helper": "0x002D027C",
+        "tail": "0x002D02D4",
+        "tail_end": "0x002D02EC",
+        "hook_owner": "0x002CE640",
+        "hook_pc": "0x002CE694",
+        "hook_old_word": "0xC480027C",
+        "variants": {
+          "cd63b70c1b952d0065f0113addb6f87b3112a6b83358393ff9070320313e4681": {
+            "hook_word": "0x0810A91A",
+            "borrow_tail": false
+          },
+          "abd960f3e64ff60c9cb01925371bcb3ae2f4d05df1acf2f7c688431727412a80": {
+            "hook_word": "0x080B40B5",
+            "borrow_tail": true
+          },
+          "a114738d524c9d343c7e007583c941d3765e346e55e7d5f9ca806393e858e2fc": {
+            "hook_word": "0x0810A91A",
+            "borrow_tail": false
+          },
+          "f3eafd3dbf4232a491fb8ca96a433f89be781e3179cc66f6591b9bf7fc251375": {
+            "hook_word": "0x080B40B5",
+            "borrow_tail": true
+          },
+          "b40c0545a194dc30f12d2ee0169fecba9b04c550366db3d508de0ca00f55b507": {
+            "hook_word": "0x080B40B5",
+            "borrow_tail": true
+          }
+        }
+      }
+    ]
+  }
+}

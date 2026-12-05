@@ -85,6 +85,7 @@ class GuiPatchTests(unittest.TestCase):
             self.assertIn("--allow-injected", jit)
             self.assertIn("--cache-stage", jit)
             self.assertIn("--cache-native", jit)
+            self.assertIn("--partition-mixed", jit)
             self.assertIn("--allow-jump-tables", jit)
             self.assertIn("--data-group=ram", jit)
             self.assertIn("--group=UI", jit)
@@ -167,6 +168,7 @@ class GuiPatchTests(unittest.TestCase):
             self.assertEqual(gui.split_selection(catalogue, ["code", "data"]), (["code"], ["data"]))
             self.assertEqual(gui.split_selection(catalogue, ["data"]), ([], ["data"]))
             self.assertEqual(gui.split_selection(catalogue, ["code"]), (["code"], []))
+            self.assertEqual(gui.split_selection(catalogue, ["mixed"], allow_mixed=True), (["mixed"], []))
             for names in ([], ["mixed"]):
                 with self.assertRaises(ValueError):
                     gui.split_selection(catalogue, names)

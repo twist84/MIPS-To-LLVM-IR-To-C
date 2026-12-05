@@ -264,6 +264,115 @@ class PatchJitTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unowned"):
             replacement_owners(metadata, modified, allow_injected=True)
 
+    def test_structural_split_and_borrowed_trampoline(self):
+        from ee_patch_structure import certify_split_record
+        from prepare_ee_patch_jit import (owner_inventory, certify_replacement,
+                                          patch_reserved_words)
+        inventory = owner_inventory({"function_count": 2, "functions": [
+            function(0x1000, [0x1000, 0x1004, 0x1008, 0x100c], [0x1000]),
+            function(0x2000, list(range(0x2000, 0x2020, 4)), [0x2000, 0x2010])]})
+        structure = {"owner": 0x2000, "roots": {0x2000: {0x2000, 0x2004},
+                                               0x2008: {0x2008, 0x200c}},
+                     "hook_owner": 0x1000, "hook_pc": 0x1000,
+                     "borrowed": {0x2014, 0x2018, 0x201c}, "padding": set(),
+                     "original_blocks": {0x2000, 0x2010}}
+        helper = {"entry": 0x2008, "words": [(0x2008, 1), (0x200c, 2)],
+                  "blocks": [0x2008]}
+        self.assertEqual(certify_split_record(helper, 0x2008, structure, inventory), {0x2008})
+        with self.assertRaisesRegex(ValueError, "coverage differs"):
+            certify_split_record(dict(helper, words=helper["words"] + [(0x2010, 0)]),
+                                 0x2008, structure, inventory)
+        def row(old, new):
+            return {"old_word": hex(old), "new_word": hex(new), "timing": 1}
+        rows = {0x1000: row(0x3c044380, 0x08000805),
+                0x2014: row(1, 0x3c044380), 0x2018: row(2, 0x08000402),
+                0x201c: row(3, 0)}
+        original = {0x1000, 0x1004, 0x1008, 0x100c}
+        record = {"words": [(pc, 0) for pc in sorted(original | structure["borrowed"])],
+                  "blocks": [0x1000, 0x1008, 0x2014]}
+        self.assertEqual(certify_replacement(0x1000, record, original, {0x1000},
+                                             rows, inventory, allow_injected=True,
+                                             structure=structure), {0x1008, 0x2014})
+        with self.assertRaisesRegex(ValueError, "zero span"):
+            certify_replacement(0x1000, record, original, {0x1000},
+                                rows, inventory, allow_injected=True)
+        self.assertEqual(patch_reserved_words([dict(helper, retired_blocks=[0x2010],
+                                                     retired_padding=[0x201c])]),
+                         {0x2008, 0x200c, 0x2010, 0x201c})
+
+    def test_certified_file_backed_data(self):
+        from prepare_ee_patch_jit import (certified_file_data, owner_inventory,
+                                          known_file_data_words)
+        retail_sha256 = "1b213a85a2c305dc0f893c007a502c93e0851d1bb7db6164f9e0b72adb074a16"
+        known_words = known_file_data_words(retail_sha256)
+        self.assertEqual(len(known_words), 59)
+        inventory = owner_inventory({"function_count": 1, "functions": [
+            function(0x1000, [0x1000, 0x1004], [0x1000])]})
+        pc = 0x004FD410
+        receipt = {"original_elf": {"sha256": retail_sha256},
+                   "writes": [{"address": hex(pc), "timing": 1, "status": "file_backed",
+                               "executable": True, "old_word": hex(known_words[pc]),
+                               "new_word": "0x0166FFD0"}],
+                   "executable_spans": [{"address": hex(pc), "byte_mask": "0xffffffff"}]}
+        self.assertEqual(certified_file_data(receipt, inventory), {pc})
+        changed = copy.deepcopy(receipt)
+        changed["original_elf"]["sha256"] = "a" * 64
+        self.assertEqual(certified_file_data(changed, inventory), set())
+        changed = copy.deepcopy(receipt)
+        changed["writes"][0]["timing"] = 0
+        with self.assertRaisesRegex(ValueError, "identity or code ownership"):
+            certified_file_data(changed, inventory)
+        changed = copy.deepcopy(receipt)
+        changed["writes"][0]["old_word"] = "0x0"
+        with self.assertRaisesRegex(ValueError, "identity or code ownership"):
+            certified_file_data(changed, inventory)
+        owned = owner_inventory({"function_count": 1, "functions": [
+            function(pc, [pc], [pc])]})
+        with self.assertRaisesRegex(ValueError, "identity or code ownership"):
+            certified_file_data(receipt, owned)
+
+    def test_shared_conditional_font_wrapper(self):
+        from prepare_ee_patch_jit import certify_wrapper, owner_inventory, wrapper_candidates
+        inventory = owner_inventory({"function_count": 3, "functions": [
+            function(0x2000, [0x2000, 0x2020], [0x2000]),
+            function(0x3000, [0x3000, 0x3004, 0x3008], [0x3000]),
+            function(0x6000, [0x6000, 0x6004, 0x6008], [0x6000])]})
+        entry = 0x5000
+        jump = lambda pc, op=2: (op << 26) | (pc >> 2)
+        def row(pc, old, new):
+            return {"address": hex(pc), "old_word": hex(old), "new_word": hex(new),
+                    "timing": 1, "status": "file_backed", "executable": True}
+        prefix = [0x2401000f, 0x00a10018, 0x00061100, 0x00461023,
+                  0x00002812, 0x00052903, 0x2401000e, 0x0041001a,
+                  0x33e20020, 0x14400004, 0x00003012, 0x24a50050,
+                  jump(0x3000), 0, jump(0x6000), 0]
+        rows = {entry + 4*i: row(entry + 4*i, 0, word) for i, word in enumerate(prefix)}
+        rows[0x2000] = row(0x2000, jump(0x3000, 3), jump(entry, 3))
+        rows[0x2020] = row(0x2020, jump(0x6000, 3), jump(entry, 3))
+        calls = wrapper_candidates(rows, inventory, set(rows))
+        self.assertEqual(calls, {entry: ((0x2000, 0x3000), (0x2020, 0x6000))})
+        extra = set(range(entry, entry + 4*len(prefix), 4))
+        original = {0x3000, 0x3004, 0x3008, 0x6000, 0x6004, 0x6008}
+        blocks = {entry, entry + 44, entry + 56}
+        record = {"words": [(pc, 0) for pc in sorted(extra | original)],
+                  "blocks": sorted(blocks | {0x3000, 0x6000})}
+        self.assertEqual(certify_wrapper(record, entry, calls[entry], rows, inventory), blocks)
+        changed = copy.deepcopy(rows)
+        changed[entry + 32]["new_word"] = hex(0x33e20010)
+        with self.assertRaisesRegex(ValueError, "wrong original callee"):
+            certify_wrapper(record, entry, calls[entry], changed, inventory)
+        changed = copy.deepcopy(rows)
+        changed[entry + 36]["new_word"] = hex(0x1440ffff)
+        with self.assertRaisesRegex(ValueError, "forward branch"):
+            certify_wrapper(record, entry, calls[entry], changed, inventory)
+        changed = copy.deepcopy(rows)
+        changed[entry + 40]["old_word"] = "0x1"
+        with self.assertRaisesRegex(ValueError, "zero span"):
+            certify_wrapper(record, entry, calls[entry], changed, inventory)
+        with self.assertRaisesRegex(ValueError, "dispatch coverage"):
+            certify_wrapper(dict(record, blocks=[entry, 0x3000, 0x6000]),
+                            entry, calls[entry], rows, inventory)
+
     def test_indirect_entry_evidence_is_bounded_and_ownership_aware(self):
         import struct
         from common.elf_patch_projection import LoadSegment
@@ -607,7 +716,15 @@ class PatchJitTest(unittest.TestCase):
             b"[code]\npatch=1,EE,20100040,extended,26100002\n"
             b"[ram]\npatch=1,EE,20100080,extended,12345678\n"
             b"[file]\npatch=1,EE,20100044,extended,00000000\n"
-            b"[overlap]\npatch=1,EE,20100040,extended,00000000\n")
+            b"[overlap]\npatch=1,EE,20100040,extended,00000000\n"
+            b"[mixed]\npatch=1,EE,20100040,extended,26100002\n"
+            b"patch=1,EE,20100080,extended,12345678\n")
+        self.assertEqual(combined_data_plan(data, patch_file, ["mixed"], [], metadata, [],
+                                            partition_mixed=True),
+                         b"ps2-data-vsync-v1\n1\n00100080 4 12345678\n")
+        with self.assertRaisesRegex(ValueError, "staged executable"):
+            combined_data_plan(data, patch_file, ["mixed"], [], metadata,
+                               [{"words": [(0x100080, 0)]}], partition_mixed=True)
         self.assertEqual(combined_data_plan(data, patch_file, ["code"], ["ram"], metadata, []),
                          b"ps2-data-vsync-v1\n1\n00100080 4 12345678\n")
         with self.assertRaisesRegex(ValueError, "unsafe RAM-only"):

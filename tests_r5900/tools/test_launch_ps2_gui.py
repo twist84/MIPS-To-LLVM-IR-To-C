@@ -46,6 +46,9 @@ class c_fake_variable:
     def get(self):
         return self.m_value
 
+    def set(self, value):
+        self.m_value = value
+
 
 def gui_values(settings):
     return {
@@ -713,10 +716,11 @@ def test_patched_game_command():
         catalogue = SimpleNamespace(key="exact-elf:exact-pnach")
         instance = SimpleNamespace(
             mode=c_fake_variable("Full replay"), window=c_fake_variable(True),
-            selected_patch_preview=Mock(return_value={"groups": ["Code group", "RAM group"]}),
+            selected_patch_preview=Mock(return_value={"groups": ["Code group", "RAM group"], "aspect": "21:9"}),
             inspect_current_patches=Mock(return_value=catalogue), patch_catalogue=catalogue,
             patch_selections={}, disc=c_fake_variable(str(root / "disc")),
-            fields={"patch_directory": c_fake_variable(str(root / "patches"))},
+            fields={"patch_directory": c_fake_variable(str(root / "patches")),
+                    "display_aspect": c_fake_variable("4:3 (PS2)")},
             patch_launch_mode=c_fake_variable("Authenticated"),
             patch_prepare_missing=c_fake_variable(True),
             executable=c_fake_variable(str(root / "runner.exe")),
@@ -728,6 +732,7 @@ def test_patched_game_command():
         assert "--prepare-missing" in command and "--group=Code group" in command
         assert "--group=RAM group" in command
         assert instance.patch_selections[catalogue.key] == ["Code group", "RAM group"]
+        assert instance.fields["display_aspect"].get() == "21:9"
         assert command[command.index("--mode") + 1] == "authenticated"
         instance.patch_launch_mode = c_fake_variable("Optimized (retained)")
         command = GUI.Launcher.patched_game_command(instance)
@@ -949,28 +954,55 @@ def test_patch_catalogue_appearance_and_wheel():
         assert GUI.scroll_patch_canvas(canvas, SimpleNamespace(num=0, delta=delta, state=0)) == "break"
         canvas.yview_scroll.assert_not_called()
 
-    # Short or shrinking catalogues must stay anchored at the top-left.
+    # Description width follows the viewport and can shrink again without
+    # relying on the previous requested width of the wrapped table.
+    fixed = sum(GUI.PATCH_COLUMN_MINS) - GUI.PATCH_COLUMN_MINS[5]
+    assert GUI.patch_table_widths(1800, fixed) == (1800, 1800 - fixed - 8)
+    assert GUI.patch_table_widths(400, fixed) == (fixed + 240, 232)
     canvas.reset_mock()
     canvas.cget.side_effect = lambda key: {"borderwidth": 1, "highlightthickness": 0}[key]
-    canvas.winfo_width.return_value = 1002
+    canvas.winfo_width.return_value = 1802
     canvas.winfo_height.return_value = 302
-    canvas.itemcget.return_value = "1000"
+    canvas.itemcget.return_value = "1800"
     table = Mock()
-    table.winfo_reqwidth.return_value = 800
+    description = Mock()
+    description.grid_info.return_value = {"column": 5, "row": 1, "padx": 4}
+    description.cget.return_value = "232"
+    group = Mock()
+    group.grid_info.return_value = {"column": 0, "row": 1, "padx": 4}
+    group.winfo_reqwidth.return_value = 300
+    backing = Mock()
+    backing.grid_info.return_value = {"column": 0, "columnspan": 7, "row": 1}
+    table.grid_slaves.return_value = [description, group, backing]
     table.winfo_reqheight.return_value = 180
+    fixed += 308 - GUI.PATCH_COLUMN_MINS[0]
     GUI.resize_patch_canvas(canvas, table, 1)
-    canvas.configure.assert_called_once_with(scrollregion=(0, 0, 1000, 300))
+    description.configure.assert_called_once_with(wraplength=1800 - fixed - 8)
+    canvas.configure.assert_called_once_with(scrollregion=(0, 0, 1800, 300))
     canvas.xview_moveto.assert_called_once_with(0.0)
     canvas.yview_moveto.assert_called_once_with(0.0)
+    backing.winfo_reqwidth.assert_not_called()
 
     canvas.reset_mock()
-    table.winfo_reqwidth.return_value = 1200
+    description.reset_mock()
+    description.cget.return_value = str(1800 - fixed - 8)
+    canvas.winfo_width.return_value = 802
     table.winfo_reqheight.return_value = 600
     GUI.resize_patch_canvas(canvas, table, 1)
-    canvas.itemconfigure.assert_called_once_with(1, width=1200)
-    canvas.configure.assert_called_once_with(scrollregion=(0, 0, 1200, 600))
+    description.configure.assert_called_once_with(wraplength=232)
+    canvas.itemconfigure.assert_called_once_with(1, width=fixed + 240)
+    canvas.configure.assert_called_once_with(scrollregion=(0, 0, fixed + 240, 600))
     canvas.xview_moveto.assert_not_called()
     canvas.yview_moveto.assert_not_called()
+
+    # No redundant geometry changes when the layout is already settled.
+    canvas.reset_mock()
+    description.reset_mock()
+    description.cget.return_value = "232"
+    canvas.itemcget.return_value = str(fixed + 240)
+    GUI.resize_patch_canvas(canvas, table, 1)
+    description.configure.assert_not_called()
+    canvas.itemconfigure.assert_not_called()
 
 
 def test_resolution_scale():

@@ -4,7 +4,8 @@ import tempfile
 import unittest
 
 from test_elf_patch_projection import fixture
-from ps2_patch_catalogue import inspect_catalogue, preview_selection, sanitize_selections
+from ps2_patch_catalogue import (inspect_catalogue, preview_selection, sanitize_selections,
+                                 partition_mixed_selection)
 from r5900_layout import game_identity
 
 
@@ -35,6 +36,16 @@ class CatalogueTests(unittest.TestCase):
             self.assertEqual(preview_selection(catalogue, ["data", "code"]),
                              {"groups": ["code", "data"], "aspect": "16:9",
                               "runtime_launch_allowed": False})
+            code, ram, mixed = partition_mixed_selection(original, catalogue.patch, ["mixed"], [])
+            self.assertEqual(code.sha256, catalogue.patch.sha256)
+            self.assertEqual([g.name for g in code.groups], ["mixed"])
+            self.assertEqual([w.address for w in code.groups[0].writes], [0x00100008])
+            self.assertEqual([w.address for w in ram], [0x00100024])
+            self.assertEqual(mixed, ["mixed"])
+            with self.assertRaises(ValueError):
+                partition_mixed_selection(original, catalogue.patch, ["mixed"], ["mixed"])
+            with self.assertRaises(ValueError):
+                partition_mixed_selection(original, catalogue.patch, ["timing"], [])
             self.assertEqual(preview_selection(catalogue, [])["groups"], [])
             self.assertEqual(preview_selection(catalogue, ["boot"])["groups"], ["boot"])
             for names in (["empty"], ["timing"], ["missing"], ["data", "overlap"], ["code", "code"]):
@@ -56,6 +67,14 @@ class CatalogueTests(unittest.TestCase):
         self.assertIn("No Interlacing", incompatible_video_groups("Native progressive 480p"))
         self.assertIn("Native progressive 480p", incompatible_video_groups("No Interlacing"))
         self.assertEqual(incompatible_video_groups("Widescreen"), ())
+        self.assertEqual(incompatible_video_groups("Widescreen 21:9")[:2], ("Widescreen 16:9", "Widescreen 32:9"))
+        for name in ("Native progressive 640x480 - Widescreen 21:9",
+                     "Native progressive 640x480 - 21:9"):
+            self.assertIn("Native progressive 512x448 - 21:9", incompatible_video_groups(name))
+            with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+                preview_selection(None, [name, "Native progressive 640x480 - 4:3"])
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            preview_selection(None, ["Widescreen 21:9", "Widescreen 32:9"])
         with self.assertRaisesRegex(ValueError, "mutually exclusive"):
             preview_selection(None, ["Native progressive 480p", "No Interlacing"])
         with self.assertRaisesRegex(ValueError, "mutually exclusive"):

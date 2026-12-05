@@ -27,13 +27,14 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def split_selection(catalogue, groups):
+def split_selection(catalogue, groups, *, allow_mixed=False):
     ordered = preview_selection(catalogue, groups)["groups"]
     require(bool(ordered), "no patch groups selected")
     kinds = {row["name"]: row["kind"] for row in catalogue.groups}
-    require(all(kinds[name] in ("executable", "ram") for name in ordered),
-            "mixed/review groups require separate supported executable or RAM selections")
-    return ([name for name in ordered if kinds[name] == "executable"],
+    accepted = ("executable", "ram", "mixed") if allow_mixed else ("executable", "ram")
+    require(all(kinds[name] in accepted for name in ordered),
+            "mixed groups require Hybrid JIT; review groups remain unsupported")
+    return ([name for name in ordered if kinds[name] in ("executable", "mixed")],
             [name for name in ordered if kinds[name] == "ram"])
 
 
@@ -177,7 +178,7 @@ def hybrid_command(args, elf, disc, directory, runner, card, executable, ram):
                 "Hybrid JIT requires a native ORC bridge.")
         bridge = args.bridge.resolve(strict=True)
         require(bridge.is_file(), "Choose an existing native ORC bridge.")
-        command += ["--bridge", str(bridge), "--cache-native"]
+        command += ["--bridge", str(bridge), "--cache-native", "--partition-mixed"]
         if not args.toggle_field and live_kind != "executable":
             command.append("--allow-injected")
         if args.discover_misses:
@@ -206,7 +207,7 @@ def run(args):
     catalogue = inspect_catalogue(elf, directory)
     require(catalogue is not None and catalogue.key == args.catalogue_key,
             "ELF/PNACH changed; refresh and select again")
-    executable, ram = split_selection(catalogue, args.group)
+    executable, ram = split_selection(catalogue, args.group, allow_mixed=args.mode == "hybrid-jit")
     boot = any(write.timing == 0 for group in catalogue.patch.groups
                if group.name in executable for write in group.writes)
     require(not boot or args.mode in ("hybrid-jit", "sparse-aot"),

@@ -1,5 +1,6 @@
 """PNACH regression tests; no retail ELF required."""
 import hashlib
+import struct
 import json
 from pathlib import Path
 import subprocess
@@ -18,18 +19,18 @@ class PatchTests(unittest.TestCase):
     def test_user_fixture(self):
         data = FIXTURE.read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(),
-                         "a7087e9c2773e911e99937117b60b151418f07706cc3d220cf808aad29463894")
+                         "0f176753b66c1881216725863c91efa14ce8956e1690eb860bc3beca1fb81b14")
         patch = parse_pnach(data)
-        self.assertEqual([len(g.writes) for g in patch.groups], [37, 9])
+        self.assertEqual([len(g.writes) for g in patch.groups], [37, 41, 37, 9])
         self.assertEqual(patch.groups[0].metadata["gsaspectratio"], "16:9")
         self.assertTrue(all(g.metadata["author"] == "Twist." for g in patch.groups))
         self.assertEqual(select_groups(patch, []), [])
-        self.assertEqual([g.name for g in patch.groups], ["Widescreen 16:9", "Native progressive 480p"])
+        self.assertEqual([g.name for g in patch.groups], ["Widescreen 16:9", "Widescreen 21:9", "Widescreen 32:9", "Native progressive 480p"])
         wide = select_groups(patch, [patch.groups[0].name])
         self.assertEqual([(w.address, w.value) for w in wide[:4]], [
             (0x002B1034, 0x3C033F10), (0x002B12D4, 0x3C023F10),
             (0x0040E360, 0x3C023F10), (0x0040E644, 0x3C023F10)])
-        writes = select_groups(patch, [g.name for g in reversed(patch.groups[:-1])])
+        writes = select_groups(patch, [patch.groups[0].name])
         self.assertEqual(len(writes), 37)
         self.assertTrue(all(w.timing == 1 for w in writes))
         self.assertEqual(writes[4].address, 0x0019B1F4)
@@ -64,11 +65,145 @@ class PatchTests(unittest.TestCase):
             (0x001064B0, 4, 0, 0),
             (0x001058D8, 4, 0x24030001, 0),
             (0x001055D0, 4, 0x240403FF, 0)])
-        combined = select_groups(patch, [g.name for g in patch.groups])
+        combined = select_groups(patch, [patch.groups[0].name, patch.groups[-1].name])
         self.assertEqual(len(combined), 46)
         self.assertEqual(sum(w.timing == 0 for w in combined), 9)
         self.assertFalse(any(w.address == 0x00104FD0 for w in combined))
         self.assertFalse(any(0x00104C68 <= w.address < 0x00104C70 for w in writes))
+
+    def test_ultrawide_fixture(self):
+        patch = parse_pnach(FIXTURE.read_bytes())
+        for ratio, count, camera, scale, inset, pos, fade in (
+                ("21:9", 41, 0x3EDB, 0x3F12, 110, 0x0042A444, 0x0042A464),
+                ("32:9", 37, 0x3E90, 0x3EC0, 160, 0x0042A43C, 0x0042A454)):
+            name = "Widescreen " + ratio
+            with self.subTest(ratio=ratio):
+                group = next(g for g in patch.groups if g.name == name)
+                self.assertEqual(group.metadata["gsaspectratio"], ratio)
+                writes = select_groups(patch, [name])
+                self.assertEqual(len(writes), count)
+                self.assertTrue(all(w.timing == 1 and w.width == 4 for w in writes))
+                words = {w.address: w.value for w in writes}
+                self.assertEqual(words[0x002B1034], 0x3C030000 | camera)
+                self.assertEqual(words[0x0042A404], 0x3C010000 | scale)
+                self.assertEqual(words[0x0019A148], 0x0C000000 | (pos >> 2))
+                self.assertEqual(words[0x002C1650], 0x08000000 | (fade >> 2))
+                self.assertEqual(words[0x00114018], 0x24940000 | inset)
+                self.assertEqual(words[0x00114028], 0x24D20000 | (-inset & 0xFFFF))
+                self.assertEqual(len(select_groups(patch, [name, "Native progressive 480p"])), count + 9)
+                with self.assertRaisesRegex(ValueError, "conflicting aspect"):
+                    select_groups(patch, [name, "Widescreen 16:9"])
+        with self.assertRaisesRegex(ValueError, "conflicting aspect"):
+            select_groups(patch, ["Widescreen 21:9", "Widescreen 32:9"])
+
+    def test_pcsx2_edge_hud_fixture(self):
+        path = ROOT / "tests_r5900/fixtures/pcsx2/SLUS-21442_DE2DF62D.pnach"
+        patch = parse_pnach(path.read_bytes())
+        baseline = parse_pnach(FIXTURE.read_bytes())
+        self.assertEqual([len(g.writes) for g in patch.groups[:4]], [9, 187, 189, 193])
+        for ratio, count, health, sprite_offset, frame_jump in (
+                ("16:9", 178, 0x0166FFD0, 0x3C09C280, 0x0810A91A),
+                ("21:9", 180, 0x01B6FF80, 0x3C09C310, 0x080B40B5),
+                ("32:9", 184, 0x0266FED0, 0x3C09C3A0, 0x0810A91A)):
+            with self.subTest(ratio=ratio):
+                name = "Widescreen " + ratio
+                writes = select_groups(patch, ["Native progressive 512x448 - " + ratio])
+                actual = {w.address: (w.value, w.timing, w.width) for w in writes}
+                self.assertEqual(len(actual), count + 9)
+                for w in select_groups(baseline, [name, "Native progressive 480p"]):
+                    self.assertEqual(actual[w.address], (w.value, w.timing, w.width))
+                self.assertEqual(actual[0x004FD410], (health, 1, 4))
+                self.assertEqual(actual[0x002D0290], (sprite_offset, 1, 4))
+                # Exact ordered address/value digest of the PCSX2-tested gauge fixture.
+                gauge_addresses = (
+                    0x0049CFC0, 0x0049CFC4, 0x0049CFC8, 0x0049CFCC, 0x0049CFD0, 0x0049CFE0,
+                    0x0049CFE4, 0x0049CFE8, 0x0049CFEC, 0x0049CFF0, 0x0049CFF4, 0x0049D000,
+                    0x0049D004, 0x0049D008, 0x0049D00C, 0x0049D010, 0x0049D014, 0x0049D018,
+                    0x0049D01C, 0x0049D020, 0x0049D024, 0x0049D028, 0x0049D02C, 0x0049D030,
+                    0x0049D034, 0x0049D038, 0x0049D03C, 0x0049D040, 0x0049D044, 0x0049D048,
+                    0x0049D04C, 0x004FD420, 0x004FD428, 0x004FD42C,
+                )
+                gauge_words = []
+                for address in gauge_addresses:
+                    value, timing, width = actual[address]
+                    self.assertEqual((timing, width), (1, 4))
+                    gauge_words.append(struct.pack("<II", address, value))
+                self.assertEqual(hashlib.sha256(b"".join(gauge_words)).hexdigest(), {
+                    "16:9": "6f17d6d0e35ad4cdc3e9dac03de4acf6bb8362b9b2f4dca34bea5bc161964fcd",
+                    "21:9": "baaa92534303b879df51effd870847459d6539fac6a6515809938fc8d9212228",
+                    "32:9": "40036a17c0939b78c9946f32d682219aba4f1db5f00cd4dde275e2834d67de7f",
+                }[ratio])
+                offset = {"16:9": 64, "21:9": 144, "32:9": 320}[ratio]
+                for address, x in ((0x002E6894, 38 - offset),
+                                   (0x002E68A0, 318 + offset)):
+                    bits = struct.unpack("<I", struct.pack("<f", x))[0]
+                    # The validated single LUI truncates the 32:9 right anchor
+                    # from 638 to 636; do not change the tested instruction.
+                    self.assertLessEqual(abs(x - struct.unpack("<f", struct.pack("<I", bits & 0xFFFF0000))[0]), 2)
+                    self.assertEqual(actual[address], (0x3C020000 | (bits >> 16), 1, 4))
+                if ratio != "16:9":
+                    for address, origin in ((0x005D41A0, 30 - offset),
+                                            (0x005D41A8, 264 + offset),
+                                            (0x004939A0, 23 - offset),
+                                            (0x004939A8, 270 + offset)):
+                        word = struct.unpack("<I", struct.pack("<f", origin))[0]
+                        self.assertEqual(actual[address], (word, 1, 4))
+                self.assertEqual(actual[0x002CE694], (frame_jump, 1, 4))
+                self.assertEqual(actual[0x002D02CC], (0x03E00008, 1, 4))
+                if ratio == "21:9":
+                    self.assertEqual(actual[0x002D02D4], (0xC480027C, 1, 4))
+                    self.assertEqual(actual[0x002D02E4], (0x080B39A7, 1, 4))
+                else:
+                    self.assertEqual(actual[0x0042A468], (0xC480027C, 1, 4))
+                if ratio != "16:9":
+                    with self.assertRaisesRegex(ValueError, "conflicting aspect"):
+                        select_groups(patch, ["Native progressive 512x448 - " + ratio,
+                                              "Native progressive 512x448 - 16:9"])
+
+    def test_pcsx2_consolidated_progressive_fixture(self):
+        path = ROOT / "tests_r5900/fixtures/pcsx2/SLUS-21442_DE2DF62D.pnach"
+        data = path.read_bytes()
+        # Git checkout may use CRLF on Windows. Hash canonical LF bytes.
+        self.assertEqual(hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest(),
+                         "09510c3915cbad80f95cecbb20c0dec33a219f6fe76ed366c3d89ea778df52f3")
+        patch = parse_pnach(data)
+        expected = (
+            ("512x448", "4:3", 9, 9, "5dfbae00ac0a7a2f71761f4e1e6ba4159b54679212fc91535093c9565fc4a342"),
+            ("512x448", "16:9", 187, 9, "6dd53ad6dd6fb7246e9ccc08ed0169d42378b83f4495cf22d79e15bc76fb18e2"),
+            ("512x448", "21:9", 189, 9, "8d9436795e86e09d124345a4eff9173c441555b776162bc66abc6c9d84e521bd"),
+            ("512x448", "32:9", 193, 9, "8fc1f487bfab6cb70f37654f9188535aeccee08f3604a1de975490168f5a9a65"),
+            ("640x480", "4:3", 48, 12, "c3e11b08aa9ad5387bc7c30b8cb4e950374a20b0e61f00b8d5b91fe26655dd70"),
+            ("640x480", "16:9", 192, 12, "1e28eef4eca3516a0b5cd4cb6ccbd5bb2aa15bba808f4206fad979483e22c72d"),
+            ("640x480", "21:9", 198, 12, "783407898cc6566d1394de2fef3b9e4b056fc2f53bab1e397eb5e3233316b812"),
+            ("640x480", "32:9", 198, 12, "2ceea6cb835b924f88aa4af653c9d6fb02dbb88b70844eac8f5bc067718e2b08"),
+        )
+        names = [f"Native progressive {resolution} - {ratio}"
+                 for resolution, ratio, _, _, _ in expected]
+        self.assertEqual([g.name for g in patch.groups], names)
+        self.assertEqual(list(path.parent.rglob("*.pnach")), [path])
+        for group, (resolution, ratio, count, boot_count, digest) in zip(patch.groups, expected):
+            with self.subTest(resolution=resolution, ratio=ratio):
+                self.assertEqual(group.metadata["gsaspectratio"], ratio)
+                writes = select_groups(patch, [group.name])
+                self.assertEqual(len(writes), count)
+                self.assertEqual(sum(w.timing == 0 for w in writes), boot_count)
+                self.assertTrue(all(w.width == 4 and w.timing in (0, 1) for w in writes))
+                rows = "\n".join(f"patch={w.timing},EE,{w.address | 0x20000000:08X},extended,{w.value:08X}"
+                                 for w in writes)
+                self.assertEqual(hashlib.sha256(rows.encode("ascii")).hexdigest(), digest)
+                self.assertFalse(any(w.address in (0x00105D54, 0x00105D60) for w in writes))
+        self.assertEqual(sum(len(group.writes) for group in patch.groups), 1214)
+        for i, first in enumerate(names):
+            for second in names[i + 1:]:
+                with self.subTest(first=first, second=second), self.assertRaises(ValueError):
+                    select_groups(patch, [first, second])
+        # All individual writes have inline assembly or data annotations.
+        lines = [line for line in data.decode("utf-8").splitlines()
+                 if line.startswith("patch=")]
+        self.assertEqual(len(lines), 1214)
+        self.assertTrue(all("// " in line and " - " in line for line in lines))
+        self.assertEqual(len({line.index("//") for line in lines}), 1)
+        self.assertEqual(len({line.index(" - ", line.index("//")) for line in lines}), 1)
 
     def test_reject_unsupported(self):
         for line in (

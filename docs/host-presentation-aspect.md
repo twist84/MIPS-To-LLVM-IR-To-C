@@ -2,7 +2,7 @@
 
 The standalone and embedded WebGPU windows use the same display-aspect
 calculation as the final blit and display screenshot. The supported modes
-are `4:3`, `16:9`, `native` and `1:1`.
+are `4:3`, `16:9`, `21:9`, `32:9`, `native` and `1:1`.
 
 The launcher writes the existing `EE_WEBGPU_ASPECT_FILE` session file.
 Invalid or temporarily unavailable values preserve the previous valid mode.
@@ -24,6 +24,6 @@ include host overlays or temporal deinterlacing. Raw framebuffer hashes
 must continue to use the original PPM, not the display image.
 
 No guest IR, GS rasterization, patch execution or timing policy is changed.
-Validate all four modes, live changes, standalone resizing, embedded
+Validate all six modes, live changes, standalone resizing, embedded
 launcher resizing and fullscreen transitions on Windows; compare raw
 framebuffer and replay identities against a matched post-patch baseline.
