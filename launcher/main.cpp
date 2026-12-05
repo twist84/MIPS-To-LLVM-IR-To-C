@@ -12,6 +12,7 @@
 #include "live_patch_control.h"
 #include "runtime_settings.h"
 #include "hover_tip.h"
+#include "text_edit.h"
 
 #include <algorithm>
 #include <array>
@@ -1436,60 +1437,155 @@ namespace
             offer_tip({20, static_cast<float>(y), static_cast<float>(label_width + width), 29},
                       label, help);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
+            const int text_x = 28 + label_width;
+            const int text_width = std::max(1, width - 16);
+            const auto measure = [&](std::size_t first, std::size_t last)
+            {
+                if (first >= last)
+                {
+                    return 0.0f;
+                }
+                return MeasureTextEx(ui_font, value.substr(first, last - first).c_str(),
+                                     16.0f, 0.0f).x;
+            };
+            const auto hit = [&]()
+            {
+                const float x = GetMousePosition().x - static_cast<float>(text_x);
+                std::size_t position = m_edit_offset;
+                for (; position < value.size();)
+                {
+                    const auto next = launcher::utf8_next(value, position);
+                    if (x < (measure(m_edit_offset, position) + measure(m_edit_offset, next)) * 0.5f)
+                    {
+                        break;
+                    }
+                    position = next;
+                }
+                return position;
+            };
             if (accept_ui_input && enabled && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
                 if (hover)
                 {
-                    m_focus = id;
+                    if (m_focus != id)
+                    {
+                        m_edit_offset = 0;
+                        m_focus = id;
+                        m_editor.move(value, 0);
+                    }
+                    m_editor.move(value, hit(), IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT));
+                    m_edit_drag = true;
                 }
                 else if (m_focus == id)
                 {
                     m_focus = -1;
+                    m_edit_drag = false;
                 }
             }
             DrawRectangleRec(rect, panel);
-            DrawRectangleLinesEx(rect, 1, m_focus == id ? accent : border);
-            if (accept_ui_input && enabled && m_focus == id)
+            const bool focused = enabled && m_focus == id;
+            DrawRectangleLinesEx(rect, 1, focused ? accent : border);
+            if (focused)
             {
-                if ((IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) && IsKeyPressed(KEY_V))
+                m_editor.clamp(value);
+                m_edit_offset = launcher::utf8_boundary(value, m_edit_offset);
+                if (accept_ui_input)
                 {
-                    const char* clipboard = GetClipboardText();
-                    if (clipboard)
+                    const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+                    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+                    if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT))
                     {
-                        const std::string pasted(clipboard);
-                        if (pasted.find_first_of("\r\n\t") == std::string::npos &&
-                            pasted.size() <= 8192 && value.size() <= 8192 - pasted.size())
+                        m_edit_drag = false;
+                    }
+                    else if (m_edit_drag)
+                    {
+                        m_editor.move(value, hit(), true);
+                    }
+                    if (ctrl && IsKeyPressed(KEY_A))
+                    {
+                        m_editor.select_all(value);
+                    }
+                    if (ctrl && (IsKeyPressed(KEY_C) || IsKeyPressed(KEY_X)) &&
+                        m_editor.first() != m_editor.last())
+                    {
+                        SetClipboardText(value.substr(m_editor.first(),
+                            m_editor.last() - m_editor.first()).c_str());
+                        if (IsKeyPressed(KEY_X))
                         {
-                            value += pasted;
+                            m_editor.replace(value, {});
                         }
                     }
-                }
-                if ((IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) && IsKeyPressed(KEY_A))
-                {
-                    // Append-only field for the first stage: Ctrl+A clears
-                    // the value so paths can be replaced directly.
-                    value.clear();
-                }
-                if (IsKeyPressed(KEY_BACKSPACE) && !value.empty())
-                {
-                    auto position = value.size() - 1;
-                    while (position > 0 && (static_cast<unsigned char>(value[position]) & 0xc0u) == 0x80u)
+                    if (ctrl && IsKeyPressed(KEY_V))
                     {
-                        --position;
+                        if (const char* clipboard = GetClipboardText())
+                        {
+                            m_editor.replace(value, clipboard);
+                        }
                     }
-                    value.erase(position);
-                }
-                for (int ch = GetCharPressed(); ch > 0; ch = GetCharPressed())
-                {
-                    if (ch >= 32 && ch != 127 && value.size() < 8192)
+                    if (IsKeyPressed(KEY_LEFT) || IsKeyPressedRepeat(KEY_LEFT))
                     {
-                        int count = 0;
-                        const char* bytes = CodepointToUTF8(ch, &count);
-                        value.append(bytes, static_cast<std::size_t>(count));
+                        m_editor.horizontal(value, false, shift);
+                    }
+                    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressedRepeat(KEY_RIGHT))
+                    {
+                        m_editor.horizontal(value, true, shift);
+                    }
+                    if (IsKeyPressed(KEY_HOME))
+                    {
+                        m_editor.move(value, 0, shift);
+                    }
+                    if (IsKeyPressed(KEY_END))
+                    {
+                        m_editor.move(value, value.size(), shift);
+                    }
+                    if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE))
+                    {
+                        m_editor.erase(value, false);
+                    }
+                    if (IsKeyPressed(KEY_DELETE) || IsKeyPressedRepeat(KEY_DELETE))
+                    {
+                        m_editor.erase(value, true);
+                    }
+                    for (int ch = GetCharPressed(); ch > 0; ch = GetCharPressed())
+                    {
+                        if (!ctrl && ch >= 32 && ch != 127)
+                        {
+                            int count = 0;
+                            const char* bytes = CodepointToUTF8(ch, &count);
+                            m_editor.replace(value, std::string_view(bytes, static_cast<std::size_t>(count)));
+                        }
+                    }
+                    if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER))
+                    {
+                        m_focus = -1;
+                        m_edit_drag = false;
                     }
                 }
+                m_edit_offset = std::min(m_edit_offset, m_editor.caret());
+                for (; m_edit_offset < m_editor.caret() &&
+                     measure(m_edit_offset, m_editor.caret()) > static_cast<float>(text_width - 2);)
+                {
+                    m_edit_offset = launcher::utf8_next(value, m_edit_offset);
+                }
+                BeginScissorMode(text_x, y + 3, text_width, 23);
+                const int left = static_cast<int>(measure(m_edit_offset, m_editor.first()));
+                const int right = static_cast<int>(measure(m_edit_offset, m_editor.last()));
+                if (right > left)
+                {
+                    DrawRectangle(text_x + left, y + 4, right - left, 21, accent);
+                }
+                draw_text(value.substr(m_edit_offset).c_str(), text_x, y + 7, 16, ink);
+                if (std::fmod(GetTime(), 1.0) < 0.65)
+                {
+                    const int caret = text_x + static_cast<int>(measure(m_edit_offset, m_editor.caret()));
+                    DrawLine(caret, y + 4, caret, y + 25, ink);
+                }
+                EndScissorMode();
             }
-            clipped_text(value, 28 + label_width, y + 7, width - 16, 20, 16, ink);
+            else
+            {
+                clipped_text(value, text_x, y + 7, text_width, 20, 16, ink);
+            }
         }
 
         std::vector<std::string> command(const char* action) const
@@ -1918,6 +2014,9 @@ namespace
         float m_log_grab{};
         bool m_log_follow = true;
         int m_focus = -1;
+        launcher::c_text_edit m_editor;
+        std::size_t m_edit_offset{};
+        bool m_edit_drag{};
         int m_selected = -1;
         int m_scroll{};
         int m_scale = 1;

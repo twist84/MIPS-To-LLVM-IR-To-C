@@ -4,6 +4,7 @@
 #include "live_patch_control.h"
 #include "runtime_settings.h"
 #include "hover_tip.h"
+#include "text_edit.h"
 
 #include <iostream>
 
@@ -130,6 +131,39 @@ int main()
     }
     tip.offer("second", "Other", 3.0);
     if (!tip.visible(3.0).empty())
+    {
+        return 1;
+    }
+    c_text_edit editor;
+    std::string field = "a\xc3\xa9" "b";
+    editor.move(field, field.size());
+    editor.horizontal(field, false, false);
+    editor.erase(field, false);
+    if (field != "ab" || editor.caret() != 1)
+    {
+        return 1;
+    }
+    editor.select_all(field);
+    if (field != "ab" || editor.replace(field, "bad\nline") ||
+        !editor.replace(field, "test") || field != "test")
+    {
+        return 1;
+    }
+    editor.move(field, 1);
+    editor.horizontal(field, true, true);
+    if (editor.first() != 1 || editor.last() != 2 ||
+        !editor.replace(field, "X") || field != "tXst")
+    {
+        return 1;
+    }
+    editor.move(field, 0);
+    editor.erase(field, true);
+    if (field != "Xst" || editor.caret() != 0)
+    {
+        return 1;
+    }
+    editor.select_all(field);
+    if (editor.replace(field, std::string(8193, 'x')) || field != "Xst")
     {
         return 1;
     }
