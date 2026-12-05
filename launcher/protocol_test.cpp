@@ -6,6 +6,7 @@
 #include "hover_tip.h"
 #include "text_edit.h"
 #include "session_status.h"
+#include "window_settings.h"
 
 #include <iostream>
 
@@ -200,6 +201,20 @@ int main()
     }
     session.reset();
     if (!session.speed(12.0).empty())
+    {
+        return 1;
+    }
+    t_settings window_settings;
+    save_window_settings(window_settings, {-1920, 40, 1440, 900, true});
+    const auto placement = restore_window_settings(window_settings);
+    if (!placement || placement->x != -1920 || placement->y != 40 ||
+        placement->width != 1440 || placement->height != 900 || !placement->maximized ||
+        restore_window_settings({}))
+    {
+        return 1;
+    }
+    window_settings["window_width"] = "99999999";
+    if (restore_window_settings(window_settings))
     {
         return 1;
     }

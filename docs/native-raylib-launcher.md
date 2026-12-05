@@ -83,3 +83,30 @@ ported, but all runner arguments can be entered explicitly.
 Graphical sessions expose live aspect and deinterlace settings through the existing
 atomic presentation files. Changes use the renderer's current polling interface;
 resolution scale and texture upscaling still require a new session.
+
+### Native control help, editing and session status
+
+Hover over a control or patch row for about 650 ms to see its contextual help.
+Tooltips also explain unavailable controls, wrap at the window edge and disappear
+when the pointer leaves. All Runtime and Diagnostics controls have descriptions
+based on the shared option validator.
+
+Editable fields support a UTF-8 caret, mouse selection, Shift+arrow selection,
+Home/End, Backspace/Delete, and Ctrl+A/C/X/V. Ctrl+A selects rather than
+immediately clearing the field. Long values scroll horizontally with the caret.
+The normal window rectangle and maximized state are stored with the native
+settings; the Python settings file remains unchanged.
+
+Session stage and available progress appear at the top of the launcher, even
+outside Output. The header uses the runner's existing guest-clock speed lines
+when streamed. Boot-session capture buffers the native output, so its existing
+report watcher instead estimates guest-clock speed from consecutive in-progress
+report snapshots and their write timestamps, only when a usable EE clock is
+reported. Estimates are labelled and stale samples expire. A disabled report
+snapshot interval, headless tools or buffered direct output may leave speed
+unavailable. Guest speed is not rendering FPS. All diagnostic text still uses
+the single Output tab; no guest/runtime source or runner rebuild is required.
+
+The Windows build/protocol tests cover hover timing, text editing, status
+parsing and window settings. Windows visual validation of the actual controls,
+restored placement and live retail status remains necessary.

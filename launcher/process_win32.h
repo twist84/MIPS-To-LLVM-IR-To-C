@@ -1,5 +1,7 @@
 #pragma once
 
+#include "window_settings.h"
+
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -8,6 +10,8 @@
 namespace launcher
 {
     unsigned long process_id();
+    std::optional<s_window_placement> get_window_placement(void* window_handle);
+    bool restore_window_placement(void* window_handle, const s_window_placement& saved);
     std::optional<std::string> browse_path(void* parent_handle, bool directory,
                                            const std::string& initial);
     bool replace_file(const std::filesystem::path& temporary,

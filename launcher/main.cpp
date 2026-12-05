@@ -219,6 +219,13 @@ namespace
                 if (const auto saved = launcher::read_settings(stream))
                 {
                     apply_settings(*saved);
+                    if (const auto placement = launcher::restore_window_settings(*saved))
+                    {
+                        if (!launcher::restore_window_placement(GetWindowHandle(), *placement))
+                        {
+                            trace("Saved window placement could not be restored.");
+                        }
+                    }
                 }
                 else
                 {
@@ -1405,6 +1412,10 @@ namespace
                 {"patch_mode", patch_modes[m_patch_mode]}, {"prepare_missing", std::to_string(m_prepare_missing)},
                 {"embed", std::to_string(m_embed)}};
             settings.insert(m_runtime_options.begin(), m_runtime_options.end());
+            if (const auto placement = launcher::get_window_placement(GetWindowHandle()))
+            {
+                launcher::save_window_settings(settings, *placement);
+            }
             settings.emplace("direct_tool", std::to_string(m_direct_tool));
             for (std::size_t i = 0; i < m_direct_args.size(); ++i)
             {

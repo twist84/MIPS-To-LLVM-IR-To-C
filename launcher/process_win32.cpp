@@ -107,6 +107,37 @@ namespace launcher
         return std::filesystem::path(directory) / L"Fonts";
     }
 
+    std::optional<s_window_placement> get_window_placement(void* window_handle)
+    {
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        if (!GetWindowPlacement(static_cast<HWND>(window_handle), &placement))
+        {
+            return std::nullopt;
+        }
+        const auto& rect = placement.rcNormalPosition;
+        return s_window_placement{static_cast<int>(rect.left), static_cast<int>(rect.top),
+            static_cast<int>(rect.right - rect.left), static_cast<int>(rect.bottom - rect.top),
+            placement.showCmd == SW_SHOWMAXIMIZED || (placement.flags & WPF_RESTORETOMAXIMIZED) != 0};
+    }
+
+    bool restore_window_placement(void* window_handle, const s_window_placement& saved)
+    {
+        const auto handle = static_cast<HWND>(window_handle);
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        if (!GetWindowPlacement(handle, &placement))
+        {
+            return false;
+        }
+        // WINDOWPLACEMENT uses workspace coordinates. Windows adjusts an
+        // off-screen normal rectangle when the display configuration changes.
+        placement.flags = 0;
+        placement.showCmd = saved.maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+        placement.rcNormalPosition = {saved.x, saved.y, saved.x + saved.width, saved.y + saved.height};
+        return SetWindowPlacement(handle, &placement) != FALSE;
+    }
+
     unsigned long process_id()
     {
         return GetCurrentProcessId();
