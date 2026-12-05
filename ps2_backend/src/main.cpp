@@ -17,7 +17,7 @@ namespace
         if constexpr (std::is_same_v<Char, wchar_t>)
         {
             const auto utf8 = std::filesystem::path(value).u8string();
-            return std::string(utf8.begin(), utf8.end());
+            return std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size());
         }
         else
         {

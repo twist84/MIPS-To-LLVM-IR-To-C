@@ -100,6 +100,10 @@ namespace ps2_backend
         std::uint64_t decimal(std::string_view value, std::uint64_t minimum,
                               std::uint64_t maximum)
         {
+            if (value.empty())
+            {
+                throw std::runtime_error("empty decimal value");
+            }
             std::uint64_t number{};
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), number);
             if (value.empty() || parsed.ec != std::errc{} ||
@@ -137,6 +141,10 @@ namespace ps2_backend
                 value.find_first_not_of('0') != value.npos)
             {
                 throw std::runtime_error("ambiguous leading zero in guest address");
+            }
+            if (value.empty())
+            {
+                throw std::runtime_error("empty guest number");
             }
             std::uint32_t number{};
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), number, base);

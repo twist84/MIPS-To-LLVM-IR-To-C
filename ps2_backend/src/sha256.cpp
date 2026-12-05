@@ -138,7 +138,7 @@ namespace ps2_backend
         }
         m_finished = true;
         m_block[m_pending++] = 0x80;
-        std::fill(m_block.begin() + static_cast<std::ptrdiff_t>(m_pending), m_block.end(), 0);
+        std::fill(m_block.begin() + static_cast<std::ptrdiff_t>(m_pending), m_block.end(), std::uint8_t{0});
         if (m_pending > 56)
         {
             compress(m_block.data());
