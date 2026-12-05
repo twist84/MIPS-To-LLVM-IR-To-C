@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from ps2_direct_options import TOOL_OPTIONS, tool_arguments
-from ps2_patch_catalogue import (incompatible_video_groups, inspect_catalogue,
+from ps2_patch_catalogue import (CONSOLIDATED_VIDEO_GROUPS, incompatible_video_groups, inspect_catalogue,
                                  preview_selection, sanitize_selections)
 from r5900_layout import game_directory, game_runtime_dir
 from resolve_ps2_boot import resolve_boot_elf
@@ -2346,7 +2346,9 @@ class Launcher(ttk.Frame):
                                             if arg.startswith("--group=")]
                 mixed = any(row["kind"] == "mixed" and row["name"] in self.patch_run_selection
                             for row in self.patch_catalogue.groups)
-                if (not mixed and self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
+                restart_only = mixed or any(name in CONSOLIDATED_VIDEO_GROUPS
+                                            for name in self.patch_run_selection)
+                if (not restart_only and self.patch_launch_mode.get() in HYBRID_PATCH_MODES and
                         int(self.hybrid_discovery.get()) == 0 and
                         not self.hybrid_toggle.get().strip() and
                         not self.hybrid_data_toggle.get().strip()):

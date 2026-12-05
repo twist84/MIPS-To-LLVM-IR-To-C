@@ -54,6 +54,60 @@ def owner_inventory(metadata):
     return owners, all_blocks, all_words
 
 
+# Retail SDBZ HUD/scouter/gauge data proven by the audited patch tables.
+# The retail ELF has one WAX load section, so neither segment flags nor
+# absence of a known code owner alone establish that a word is data.
+# Bind the explicit mapped data addresses and original values to the ELF.
+SDBZ_DATA_ELF_SHA256 = "1b213a85a2c305dc0f893c007a502c93e0851d1bb7db6164f9e0b72adb074a16"
+SDBZ_FILE_DATA_WORDS = dict(
+    (int(address, 16), int(word, 16))
+    for address, word in (item.split(":") for item in """
+    004939A0:41B80000 004939A8:00000000
+    0049CFC0:009B00C0 0049CFC4:00510076 0049CFC8:013E002C
+    0049CFCC:01880163 0049CFD0:01D201AD 0049CFE0:00530079
+    0049CFE4:0009002E 0049CFE8:01AC0187 0049CFEC:01F601D1
+    0049CFF0:00530078 0049CFF4:0009002E 0049D000:41915555
+    0049D004:41C2AAAB 0049D008:41F40000 0049D00C:4212AAAB
+    0049D010:41915555 0049D014:41C2AAAB 0049D018:41F40000
+    0049D01C:4212AAAB 0049D020:42EE0000 0049D024:42A40000
+    0049D028:42340000 0049D02C:41000000 0049D030:438D0000
+    0049D034:438D0000 0049D038:438D0000 0049D03C:438D0000
+    0049D040:40E80000 0049D044:41190000 0049D048:413F0000
+    0049D04C:41650000 0049D060:007E00AC 0049D064:01270051
+    0049D068:01820154 0049D6B8:00BF00CD 0049D6BC:012600B1
+    0049D6C0:01420134 004FCE68:40400000 004FCE6C:43720000
+    004FCE88:40C00000 004FCE8C:43780000 004FD410:01260010
+    004FD414:01270011 004FD418:01EF00D9 004FD420:40140000
+    004FD428:43420000 004FD42C:438D0000 004FD434:01260050
+    004FD438:01270051 004FD43C:01AF00D9 004FD440:00AB007D
+    004FD444:01810153 004FD448:012600D9 004FD450:429E0000
+    004FD454:43928000 004FD45C:01B30000 004FD460:01000000
+    """.split())
+)
+
+
+def certified_file_data(receipt, inventory):
+    """Only known retail data words, authenticated against the full AOT inventory."""
+    if receipt.get("original_elf", {}).get("sha256") != SDBZ_DATA_ELF_SHA256:
+        return set()
+    _, all_blocks, all_words = inventory
+    masks = {int(span["address"], 0): int(span["byte_mask"], 0)
+             for span in receipt.get("executable_spans", ())}
+    result = set()
+    for row in receipt["writes"]:
+        pc = int(row["address"], 0)
+        if pc not in SDBZ_FILE_DATA_WORDS:
+            continue
+        if (row["timing"] != 1 or row["status"] != "file_backed" or
+                row.get("executable") is not True or
+                masks.get(pc) != 0xffffffff or
+                int(row["old_word"], 0) != SDBZ_FILE_DATA_WORDS[pc] or
+                pc in all_words or pc in all_blocks):
+            raise ValueError(f"retail file-backed data word 0x{pc:08X} fails identity or code ownership")
+        result.add(pc)
+    return result
+
+
 def replacement_owners(metadata, receipt, *, inventory=None, allow_injected=False,
                        certified_missing=()):
     writes = receipt["writes"]
@@ -502,7 +556,12 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
     if not receipt['writes'] or any(row['timing'] not in (0, 1) or row['status'] != 'file_backed' or
                                     row.get('executable') is not True for row in receipt['writes']):
         raise ValueError('only file-backed timing-0/1 executable patches supported')
-    rows = {int(row["address"], 0): row for row in receipt["writes"]}
+    file_data = certified_file_data(receipt, inventory)
+    if file_data and not allow_injected:
+        raise ValueError("file-backed data selections require restart-only Hybrid JIT")
+    code_receipt = dict(receipt, writes=[row for row in receipt["writes"]
+                                       if int(row["address"], 0) not in file_data])
+    rows = {int(row["address"], 0): row for row in code_receipt["writes"]}
     changed = {pc for pc, row in rows.items() if int(row["old_word"], 0) != int(row["new_word"], 0)}
     wrappers = wrapper_candidates(rows, inventory, changed) if allow_injected else {}
     folder.mkdir()
@@ -510,9 +569,9 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
     image.write_bytes(projected)
     if identity(projected) != receipt["projected_elf"]:
         raise ValueError("projected ELF identity differs")
-    pairs, certified = (stage_table_cases(folder, original, projected, receipt, inventory, recomp, run, lift_cache)
+    pairs, certified = (stage_table_cases(folder, original, projected, code_receipt, inventory, recomp, run, lift_cache)
                         if allow_jump_tables else ([], set()))
-    owners = replacement_owners(metadata, receipt, inventory=inventory, allow_injected=allow_injected,
+    owners = replacement_owners(metadata, code_receipt, inventory=inventory, allow_injected=allow_injected,
                                 certified_missing=certified)
     if len(owners) + len(wrappers) + len(pairs) > 128:
         raise ValueError("replacement owner budget exceeded")
@@ -531,6 +590,9 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
 
     def append(record, original_owner, new_blocks, original_record=None):
         blocks = set(record["blocks"])
+        if any(pc in file_data for arm in (record, original_record or {})
+               for pc, _ in arm.get("words", ())):
+            raise ValueError("file-backed data overlaps lifted instruction ownership")
         if published & blocks:
             raise ValueError("patch dispatch additions overlap")
         published.update(blocks)
@@ -561,11 +623,12 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
                          ", ".join(f"0x{pc:08x}" for pc in sorted(changed - covered)))
     records.sort(key=lambda record: record["entry"])
     certify_boot_owners(receipt, records)
-    expanded = any(record["new_blocks"] for record in records)
-    # V1 remains the normal exact-owner gate. V2 carries explicit new
-    # dispatch PCs and never exports the existing callee's wrapper cases.
+    expanded = bool(file_data) or any(record["new_blocks"] for record in records)
+    # V1 retains exact owners; V2/V3 carry new/paired dispatch entries.
+    # V4 also declares disjoint authenticated file-backed data words.
     paired = any("original_pair" in record for record in records)
-    magic = "EE_PATCH_JIT_V3" if paired else "EE_PATCH_JIT_V2" if expanded else "EE_PATCH_JIT_V1"
+    magic = ("EE_PATCH_JIT_V4" if file_data else "EE_PATCH_JIT_V3" if paired else
+             "EE_PATCH_JIT_V2" if expanded else "EE_PATCH_JIT_V1")
     body = magic + "\n" + str(len(records)) + "\n"
     for record in records:
         body += str(record["entry"])
@@ -573,16 +636,18 @@ def stage_replacements(folder, projected, receipt, metadata, recomp, run, *, all
             new = record["new_blocks"]
             body += f" {record['original_owner']} {len(new)}"
             body += "".join(f" {pc}" for pc in new)
-            if paired:
+            if paired or file_data:
                 body += f" {int('original_pair' in record)}"
         body += "\n"
+    if file_data:
+        body += str(len(file_data)) + "\n" + "".join(f"{pc}\n" for pc in sorted(file_data))
     (folder / "inventory.txt").write_text(body, encoding="ascii", newline="\n")
     masks = {int(span["address"], 0): int(span["byte_mask"], 0)
              for span in receipt["executable_spans"]}
     timed = any(row["timing"] == 0 for row in receipt["writes"])
     (folder / "vsync.txt").write_text(
         ("ps2-executable-vsync-v3\n" if timed else "ps2-executable-vsync-v2\n") +
-        str(len(rows)) + "\n" +
+        str(len(receipt["writes"])) + "\n" +
         "".join(f"{int(row['address'], 0):08x} {int(row['old_word'], 0):08x} "
                 f"{int(row['new_word'], 0):08x} {masks[int(row['address'], 0)]:08x}" +
                 (f" {row['timing']}" if timed else "") + "\n"
@@ -896,7 +961,8 @@ def discovery_input_hashes(required, optional=()):
 
 
 def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_path,
-                        metadata, records, journal, run, validate, *, validate_final=None, timeout_seconds=3600):
+                        metadata, records, journal, run, validate, *, validate_final=None, timeout_seconds=3600,
+                        reserved_data=()):
     """Use the same zero-dispatch protocol, but never admit a patched owner.
 
     Keep this supervisor separate from run_game's translation receipt inputs.
@@ -907,7 +973,7 @@ def run_patch_discovery(command, env, directory, limit, recomp, elf, metadata_pa
     if not 1 <= limit <= 128:
         raise ValueError("invalid ordinary discovery budget")
     directory.mkdir()
-    reserved = patch_reserved_words(records)
+    reserved = patch_reserved_words(records) | set(reserved_data)
     existing = run_game.covered_pcs(metadata) | reserved
     pending, owned = {}, set()
     sequence, admitted, requested = 1, 0, 0
@@ -1297,6 +1363,10 @@ def main():
             recomp_hash = shared_ir.digest(recomp)
             addresses = [row["address"] for row in receipt["writes"]]
             metadata, hashes, _ = production_inventory(elf, game, sources, recomp_hash, addresses)
+            file_data = certified_file_data(receipt, owner_inventory(metadata))
+            if file_data and (not args.allow_injected or args.use_overlay or args.build_overlay or
+                              args.live_control_kind or args.toggle_field or args.data_toggle_field):
+                raise ValueError("file-backed data selections require restart-only Hybrid JIT")
             # Refuse unsafe RAM groups before any expensive case lifting.
             initial_data_plan = combined_data_plan(data, patch, args.group, args.data_group,
                                                    metadata, [], partition_mixed=args.partition_mixed)
@@ -1348,6 +1418,8 @@ def main():
                                                  allow_jump_tables=args.allow_jump_tables,
                                                  lift_cache=lift_cache)
                 certify_boot_owners(receipt, records)
+                if file_data & patch_reserved_words(records):
+                    raise ValueError("file-backed data overlaps staged executable ownership")
                 certify_toggle_fields([2] if args.live_control_kind == "executable" else
                                       args.toggle_field, receipt, records)
                 data_plan = combined_data_plan(data, patch, args.group, args.data_group, metadata, records,
@@ -1442,6 +1514,7 @@ def main():
                                   "sparse_aot_overlay": overlay,
                                   "data_groups": args.data_group,
                                   "mixed_groups": mixed_groups,
+                                  "file_backed_data_words": [f"0x{pc:08X}" for pc in sorted(file_data)],
                                   "data_plan_sha256": hashlib.sha256(data_plan).hexdigest() if data_plan else None,
                                   "ordinary_discovery_budget": args.discover_misses,
                                   "live_control_kind": args.live_control_kind,
@@ -1514,7 +1587,8 @@ def main():
                                                    args.discover_misses, recomp, elf,
                                                    shared_ir.ir_directory(work) / "ee_functions.json",
                                                    metadata, records, journal, run, validate,
-                                                   validate_final=validate_final)
+                                                   validate_final=validate_final,
+                                                   reserved_data=file_data)
                     else:
                         code = subprocess.run(command, env=env, check=False).returncode
                     print(f"EE patch JIT process exit: {code}", flush=True)

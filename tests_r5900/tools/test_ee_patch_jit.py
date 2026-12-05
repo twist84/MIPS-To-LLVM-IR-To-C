@@ -264,6 +264,34 @@ class PatchJitTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unowned"):
             replacement_owners(metadata, modified, allow_injected=True)
 
+    def test_certified_file_backed_data(self):
+        from prepare_ee_patch_jit import (certified_file_data, owner_inventory,
+                                          SDBZ_DATA_ELF_SHA256, SDBZ_FILE_DATA_WORDS)
+        inventory = owner_inventory({"function_count": 1, "functions": [
+            function(0x1000, [0x1000, 0x1004], [0x1000])]})
+        pc = 0x004FD410
+        receipt = {"original_elf": {"sha256": SDBZ_DATA_ELF_SHA256},
+                   "writes": [{"address": hex(pc), "timing": 1, "status": "file_backed",
+                               "executable": True, "old_word": hex(SDBZ_FILE_DATA_WORDS[pc]),
+                               "new_word": "0x0166FFD0"}],
+                   "executable_spans": [{"address": hex(pc), "byte_mask": "0xffffffff"}]}
+        self.assertEqual(certified_file_data(receipt, inventory), {pc})
+        changed = copy.deepcopy(receipt)
+        changed["original_elf"]["sha256"] = "a" * 64
+        self.assertEqual(certified_file_data(changed, inventory), set())
+        changed = copy.deepcopy(receipt)
+        changed["writes"][0]["timing"] = 0
+        with self.assertRaisesRegex(ValueError, "identity or code ownership"):
+            certified_file_data(changed, inventory)
+        changed = copy.deepcopy(receipt)
+        changed["writes"][0]["old_word"] = "0x0"
+        with self.assertRaisesRegex(ValueError, "identity or code ownership"):
+            certified_file_data(changed, inventory)
+        owned = owner_inventory({"function_count": 1, "functions": [
+            function(pc, [pc], [pc])]})
+        with self.assertRaisesRegex(ValueError, "identity or code ownership"):
+            certified_file_data(receipt, owned)
+
     def test_shared_conditional_font_wrapper(self):
         from prepare_ee_patch_jit import certify_wrapper, owner_inventory, wrapper_candidates
         inventory = owner_inventory({"function_count": 3, "functions": [
