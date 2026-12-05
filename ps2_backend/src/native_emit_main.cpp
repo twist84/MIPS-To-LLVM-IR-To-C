@@ -118,7 +118,7 @@ namespace
                     argv[8], parse_number(argv[9], 5), argv[10],
                     std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
                     argv[12], parse_number(argv[13], 1000000000u),
-                    parse_number(argv[14], 86400000u), argc == 17 ? parse_number(argv[15], 1) : 0,
+                    parse_number(argv[14], 86400000u), argc == 17 ? parse_number(argv[15], 128) : 0,
                     argc == 17 ? parse_number(argv[16], 64) : 1).dump() << '\n';
                 return std::cout ? 0 : 1;
             }

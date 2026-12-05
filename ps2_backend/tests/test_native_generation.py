@@ -267,6 +267,76 @@ def main():
             assert actual[key] == reports[1][1][key], key
         assert (miss_cache / "native-active.json").read_bytes() == pointer
         assert {p.relative_to(base).as_posix(): digest(p) for p in base.rglob("*") if p.is_file()} == base_hashes
+        # Two independent callees. The second replacement must retain
+        # the first callee and reuse both already-compiled guest objects.
+        multi = root / "multi.elf"
+        make_call_elf(multi)
+        image = bytearray(multi.read_bytes())
+        for offset, word in ((0x110, 0x0c04000e), (0x114, 0),
+                             (0x118, 0x00000008), (0x11c, 0),
+                             (0x130, 0x03e00008), (0x134, 0x24020007),
+                             (0x138, 0x03e00008), (0x13c, 0x24420009)):
+            struct.pack_into("<I", image, offset, word)
+        multi.write_bytes(image)
+        multi_work = root / "multi-ee"
+        multi_ir = multi_work / "ir"
+        run([recomp, multi, multi_ir, "--function=0x00100008"])
+        multi_meta = multi_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(multi_meta, multi)
+        multi_map = json.loads(multi_meta.read_text())
+        multi_hashes = {fn["ir_path"]: digest(multi_ir / fn["ir_path"]) for fn in multi_map["functions"]}
+        shared_ee_ir.publish(multi_meta, run_game.ir_generation_inputs(multi, source), multi_hashes)
+        multi_original = {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()}
+        multi_cache = root / "multi-cache"
+        multi_cache.mkdir()
+        multi_base = multi_cache / "generation-base"
+        run([cli, "prepare-generation", multi, multi_meta, recomp, source, tools, compiler, multi_base, 2, 2])
+        run([cli, "activate-generation", multi, multi_meta, recomp, source, tools, compiler,
+             multi_cache, 2, multi_base.name, digest(multi_base / "generation.json")])
+        multi_pointer = (multi_cache / "native-active.json").read_bytes()
+        multi_args = [cli, "run-active-live", multi, multi_meta, recomp, source, tools, compiler,
+                      multi_cache, 2, runner, digest(runner)]
+        multi_live = root / "multi-live"
+        multi_receipt = json.loads(run([*multi_args, multi_live, 16, 120000, 2, 2]))
+        assert multi_receipt["replacement_responses"] == 2 and not multi_receipt["timed_out"]
+        assert not multi_receipt["expansion_budget_reached"]
+        chain = multi_receipt["replacement_chain"]
+        assert [row["receipt"]["pc"] for row in chain] == [0x00100030, 0x00100038]
+        assert [row["receipt"]["reused_guest_objects"] for row in chain] == [1, 2]
+        assert [row["receipt"]["reused_runtime_objects"] for row in chain] == [7, 7]
+        assert chain[0]["receipt"]["previous_replacement_sha256"] is None
+        assert chain[1]["receipt"]["previous_replacement_sha256"] == chain[0]["sha256"]
+        for row in chain:
+            assert digest(multi_live / row["directory"] / "replacement.json") == row["sha256"]
+        log = (multi_live / "runner.log").read_text(errors="replace")
+        assert log.count("EE ELF entry") == 1 and log.count("(no replay)") == 2, log
+        multi_oracle = root / "multi-oracle"
+        shutil.copytree(multi_work, multi_oracle)
+        multi_oracle_meta = multi_oracle / "ir/ee_functions.json"
+        with shared_ee_ir.ir_lock(multi_oracle):
+            for pc in (0x00100030, 0x00100038):
+                assert len(run_game.batch_append_functions(recomp, multi, multi_oracle, multi_oracle_meta, [pc])) == 1
+        multi_full = root / "multi-full"
+        full_receipt = json.loads(run([cli, "prepare-generation", multi, multi_oracle_meta, recomp,
+                                       source, tools, compiler, multi_full, 2, 2]))
+        full_report = root / "multi-full-report.json"
+        direct_result = subprocess.run([str(runner), str(multi), str(multi_full / full_receipt["library"]),
+             "--max-dispatches=16", "--memcard-discard-writes", f"--report={full_report}"], cwd=root,
+             env=env, capture_output=True, timeout=120)
+        assert full_report.is_file(), direct_result.stderr
+        expected = json.loads(full_report.read_text())
+        actual = json.loads((multi_live / "runner-report.json").read_text())
+        assert multi_receipt["exit_code"] == direct_result.returncode
+        assert actual["dispatches"] == expected["dispatches"] == 5
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        limited = root / "multi-limited"
+        limited_receipt = json.loads(run([*multi_args, limited, 16, 120000, 1, 2]))
+        assert limited_receipt["replacement_responses"] == 1 and limited_receipt["expansion_budget_reached"]
+        assert (limited / "hot-expand/response-2.txt").read_bytes() == b"2\nSTOP\n"
+        assert (multi_cache / "native-active.json").read_bytes() == multi_pointer
+        assert {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()} == multi_original
         link_miss(replacement, ok=False)
         stage_call(stage, "0x00100030", ok=False)
         assert {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()} == original_files

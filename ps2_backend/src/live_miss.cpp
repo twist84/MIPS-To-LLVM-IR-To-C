@@ -108,10 +108,46 @@ namespace ps2_backend
         }
     }
 
+    t_json verify_live_prefix(const s_live_prefix& prefix, const t_json& baseline)
+    {
+        const auto meta_hash = digest_regular_file(prefix.metadata).sha256;
+        const auto meta = read_manifest(prefix.metadata);
+        const auto& functions = json_array(meta.at("functions"));
+        require(prefix.inputs.at("metadata_sha256") == meta_hash &&
+            prefix.inputs.at("map_sha256") == hash_text(canonical_json(meta)) &&
+            functions.size() == prefix.paths.size() &&
+            functions.size() == prefix.inputs.at("ir_hashes").size() &&
+            json_unsigned(meta.at("function_count")) == functions.size(),
+            "live prefix metadata differs");
+        auto identity = baseline;
+        identity["metadata_sha256"] = meta_hash;
+        identity["map_sha256"] = prefix.inputs.at("map_sha256");
+        identity["ir_hashes"] = prefix.inputs.at("ir_hashes");
+        require(identity == prefix.inputs, "live prefix source identity differs");
+        for (const auto& [name, hash] : json_object(baseline.at("ir_hashes")))
+        {
+            require(identity.at("ir_hashes").at(name) == hash, "live prefix lost baseline IR");
+        }
+        std::set<std::string> names;
+        for (const auto& fn : functions)
+        {
+            const auto& name = json_text(fn.at("ir_path"));
+            const auto leaf = from_utf8(name);
+            require(leaf == leaf.filename() && leaf.extension() == ".ll" &&
+                names.insert(name).second, "invalid live prefix module name");
+            const auto& path = prefix.paths.at(name);
+            require(path.is_absolute() && path.filename() == leaf &&
+                identity.at("ir_hashes").at(name) == digest_regular_file(path).sha256,
+                "live prefix IR differs");
+        }
+        require(digest_regular_file(prefix.metadata).sha256 == meta_hash, "live prefix map changed");
+        return identity;
+    }
+
     t_json stage_live_miss(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
-        const std::filesystem::path& output, std::uint32_t pc)
+        const std::filesystem::path& output, std::uint32_t pc, const s_live_prefix* prefix)
     {
         const auto executable = std::filesystem::absolute(elf).lexically_normal();
         const auto meta_path = std::filesystem::absolute(metadata).lexically_normal();
@@ -119,13 +155,14 @@ namespace ps2_backend
         const auto dest = std::filesystem::absolute(output).lexically_normal();
         const auto identity = [&]()
         {
-            return verify_shared_source(executable, meta_path,
+            const auto baseline = verify_shared_source(executable, meta_path,
                 translation_sources(executable, recomp, source, tools, false));
+            return prefix == nullptr ? baseline : verify_live_prefix(*prefix, baseline);
         };
         const auto before = identity();
         const auto mapping = load_segments(read_elf_bytes(executable));
         require(executable_pc(mapping, pc), "cache miss is not a file-backed executable PC");
-        auto merged = read_manifest(meta_path);
+        auto merged = read_manifest(prefix == nullptr ? meta_path : prefix->metadata);
         const auto original = merged;
         std::set<std::uint32_t> owned;
         std::set<std::string> symbols;

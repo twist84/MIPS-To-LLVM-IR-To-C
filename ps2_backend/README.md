@@ -366,3 +366,17 @@ native generation. No persistent IR/provenance or active pointer changes.
 Timeouts are checked between polling callbacks, so synchronous compiler work
 can extend the configured wall-clock limit. Multi-miss chaining, durable
 publication and explicit admission acknowledgements remain pending.
+
+## B7c-c2: cumulative live replacement chain
+
+run-active-live accepts 0..128 misses. Session-local cumulative metadata and
+explicit IR paths carry prior discoveries forward without duplicating or
+modifying the original shared IR. Each new link reuses the immediate preceding
+batch and runtime objects and binds its predecessor's receipt digest. The
+original generation remains the source-provenance anchor. Final session
+receipts include the complete replacement chain. A real two-callee fixture
+checks two successive no-replay resumes, guest-object reuse of one then two
+objects, full-generation architectural parity and STOP on budget exhaustion.
+Durable append publication remains separate. Full replacement libraries and
+verified object copies are retained for diagnostics; this is not yet sparse
+live-overlay linking or a production cache admission mechanism.

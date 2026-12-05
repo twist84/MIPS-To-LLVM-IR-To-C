@@ -255,12 +255,21 @@ namespace ps2_backend
             compiler, emitter, cache, profile, candidate);
     }
 
+    struct s_replacement_prefix
+    {
+        s_live_prefix ir;
+        std::filesystem::path directory;
+        t_json receipt;
+        std::string receipt_sha256;
+    };
+
     static t_json link_staged_miss_locked(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& directory, unsigned profile, const std::filesystem::path& staged,
-        std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers)
+        std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers,
+        const s_replacement_prefix* previous = nullptr)
     {
         require(workers >= 1 && workers <= 64, "invalid replacement worker count");
         const auto cache = std::filesystem::absolute(directory).lexically_normal();
@@ -269,8 +278,35 @@ namespace ps2_backend
         const auto selection = select_native_generation_locked(elf, metadata, recompiler,
             source, tools, compiler, emitter, cache, profile, {});
         const auto& pointer = selection.at("pointer");
-        const auto base = cache / from_utf8(json_text(pointer.at("generation")));
-        const auto prior = read_manifest(base / "generation.json");
+        const auto generation = cache / from_utf8(json_text(pointer.at("generation")));
+        const auto initial = read_manifest(generation / "generation.json");
+        const auto base = previous == nullptr ? generation : previous->directory;
+        auto prior = initial;
+        const auto verify_previous = [&]()
+        {
+            if (previous != nullptr)
+            {
+                require(digest_regular_file(base / "replacement.json").sha256 == previous->receipt_sha256 &&
+                    read_manifest(base / "replacement.json") == previous->receipt &&
+                    previous->receipt.at("base_generation_sha256") == pointer.at("generation_sha256") &&
+                    previous->receipt.at("ir_hashes") == previous->ir.inputs.at("ir_hashes") &&
+                    previous->receipt.at("merged_metadata_sha256") == previous->ir.inputs.at("metadata_sha256"),
+                    "previous replacement identity differs");
+                (void)verify_live_prefix(previous->ir, initial.at("inputs"));
+                verify_digest(base / from_utf8(json_text(previous->receipt.at("library"))),
+                    previous->receipt.at("library_sha256"), previous->receipt.at("library_size"));
+                require(previous->receipt.at("batch_sha256") == digest_regular_file(base / "batch/native-batch.json").sha256 &&
+                    previous->receipt.at("link_sha256") == digest_regular_file(base / "link/native-link.json").sha256,
+                    "previous replacement subreceipt differs");
+            }
+        };
+        verify_previous();
+        if (previous != nullptr)
+        {
+            prior["inputs"] = previous->ir.inputs;
+            prior["batch_sha256"] = previous->receipt.at("batch_sha256");
+            prior["link_sha256"] = previous->receipt.at("link_sha256");
+        }
         const auto stage = std::filesystem::absolute(staged).lexically_normal();
         const auto marker = stage / "staged-miss.json";
         require(valid_sha256(stage_sha256) &&
@@ -288,7 +324,7 @@ namespace ps2_backend
         map_hash.update(std::span<const std::uint8_t>(
             reinterpret_cast<const std::uint8_t*>(canonical.data()), canonical.size()));
         require(miss.at("merged_map_sha256") == map_hash.finish(), "merged map digest differs");
-        const auto original = read_manifest(metadata);
+        const auto original = read_manifest(previous == nullptr ? metadata : previous->ir.metadata);
         const auto& old_functions = json_array(original.at("functions"));
         const auto& new_functions = json_array(merged.at("functions"));
         require(new_functions.size() == old_functions.size() + 1 &&
@@ -318,7 +354,7 @@ namespace ps2_backend
             const auto& key = json_text(fn.at("ir_path"));
             const auto leaf = from_utf8(key);
             require(leaf == leaf.filename() && leaf.extension() == ".ll", "invalid IR basename");
-            const auto path = key == filename ? module : ir / leaf;
+            const auto path = key == filename ? module : previous == nullptr ? ir / leaf : previous->ir.paths.at(key);
             require(paths.emplace(key, path).second &&
                 hashes.at(key) == digest_regular_file(path).sha256, "staged IR inventory differs");
             manifest.push_back(utf8(path));
@@ -360,9 +396,12 @@ namespace ps2_backend
                 digest_regular_file(batch_dir / "native-batch.json").sha256 == batch_hash &&
                 digest_regular_file(link_dir / "native-link.json").sha256 == link_hash,
                 "replacement inputs changed");
+            verify_previous();
             verify_digest(module, miss.at("new_module_sha256"), miss.at("new_module_size"));
             const t_json receipt{{"schema", "ps2-native-staged-replacement-v1"}, {"complete", true},
                 {"base_generation_sha256", pointer.at("generation_sha256")},
+                {"previous_replacement_sha256", previous == nullptr ? t_json(nullptr) : t_json(previous->receipt_sha256)},
+                {"merged_map_sha256", miss.at("merged_map_sha256")},
                 {"staged_miss_sha256", stage_sha256}, {"pc", miss.at("pc")},
                 {"merged_metadata_sha256", merged_hash}, {"ir_hashes", hashes},
                 {"batch_sha256", batch_hash}, {"link_sha256", link_hash},
@@ -395,7 +434,7 @@ namespace ps2_backend
         const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
         unsigned miss_budget, unsigned workers)
     {
-        require(miss_budget <= 1 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
+        require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
         require(max_dispatches > 0 && max_dispatches <= 1000000000u &&
             timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
         const auto executable = std::filesystem::absolute(runner).lexically_normal();
@@ -437,6 +476,7 @@ namespace ps2_backend
         t_json replacement = nullptr;
         std::filesystem::path replacement_dir;
         std::string replacement_hash;
+        std::vector<s_replacement_prefix> chain;
         unsigned sequence = 1;
         unsigned responses = 0;
         bool budget_reached = false;
@@ -487,17 +527,46 @@ namespace ps2_backend
                 if (responses < miss_budget)
                 {
                     const auto stage = dest / ("miss-" + std::to_string(sequence));
-                    (void)stage_live_miss(executable_elf, metadata, recompiler, source, tools, stage, pc);
+                    const auto* previous = chain.empty() ? nullptr : &chain.back();
+                    const auto miss = stage_live_miss(executable_elf, metadata, recompiler, source,
+                        tools, stage, pc, previous == nullptr ? nullptr : &previous->ir);
                     const auto stage_hash = digest_regular_file(stage / "staged-miss.json").sha256;
                     replacement_dir = dest / ("replacement-" + std::to_string(sequence));
                     replacement = link_staged_miss_locked(executable_elf, metadata, recompiler,
                         source, tools, compiler, emitter, cache, profile, stage, stage_hash,
-                        replacement_dir, workers);
+                        replacement_dir, workers, previous);
                     replacement_hash = digest_regular_file(replacement_dir / "replacement.json").sha256;
                     const auto next_library = replacement_dir / from_utf8(json_text(replacement.at("library")));
                     verify_digest(next_library, replacement.at("library_sha256"), replacement.at("library_size"));
                     response = utf8(next_library);
                     require(response.find_first_of("\r\n") == response.npos, "invalid replacement response path");
+                    s_live_prefix prefix;
+                    prefix.metadata = stage / "merged-metadata.json";
+                    prefix.inputs = miss.at("base");
+                    prefix.inputs["metadata_sha256"] = miss.at("merged_metadata_sha256");
+                    prefix.inputs["map_sha256"] = miss.at("merged_map_sha256");
+                    prefix.inputs["ir_hashes"] = miss.at("ir_hashes");
+                    if (previous != nullptr)
+                    {
+                        prefix.paths = previous->ir.paths;
+                    }
+                    else
+                    {
+                        for (const auto& [name, hash] : json_object(miss.at("base").at("ir_hashes")))
+                        {
+                            (void)hash;
+                            prefix.paths.emplace(name, std::filesystem::absolute(metadata).lexically_normal().parent_path() / from_utf8(name));
+                        }
+                    }
+                    const auto module = stage / from_utf8(json_text(miss.at("new_module")));
+                    require(prefix.paths.emplace(utf8(module.filename()), module).second,
+                        "replacement path collides");
+                    // Use the original shared-source identity, not the
+                    // synthetic cumulative map as the provenance anchor.
+                    const auto baseline = verify_shared_source(executable_elf, metadata,
+                        translation_sources(executable_elf, recompiler, source, tools, false));
+                    (void)verify_live_prefix(prefix, baseline);
+                    chain.push_back({std::move(prefix), replacement_dir, replacement, replacement_hash});
                     ++responses;
                 }
                 else
@@ -521,12 +590,21 @@ namespace ps2_backend
             };
         }
         const auto result = supervise_process(request);
-        if (!replacement.is_null())
+        t_json replacement_chain = t_json::array();
+        if (!chain.empty())
         {
-            require(digest_regular_file(replacement_dir / "replacement.json").sha256 == replacement_hash,
-                "replacement receipt changed during execution");
-            verify_digest(replacement_dir / from_utf8(json_text(replacement.at("library"))),
-                replacement.at("library_sha256"), replacement.at("library_size"));
+            const auto baseline = verify_shared_source(executable_elf, metadata,
+                translation_sources(executable_elf, recompiler, source, tools, false));
+            for (const auto& item : chain)
+            {
+                require(digest_regular_file(item.directory / "replacement.json").sha256 == item.receipt_sha256,
+                    "replacement receipt changed during execution");
+                verify_digest(item.directory / from_utf8(json_text(item.receipt.at("library"))),
+                    item.receipt.at("library_sha256"), item.receipt.at("library_size"));
+                (void)verify_live_prefix(item.ir, baseline);
+                replacement_chain.push_back(t_json{{"directory", utf8(item.directory.filename())},
+                    {"sha256", item.receipt_sha256}, {"receipt", item.receipt}});
+            }
         }
         t_json stopped = nullptr;
         if (!result.timed_out && std::filesystem::exists(report))
@@ -556,6 +634,7 @@ namespace ps2_backend
             {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
             {"miss_budget", miss_budget}, {"replacement_responses", responses},
             {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
+            {"replacement_chain", replacement_chain},
             {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
             {"runtime_launch_allowed", false}};
         const auto temporary = dest / "session.json.tmp";
