@@ -8,6 +8,7 @@
 namespace launcher
 {
     unsigned long process_id();
+    std::filesystem::path windows_fonts_directory();
 
     class c_process
     {

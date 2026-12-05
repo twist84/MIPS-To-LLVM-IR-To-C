@@ -31,6 +31,17 @@ namespace launcher
         }
     }
 
+    std::filesystem::path windows_fonts_directory()
+    {
+        wchar_t directory[32768]{};
+        const UINT length = GetWindowsDirectoryW(directory, 32768u);
+        if (length == 0u || length >= 32768u)
+        {
+            return {};
+        }
+        return std::filesystem::path(directory) / L"Fonts";
+    }
+
     unsigned long process_id()
     {
         return GetCurrentProcessId();

@@ -1,6 +1,6 @@
 # Native raylib launcher — migration stage 1
 
-The optional C++23 launcher is a separate executable. The existing Tk launcher remains the default and is not removed. No new GUI library or dependency pin is introduced. When explicitly enabled, the existing raylib configuration enables basic shapes and the built-in font.
+The optional C++23 launcher is a separate executable. The existing Tk launcher remains the default and is not removed. No new GUI library or dependency pin is introduced. When explicitly enabled, the existing raylib configuration enables basic shapes, TrueType support and the built-in fallback font. It loads Segoe UI for controls and Consolas for logs from the local Windows Fonts directory (Arial and the raylib default are fallbacks). No font files are distributed.
 
 From the workspace root in a Windows developer command prompt, reconfigure the existing WebGPU/raylib build:
 

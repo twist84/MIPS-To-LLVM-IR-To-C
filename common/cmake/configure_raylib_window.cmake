@@ -58,8 +58,9 @@ function(mips_configure_raylib_window source binary)
         # Only the optional launcher needs raylib's basic shapes and font.
         # The game runner continues to render through native WebGPU.
         list(REMOVE_ITEM disabled_features SUPPORT_MODULE_RSHAPES SUPPORT_DEFAULT_FONT
-             SUPPORT_FONT_ATLAS_WHITE_REC)
-        foreach(feature IN ITEMS SUPPORT_MODULE_RSHAPES SUPPORT_DEFAULT_FONT SUPPORT_FONT_ATLAS_WHITE_REC)
+             SUPPORT_FONT_ATLAS_WHITE_REC SUPPORT_FILEFORMAT_TTF)
+        foreach(feature IN ITEMS SUPPORT_MODULE_RSHAPES SUPPORT_DEFAULT_FONT
+                                 SUPPORT_FONT_ATLAS_WHITE_REC SUPPORT_FILEFORMAT_TTF)
             set(${feature} ON CACHE BOOL "Native launcher UI support" FORCE)
         endforeach()
     endif()

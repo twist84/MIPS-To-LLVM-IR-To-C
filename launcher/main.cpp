@@ -20,15 +20,90 @@ namespace
     constexpr Color muted{160, 173, 189, 255};
     constexpr Color accent{65, 132, 224, 255};
 
+    Font ui_font{};
+    Font log_font{};
+
+    Font load_system_font(const std::filesystem::path& directory,
+                          const wchar_t* filename, Font fallback)
+    {
+        if (directory.empty())
+        {
+            return fallback;
+        }
+        const auto path = directory / filename;
+        std::error_code error;
+        const auto size = std::filesystem::file_size(path, error);
+        if (error || size == 0 || size > 32u * 1024u * 1024u)
+        {
+            return fallback;
+        }
+        std::vector<unsigned char> bytes(static_cast<std::size_t>(size));
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream.read(reinterpret_cast<char*>(bytes.data()),
+                         static_cast<std::streamsize>(bytes.size())))
+        {
+            return fallback;
+        }
+        // Rasterize at twice the normal control size for smooth filtering.
+        // Include Latin-1 and common UI punctuation in addition to ASCII.
+        std::vector<int> glyphs;
+        for (int cp = 32; cp <= 255; ++cp)
+        {
+            glyphs.push_back(cp);
+        }
+        glyphs.insert(glyphs.end(), {0x2013, 0x2014, 0x2018, 0x2019,
+                                    0x201c, 0x201d, 0x2022, 0x2026});
+        Font font = LoadFontFromMemory(".ttf", bytes.data(), static_cast<int>(bytes.size()),
+                                       32, glyphs.data(), static_cast<int>(glyphs.size()));
+        if (font.texture.id == 0 || font.texture.id == GetFontDefault().texture.id)
+        {
+            return fallback;
+        }
+        SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
+        return font;
+    }
+
+    void initialise_fonts()
+    {
+        const auto directory = launcher::windows_fonts_directory();
+        ui_font = load_system_font(directory, L"segoeui.ttf", GetFontDefault());
+        if (ui_font.texture.id == GetFontDefault().texture.id)
+        {
+            ui_font = load_system_font(directory, L"arial.ttf", GetFontDefault());
+        }
+        log_font = load_system_font(directory, L"consola.ttf", ui_font);
+    }
+
+    void release_fonts()
+    {
+        const auto default_id = GetFontDefault().texture.id;
+        if (log_font.texture.id != default_id && log_font.texture.id != ui_font.texture.id)
+        {
+            UnloadFont(log_font);
+        }
+        if (ui_font.texture.id != default_id)
+        {
+            UnloadFont(ui_font);
+        }
+    }
+
+    void draw_text(const char* text, int x, int y, int size, Color color)
+    {
+        DrawTextEx(ui_font, text, {static_cast<float>(x), static_cast<float>(y)},
+                   static_cast<float>(size), 0.0f, color);
+    }
+
     void clipped_text(const std::string& text, int x, int y, int width, int height,
-                      int size, Color color)
+                      int size, Color color, bool monospace = false)
     {
         if (width <= 0 || height <= 0)
         {
             return;
         }
         BeginScissorMode(x, y, width, height);
-        DrawText(text.c_str(), x, y, size, color);
+        DrawTextEx(monospace ? log_font : ui_font, text.c_str(),
+                   {static_cast<float>(x), static_cast<float>(y)},
+                   static_cast<float>(size), 0.0f, color);
         EndScissorMode();
     }
 
@@ -65,6 +140,7 @@ namespace
                     if (result)
                     {
                         m_tail.clear();
+                        m_log.clear();
                     }
                     m_refreshing = false;
                 }
@@ -77,8 +153,8 @@ namespace
             const int height = GetScreenHeight();
             const bool idle = !m_process.active();
             ClearBackground(background);
-            DrawText("Native PS2 Launcher", 20, 18, 26, ink);
-            DrawText("Raylib preview  |  separate game window", 20, 50, 16, muted);
+            draw_text("Native PS2 Launcher", 20, 18, 26, ink);
+            draw_text("Raylib preview  |  separate game window", 20, 50, 16, muted);
             const int input_width = width - 220;
             edit("Python", m_python, 0, 82, input_width, idle);
             edit("Disc directory", m_disc, 1, 116, input_width, idle);
@@ -119,7 +195,7 @@ namespace
             {
                 m_selected = -1;
             }
-            DrawText("Hybrid JIT: select one patch group", 348, 345, 16, muted);
+            draw_text("Hybrid JIT: select one patch group", 348, 345, 16, muted);
             const int table_top = 380;
             const int table_height = std::max(110, height - table_top - 230);
             const int visible = std::max(1, (table_height - 30) / 25);
@@ -132,10 +208,10 @@ namespace
             }
             m_scroll = std::clamp(m_scroll, 0, max_scroll);
             DrawRectangle(20, table_top, width - 40, table_height, panel);
-            DrawText("Group", 28, table_top + 6, 16, muted);
-            DrawText("Kind / writes", 365, table_top + 6, 16, muted);
-            DrawText("Aspect", 510, table_top + 6, 16, muted);
-            DrawText("Description", 590, table_top + 6, 16, muted);
+            draw_text("Group", 28, table_top + 6, 16, muted);
+            draw_text("Kind / writes", 365, table_top + 6, 16, muted);
+            draw_text("Aspect", 510, table_top + 6, 16, muted);
+            draw_text("Description", 590, table_top + 6, 16, muted);
             for (int i = m_scroll; i < std::min(group_count, m_scroll + visible); ++i)
             {
                 const auto& group = m_catalogue.groups[static_cast<std::size_t>(i)];
@@ -191,7 +267,7 @@ namespace
     private:
         void edit(const char* label, std::string& value, int id, int y, int width, bool enabled)
         {
-            DrawText(label, 20, y + 7, 16, muted);
+            draw_text(label, 20, y + 7, 16, muted);
             const Rectangle rect{190, static_cast<float>(y), static_cast<float>(width), 29};
             const bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
             if (enabled && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
@@ -310,6 +386,12 @@ namespace
                 return;
             }
             DrawRectangle(x, y, width, height, panel);
+            if (m_refreshing || m_log.empty())
+            {
+                draw_text(m_refreshing ? "Reading patch catalogue..." :
+                          "Game output will appear here after launch.", x + 6, y + 5, 14, muted);
+                return;
+            }
             if (GetTime() >= m_next_log)
             {
                 m_next_log = GetTime() + 0.25;
@@ -336,7 +418,7 @@ namespace
             for (int i = start; i < static_cast<int>(m_tail.size()); ++i)
             {
                 clipped_text(m_tail[static_cast<std::size_t>(i)], x + 6, y + 5 + (i - start) * 17,
-                             width - 12, 17, 14, muted);
+                             width - 12, 17, 14, muted, true);
             }
         }
 
@@ -377,6 +459,7 @@ int main()
     std::filesystem::create_directories("runtime");
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     InitWindow(1440, 900, "Native PS2 Launcher");
+    initialise_fonts();
     SetWindowMinSize(1000, 760);
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
@@ -395,6 +478,7 @@ int main()
         app.frame();
         EndDrawing();
     }
+    release_fonts();
     mips_raylib_close_window();
     return 0;
 }
