@@ -638,3 +638,19 @@ arms' exact plans and IR hashes and verifies both acknowledgements.
 Paired AOT overlay execution remains pending; the native path is ORC.
 The integration test uses the Python guarded-table fixture and compares
 both arms, plan tokens, V3 inventory and negative slot/CFG changes.
+
+
+### B7d-c3b: paired sparse AOT partitions
+
+The isolated sparse AOT overlay gate accepts the bounded paired JR-table
+certificate for nonzero unowned timing-1 immediate replacements. It
+still refuses zero-cave injection, file-backed data and combined RAM
+plans. Both paired arms are linked independently with dispatch metadata
+restricted to their certified new blocks. The original partition contains
+only paired roots, while the projected partition can also contain ordinary
+same-ownership replacements. Both use the existing SDK object emitter,
+runtime-object reuse and data-dispatch linker. The runner consumes the
+same V3 inventory and acknowledgement protocol as ORC. The receipt binds
+both library digests and original partition metadata/batch/link receipts.
+The fixture compares both arms' admission plans and bounded reports with
+ORC; sustained VBlank execution and retail qualification remain pending.

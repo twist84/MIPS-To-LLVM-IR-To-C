@@ -743,7 +743,7 @@ namespace ps2_backend
 
         s_code_patch prepare_code_patch(const std::filesystem::path& elf,
             const std::filesystem::path& metadata, const s_data_patch_selection& selection,
-            const std::filesystem::path& tools, bool allow_boot, bool allow_injected)
+            const std::filesystem::path& tools, bool allow_boot, bool allow_injected, bool allow_pairs)
         {
             require(!selection.groups.empty() && valid_sha256(selection.sha256), "explicit executable patch required");
             const auto catalogue = inspect_catalogue(elf, selection.directory);
@@ -784,7 +784,7 @@ namespace ps2_backend
             for (const auto& span : spans)
             {
                 require((span.write.timing == 1 || (allow_boot && span.write.timing == 0)) &&
-                    (owners.contains(span.write.address) || (allow_injected && span.write.timing == 1)),
+                    (owners.contains(span.write.address) || ((allow_injected || allow_pairs) && span.write.timing == 1)),
                     "executable patch requires owned instructions with supported timing");
                 timed = timed || span.write.timing == 0;
                 words.push_back(span.write);
@@ -808,8 +808,9 @@ namespace ps2_backend
                     file_data.insert(row.write.address);
                 }
                 require(owners.contains(row.write.address) || file_data.contains(row.write.address) ||
-                    (allow_injected && row.write.timing == 1),
-                    "unowned executable word requires ORC certification");
+                    (row.write.timing == 1 && (allow_injected ||
+                     (allow_pairs && row.old_word != 0 && row.old_word != row.write.value))),
+                    "unowned executable word requires injection or paired certification");
                 if (!owners.contains(row.write.address) && !file_data.contains(row.write.address) &&
                     row.old_word != 0 && row.old_word != row.write.value)
                 {
@@ -842,7 +843,7 @@ namespace ps2_backend
             std::vector<s_guarded_table> tables;
             if (!missing_original.empty())
             {
-                require(allow_injected && !timed && missing_original.size() <= 16u,
+                require(allow_pairs && !timed && missing_original.size() <= 16u,
                     "missing original words require bounded timing-1 paired certification");
                 const auto inventory = patch_inventory(meta);
                 tables = guarded_tables(data, inventory, missing_original);
@@ -1281,7 +1282,8 @@ namespace ps2_backend
                 "sparse patch owner coverage or budget differs");
             for (const auto pc : patch.changed)
             {
-                require(covered.contains(pc) || (patch.allow_injected && !all_words.contains(pc)),
+                require(covered.contains(pc) || patch.missing_original.contains(pc) ||
+                    (patch.allow_injected && !all_words.contains(pc)),
                     "sparse patch owner coverage differs");
             }
             for (const auto& fn : functions)
@@ -1361,7 +1363,7 @@ namespace ps2_backend
             }
             const auto inventory = patch_inventory(metadata);
             const auto original = read_elf_bytes(original_elf);
-            require(hash_bytes(original) == patch.receipt.at("elf_sha256"), "paired original ELF changed");
+            require(hash_bytes(original) == json_text(patch.receipt.at("elf_sha256")), "paired original ELF changed");
             const auto original_mapping = load_segments(original);
             const auto projected_mapping = load_segments(patch.image);
             const auto folder = dest / "paired";
@@ -1442,8 +1444,8 @@ namespace ps2_backend
             }
             require(std::includes(covered.begin(), covered.end(), patch.missing_original.begin(),
                 patch.missing_original.end()), "paired cases do not cover every missing original word");
-            require(digest_regular_file(original_elf).sha256 == patch.receipt.at("elf_sha256") &&
-                digest_regular_file(projected_elf).sha256 == patch.receipt.at("projected_elf_sha256"),
+            require(digest_regular_file(original_elf).sha256 == json_text(patch.receipt.at("elf_sha256")) &&
+                digest_regular_file(projected_elf).sha256 == json_text(patch.receipt.at("projected_elf_sha256")),
                 "paired case ELF changed during lifting");
             return result;
         }
@@ -1470,7 +1472,7 @@ namespace ps2_backend
                 patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256,
                 "projected ELF write failed");
             const auto pairs = prepare_table_pairs(patch, before, original_elf, projected, recompiler, dest);
-            require(pairs.empty() || jit, "paired case admission currently requires ORC");
+            require(pairs.empty() || jit || overlay, "paired case admission requires a sparse partition");
             const auto regular_count = affected.size();
             require(regular_count + pairs.size() <= 128u, "replacement owner budget exceeded");
             const auto ir = dest / "ir";
@@ -1518,7 +1520,7 @@ namespace ps2_backend
             }
             std::set<std::uint32_t> all_words, all_blocks, covered_words, published_blocks;
             std::map<std::uint32_t, std::set<std::uint32_t>> dispatch_additions;
-            if (patch.allow_injected)
+            if (patch.allow_injected || !pairs.empty())
             {
                 for (const auto& fn : old)
                 {
@@ -1580,6 +1582,17 @@ namespace ps2_backend
                     {
                         require(candidate.at(key) == fn.at(key), "projected function ownership differs");
                     }
+                    if (!pairs.empty())
+                    {
+                        dispatch_additions.emplace(entry, std::set<std::uint32_t>{});
+                        const auto words = instruction_set(candidate, "owned_instruction_pcs");
+                        const auto blocks = instruction_set(candidate, "block_pcs");
+                        covered_words.insert(words.begin(), words.end());
+                        for (const auto pc : blocks)
+                        {
+                            require(published_blocks.insert(pc).second, "paired partition dispatch overlaps");
+                        }
+                    }
                 }
                 const auto raw = from_utf8(json_text(candidate.at("ir_path")));
                 const auto path = (raw.is_absolute() ? raw : ir / raw).lexically_normal();
@@ -1623,13 +1636,17 @@ namespace ps2_backend
                 const auto words = instruction_set(pair.projected.function, "owned_instruction_pcs");
                 covered_words.insert(words.begin(), words.end());
                 auto candidate = pair.projected.function;
+                if (overlay)
+                {
+                    candidate["block_pcs"] = pair.blocks;
+                }
                 const auto filename = utf8(pair.projected.module.filename());
                 candidate["ir_path"] = filename;
                 require(paths.emplace(filename, pair.projected.module).second, "duplicate paired patch module");
                 modules.push_back(utf8(pair.projected.module));
                 ordered.push_back(std::move(candidate));
             }
-            if (patch.allow_injected)
+            if (patch.allow_injected || !pairs.empty())
             {
                 for (const auto& [pc, row] : patch.rows)
                 {
@@ -1848,6 +1865,64 @@ namespace ps2_backend
                 require(std::filesystem::copy_file(library, overlay_library), "overlay library copy failed");
                 verify_digest(overlay_library, linked.at("library_sha256"), linked.at("library_size"));
                 admission["library"] = utf8(overlay_library);
+                if (!pairs.empty())
+                {
+                    // The original partition contains only certified paired
+                    // roots, not unchanged whole-game AOT functions.
+                    const auto original_dest = dest / "original-partition";
+                    require(std::filesystem::create_directory(original_dest), "original partition exists");
+                    t_json original_meta = before;
+                    t_json original_functions = t_json::array();
+                    t_json original_modules = t_json::array();
+                    t_ir_paths original_paths;
+                    for (const auto& [entry, pair] : pairs)
+                    {
+                        auto fn = pair.original.function;
+                        const auto filename = utf8(pair.original.module.filename());
+                        fn["ir_path"] = filename;
+                        fn["block_pcs"] = pair.blocks;
+                        require(original_paths.emplace(filename, pair.original.module).second,
+                            "duplicate original paired module");
+                        original_modules.push_back(utf8(pair.original.module));
+                        original_functions.push_back(std::move(fn));
+                    }
+                    original_meta["entry_point"] = pairs.begin()->first;
+                    original_meta["function_count"] = original_functions.size();
+                    original_meta["functions_discovered"] = original_functions.size();
+                    original_meta["functions"] = original_functions;
+                    const auto original_metadata = original_dest / "metadata.json";
+                    const auto original_manifest = original_dest / "inputs.json";
+                    const auto write_json = [](const std::filesystem::path& path, const t_json& value)
+                    {
+                        std::ofstream output(path, std::ios::binary);
+                        output << value.dump(2) << '\n';
+                        output.close();
+                        require(static_cast<bool>(output), "original partition manifest write failed");
+                    };
+                    write_json(original_metadata, original_meta);
+                    write_json(original_manifest, original_modules);
+                    const auto original_batch = original_dest / "batch";
+                    (void)emit_native_batch(original_manifest, original_batch, emitter, profile, workers,
+                        s_previous_batch{base / "batch", json_text(previous.at("batch_sha256"))});
+                    const auto original_batch_hash = digest_regular_file(original_batch / "native-batch.json").sha256;
+                    const auto original_link_dir = original_dest / "link";
+                    const auto original_link = execute_data_link(original_metadata, original_batch,
+                        original_batch_hash, source, compiler, original_link_dir,
+                        s_previous_batch{base / "link", json_text(previous.at("link_sha256"))}, original_paths);
+                    const auto original_library = original_link_dir /
+                        from_utf8(json_text(original_link.at("library")));
+                    verify_digest(original_library, original_link.at("library_sha256"), original_link.at("library_size"));
+                    const auto published = native / (std::string("original") + utf8(original_library.extension()));
+                    require(std::filesystem::copy_file(original_library, published), "original overlay copy failed");
+                    verify_digest(published, original_link.at("library_sha256"), original_link.at("library_size"));
+                    admission["original_library"] = utf8(published);
+                    admission["original_library_sha256"] = original_link.at("library_sha256");
+                    admission["original_library_size"] = original_link.at("library_size");
+                    admission["original_metadata_sha256"] = digest_regular_file(original_metadata).sha256;
+                    admission["original_batch_sha256"] = original_batch_hash;
+                    admission["original_link_sha256"] = digest_regular_file(original_link_dir / "native-link.json").sha256;
+                    admission["original_linked_functions"] = pairs.size();
+                }
             }
             return t_json{{"library", utf8(library)}, {"library_sha256", linked.at("library_sha256")},
                 {"library_size", linked.at("library_size")}, {"batch_sha256", batch_hash},
@@ -1924,7 +1999,8 @@ namespace ps2_backend
             prepare_data_patch(executable_elf, metadata, *combined_ram) : t_json(nullptr);
         const auto code = executable_patch ? std::optional<s_code_patch>(
             prepare_code_patch(executable_elf, metadata, *data_patch, tools,
-                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value())) : std::nullopt;
+                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value(),
+                        overlay_patch || orc_bridge.has_value())) : std::nullopt;
         if (sparse_patch)
         {
             (void)sparse_patch_owners(*code, read_manifest(metadata));
@@ -1970,7 +2046,8 @@ namespace ps2_backend
             require(static_cast<bool>(plan) &&
                 patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
                 (code ? prepare_code_patch(executable_elf, metadata, *data_patch, tools,
-                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value()).receipt :
+                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value(),
+                        overlay_patch || orc_bridge.has_value()).receipt :
                     prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "RAM patch plan changed");
             request.arguments.insert(request.arguments.end(),
@@ -1984,7 +2061,8 @@ namespace ps2_backend
                 require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                     compiler, emitter, cache, profile, {}) == selection &&
                     prepare_code_patch(executable_elf, metadata, *data_patch, tools,
-                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value()).receipt == patch,
+                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value(),
+                        overlay_patch || orc_bridge.has_value()).receipt == patch,
                     "original or projected patch inputs changed");
                 if (overlay_patch || orc_bridge)
                 {
@@ -2031,6 +2109,16 @@ namespace ps2_backend
                 {
                     verify_digest(from_utf8(json_text(admission.at("library"))),
                         projected_link.at("library_sha256"), projected_link.at("library_size"));
+                    if (admission.contains("original_library"))
+                    {
+                        verify_digest(from_utf8(json_text(admission.at("original_library"))),
+                            admission.at("original_library_sha256"), admission.at("original_library_size"));
+                        const auto folder = dest / "projected/original-partition";
+                        require(admission.at("original_metadata_sha256") == digest_regular_file(folder / "metadata.json").sha256 &&
+                            admission.at("original_batch_sha256") == digest_regular_file(folder / "batch/native-batch.json").sha256 &&
+                            admission.at("original_link_sha256") == digest_regular_file(folder / "link/native-link.json").sha256,
+                            "original overlay receipts changed");
+                    }
                 }
                 else
                 {
@@ -2185,7 +2273,8 @@ namespace ps2_backend
         {
             require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
                 (code ? prepare_code_patch(executable_elf, metadata, *data_patch, tools,
-                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value()).receipt :
+                        overlay_patch || orc_bridge.has_value(), orc_bridge.has_value(),
+                        overlay_patch || orc_bridge.has_value()).receipt :
                     prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "patch inputs changed during execution");
             if (combined_ram)

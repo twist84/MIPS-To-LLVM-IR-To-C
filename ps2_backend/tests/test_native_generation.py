@@ -803,6 +803,33 @@ def main():
                 assert (table_stage / name / "plan.txt").read_bytes().split() == (
                     reference_table / name / "plan.txt").read_bytes().split()
                 assert (table_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
+        # The same certificate can link both sparse AOT arms. Compare
+        # their plans and bounded execution against the ORC session.
+        paired_overlay_args = list(table_args)
+        paired_overlay_args[1] = "run-active-overlay"
+        paired_overlay_session = table_root / "native-paired-overlay"
+        paired_overlay = json.loads(run([*paired_overlay_args, paired_overlay_session, 128, 120000,
+            table_patches, digest(table_pnach), "switch"]))
+        paired_link = paired_overlay["projected_link"]
+        paired_admission = paired_link["admission"]
+        paired_stage = paired_overlay_session / "projected/admission"
+        assert paired_link["linked_functions"] == 2
+        assert paired_admission["original_linked_functions"] == 2
+        assert digest(Path(paired_admission["original_library"])) == paired_admission["original_library_sha256"]
+        assert digest(Path(paired_admission["library"])) == paired_link["library_sha256"]
+        assert (paired_stage / "inventory.txt").read_bytes() == (table_stage / "inventory.txt").read_bytes()
+        assert (paired_overlay_session / "code-vsync.txt").read_bytes() == (table_session / "code-vsync.txt").read_bytes()
+        for record in table_records:
+            for prefix in ("owner", "original"):
+                name = f"{prefix}-{record['entry']:08x}"
+                assert (paired_stage / name / "plan.txt").read_bytes() == (table_stage / name / "plan.txt").read_bytes()
+                assert (paired_stage / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
+        assert not paired_overlay["timed_out"] and paired_overlay["exit_code"] == table_receipt["exit_code"]
+        pair_jit_report = json.loads((table_session / "runner-report.json").read_text())
+        pair_overlay_report = json.loads((paired_overlay_session / "runner-report.json").read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert pair_overlay_report[key] == pair_jit_report[key], key
         # A changed slot cannot be treated as discovery evidence; the
         # original/projected table identity must be exactly the same.
         for label, raw in (
