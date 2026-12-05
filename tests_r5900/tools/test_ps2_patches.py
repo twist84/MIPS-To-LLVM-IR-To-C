@@ -160,6 +160,57 @@ class PatchTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "conflicting aspect"):
                         select_groups(patch, [name, "Widescreen 16:9"])
 
+    def test_pcsx2_consolidated_progressive_fixture(self):
+        path = ROOT / "tests_r5900/fixtures/pcsx2/progressive/SLUS-21442_DE2DF62D.pnach"
+        data = path.read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(),
+                         "09510c3915cbad80f95cecbb20c0dec33a219f6fe76ed366c3d89ea778df52f3")
+        patch = parse_pnach(data)
+        expected = (
+            ("512x448", "4:3", 9, 9, "5dfbae00ac0a7a2f71761f4e1e6ba4159b54679212fc91535093c9565fc4a342"),
+            ("512x448", "16:9", 187, 9, "6dd53ad6dd6fb7246e9ccc08ed0169d42378b83f4495cf22d79e15bc76fb18e2"),
+            ("512x448", "21:9", 189, 9, "8d9436795e86e09d124345a4eff9173c441555b776162bc66abc6c9d84e521bd"),
+            ("512x448", "32:9", 193, 9, "8fc1f487bfab6cb70f37654f9188535aeccee08f3604a1de975490168f5a9a65"),
+            ("640x480", "4:3", 48, 12, "c3e11b08aa9ad5387bc7c30b8cb4e950374a20b0e61f00b8d5b91fe26655dd70"),
+            ("640x480", "16:9", 192, 12, "1e28eef4eca3516a0b5cd4cb6ccbd5bb2aa15bba808f4206fad979483e22c72d"),
+            ("640x480", "21:9", 198, 12, "783407898cc6566d1394de2fef3b9e4b056fc2f53bab1e397eb5e3233316b812"),
+            ("640x480", "32:9", 198, 12, "2ceea6cb835b924f88aa4af653c9d6fb02dbb88b70844eac8f5bc067718e2b08"),
+        )
+        names = [f"Native progressive {resolution} - {ratio}"
+                 for resolution, ratio, _, _, _ in expected]
+        self.assertEqual([g.name for g in patch.groups], names)
+        previous = parse_pnach((ROOT / "tests_r5900/fixtures/pcsx2/SLUS-21442_DE2DF62D.pnach").read_bytes())
+        for group, (resolution, ratio, count, boot_count, digest) in zip(patch.groups, expected):
+            with self.subTest(resolution=resolution, ratio=ratio):
+                self.assertEqual(group.metadata["gsaspectratio"], ratio)
+                writes = select_groups(patch, [group.name])
+                self.assertEqual(len(writes), count)
+                self.assertEqual(sum(w.timing == 0 for w in writes), boot_count)
+                self.assertTrue(all(w.width == 4 and w.timing in (0, 1) for w in writes))
+                rows = "\n".join(f"patch={w.timing},EE,{w.address | 0x20000000:08X},extended,{w.value:08X}"
+                                 for w in writes)
+                self.assertEqual(hashlib.sha256(rows.encode("ascii")).hexdigest(), digest)
+                self.assertFalse(any(w.address in (0x00105D54, 0x00105D60) for w in writes))
+                if resolution == "512x448":
+                    selected = ["Native progressive 480p"]
+                    if ratio != "4:3":
+                        selected.append("Widescreen " + ratio)
+                    def words(items):
+                        return {(w.address, w.timing, w.width, w.value) for w in items}
+                    self.assertEqual(words(writes), words(select_groups(previous, selected)))
+        self.assertEqual(sum(len(group.writes) for group in patch.groups), 1214)
+        for i, first in enumerate(names):
+            for second in names[i + 1:]:
+                with self.subTest(first=first, second=second), self.assertRaises(ValueError):
+                    select_groups(patch, [first, second])
+        # All individual writes have inline assembly or data annotations.
+        lines = [line for line in data.decode("utf-8").splitlines()
+                 if line.startswith("patch=")]
+        self.assertEqual(len(lines), 1214)
+        self.assertTrue(all("// " in line and " - " in line for line in lines))
+        self.assertEqual(len({line.index("//") for line in lines}), 1)
+        self.assertEqual(len({line.index(" - ", line.index("//")) for line in lines}), 1)
+
     def test_reject_unsupported(self):
         for line in (
                 "patch=1,IOP,20000000,extended,00000000",

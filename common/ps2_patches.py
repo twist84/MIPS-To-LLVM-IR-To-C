@@ -67,7 +67,7 @@ def parse_pnach(data: bytes) -> PatchFile:
         elif key in ("author", "description", "gsaspectratio"):
             if group is None or key in group.metadata:
                 fail("metadata outside group or duplicate metadata")
-            if key == "gsaspectratio" and value not in ("16:9", "21:9", "32:9"):
+            if key == "gsaspectratio" and value not in ("4:3", "16:9", "21:9", "32:9"):
                 fail("unsupported aspect ratio")
             group.metadata[key] = value
         elif key == "patch":
