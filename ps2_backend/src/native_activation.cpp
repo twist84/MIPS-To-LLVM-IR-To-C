@@ -1,0 +1,1141 @@
+#include "ps2_backend/native_emit.h"
+#include "ps2_backend/file_lock.h"
+#include "ps2_backend/inventory.h"
+#include "ps2_backend/link_plan.h"
+#include "ps2_backend/provenance.h"
+#include "ps2_backend/process.h"
+#include "ps2_backend/sha256.h"
+#include "ps2_backend/live_miss.h"
+#include "ps2_backend/append_publication.h"
+#include "ps2_backend/catalogue.h"
+#include <set>
+#include <charconv>
+
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <stdexcept>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+namespace ps2_backend
+{
+    namespace
+    {
+        void require(bool condition, const char* message)
+        {
+            if (!condition)
+            {
+                throw std::runtime_error(message);
+            }
+        }
+
+        std::string utf8(const std::filesystem::path& path)
+        {
+            const auto value = path.u8string();
+            return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+        }
+
+        std::filesystem::path from_utf8(std::string_view text)
+        {
+            return std::filesystem::path(std::u8string(
+                reinterpret_cast<const char8_t*>(text.data()), text.size()));
+        }
+
+        bool valid_generation(std::string_view name)
+        {
+            return name.starts_with("generation-") && name.size() > 11 && name.size() <= 128 &&
+                std::all_of(name.begin() + 11, name.end(), [](char ch)
+                {
+                    return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+                        ch == '_' || ch == '-';
+                });
+        }
+
+        t_json header_hashes(const std::filesystem::path& source)
+        {
+            t_json result = t_json::object();
+            for (const char* name : {"include", "src/runtime"})
+            {
+                const auto root = source / name;
+                require(std::filesystem::is_directory(root), "missing runtime header root");
+                for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
+                {
+                    require(!entry.is_symlink(), "redirected runtime header entry");
+                    const auto extension = entry.path().extension();
+                    if (entry.is_regular_file() && (extension == ".h" || extension == ".hpp" ||
+                        extension == ".inc" || extension == ".inl"))
+                    {
+                        result[utf8(entry.path().lexically_relative(source))] =
+                            digest_regular_file(entry.path()).sha256;
+                    }
+                }
+            }
+            return result;
+        }
+
+        t_json environment()
+        {
+            t_json result = t_json::object();
+            for (const char* name : {"PATH", "INCLUDE", "LIB", "LIBPATH", "CPATH",
+                "CPLUS_INCLUDE_PATH", "CXXFLAGS", "SDKROOT", "LIBRARY_PATH",
+                "COMPILER_PATH", "GCC_EXEC_PREFIX", "VCToolsInstallDir",
+                "WindowsSdkDir", "WindowsSDKVersion", "CL", "_CL_", "SOURCE_DATE_EPOCH"})
+            {
+                const char* value = std::getenv(name);
+                result[name] = value == nullptr ? t_json(nullptr) : t_json(value);
+            }
+            return result;
+        }
+
+        void verify_digest(const std::filesystem::path& path, const t_json& hash, const t_json& size)
+        {
+            const auto actual = digest_regular_file(path);
+            require(hash == actual.sha256 && json_unsigned(size) == actual.size &&
+                actual.size > 0, "generation artifact differs");
+        }
+
+        void replace_pointer(const std::filesystem::path& cache, const t_json& pointer)
+        {
+            const auto active = cache / "native-active.json";
+            if (std::filesystem::exists(active) ||
+                std::filesystem::is_symlink(std::filesystem::symlink_status(active)))
+            {
+                (void)digest_regular_file(active);
+            }
+            const auto staging = cache / ".native-active-staging";
+            require(std::filesystem::create_directory(staging), "active pointer staging exists");
+            try
+            {
+                const auto file = staging / "pointer.json";
+                std::ofstream stream(file, std::ios::binary);
+                stream << pointer.dump(2) << '\n';
+                stream.close();
+                require(static_cast<bool>(stream), "active pointer write failed");
+#ifdef _WIN32
+                require(MoveFileExW(file.c_str(), active.c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0, "active pointer replacement failed");
+#else
+                std::filesystem::rename(file, active);
+#endif
+            }
+            catch (...)
+            {
+                std::error_code ignored;
+                std::filesystem::remove_all(staging, ignored);
+                throw;
+            }
+            std::error_code ignored;
+            std::filesystem::remove(staging, ignored);
+        }
+    }
+
+    static t_json select_native_generation_locked(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile,
+        const std::optional<s_previous_batch>& candidate)
+    {
+        const auto cache = std::filesystem::absolute(directory).lexically_normal();
+        require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
+            "native generation cache must be an ordinary existing directory");
+        const auto active = cache / "native-active.json";
+        const auto meta = std::filesystem::absolute(metadata).lexically_normal();
+        const auto root = std::filesystem::canonical(source);
+        std::string name, expected_hash;
+        if (candidate)
+        {
+            name = utf8(candidate->directory);
+            expected_hash = candidate->receipt_sha256;
+        }
+        else
+        {
+            const auto pointer = read_manifest(active);
+            require(pointer.at("schema") == "ps2-native-active-v1" &&
+                pointer.at("metadata") == utf8(meta) &&
+                json_unsigned(pointer.at("profile")) == profile &&
+                !json_boolean(pointer.at("runtime_launch_allowed")), "incompatible active pointer");
+            name = json_text(pointer.at("generation"));
+            expected_hash = json_text(pointer.at("generation_sha256"));
+        }
+        require(valid_generation(name) && valid_sha256(expected_hash), "invalid generation name or digest");
+        const auto generation = cache / from_utf8(name);
+        const auto marker = generation / "generation.json";
+        require(digest_regular_file(marker).sha256 == expected_hash, "generation receipt digest differs");
+        const auto receipt = read_manifest(marker);
+        const auto current = [&]()
+        {
+            return verify_shared_source(elf, meta, translation_sources(elf, recompiler, root, tools, false));
+        };
+        const auto inputs = current();
+        const auto emitter_hash = digest_regular_file(emitter).sha256;
+        const auto compiler_hash = digest_regular_file(std::filesystem::canonical(compiler)).sha256;
+        const auto target = native_target_identity();
+        require(receipt.at("schema") == "ps2-native-source-generation-v1" &&
+            json_boolean(receipt.at("complete")) && !json_boolean(receipt.at("runtime_launch_allowed")) &&
+            json_unsigned(receipt.at("profile")) == profile && receipt.at("inputs") == inputs &&
+            receipt.at("target") == target && receipt.at("emitter_sha256") == emitter_hash &&
+            receipt.at("compiler_sha256") == compiler_hash, "stale native generation");
+        const auto batch_dir = generation / "batch";
+        const auto batch_path = batch_dir / "native-batch.json";
+        const auto batch_hash = digest_regular_file(batch_path).sha256;
+        const auto batch = read_manifest(batch_path);
+        require(receipt.at("batch_sha256") == batch_hash &&
+            batch.at("identity").at("emitter_sha256") == emitter_hash &&
+            batch.at("identity").at("target") == target &&
+            json_unsigned(batch.at("identity").at("profile")) == profile, "batch identity differs");
+        const auto linked_path = generation / "link" / "native-link.json";
+        const auto linked_hash = digest_regular_file(linked_path).sha256;
+        const auto linked = read_manifest(linked_path);
+#ifdef _WIN32
+        const std::string library_name = "game.dll";
+#elif defined(__APPLE__)
+        const std::string library_name = "game.dylib";
+#else
+        const std::string library_name = "game.so";
+#endif
+        const auto library = generation / "link" / library_name;
+        require(receipt.at("link_sha256") == linked_hash &&
+            linked.at("schema") == "ps2-experimental-data-link-v2" &&
+            json_boolean(linked.at("complete")) && !json_boolean(linked.at("runtime_launch_allowed")) &&
+            linked.at("library") == library_name && receipt.at("library") == "link/" + library_name &&
+            linked.at("batch_sha256") == batch_hash && linked.at("target") == target &&
+            linked.at("metadata_sha256") == inputs.at("metadata_sha256") &&
+            linked.at("compiler_sha256") == compiler_hash &&
+            linked.at("library_sha256") == receipt.at("library_sha256") &&
+            linked.at("library_size") == receipt.at("library_size"), "linked identity differs");
+        verify_digest(library, receipt.at("library_sha256"), receipt.at("library_size"));
+        const auto plan = plan_data_link(meta, batch_dir, batch_hash, root, compiler,
+            generation / "link" / "validation-only");
+        require(linked.at("source_sha256") == plan.at("source_sha256") &&
+            linked.at("function_count") == plan.at("objects").size() &&
+            linked.at("header_sha256") == header_hashes(root) &&
+            linked.at("compile_identity").at("environment") == environment() &&
+            linked.at("compile_identity").at("source_root") == utf8(root), "current link inputs differ");
+        const auto& runtime_objects = json_object(linked.at("runtime_objects"));
+        require(runtime_objects.size() == 7, "incomplete runtime inventory");
+        for (const char* key : {"ee_memory", "ee_unaligned", "ee_exceptions", "ee_vu0",
+            "recompiled_functions", "ee_dispatcher", "ee_dispatch_data_glue"})
+        {
+            const auto& row = runtime_objects.at(key);
+            const auto filename = library_name + "." + key + ".o";
+            require(row.at("object") == filename, "invalid runtime object name");
+            verify_digest(generation / "link" / filename, row.at("sha256"), row.at("size_bytes"));
+        }
+        require(current() == inputs && digest_regular_file(marker).sha256 == expected_hash &&
+            digest_regular_file(batch_path).sha256 == batch_hash &&
+            digest_regular_file(linked_path).sha256 == linked_hash &&
+            digest_regular_file(emitter).sha256 == emitter_hash &&
+            digest_regular_file(std::filesystem::canonical(compiler)).sha256 == compiler_hash,
+            "generation inputs changed before selection");
+        verify_digest(library, receipt.at("library_sha256"), receipt.at("library_size"));
+        const t_json pointer{{"schema", "ps2-native-active-v1"}, {"generation", name},
+            {"generation_sha256", expected_hash}, {"metadata", utf8(meta)}, {"profile", profile},
+            {"runtime_launch_allowed", false}};
+        if (candidate)
+        {
+            replace_pointer(cache, pointer);
+        }
+        return t_json{{"pointer", pointer}, {"library", utf8(library)},
+            {"library_sha256", receipt.at("library_sha256")}, {"runtime_launch_allowed", false}};
+    }
+
+    t_json select_native_generation(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile,
+        const std::optional<s_previous_batch>& candidate)
+    {
+        const c_file_lock ir_lock(shared_ir_lock_path(metadata));
+        const auto cache = std::filesystem::absolute(directory).lexically_normal();
+        require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
+            "native generation cache must be an ordinary existing directory");
+        const c_file_lock pointer_lock(cache / ".native-active.lock");
+        return select_native_generation_locked(elf, metadata, recompiler, source, tools,
+            compiler, emitter, cache, profile, candidate);
+    }
+
+    struct s_replacement_prefix
+    {
+        s_live_prefix ir;
+        std::filesystem::path directory;
+        t_json receipt;
+        std::string receipt_sha256;
+    };
+
+    static t_json link_staged_miss_locked(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile, const std::filesystem::path& staged,
+        std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers,
+        const s_replacement_prefix* previous = nullptr)
+    {
+        require(workers >= 1 && workers <= 64, "invalid replacement worker count");
+        const auto cache = std::filesystem::absolute(directory).lexically_normal();
+        require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
+            "native generation cache must be an ordinary existing directory");
+        const auto selection = select_native_generation_locked(elf, metadata, recompiler,
+            source, tools, compiler, emitter, cache, profile, {});
+        const auto& pointer = selection.at("pointer");
+        const auto generation = cache / from_utf8(json_text(pointer.at("generation")));
+        const auto initial = read_manifest(generation / "generation.json");
+        const auto base = previous == nullptr ? generation : previous->directory;
+        auto prior = initial;
+        const auto verify_previous = [&]()
+        {
+            if (previous != nullptr)
+            {
+                require(digest_regular_file(base / "replacement.json").sha256 == previous->receipt_sha256 &&
+                    read_manifest(base / "replacement.json") == previous->receipt &&
+                    previous->receipt.at("base_generation_sha256") == pointer.at("generation_sha256") &&
+                    previous->receipt.at("ir_hashes") == previous->ir.inputs.at("ir_hashes") &&
+                    previous->receipt.at("merged_metadata_sha256") == previous->ir.inputs.at("metadata_sha256"),
+                    "previous replacement identity differs");
+                (void)verify_live_prefix(previous->ir, initial.at("inputs"));
+                verify_digest(base / from_utf8(json_text(previous->receipt.at("library"))),
+                    previous->receipt.at("library_sha256"), previous->receipt.at("library_size"));
+                require(previous->receipt.at("batch_sha256") == digest_regular_file(base / "batch/native-batch.json").sha256 &&
+                    previous->receipt.at("link_sha256") == digest_regular_file(base / "link/native-link.json").sha256,
+                    "previous replacement subreceipt differs");
+            }
+        };
+        verify_previous();
+        if (previous != nullptr)
+        {
+            prior["inputs"] = previous->ir.inputs;
+            prior["batch_sha256"] = previous->receipt.at("batch_sha256");
+            prior["link_sha256"] = previous->receipt.at("link_sha256");
+        }
+        const auto stage = std::filesystem::absolute(staged).lexically_normal();
+        const auto marker = stage / "staged-miss.json";
+        require(valid_sha256(stage_sha256) &&
+            digest_regular_file(marker).sha256 == stage_sha256, "staged miss receipt digest differs");
+        const auto miss = read_manifest(marker);
+        require(miss.at("schema") == "ps2-native-staged-miss-v1" &&
+            json_boolean(miss.at("complete")) && !json_boolean(miss.at("runtime_launch_allowed")) &&
+            miss.at("base") == prior.at("inputs"), "staged miss base differs");
+        const auto merged_path = stage / "merged-metadata.json";
+        const auto merged_hash = digest_regular_file(merged_path).sha256;
+        require(miss.at("merged_metadata_sha256") == merged_hash, "merged metadata digest differs");
+        const auto merged = read_manifest(merged_path);
+        const auto canonical = canonical_json(merged);
+        c_sha256 map_hash;
+        map_hash.update(std::span<const std::uint8_t>(
+            reinterpret_cast<const std::uint8_t*>(canonical.data()), canonical.size()));
+        require(miss.at("merged_map_sha256") == map_hash.finish(), "merged map digest differs");
+        const auto original = read_manifest(previous == nullptr ? metadata : previous->ir.metadata);
+        const auto& old_functions = json_array(original.at("functions"));
+        const auto& new_functions = json_array(merged.at("functions"));
+        require(new_functions.size() == old_functions.size() + 1 &&
+            json_unsigned(merged.at("function_count")) == new_functions.size() &&
+            miss.at("function_count") == merged.at("function_count") &&
+            std::equal(old_functions.begin(), old_functions.end(), new_functions.begin()),
+            "staged miss is not an append-only map");
+        auto prefix = merged;
+        prefix["functions"] = original.at("functions");
+        prefix["function_count"] = original.at("function_count");
+        require(prefix == original, "staged miss changed baseline metadata");
+        const auto& filename = json_text(new_functions.back().at("ir_path"));
+        const auto name = from_utf8(filename);
+        require(name == name.filename() && name.extension() == ".ll" &&
+            miss.at("new_module") == "lift/" + filename &&
+            !prior.at("inputs").at("ir_hashes").contains(filename), "invalid appended module name");
+        const auto module = stage / "lift" / name;
+        verify_digest(module, miss.at("new_module_sha256"), miss.at("new_module_size"));
+        auto hashes = prior.at("inputs").at("ir_hashes");
+        hashes[filename] = miss.at("new_module_sha256");
+        require(hashes == miss.at("ir_hashes"), "staged inventory differs");
+        const auto ir = std::filesystem::absolute(metadata).lexically_normal().parent_path();
+        t_ir_paths paths;
+        t_json manifest = t_json::array();
+        for (const auto& fn : new_functions)
+        {
+            const auto& key = json_text(fn.at("ir_path"));
+            const auto leaf = from_utf8(key);
+            require(leaf == leaf.filename() && leaf.extension() == ".ll", "invalid IR basename");
+            const auto path = key == filename ? module : previous == nullptr ? ir / leaf : previous->ir.paths.at(key);
+            require(paths.emplace(key, path).second &&
+                hashes.at(key) == digest_regular_file(path).sha256, "staged IR inventory differs");
+            manifest.push_back(utf8(path));
+        }
+        const auto dest = std::filesystem::absolute(output).lexically_normal();
+        require(std::filesystem::is_directory(dest.parent_path()) &&
+            std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
+            !std::filesystem::exists(dest) &&
+            !std::filesystem::is_symlink(std::filesystem::symlink_status(dest)),
+            "replacement output must be fresh");
+        require(std::filesystem::create_directory(dest), "replacement output appeared");
+        try
+        {
+            const auto inputs = dest / "inputs.json";
+            std::ofstream stream(inputs, std::ios::binary);
+            stream << manifest.dump(2) << '\n';
+            stream.close();
+            require(static_cast<bool>(stream), "replacement input list write failed");
+            const auto batch_dir = dest / "batch";
+            const auto batch = emit_native_batch(inputs, batch_dir, emitter, profile, workers,
+                s_previous_batch{base / "batch", json_text(prior.at("batch_sha256"))});
+            const auto batch_hash = digest_regular_file(batch_dir / "native-batch.json").sha256;
+            require(json_unsigned(batch.at("reused_objects")) == old_functions.size(),
+                "replacement did not reuse the complete baseline guest inventory");
+            const auto link_dir = dest / "link";
+            const auto linked = execute_data_link(merged_path, batch_dir, batch_hash, source, compiler,
+                link_dir, s_previous_batch{base / "link", json_text(prior.at("link_sha256"))}, paths);
+            const auto link_hash = digest_regular_file(link_dir / "native-link.json").sha256;
+            require(linked.at("metadata_sha256") == merged_hash &&
+                linked.at("batch_sha256") == batch_hash && linked.at("target") == prior.at("target"),
+                "replacement link identity differs");
+            const auto library_name = json_text(linked.at("library"));
+            const auto library = link_dir / from_utf8(library_name);
+            verify_digest(library, linked.at("library_sha256"), linked.at("library_size"));
+            require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
+                compiler, emitter, cache, profile, {}) == selection &&
+                digest_regular_file(marker).sha256 == stage_sha256 &&
+                digest_regular_file(merged_path).sha256 == merged_hash &&
+                digest_regular_file(batch_dir / "native-batch.json").sha256 == batch_hash &&
+                digest_regular_file(link_dir / "native-link.json").sha256 == link_hash,
+                "replacement inputs changed");
+            verify_previous();
+            verify_digest(module, miss.at("new_module_sha256"), miss.at("new_module_size"));
+            const t_json receipt{{"schema", "ps2-native-staged-replacement-v1"}, {"complete", true},
+                {"base_generation_sha256", pointer.at("generation_sha256")},
+                {"previous_replacement_sha256", previous == nullptr ? t_json(nullptr) : t_json(previous->receipt_sha256)},
+                {"merged_map_sha256", miss.at("merged_map_sha256")},
+                {"staged_miss_sha256", stage_sha256}, {"pc", miss.at("pc")},
+                {"merged_metadata_sha256", merged_hash}, {"ir_hashes", hashes},
+                {"batch_sha256", batch_hash}, {"link_sha256", link_hash},
+                {"library", "link/" + library_name}, {"library_sha256", linked.at("library_sha256")},
+                {"library_size", linked.at("library_size")}, {"reused_guest_objects", batch.at("reused_objects")},
+                {"reused_runtime_objects", linked.at("reused_runtime_objects")},
+                {"runtime_launch_allowed", false}};
+            const auto temporary = dest / "replacement.json.tmp";
+            std::ofstream result(temporary, std::ios::binary);
+            result << receipt.dump(2) << '\n';
+            result.close();
+            require(static_cast<bool>(result), "replacement receipt write failed");
+            std::filesystem::rename(temporary, dest / "replacement.json");
+            return receipt;
+        }
+        catch (...)
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(dest, ignored);
+            throw;
+        }
+    }
+
+    namespace
+    {
+        struct s_code_patch
+        {
+            t_json receipt;
+            std::vector<std::uint8_t> image;
+            std::set<std::uint32_t> changed;
+            bool immediate_only{};
+        };
+
+        std::string hash_bytes(std::span<const std::uint8_t> bytes)
+        {
+            c_sha256 hash;
+            hash.update(bytes);
+            return hash.finish();
+        }
+
+        std::string hex_word(std::uint32_t value)
+        {
+            constexpr char digits[] = "0123456789abcdef";
+            std::string result;
+            for (int shift = 28; shift >= 0; shift -= 4)
+            {
+                result.push_back(digits[(value >> shift) & 15u]);
+            }
+            return result;
+        }
+
+        std::uint32_t patch_pc(const t_json& item)
+        {
+            std::uint64_t value{};
+            if (item.is_string())
+            {
+                auto text = std::string_view(json_text(item));
+                int base = 10;
+                if (text.starts_with("0x") || text.starts_with("0X"))
+                {
+                    text.remove_prefix(2);
+                    base = 16;
+                }
+                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value, base);
+                require(!text.empty() && parsed.ec == std::errc{} &&
+                    parsed.ptr == text.data() + text.size(), "invalid patch owner PC");
+            }
+            else
+            {
+                value = json_unsigned(item);
+            }
+            require(value <= 0xfffffffcu && (value & 3u) == 0, "invalid patch owner PC");
+            return static_cast<std::uint32_t>(value);
+        }
+
+        s_code_patch prepare_code_patch(const std::filesystem::path& elf,
+            const std::filesystem::path& metadata, const s_data_patch_selection& selection)
+        {
+            require(!selection.groups.empty() && valid_sha256(selection.sha256), "explicit executable patch required");
+            const auto catalogue = inspect_catalogue(elf, selection.directory);
+            require(catalogue && catalogue->patch.sha256 == selection.sha256 &&
+                digest_regular_file(catalogue->path).sha256 == selection.sha256, "patch source differs");
+            const auto preview = preview_selection(*catalogue, selection.groups);
+            const auto writes = select_groups(catalogue->patch, preview.groups);
+            const auto data = read_elf_bytes(elf);
+            const auto spans = normalize_executable_writes(data, writes);
+            require(!spans.empty() && spans.size() <= 4096, "invalid executable patch count");
+            const auto meta_hash = digest_regular_file(metadata).sha256;
+            const auto meta = read_manifest(metadata);
+            std::set<std::uint32_t> owners;
+            for (const auto& fn : json_array(meta.at("functions")))
+            {
+                const auto& pcs = json_array(fn.at("owned_instruction_pcs"));
+                require(json_unsigned(fn.at("insn_count")) == pcs.size(), "incomplete instruction ownership");
+                std::set<std::uint32_t> unique;
+                for (const auto& pc : pcs)
+                {
+                    require(unique.insert(patch_pc(pc)).second, "duplicate instruction ownership");
+                }
+                owners.insert(unique.begin(), unique.end());
+            }
+            std::vector<s_patch_write> words;
+            for (const auto& span : spans)
+            {
+                require(span.write.timing == 1 && owners.contains(span.write.address),
+                    "executable patch requires timing-1 owned instructions");
+                words.push_back(span.write);
+            }
+            const auto rows = analyze_projection(data, words);
+            std::string plan = "ps2-executable-vsync-v2\n" + std::to_string(rows.size()) + "\n";
+            std::set<std::uint32_t> changed;
+            bool immediate_only = true;
+            for (std::size_t i = 0; i < rows.size(); ++i)
+            {
+                const auto& row = rows[i];
+                require(row.status == "file_backed" && row.executable &&
+                    spans[i].byte_mask != 0, "invalid executable patch projection");
+                if (row.old_word != row.write.value)
+                {
+                    changed.insert(row.write.address);
+                    // Conservative first sparse gate: ADDIU with unchanged
+                    // source/destination registers and only immediate edits.
+                    immediate_only = immediate_only && (row.old_word >> 26) == 9u &&
+                        (row.old_word >> 16) == (row.write.value >> 16);
+                }
+                plan += hex_word(row.write.address) + " " + hex_word(row.old_word) + " " +
+                    hex_word(row.write.value) + " " + hex_word(spans[i].byte_mask) + "\n";
+            }
+            auto image = project_words(data, words);
+            require(digest_regular_file(elf).sha256 == catalogue->identity.sha256 &&
+                digest_regular_file(metadata).sha256 == meta_hash &&
+                digest_regular_file(catalogue->path).sha256 == selection.sha256 &&
+                discover_pnach(selection.directory, catalogue->identity.crc) == catalogue->path,
+                "executable patch inputs changed");
+            const auto plan_hash = hash_bytes(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(plan.data()), plan.size()));
+            return {t_json{{"schema", "ps2-native-code-patch-v1"}, {"elf_sha256", catalogue->identity.sha256},
+                {"metadata_sha256", meta_hash}, {"patch_sha256", selection.sha256},
+                {"groups", preview.groups}, {"words", rows.size()}, {"plan", plan},
+                {"plan_sha256", plan_hash}, {"projected_elf_sha256", hash_bytes(image)}},
+                std::move(image), std::move(changed), immediate_only};
+        }
+
+        std::set<std::uint32_t> sparse_patch_owners(const s_code_patch& patch, const t_json& original)
+        {
+            require(patch.immediate_only && !patch.changed.empty(),
+                "sparse pilot requires changed ADDIU immediates only");
+            std::map<std::uint32_t, std::size_t> block_owners;
+            std::set<std::uint32_t> covered, affected;
+            const auto& functions = json_array(original.at("functions"));
+            for (const auto& fn : functions)
+            {
+                for (const auto& pc : json_array(fn.at("block_pcs")))
+                {
+                    ++block_owners[patch_pc(pc)];
+                }
+                bool hit = false;
+                for (const auto& pc : json_array(fn.at("owned_instruction_pcs")))
+                {
+                    const auto address = patch_pc(pc);
+                    if (patch.changed.contains(address))
+                    {
+                        covered.insert(address);
+                        hit = true;
+                    }
+                }
+                if (hit)
+                {
+                    require(json_unsigned(fn.at("unsupported_count")) == 0 &&
+                        affected.insert(patch_pc(fn.at("vaddr"))).second,
+                        "unsupported or duplicate sparse patch owner");
+                }
+            }
+            require(covered == patch.changed && !affected.empty() && affected.size() <= 128,
+                "sparse patch owner coverage or budget differs");
+            for (const auto& fn : functions)
+            {
+                if (affected.contains(patch_pc(fn.at("vaddr"))))
+                {
+                    for (const auto& pc : json_array(fn.at("block_pcs")))
+                    {
+                        require(block_owners.at(patch_pc(pc)) == 1,
+                            "sparse patch has shared dispatch ownership");
+                    }
+                }
+            }
+            return affected;
+        }
+
+        t_json link_code_patch(const s_code_patch& patch, const std::filesystem::path& metadata,
+            const std::filesystem::path& recompiler, const std::filesystem::path& source,
+            const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+            const std::filesystem::path& base, const std::filesystem::path& dest, unsigned profile, unsigned workers,
+            bool sparse)
+        {
+            const auto before = read_manifest(metadata);
+            const auto& old = json_array(before.at("functions"));
+            const auto affected = sparse ? sparse_patch_owners(patch, before) : std::set<std::uint32_t>{};
+            require(std::filesystem::create_directory(dest), "cannot reserve projected patch directory");
+            const auto projected = dest / "patched.elf";
+            std::ofstream image(projected, std::ios::binary);
+            image.write(reinterpret_cast<const char*>(patch.image.data()),
+                static_cast<std::streamsize>(patch.image.size()));
+            image.close();
+            require(static_cast<bool>(image) &&
+                patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256,
+                "projected ELF write failed");
+            const auto ir = dest / "ir";
+            s_process_request request;
+            request.executable = std::filesystem::absolute(recompiler).lexically_normal();
+            request.working_directory = dest;
+            request.log = dest / "recompiler.log";
+            request.arguments = {utf8(projected), utf8(ir)};
+            if (sparse)
+            {
+                std::string entries = "--functions=";
+                for (const auto pc : affected)
+                {
+                    if (entries.back() != '=')
+                    {
+                        entries += ",";
+                    }
+                    entries += "0x" + hex_word(pc);
+                }
+                request.arguments.push_back(entries);
+            }
+            request.timeout_ms = 600000;
+            const auto result = supervise_process(request);
+            require(!result.timed_out && result.exit_code == 0, "projected recompiler failed");
+            const auto projected_meta = ir / "ee_functions.json";
+            auto next = read_manifest(projected_meta);
+            const auto& functions = json_array(next.at("functions"));
+            const auto lowered = sparse ? affected.size() : old.size();
+            require(functions.size() == lowered && json_unsigned(next.at("function_count")) == lowered &&
+                next.at("entry_point") == before.at("entry_point"), "projected discovery differs from original");
+            std::map<std::uint32_t, const t_json*> by_entry;
+            for (const auto& fn : functions)
+            {
+                require(by_entry.emplace(patch_pc(fn.at("vaddr")), &fn).second, "duplicate projected function entry");
+            }
+            t_json ordered = t_json::array();
+            t_json modules = t_json::array();
+            t_ir_paths paths;
+            const auto previous = read_manifest(base / "generation.json");
+            for (const auto& fn : old)
+            {
+                const auto entry = patch_pc(fn.at("vaddr"));
+                const auto& filename = json_text(fn.at("ir_path"));
+                if (sparse && !affected.contains(entry))
+                {
+                    const auto leaf = from_utf8(filename);
+                    require(leaf == leaf.filename() && leaf.extension() == ".ll",
+                        "invalid original IR basename");
+                    const auto path = std::filesystem::absolute(metadata).lexically_normal().parent_path() / leaf;
+                    require(previous.at("inputs").at("ir_hashes").at(filename) ==
+                        digest_regular_file(path).sha256, "unchanged patch IR differs");
+                    require(paths.emplace(filename, path).second, "duplicate original patch module");
+                    modules.push_back(utf8(path));
+                    ordered.push_back(fn);
+                    continue;
+                }
+                auto candidate = *by_entry.at(entry);
+                for (const char* key : {"vaddr", "host_symbol", "block_pcs", "owned_instruction_pcs", "insn_count"})
+                {
+                    require(candidate.at(key) == fn.at(key), "projected function ownership differs");
+                }
+                const auto raw = from_utf8(json_text(candidate.at("ir_path")));
+                const auto path = (raw.is_absolute() ? raw : ir / raw).lexically_normal();
+                require(path.parent_path() == ir && path.extension() == ".ll" &&
+                    path.filename() == from_utf8(json_text(fn.at("ir_path"))), "projected module name differs");
+                (void)digest_regular_file(path);
+                candidate["ir_path"] = utf8(path.filename());
+                require(paths.emplace(filename, path).second, "duplicate projected patch module");
+                modules.push_back(utf8(path));
+                ordered.push_back(std::move(candidate));
+            }
+            if (sparse)
+            {
+                next = before;
+                next["elf"] = "../patched.elf";
+            }
+            next["functions"] = ordered;
+            const auto normalized = ir / "matched-metadata.json";
+            std::ofstream meta(normalized, std::ios::binary);
+            meta << next.dump(2) << '\n';
+            meta.close();
+            require(static_cast<bool>(meta), "projected metadata write failed");
+            const auto manifest = dest / "inputs.json";
+            std::ofstream inputs(manifest, std::ios::binary);
+            inputs << modules.dump(2) << '\n';
+            inputs.close();
+            require(static_cast<bool>(inputs), "projected input list write failed");
+            const auto batch_dir = dest / "batch";
+            const auto batch = emit_native_batch(manifest, batch_dir, emitter, profile, workers,
+                s_previous_batch{base / "batch", json_text(previous.at("batch_sha256"))});
+            const auto batch_hash = digest_regular_file(batch_dir / "native-batch.json").sha256;
+            require(!sparse || json_unsigned(batch.at("reused_objects")) >= old.size() - lowered,
+                "sparse patch did not reuse unchanged guest objects");
+            const auto linked = execute_data_link(normalized, batch_dir, batch_hash, source, compiler,
+                dest / "link", s_previous_batch{base / "link", json_text(previous.at("link_sha256"))}, paths);
+            require(patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256 &&
+                patch.receipt.at("metadata_sha256") == digest_regular_file(metadata).sha256 &&
+                linked.at("metadata_sha256") == digest_regular_file(normalized).sha256,
+                "projected link inputs changed");
+            const auto library = dest / "link" / from_utf8(json_text(linked.at("library")));
+            verify_digest(library, linked.at("library_sha256"), linked.at("library_size"));
+            return t_json{{"library", utf8(library)}, {"library_sha256", linked.at("library_sha256")},
+                {"library_size", linked.at("library_size")}, {"batch_sha256", batch_hash},
+                {"metadata_sha256", linked.at("metadata_sha256")},
+                {"sparse_lowering", sparse}, {"lowered_functions", lowered}, {"total_functions", old.size()},
+                {"link_sha256", digest_regular_file(dest / "link/native-link.json").sha256},
+                {"reused_guest_objects", batch.at("reused_objects")},
+                {"reused_runtime_objects", linked.at("reused_runtime_objects")}};
+        }
+    }
+
+    t_json run_active_generation(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile,
+        const std::filesystem::path& runner, std::string_view runner_sha256,
+        const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
+        unsigned miss_budget, unsigned workers, bool persist_discovery,
+        const std::optional<s_data_patch_selection>& data_patch, bool executable_patch,
+        const std::optional<s_data_patch_selection>& combined_ram, bool sparse_patch)
+    {
+        require(!sparse_patch || (executable_patch && !combined_ram), "sparse pilot is executable-only");
+        require(!data_patch || (miss_budget == 0 && !persist_discovery), "patch session requires fixed generation");
+        require(!combined_ram || (data_patch && executable_patch), "combined patch requires executable selection");
+        require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
+        require(max_dispatches > 0 && max_dispatches <= 1000000000u &&
+            timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
+        const auto executable = std::filesystem::absolute(runner).lexically_normal();
+        require(valid_sha256(runner_sha256) &&
+            digest_regular_file(executable).sha256 == runner_sha256, "runner digest differs");
+        const auto dest = std::filesystem::absolute(session).lexically_normal();
+        require(std::filesystem::is_directory(dest.parent_path()) &&
+            std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
+            !std::filesystem::exists(dest) &&
+            !std::filesystem::is_symlink(std::filesystem::symlink_status(dest)),
+            "session directory must be fresh");
+        const c_file_lock ir_lock(shared_ir_lock_path(metadata));
+        const auto cache = std::filesystem::absolute(directory).lexically_normal();
+        require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
+            "native generation cache must be an ordinary existing directory");
+        const c_file_lock pointer_lock(cache / ".native-active.lock");
+        const auto selection = select_native_generation_locked(elf, metadata, recompiler,
+            source, tools, compiler, emitter, cache, profile, {});
+        const auto library = from_utf8(json_text(selection.at("library")));
+        const auto executable_elf = std::filesystem::canonical(elf);
+        const auto elf_hash = digest_regular_file(executable_elf).sha256;
+        const auto active_hash = digest_regular_file(cache / "native-active.json").sha256;
+        require(!executable_patch || data_patch.has_value(), "missing executable patch selection");
+        if (combined_ram)
+        {
+            require(combined_ram->sha256 == data_patch->sha256 &&
+                std::filesystem::canonical(combined_ram->directory) ==
+                std::filesystem::canonical(data_patch->directory), "combined PNACH source differs");
+            const auto catalogue = inspect_catalogue(executable_elf, data_patch->directory);
+            require(catalogue && catalogue->patch.sha256 == data_patch->sha256,
+                "combined catalogue differs");
+            auto groups = data_patch->groups;
+            groups.insert(groups.end(), combined_ram->groups.begin(), combined_ram->groups.end());
+            (void)preview_selection(*catalogue, groups);
+        }
+        const auto ram_patch = combined_ram ?
+            prepare_data_patch(executable_elf, metadata, *combined_ram) : t_json(nullptr);
+        const auto code = executable_patch ? std::optional<s_code_patch>(
+            prepare_code_patch(executable_elf, metadata, *data_patch)) : std::nullopt;
+        if (sparse_patch)
+        {
+            (void)sparse_patch_owners(*code, read_manifest(metadata));
+        }
+        const auto patch = code ? code->receipt :
+            data_patch ? prepare_data_patch(executable_elf, metadata, *data_patch) : t_json(nullptr);
+        require(std::filesystem::create_directory(dest), "session directory appeared");
+        s_process_request request;
+        request.executable = executable;
+        request.working_directory = dest;
+        request.log = dest / "runner.log";
+        const auto report = dest / "runner-report.json";
+        request.arguments = {utf8(executable_elf), utf8(library),
+            "--max-dispatches=" + std::to_string(max_dispatches),
+            "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
+            "--report=" + utf8(report)};
+        const auto patch_plan = dest / (code ? "code-vsync.txt" : "data-vsync.txt");
+        t_json projected_link = nullptr;
+        const auto ram_plan = dest / "data-vsync.txt";
+        const auto validate_combined = [&]()
+        {
+            if (combined_ram)
+            {
+                require(prepare_data_patch(executable_elf, metadata, *combined_ram) == ram_patch,
+                    "combined RAM source differs");
+                const auto catalogue = inspect_catalogue(executable_elf, combined_ram->directory);
+                require(catalogue && catalogue->patch.sha256 == combined_ram->sha256,
+                    "combined RAM catalogue differs");
+                const auto writes = select_groups(catalogue->patch, combined_ram->groups);
+                const auto projected = dest / "projected/patched.elf";
+                const auto projected_meta = dest / "projected/ir/matched-metadata.json";
+                require(patch.at("projected_elf_sha256") == digest_regular_file(projected).sha256 &&
+                    projected_link.at("metadata_sha256") == digest_regular_file(projected_meta).sha256,
+                    "combined projected identity differs");
+                validate_data_patch_writes(projected, projected_meta, writes);
+            }
+        };
+        if (data_patch)
+        {
+            std::ofstream plan(patch_plan, std::ios::binary);
+            plan << json_text(patch.at("plan"));
+            plan.close();
+            require(static_cast<bool>(plan) &&
+                patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch).receipt :
+                    prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
+                "RAM patch plan changed");
+            request.arguments.insert(request.arguments.end(),
+                {"--hle-startup", "--ee-clock=reference-compat", "--kseg-ram",
+                 std::string(code ? "--patch-vsync-plan=" : "--patch-data-vsync-plan=") + utf8(patch_plan)});
+            if (code)
+            {
+                const auto base = cache / from_utf8(json_text(selection.at("pointer").at("generation")));
+                projected_link = link_code_patch(*code, metadata, recompiler, source, compiler, emitter,
+                    base, dest / "projected", profile, workers, sparse_patch);
+                require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
+                    compiler, emitter, cache, profile, {}) == selection &&
+                    prepare_code_patch(executable_elf, metadata, *data_patch).receipt == patch,
+                    "original or projected patch inputs changed");
+                request.arguments.push_back("--patch-vsync-library=" + json_text(projected_link.at("library")));
+                if (combined_ram)
+                {
+                    validate_combined();
+                    std::ofstream plan_ram(ram_plan, std::ios::binary);
+                    plan_ram << json_text(ram_patch.at("plan"));
+                    plan_ram.close();
+                    require(static_cast<bool>(plan_ram) && ram_patch.at("plan_sha256") ==
+                        digest_regular_file(ram_plan).sha256, "combined RAM plan write failed");
+                    request.arguments.push_back("--patch-data-vsync-plan=" + utf8(ram_plan));
+                }
+            }
+        }
+        request.environment = {{"PS2_HOST_AUDIO", "0"}};
+        request.timeout_ms = timeout_ms;
+        // Both locks are already held; never reacquire the same OS lock.
+        require(digest_regular_file(executable).sha256 == runner_sha256 &&
+            digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")),
+            "launch artifacts changed");
+        t_json replacement = nullptr;
+        std::filesystem::path replacement_dir;
+        std::string replacement_hash;
+        std::vector<s_replacement_prefix> chain;
+        unsigned sequence = 1;
+        unsigned responses = 0;
+        bool budget_reached = false;
+        if (miss_budget != 0)
+        {
+            const auto protocol = dest / "hot-expand";
+            require(std::filesystem::create_directory(protocol), "cannot reserve live protocol directory");
+            request.arguments.push_back("--hot-expand-dir=" + utf8(protocol));
+            request.on_poll = [&, protocol]()
+            {
+                const auto suffix = std::to_string(sequence) + ".txt";
+                const auto request_path = protocol / ("request-" + suffix);
+                if (!std::filesystem::exists(request_path) &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(request_path)))
+                {
+                    return;
+                }
+                const auto request_digest = digest_regular_file(request_path);
+                require(request_digest.size > 0 && request_digest.size <= 128, "invalid cache miss request size");
+                std::ifstream input(request_path, std::ios::binary);
+                std::string number, address, extra;
+                require(static_cast<bool>(std::getline(input, number)) &&
+                    static_cast<bool>(std::getline(input, address)) && !std::getline(input, extra),
+                    "malformed cache miss request");
+                input.close();
+                if (!number.empty() && number.back() == '\r')
+                {
+                    number.pop_back();
+                }
+                if (!address.empty() && address.back() == '\r')
+                {
+                    address.pop_back();
+                }
+                require(number == std::to_string(sequence), "cache miss sequence mismatch");
+                auto raw = std::string_view(address);
+                int base = 10;
+                if (raw.starts_with("0x") || raw.starts_with("0X"))
+                {
+                    raw.remove_prefix(2);
+                    base = 16;
+                }
+                std::uint32_t pc{};
+                const auto parsed = std::from_chars(raw.data(), raw.data() + raw.size(), pc, base);
+                require(!raw.empty() && parsed.ec == std::errc{} &&
+                    parsed.ptr == raw.data() + raw.size() && pc != 0 && (pc & 3u) == 0,
+                    "invalid cache miss request PC");
+                std::string response = "STOP";
+                if (responses < miss_budget)
+                {
+                    const auto stage = dest / ("miss-" + std::to_string(sequence));
+                    const auto* previous = chain.empty() ? nullptr : &chain.back();
+                    const auto miss = stage_live_miss(executable_elf, metadata, recompiler, source,
+                        tools, stage, pc, previous == nullptr ? nullptr : &previous->ir);
+                    const auto stage_hash = digest_regular_file(stage / "staged-miss.json").sha256;
+                    replacement_dir = dest / ("replacement-" + std::to_string(sequence));
+                    replacement = link_staged_miss_locked(executable_elf, metadata, recompiler,
+                        source, tools, compiler, emitter, cache, profile, stage, stage_hash,
+                        replacement_dir, workers, previous);
+                    replacement_hash = digest_regular_file(replacement_dir / "replacement.json").sha256;
+                    const auto next_library = replacement_dir / from_utf8(json_text(replacement.at("library")));
+                    verify_digest(next_library, replacement.at("library_sha256"), replacement.at("library_size"));
+                    response = utf8(next_library);
+                    require(response.find_first_of("\r\n") == response.npos, "invalid replacement response path");
+                    s_live_prefix prefix;
+                    prefix.metadata = stage / "merged-metadata.json";
+                    prefix.inputs = miss.at("base");
+                    prefix.inputs["metadata_sha256"] = miss.at("merged_metadata_sha256");
+                    prefix.inputs["map_sha256"] = miss.at("merged_map_sha256");
+                    prefix.inputs["ir_hashes"] = miss.at("ir_hashes");
+                    if (previous != nullptr)
+                    {
+                        prefix.paths = previous->ir.paths;
+                    }
+                    else
+                    {
+                        for (const auto& [name, hash] : json_object(miss.at("base").at("ir_hashes")))
+                        {
+                            (void)hash;
+                            prefix.paths.emplace(name, std::filesystem::absolute(metadata).lexically_normal().parent_path() / from_utf8(name));
+                        }
+                    }
+                    const auto module = stage / from_utf8(json_text(miss.at("new_module")));
+                    require(prefix.paths.emplace(utf8(module.filename()), module).second,
+                        "replacement path collides");
+                    // Use the original shared-source identity, not the
+                    // synthetic cumulative map as the provenance anchor.
+                    const auto baseline = verify_shared_source(executable_elf, metadata,
+                        translation_sources(executable_elf, recompiler, source, tools, false));
+                    (void)verify_live_prefix(prefix, baseline);
+                    chain.push_back({std::move(prefix), replacement_dir, replacement, replacement_hash});
+                    ++responses;
+                }
+                else
+                {
+                    budget_reached = true;
+                }
+                require(digest_regular_file(request_path).sha256 == request_digest.sha256,
+                    "cache miss request changed during compilation");
+                const auto final = protocol / ("response-" + suffix);
+                const auto pending = protocol / ("response-" + std::to_string(sequence) + ".tmp");
+                require(!std::filesystem::exists(final) && !std::filesystem::exists(pending) &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(final)) &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(pending)),
+                    "cache miss response already exists");
+                std::ofstream stream(pending, std::ios::binary);
+                stream << sequence << '\n' << response << '\n';
+                stream.close();
+                require(static_cast<bool>(stream), "cache miss response write failed");
+                std::filesystem::rename(pending, final);
+                ++sequence;
+            };
+        }
+        const auto result = supervise_process(request);
+        if (data_patch)
+        {
+            require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
+                (code ? prepare_code_patch(executable_elf, metadata, *data_patch).receipt :
+                    prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
+                "patch inputs changed during execution");
+            if (combined_ram)
+            {
+                validate_combined();
+                require(ram_patch.at("plan_sha256") == digest_regular_file(ram_plan).sha256,
+                    "combined RAM plan changed");
+            }
+            if (code)
+            {
+                verify_digest(from_utf8(json_text(projected_link.at("library"))),
+                    projected_link.at("library_sha256"), projected_link.at("library_size"));
+                require(patch.at("projected_elf_sha256") == digest_regular_file(dest / "projected/patched.elf").sha256 &&
+                    projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256 &&
+                    projected_link.at("link_sha256") ==
+                    digest_regular_file(dest / "projected/link/native-link.json").sha256 &&
+                    projected_link.at("batch_sha256") ==
+                    digest_regular_file(dest / "projected/batch/native-batch.json").sha256,
+                    "projected patch receipts changed");
+            }
+        }
+        t_json replacement_chain = t_json::array();
+        if (!chain.empty())
+        {
+            const auto baseline = verify_shared_source(executable_elf, metadata,
+                translation_sources(executable_elf, recompiler, source, tools, false));
+            for (const auto& item : chain)
+            {
+                require(digest_regular_file(item.directory / "replacement.json").sha256 == item.receipt_sha256,
+                    "replacement receipt changed during execution");
+                verify_digest(item.directory / from_utf8(json_text(item.receipt.at("library"))),
+                    item.receipt.at("library_sha256"), item.receipt.at("library_size"));
+                (void)verify_live_prefix(item.ir, baseline);
+                replacement_chain.push_back(t_json{{"directory", utf8(item.directory.filename())},
+                    {"sha256", item.receipt_sha256}, {"receipt", item.receipt}});
+            }
+        }
+        t_json stopped = nullptr;
+        if (!result.timed_out && std::filesystem::exists(report))
+        {
+            const auto report_hash = digest_regular_file(report).sha256;
+            const auto data = read_manifest(report);
+            require(data.at("schema") == "ee-game-run-report-v1" &&
+                data.at("snapshot_kind") == "stopped" &&
+                json_unsigned(data.at("dispatches")) <= max_dispatches &&
+                json_array(data.at("gpr_lo")).size() == 32,
+                "runner did not produce a valid stopped report");
+            require(digest_regular_file(report).sha256 == report_hash, "runner report changed");
+            stopped = t_json{{"sha256", report_hash}, {"entry_pc", data.at("entry_pc")},
+                {"final_pc", data.at("final_pc")}, {"dispatches", data.at("dispatches")},
+                {"exit_reason", data.at("exit_reason")}, {"dispatch_status", data.at("dispatch_status")},
+                {"guest_instruction_attempts", data.at("guest_instruction_attempts")}};
+        }
+        require(digest_regular_file(executable).sha256 == runner_sha256 &&
+            digest_regular_file(executable_elf).sha256 == elf_hash &&
+            digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")) &&
+            digest_regular_file(cache / "native-active.json").sha256 == active_hash,
+            "session artifacts changed during execution");
+        t_json publication = nullptr;
+        if (persist_discovery && !chain.empty() && !result.timed_out &&
+            !stopped.is_null() && result.exit_code != 1 && result.exit_code != 2)
+        {
+            // Existing runner emits this line only after successful loading
+            // and restoration of the zero-dispatch checkpoint. Require one
+            // ordered confirmation per replacement before persistent append.
+            std::ifstream log(request.log, std::ios::binary);
+            std::size_t acknowledged = 0;
+            for (std::string line; std::getline(log, line);)
+            {
+                if (line.starts_with("EE hot-expand: resumed guest pc="))
+                {
+                    require(acknowledged < chain.size(), "unexpected resume acknowledgement");
+                    const auto& item = chain[acknowledged];
+                    const auto next_library = item.directory / from_utf8(json_text(item.receipt.at("library")));
+                    const auto pc = static_cast<std::uint32_t>(json_unsigned(item.receipt.at("pc")));
+                    constexpr char digits[] = "0123456789abcdef";
+                    std::string address = "0x";
+                    for (int shift = 28; shift >= 0; shift -= 4)
+                    {
+                        address.push_back(digits[(pc >> shift) & 15u]);
+                    }
+                    const auto expected = "EE hot-expand: resumed guest pc=" + address +
+                        " with replacement=" + next_library.string() + " (no replay)";
+                    if (!line.empty() && line.back() == '\r')
+                    {
+                        line.pop_back();
+                    }
+                    require(line == expected, "resume acknowledgement differs");
+                    ++acknowledged;
+                }
+            }
+            require(!log.bad() && acknowledged == chain.size(), "missing resume acknowledgement");
+            const auto& last = chain.back();
+            const auto name = "generation-live-" + last.receipt_sha256.substr(0, 24);
+            const auto generation = cache / name;
+            require(std::filesystem::create_directory(generation), "persistent generation already exists");
+            // Keep the session's evidence intact. Copy the final compiled
+            // artifacts, not IR, and reauthenticate before activation.
+            for (const char* folder : {"batch", "link"})
+            {
+                std::filesystem::copy(last.directory / folder, generation / folder,
+                    std::filesystem::copy_options::recursive);
+            }
+            require(last.receipt.at("batch_sha256") ==
+                digest_regular_file(generation / "batch/native-batch.json").sha256 &&
+                last.receipt.at("link_sha256") ==
+                digest_regular_file(generation / "link/native-link.json").sha256,
+                "persistent generation subreceipt differs");
+            verify_digest(generation / from_utf8(json_text(last.receipt.at("library"))),
+                last.receipt.at("library_sha256"), last.receipt.at("library_size"));
+            publication = publish_live_append(executable_elf, metadata, recompiler, source, tools, last.ir);
+            const auto original_generation = cache / from_utf8(json_text(selection.at("pointer").at("generation")));
+            const auto original_receipt = read_manifest(original_generation / "generation.json");
+            const t_json generation_receipt{{"schema", "ps2-native-source-generation-v1"},
+                {"complete", true}, {"inputs", publication.at("inputs")},
+                {"target", original_receipt.at("target")}, {"emitter_sha256", original_receipt.at("emitter_sha256")},
+                {"compiler_sha256", original_receipt.at("compiler_sha256")}, {"profile", profile},
+                {"batch_sha256", last.receipt.at("batch_sha256")}, {"link_sha256", last.receipt.at("link_sha256")},
+                {"library", last.receipt.at("library")}, {"library_sha256", last.receipt.at("library_sha256")},
+                {"library_size", last.receipt.at("library_size")}, {"runtime_launch_allowed", false}};
+            const auto marker = generation / "generation.json";
+            std::ofstream generation_output(marker, std::ios::binary);
+            generation_output << generation_receipt.dump(2) << '\n';
+            generation_output.close();
+            require(static_cast<bool>(generation_output), "persistent generation receipt write failed");
+            publication["selection"] = select_native_generation_locked(executable_elf, metadata, recompiler,
+                source, tools, compiler, emitter, cache, profile,
+                s_previous_batch{std::filesystem::path(name), digest_regular_file(marker).sha256});
+        }
+        const t_json receipt{{"schema", "ps2-native-headless-session-v1"},
+            {"selection", selection}, {"runner_sha256", runner_sha256}, {"elf_sha256", elf_hash},
+            {"exit_code", result.exit_code}, {"timed_out", result.timed_out},
+            {"report", stopped}, {"log_sha256", digest_regular_file(request.log).sha256},
+            {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
+            {"miss_budget", miss_budget}, {"replacement_responses", responses},
+            {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
+            {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? ram_patch : patch},
+            {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},
+            {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
+            {"runtime_launch_allowed", false}};
+        const auto temporary = dest / "session.json.tmp";
+        std::ofstream stream(temporary, std::ios::binary);
+        stream << receipt.dump(2) << '\n';
+        stream.close();
+        require(static_cast<bool>(stream), "session receipt write failed");
+        std::filesystem::rename(temporary, dest / "session.json");
+        return receipt;
+    }
+
+    t_json link_staged_miss(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile, const std::filesystem::path& staged,
+        std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers)
+    {
+        const c_file_lock ir_lock(shared_ir_lock_path(metadata));
+        const auto cache = std::filesystem::absolute(directory).lexically_normal();
+        require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
+            "native generation cache must be an ordinary existing directory");
+        const c_file_lock pointer_lock(cache / ".native-active.lock");
+        return link_staged_miss_locked(elf, metadata, recompiler, source, tools, compiler,
+            emitter, cache, profile, staged, stage_sha256, output, workers);
+    }
+}

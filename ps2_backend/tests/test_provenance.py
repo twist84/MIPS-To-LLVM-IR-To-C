@@ -1,0 +1,146 @@
+"""Differential source identities and strict read-only cache verification."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools_r5900"))
+import run_game as reference
+
+
+def main():
+    cli = Path(sys.argv[1]).resolve()
+    count = 0
+    with tempfile.TemporaryDirectory(prefix="native-provenance-") as temp:
+        root = Path(temp).resolve()
+        source = root / "source"
+        elf = root / "game.elf"
+        recomp = root / "ee_recomp"
+        elf.write_bytes(b"ELF\r\n")
+        recomp.write_bytes(b"compiler")
+        files = {
+            "tools/run_game.py": b"runner\r\n",
+            "tools/verify_ir.py": b"verify\n",
+            "tools/shared_ee_ir.py": b"shared",
+            "tools/link_native_objects.py": b"link",
+            "tools/native_alu_certificate.py": b"certificate",
+            "src/ee/ee_dispatcher.cpp": b"dispatch",
+            "src/ee/recompiled_functions.cpp": b"map",
+            "src/ee/decoder.cpp": b"decode",
+            "src/tools/ee_recomp_main.cpp": b"frontend",
+            "include/ee/guest.h": b"guest\r\nline\n",
+            "src/architecture/scalar.h": b"scalar",
+            "src/runtime/host.h": b"host\rbare",
+            "src/runtime/binary.h": b"binary\0\r\n",
+            "src/runtime/ee_vu_fmac4_ir.h": b"fmac",
+        }
+        for name, data in files.items():
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+        common = [elf, recomp, source, source / "tools"]
+        def invoke(command, args, ok=True):
+            nonlocal count
+            run = subprocess.run([str(cli), command, *map(str, args)],
+                capture_output=True, encoding="utf-8", errors="replace")
+            assert run.returncode == (0 if ok else 1), run
+            count += 1
+            if ok:
+                return json.loads(run.stdout)
+            assert not run.stdout, run
+
+        def maps(cert="0"):
+            with patch.dict(os.environ, {"PS2_NATIVE_ALU_CERTIFICATES": cert}):
+                host = reference.translation_inputs(elf, recomp, source)
+                guest = reference.ir_generation_inputs(elf, source)
+            actual = invoke("source-fingerprints", [*common, cert])
+            assert actual == {"host": host, "guest": guest,
+                              "host_legacy": {k: sorted(v) for k, v in host.legacy.items()},
+                              "guest_legacy": {k: sorted(v) for k, v in guest.legacy.items()}}
+            return host, guest
+
+        host, guest = maps()
+        maps("1")
+        (source / "include/ee/guest.h").write_bytes(b"guest\nline\n")
+        assert maps() == (host, guest)
+        work = root / "work"
+        ir = work / "ir"
+        ir.mkdir(parents=True)
+        module = ir / "a.ll"
+        module.write_bytes(b"IR")
+        metadata = ir / "ee_functions.json"
+        metadata.write_text(json.dumps({"function_count": 1, "functions": [{"ir_path": "a.ll"}]}))
+        library = work / "game-translated.dll"
+        library.write_bytes(b"library")
+        cache = work / "translation-cache.json"
+        hashes = {"a.ll": reference.sha256_path(module)}
+        snapshot = {"schema": reference.CACHE_SCHEMA, "inputs": host, "emit_opt": 0,
+                    "ir_pipeline": None, "native_target": None,
+                    "metadata_sha256": reference.sha256_path(metadata),
+                    "library_sha256": reference.sha256_path(library),
+                    "ir_sources": guest, "ir_hashes": hashes}
+        def write(path, value):
+            path.write_text(json.dumps(value), encoding="utf-8")
+        write(cache, snapshot)
+        args = [*common, "0", cache, metadata, library, "0"]
+        reference.validate_cached_library_identity(cache, host, 0, metadata, library)
+        expected = {"metadata_sha256": snapshot["metadata_sha256"], "library_sha256": snapshot["library_sha256"],
+                    "ir_modules": 1, "shared_ir": False, "emit_opt": 0, "runtime_launch_allowed": False}
+        assert invoke("verify-translation", args) == expected
+        state = ir / ".shared-ir-provenance.json"
+        reference.shared_ir.publish(metadata, guest, hashes)
+        assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
+        before = {path: path.read_bytes() for path in (cache, metadata, module, library, state)}
+        for path in (module, library, metadata, state):
+            path.write_bytes(b"corruption")
+            invoke("verify-translation", args, False)
+            path.write_bytes(before[path])
+        for key, value in (("emit_opt", 1), ("native_target", {}),
+                           ("ir_hashes", {"a.ll": "0" * 64}), ("inputs", {}),
+                           ("ir_sources", {})):
+            write(cache, dict(snapshot, **{key: value}))
+            invoke("verify-translation", args, False)
+        # A mixed LF/CRLF historical byte hash cannot be inferred from
+        # a later uniform checkout. Check that exact refusal against Python.
+        mixed_hash = hashlib.sha256(files["include/ee/guest.h"]).hexdigest()
+        current_host, current_guest = maps()
+        invalid_host = dict(host, **{"include/ee/guest.h": mixed_hash})
+        assert not reference.shared_ir.matching_sources(invalid_host, current_host)
+        write(cache, dict(snapshot, inputs=invalid_host))
+        invoke("verify-translation", args, False)
+        legacy_host = {k: sorted(current_host.legacy[k])[0] if k in current_host.legacy else v
+                       for k, v in current_host.items()}
+        legacy_guest = {k: sorted(current_guest.legacy[k])[0] if k in current_guest.legacy else v
+                        for k, v in current_guest.items()}
+        assert reference.shared_ir.matching_sources(legacy_host, current_host)
+        assert reference.shared_ir.matching_sources(legacy_guest, current_guest)
+        write(cache, dict(snapshot, inputs=legacy_host, ir_sources=legacy_guest))
+        assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
+        cache.write_bytes(before[cache])
+        extra = ir / "extra.ll"
+        extra.touch()
+        invoke("verify-translation", args, False)
+        extra.unlink()
+        host_path = source / "src/runtime/host.h"
+        host_path.write_bytes(b"changed host")
+        new_host, new_guest = maps()
+        assert new_host != host and new_guest == guest
+        invoke("verify-translation", args, False)
+        host_path.write_bytes(files["src/runtime/host.h"])
+        (source / "include/ee/guest.h").write_bytes(b"changed guest")
+        invoke("verify-translation", args, False)
+        (source / "include/ee/guest.h").write_bytes(b"guest\nline\n")
+        invoke("verify-translation", [*args[:-1], "5"], False)
+        assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
+        assert all(path.read_bytes() == raw for path, raw in before.items())
+    print(f"native translation provenance: {count} cases passed")
+
+
+if __name__ == "__main__":
+    main()

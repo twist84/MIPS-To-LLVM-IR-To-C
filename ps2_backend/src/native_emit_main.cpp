@@ -1,0 +1,240 @@
+#include "ps2_backend/native_emit.h"
+#include "ps2_backend/file_lock.h"
+#include "ps2_backend/live_miss.h"
+#include "ps2_backend/append_publication.h"
+
+#include <exception>
+#include <charconv>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+
+namespace
+{
+    template <typename Char>
+    unsigned parse_number(const Char* raw, unsigned maximum)
+    {
+        const auto text = std::filesystem::path(raw).u8string();
+        unsigned number{};
+        for (const auto ch : text)
+        {
+            if (ch < u8'0' || ch > u8'9' || number > maximum / 10)
+            {
+                throw std::runtime_error("invalid numeric argument");
+            }
+            number = number * 10 + static_cast<unsigned>(ch - u8'0');
+            if (number > maximum)
+            {
+                throw std::runtime_error("numeric argument exceeds limit");
+            }
+        }
+        if (text.empty())
+        {
+            throw std::runtime_error("empty numeric argument");
+        }
+        return number;
+    }
+
+    template <typename Char>
+    int run(int argc, Char** argv)
+    {
+        try
+        {
+            const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
+            if (command == "native-target" && argc == 2)
+            {
+                std::cout << ps2_backend::native_target_identity().dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "emit-one" && argc == 5)
+            {
+                const std::filesystem::path profile(argv[4]);
+                const auto text = profile.native();
+                if (text.size() != 1 || text.front() < '0' || text.front() > '5')
+                {
+                    throw std::runtime_error("emit profile must be 0-5");
+                }
+                std::cout << ps2_backend::emit_native_module(argv[2], argv[3],
+                    static_cast<unsigned>(text.front() - '0')).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "emit-batch" && (argc == 6 || argc == 8))
+            {
+                std::optional<ps2_backend::s_previous_batch> previous;
+                if (argc == 8)
+                {
+                    const auto hash = std::filesystem::path(argv[7]).u8string();
+                    previous = ps2_backend::s_previous_batch{argv[6],
+                        std::string(reinterpret_cast<const char*>(hash.data()), hash.size())};
+                }
+                std::cout << ps2_backend::emit_native_batch(argv[2], argv[3],
+                    std::filesystem::canonical(argv[0]), parse_number(argv[4], 5),
+                    parse_number(argv[5], 64), previous).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "link-batch" && (argc == 8 || argc == 10))
+            {
+                const auto hash = std::filesystem::path(argv[4]).u8string();
+                std::optional<ps2_backend::s_previous_batch> previous;
+                if (argc == 10)
+                {
+                    const auto old_hash = std::filesystem::path(argv[9]).u8string();
+                    previous = ps2_backend::s_previous_batch{argv[8],
+                        std::string(reinterpret_cast<const char*>(old_hash.data()), old_hash.size())};
+                }
+                std::cout << ps2_backend::execute_data_link(argv[2], argv[3],
+                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
+                    argv[5], argv[6], argv[7], previous).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "prepare-generation" && argc == 11)
+            {
+                const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
+                std::cout << ps2_backend::prepare_native_generation(argv[2], argv[3], argv[4],
+                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
+                    argv[8], parse_number(argv[9], 5), parse_number(argv[10], 64)).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if ((command == "activate-generation" && argc == 12) ||
+                (command == "check-active" && argc == 10))
+            {
+                std::optional<ps2_backend::s_previous_batch> candidate;
+                if (argc == 12)
+                {
+                    const auto hash = std::filesystem::path(argv[11]).u8string();
+                    candidate = ps2_backend::s_previous_batch{argv[10],
+                        std::string(reinterpret_cast<const char*>(hash.data()), hash.size())};
+                }
+                std::cout << ps2_backend::select_native_generation(argv[2], argv[3], argv[4],
+                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
+                    argv[8], parse_number(argv[9], 5), candidate).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if ((command == "run-active" && argc == 15) ||
+                ((command == "run-active-live" || command == "run-active-live-persist") && argc == 17))
+            {
+                const auto hash = std::filesystem::path(argv[11]).u8string();
+                std::cout << ps2_backend::run_active_generation(argv[2], argv[3], argv[4],
+                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
+                    argv[8], parse_number(argv[9], 5), argv[10],
+                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
+                    argv[12], parse_number(argv[13], 1000000000u),
+                    parse_number(argv[14], 86400000u), argc == 17 ? parse_number(argv[15], 128) : 0,
+                    argc == 17 ? parse_number(argv[16], 64) : 1, command == "run-active-live-persist").dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if ((command == "run-active-data" || command == "run-active-code" || command == "run-active-combined" || command == "run-active-code-sparse") && argc >= 18)
+            {
+                const auto text = [](const auto* arg)
+                {
+                    const auto raw = std::filesystem::path(arg).u8string();
+                    return std::string(reinterpret_cast<const char*>(raw.data()), raw.size());
+                };
+                ps2_backend::s_data_patch_selection patch{argv[15], text(argv[16]), {}};
+                std::optional<ps2_backend::s_data_patch_selection> combined;
+                for (int index = 17; index < argc; ++index)
+                {
+                    const auto group = text(argv[index]);
+                    if (command == "run-active-combined" && group == "--")
+                    {
+                        if (combined || patch.groups.empty())
+                        {
+                            throw std::runtime_error("invalid combined patch group separator");
+                        }
+                        combined = ps2_backend::s_data_patch_selection{patch.directory, patch.sha256, {}};
+                    }
+                    else if (combined)
+                    {
+                        combined->groups.push_back(group);
+                    }
+                    else
+                    {
+                        patch.groups.push_back(group);
+                    }
+                }
+                if (command == "run-active-combined" && (!combined || combined->groups.empty()))
+                {
+                    throw std::runtime_error("combined patch requires explicit executable and RAM groups");
+                }
+                std::cout << ps2_backend::run_active_generation(argv[2], argv[3], argv[4],
+                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
+                    argv[8], parse_number(argv[9], 5), argv[10], text(argv[11]),
+                    argv[12], parse_number(argv[13], 1000000000u),
+                    parse_number(argv[14], 86400000u), 0, 1, false, patch, command != "run-active-data", combined,
+                    command == "run-active-code-sparse").dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "recover-append" && argc == 8)
+            {
+                const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
+                const auto hash = std::filesystem::path(argv[7]).u8string();
+                std::cout << ps2_backend::recover_live_append(argv[2], argv[3], argv[4], argv[5], argv[6],
+                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size())).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "stage-miss" && argc == 9)
+            {
+                const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
+                const auto raw = std::filesystem::path(argv[8]).u8string();
+                auto value = std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size());
+                int base = 10;
+                if (value.starts_with("0x") || value.starts_with("0X"))
+                {
+                    value.remove_prefix(2);
+                    base = 16;
+                }
+                std::uint32_t pc{};
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), pc, base);
+                if (value.empty() || parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                {
+                    throw std::runtime_error("invalid cache miss PC");
+                }
+                std::cout << ps2_backend::stage_live_miss(argv[2], argv[3], argv[4],
+                    argv[5], argv[6], argv[7], pc).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "link-miss" && argc == 14)
+            {
+                const auto hash = std::filesystem::path(argv[11]).u8string();
+                std::cout << ps2_backend::link_staged_miss(argv[2], argv[3], argv[4], argv[5],
+                    argv[6], argv[7], std::filesystem::canonical(argv[0]), argv[8],
+                    parse_number(argv[9], 5), argv[10],
+                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
+                    argv[12], parse_number(argv[13], 64)).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
+                "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
+                "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
+                "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"
+                "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n"
+                "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"
+                "       ps2_backend_llvm_cli check-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE\n"
+                "       ps2_backend_llvm_cli run-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS\n"
+                "       ps2_backend_llvm_cli run-active-live ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS MISS_BUDGET WORKERS\n"
+                "       ps2_backend_llvm_cli run-active-live-persist (same arguments as run-active-live)\n"
+                "       ps2_backend_llvm_cli run-active-data (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 GROUP [GROUP ...]\n"
+                "       ps2_backend_llvm_cli run-active-code (same arguments as run-active-data)\n"
+                "       ps2_backend_llvm_cli run-active-code-sparse (same arguments as run-active-code)\n"
+                "       ps2_backend_llvm_cli run-active-combined (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 CODE_GROUP [CODE_GROUP ...] -- RAM_GROUP [RAM_GROUP ...]\n"
+                "       ps2_backend_llvm_cli recover-append ELF META RECOMP SOURCE TOOLS JOURNAL_SHA256\n"
+                "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n"
+                "       ps2_backend_llvm_cli link-miss ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE STAGE STAGE_SHA256 FRESH_DIRECTORY WORKERS\n";
+            return command == "--help" ? 0 : 2;
+        }
+        catch (const std::exception& error)
+        {
+            std::cerr << "Native LLVM emission refused: " << error.what() << '\n';
+            return 1;
+        }
+    }
+}
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv)
+#else
+int main(int argc, char** argv)
+#endif
+{
+    return run(argc, argv);
+}

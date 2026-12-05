@@ -1,0 +1,77 @@
+#pragma once
+
+#include "ps2_backend/json.h"
+#include "ps2_backend/link_plan.h"
+#include "ps2_backend/data_patch.h"
+
+#include <filesystem>
+#include <cstdint>
+#include <optional>
+
+namespace ps2_backend
+{
+    // Exact LLVM SDK identity, separate from the historical llvmlite emitter.
+    t_json native_target_identity();
+    // Compile a verified module into a fresh isolated directory. Never
+    // publish objects.json or overwrite an existing native cache.
+    struct s_previous_batch
+    {
+        std::filesystem::path directory;
+        std::string receipt_sha256;
+    };
+
+    // The manifest lists the entire desired module inventory. Reuse is
+    // confined to an independently identified, immutable previous receipt.
+    t_json emit_native_batch(const std::filesystem::path& manifest,
+        const std::filesystem::path& output, const std::filesystem::path& emitter,
+        unsigned profile, unsigned workers, const std::optional<s_previous_batch>& previous = {});
+
+    // Run the experimental data-dispatch link in an exclusively reserved
+    // directory. The receipt is not a production runtime admission record.
+    t_json execute_data_link(const std::filesystem::path& metadata,
+        const std::filesystem::path& batch, std::string_view receipt_sha256,
+        const std::filesystem::path& source, const std::filesystem::path& compiler,
+        const std::filesystem::path& directory,
+        const std::optional<s_previous_batch>& previous = {}, const t_ir_paths& ir_paths = {});
+
+    // Prepare a source-bound, isolated native generation. No active pointer
+    // or legacy cache is modified; the caller owns the shared IR lock.
+    t_json prepare_native_generation(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& output, unsigned profile, unsigned workers);
+
+    // Select or validate the separate native active pointer; not runtime admission.
+    // Candidate.directory is a direct generation basename within the cache.
+    t_json select_native_generation(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile,
+        const std::optional<s_previous_batch>& candidate = {});
+
+    // Bounded, unpatched, headless execution under both generation locks.
+    t_json run_active_generation(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile,
+        const std::filesystem::path& runner, std::string_view runner_sha256,
+        const std::filesystem::path& session, std::uint32_t max_dispatches, std::uint32_t timeout_ms,
+        unsigned miss_budget = 0, unsigned workers = 1, bool persist_discovery = false,
+        const std::optional<s_data_patch_selection>& data_patch = {}, bool executable_patch = false,
+        const std::optional<s_data_patch_selection>& combined_ram = {}, bool sparse_patch = false);
+
+    // Link a staged, append-only miss against the authenticated active batch.
+    // The result is immutable and session-local, never an active generation.
+    t_json link_staged_miss(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& cache, unsigned profile, const std::filesystem::path& stage,
+        std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers);
+
+    t_json emit_native_module(const std::filesystem::path& input,
+                              const std::filesystem::path& output, unsigned profile);
+}

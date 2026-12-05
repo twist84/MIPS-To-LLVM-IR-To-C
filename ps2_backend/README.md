@@ -1,0 +1,469 @@
+# Native PS2 backend (C++23)
+
+The parent-owned, opt-in backend is a library shared by future native CLI and
+launcher consumers. It is separate from the LLVM-to-C converter and from the
+guest execution runtime. No Python or LLVM SDK is required to build its current
+native targets; Python is used solely for optional differential testing.
+
+```bat
+cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON
+cmake --build build-ps2-backend
+ctest --test-dir build-ps2-backend --output-on-failure
+build-ps2-backend\ps2_backend\ps2_backend_cli.exe resolve-boot PS2_GAME
+```
+
+## B1: extracted disc boot resolution
+
+The library resolves SYSTEM.CNF BOOT2 paths without relying on filename or
+region guesses. It handles ASCII case-insensitive components, quoted CDROM0
+paths, ISO9660 version suffixes and casefold aliases. It refuses ambiguous
+matches, traversal, symlinks, Windows reparse points and malformed configuration.
+The native reader additionally bounds SYSTEM.CNF at 1 MiB. It prints a UTF-8
+absolute host path and does not create, rename or claim any game files.
+The existing Python resolver remains the comparison oracle and active launcher
+backend. This stage does not switch any production callers.
+
+## Migration order
+
+1. Disc boot resolution, shared configuration and argument handling.
+2. ELF identity (PCSX2 CRC, full SHA-256 and existing layout), then PNACH metadata.
+3. Authenticated cache manifests, staging, publication and native compilation.
+4. Patch projections, sparse overlays and JIT admission.
+5. Boot and cache-miss supervision, live controls and reporting.
+6. GUI and CLI adoption after differential and retail validation.
+
+Keep the existing Python backend operational until replacements pass parity
+checks. Preserve cache identities, generated artifacts and guest/runtime ABI.
+The opt-in BACKEND CI suite builds and tests this library independently on
+Windows and Linux. No new dependency pins or runtime changes are required.
+
+## B2: ELF identity and read-only layout
+
+`identity ELF` emits the existing three-field identity JSON. `layout ELF [workspace]`
+prints the exact legacy directory key, checking both generated and runtime markers.
+SHA-256 and PCSX2 XOR are computed together in bounded blocks. The filename uses
+the Python sanitizer, including Unicode uppercase expansions and Windows reserved
+names. Invalid UTF-8 is refused; markers must use the legacy flat JSON schema
+with strict string/unsigned integer types (field order, valid JSON escapes and
+whitespace are flexible).
+Existing marker collisions and reparse points are refused. The stage does not
+claim directories, publish artifacts or switch production callers. The tests
+compare against hashlib and the existing Python layout implementation, including
+SHA padding/block boundaries, Unicode names and identical XOR/different SHA inputs.
+
+## B3: runtime configuration and core launch planning
+
+The native library validates all 46 persisted runtime option keys, defaults,
+toggles, duplicate detection and transport limits. The `runtime-options` CLI
+returns the parsed configuration. `session-core` computes the session flags,
+controller settings, numeric limits, diagnostic addresses and non-path runtime
+environment without starting a process. `toggle-fields` and `pad-script`
+provide native validation of the existing scheduling and input syntax.
+
+The core planner explicitly refuses active path-dependent settings and ORC
+until their full filesystem-aware planner is implemented. It retains the
+reference's mode-specific gating. Numeric values are bounded to uint64 where
+Python previously allowed arbitrarily large integers; guest addresses and
+trace IDs accept plain decimal/base-prefixed digits rather than Python's
+underscore or Unicode digit extensions. The native parser is not yet wired
+into the launcher. Differential tests cover defaults and all session modes,
+profile gating, diagnostic ranges, invalid values and deferred settings.
+
+## B4: filesystem-aware unpatched planning
+
+`session-plan WORKSPACE DISC BRIDGE|- SPEED HWND|- [key=value ...]` resolves the
+boot ELF and checks identity markers, maps default IOP and probe destinations to
+the per-game layout, validates existing IOP libraries and first-capture mode,
+validates ORC and embedding prerequisites, and returns the legacy session flags
+and environment plus a deduplicated list of output directories to prepare.
+It is read-only: no child process, directories or artifacts are created.
+Relative paths resolve against the workspace; current-user tilde expansion is
+supported, named-user and ambiguous drive-relative paths are refused. Non-directory
+output ancestors are rejected early. Inherited environment sanitization and the
+outer presentation/memory-card options are deferred to launch supervision.
+The Python batch orchestration remains the active production path.
+
+## B5a: strict native PNACH parsing and selection
+
+`pnach FILE` emits parsed groups, metadata, typed writes and the full file hash.
+`pnach-select FILE [GROUP ...]` validates selected groups and returns writes in
+file order; `find-pnach DIRECTORY CRC` performs case-insensitive CRC discovery.
+The parser preserves UTF-8 BOM, line numbering, comments, supported timing,
+byte/halfword/word and extended encodings, the known RAM alias, and selection
+checks for overlaps and conflicting aspects. It refuses invalid UTF-8,
+unsupported directives, duplicate metadata and invalid values. The native
+reader adds a 16 MiB limit and rejects Windows reparse points. The parser does
+not classify executable ownership or certify any patch for application.
+Differential tests compare complete parsed objects and selections against
+`common/ps2_patches.py`; ELF mapping, catalogue classification and executable
+projection remain separate upcoming work.
+
+## B5b: ELF mapping, normalization and catalogue preview
+
+`projection ELF PNACH [GROUP ...]` reports the legacy per-word mapping receipt;
+`normalize` produces typed executable words and original byte masks/source lines.
+ELF32 MIPS header validation includes protected header ranges, aliased file
+positions, overlapping virtual mappings, BSS and segment bounds. Inspection
+reads at most 256 MiB. `catalogue ELF DIRECTORY` returns the hashed ELF/PNACH
+identity and conservative group classifications; `catalogue-preview` checks
+file order, overlaps, conflicting aspect metadata and legacy video exclusivity.
+Every preview explicitly reports runtime_launch_allowed=false. No projection
+is written to disk, no native owner is authenticated, and no live patch is applied.
+Differential tests use the existing synthetic ELF fixture and Python reference.
+
+## B5c: mixed partition and offline projection receipts
+
+`partition ELF PNACH [CODE ...] -- [RAM ...]` splits selected groups without
+changing their original metadata, hash or order. It rejects missing executable
+coverage and unsupported writes. `projection-report ELF PNACH MODE [GROUP ...]`
+produces the legacy v1/v2 receipt for audit or in-memory projection; supported
+modes are audit, normalized-audit, project and normalized-project. Project mode
+computes the patched ELF identity from an independent byte buffer; it never
+writes to disk. Runtime timing, ownership, admission and publication remain
+separate. The synthetic differential tests compare complete receipts and hashes.
+
+## B6a: manifest parsing and shared inventory verification
+
+The native backend uses the upstream nlohmann/json v3.12.0 amalgamated header,
+pinned to commit 55f93686c01528224f448c19128836e7df245f72 through CMake FetchContent.
+The default build path is `_deps/nlohmann_json-src/single_include/nlohmann/json.hpp`;
+`JSON_MultipleHeaders=OFF`, with upstream tests and install disabled. No JSON
+header is checked into the parent repository. Initial configure requires GitHub
+access (or a pre-populated `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON`).
+The native backend reads strict UTF-8 JSON with decoded escape sequences,
+duplicate-key rejection, 128-level nesting limit and 256 MiB input limit.
+`verify-inventory DIRECTORY EXPECTED_HASHES_JSON` validates local or shared
+matched-patch IR/object inventories against an independently provided logical
+filename-to-SHA-256 map. The index must match the existing inventory receipt,
+kind, schema and expected map; local leftovers must match the shared content.
+Unowned modules, corrupt blobs and redirected filesystem entries are refused.
+The command is read-only and does not authenticate the generation receipt,
+object sizes, source/toolchain identity or execution eligibility. It is an
+inspection primitive; concurrent publication requires a separate lock and
+revalidation. Tests compact synthetic inventories with the Python reference
+and verify both valid and corrupted states without LLVM.
+
+## B6b: historical matched generation integrity
+
+`verify-matched GENERATION` validates the canonical receipt key and directory
+name, completion and no-execution flags, both function inventories, object
+manifest hashes, target fields, input-to-object ownership and file byte counts.
+The canonical serializer matches Python's sorted ASCII-escaped compact JSON
+for integer-valued receipt identities, including supplementary Unicode; floating
+point identity fields (including integers outside the library's native 64-bit
+range) are refused rather than guessed. Actual local/shared
+module bytes are authenticated with B6a. It explicitly reports
+runtime_launch_allowed=false. This is internal historical integrity, not a
+comparison with the current ELF, compiler, source/toolchain or coverage state.
+Synthetic tests exercise Python compaction/materialization, corruption and
+forged object sizes. No cache publication or execution is performed.
+
+## B6c: current source fingerprints and translation provenance
+
+`source-fingerprints ELF RECOMP SOURCE TOOLS CERTIFICATES` computes the
+legacy host/guest input maps independently, including tagged LF-normalized
+text and verified legacy LF/CRLF digests. SOURCE is the R5900 source root;
+TOOLS is the parent tools_r5900 directory (or fixture tools directory).
+Certificate mode is explicit (0/1). Host-only changes do not alter the guest
+lowering map. Ambiguous bare CR or NUL stays byte-exact.
+`verify-translation ELF RECOMP SOURCE TOOLS CERTIFICATES CACHE META LIBRARY PROFILE`
+checks current inputs, metadata/library digests, profile 0–4 pipeline,
+owned IR hashes and shared IR provenance. It is deliberately stricter than
+legacy library-only validation: it requires recorded IR hashes and checks
+all local modules even without shared provenance. Source text is bounded
+at 64 MiB; redirected paths are refused. Profile 5, historical preserved-IR
+migration, shared alias selection, append recovery and native execution are
+not authorized here. No archive, lock, publication or rebuilding occurs.
+
+## B6d-a: native LLVM 22 object emission
+
+Enable `MIPS_BUILD_PS2_BACKEND_LLVM=ON` alongside `MIPS_BUILD_PS2_BACKEND=ON`
+and provide the existing LLVM 22 development SDK with `LLVM_DIR`. The ordinary
+backend remains SDK-independent. The separate `ps2_backend_llvm_cli` exposes
+`native-target` (LLVM's actual host CPU, sorted feature map, triple and version)
+and `emit-one INPUT.ll FRESH_DIRECTORY PROFILE`. It parses and verifies the
+source, retargets to the host, applies the existing 0–5 optimisation policy and
+emits relocatable native code through LLVM C++ APIs. Profile 4 runs O2 IR;
+profile 5 uses the native CPU and selective VU0 FMAC O2 IR.
+
+A fresh isolated directory receives the object and `native-emission.json`.
+No production objects.json, translation cache, or linked guest library is
+published. SDK and llvmlite object bytes/versions need not be identical; this
+experimental receipt keeps the emitter identity separate. Tests link emitted
+objects using the existing SDK Clang and execute a synthetic function under
+all six profiles, then verify the selective pipeline and failure cases.
+Production profile-5 cache authentication, batch/reuse emission and linking
+remain separate stages.
+
+## B6d-b: parallel native batch emission and incremental reuse
+
+`emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]`
+accepts a JSON array of complete desired IR paths, relative to the list file
+or absolute. Up to 64 independent LLVM workers compile the modules; the
+receipt remains in input order. Each module occupies its own named directory.
+The complete native-batch.json receipt is published last. Reuse requires the
+explicit previous receipt SHA-256, the exact emitter executable, target and
+profile identity, unchanged IR, and verified object size/hash. Changed/new
+modules compile; reuse copies bytes, never hardlinks. Invalid reused objects
+fail closed, and a failed batch removes its new output directory. This is
+still an experimental inventory, not the production objects.json format.
+The caller must provide exclusive access to the output parent and immutable
+inputs during emission; crash-interrupted directories without completion
+receipts are not reusable. No runtime admission is granted.
+
+## B6d-c1: experimental data-dispatch link plan
+
+`link-plan META BATCH RECEIPT_SHA256 SOURCE COMPILER OUTPUT` validates the
+experimental batch and its current IR/object bytes, preserving function order
+and multi-owner PCs. It generates the existing header-free data dispatch
+source, ordered object response file, and literal compiler/linker argv for
+the six runtime sources and data-dispatch glue. The compiler and runtime
+source digests are included. Windows requires the GNU-style clang++ driver.
+The plan is read-only, not a production link receipt: no compiler is executed,
+no cache is published, and target/ABI/toolchain admission remains outstanding.
+
+## B6d-c2: isolated native link execution
+
+`link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY` runs the
+validated data-dispatch plan using LLVM's native process API (literal argv,
+no shell). It requires the current SDK/CPU identity, fingerprints runtime
+headers, compiles the seven existing runtime/glue sources and C dispatch
+table, and links the guest objects via a response file. Inputs are rechecked
+before the completion receipt is published. Failed output directories are
+removed. Compiler stderr is inherited; stdout is logged separately, and the
+CLI emits only its JSON receipt on success. The caller must keep the inputs,
+toolchain environment and output parent exclusively owned during execution.
+The compiler has a per-command 600-second limit; full process-tree/job
+supervision is deferred. No runtime cache is published or loaded by the
+backend. Tests link against the actual R5900 runtime and check the existing
+three exports, native entry resolution, owner mapping and synthetic guest
+function execution. Full EE dispatch replay and production linking remain
+separate validation. The Windows SDK build uses its matching static CRT;
+linked game DLLs retain their existing compiler flags.
+
+## B6d-c3: authenticated runtime object reuse
+
+The optional trailing arguments to `link-batch` are now PREVIOUS and
+LINK_RECEIPT_SHA256. Each of the seven runtime sources is preprocessed using
+the original compile flags, and the exact preprocessed snapshot is compiled
+on a miss. A previous v2 experimental link receipt can supply unchanged
+runtime objects only when its independent receipt hash, compiler/host identity,
+source root, compiler environment, preprocessed contents and compile flags
+match. Reused objects are copied and authenticated by byte count and SHA-256.
+Changed guest IR still regenerates dispatch data and relinks the library.
+This saves code generation, not preprocessing. It does not authenticate an
+entire external toolchain installation or admit production runtime caches.
+
+## B6e-a: source-bound native generation
+
+`prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS`
+requires canonical shared IR with a matching ELF, covered entry point, current
+lowering fingerprints, exact IR inventory and canonical map-history receipt.
+It prepares an isolated batch and linked library, reauthenticates source and
+receipt identities, and writes generation.json only after completion. It does
+not change the legacy cache, claim a layout, or activate a generation. The
+caller must hold the existing shared IR lock; native lock acquisition and
+active pointer promotion are deferred. Certificates are disabled for this
+path. SDK profiles remain separately identified from llvmlite. The new CI
+fixture builds ee_recomp, lowers a synthetic MIPS ELF and uses the existing
+EE ABI driver to compare all registers, dispatch counts, status and guest
+instruction counters across profiles 0, 2 and 5. No retail ELF is required.
+
+## B6e-b: native shared lock and separate active selection
+
+The prepare-generation CLI now acquires the same actual-IR-root lock as
+Python (flock / a one-byte LockFileEx lock). Lock files remain on disk; OS
+handle closure releases ownership. Aliases must be resolved to their actual
+canonical metadata directory before calling the CLI. Library callers still
+own the lock contract. The new activate-generation and check-active commands
+use that lock and an independent cache pointer lock. They require the exact
+source-bound generation SHA-256, current source/target/compiler/environment,
+IR/object identities, runtime inventory and library digest. Atomic replacement
+of native-active.json selects a verified generation; failed validation leaves
+the previous pointer untouched. No legacy active pointer or translation cache
+is changed. A crash-left staging directory is refused rather than reclaimed.
+Selection is experimental and reports runtime_launch_allowed=false; full
+external SDK authentication and launch-time lifetime ownership remain pending.
+
+## B7a: native process ownership foundation
+
+`supervise REQUEST_JSON` accepts absolute executable, working_directory and
+fresh log paths, literal arguments, explicit PS2_/EE_WEBGPU_/LLVM_PROFILE_FILE
+settings, timeout_ms (zero unlimited), and optional shared_metadata. It strips
+inherited runtime settings without altering the parent environment. Windows
+uses CreateProcessW suspended, an explicit inherited handle list and a
+kill-on-close job. Linux uses a separate process group and signals that group
+on timeout or leader exit. The same shared IR lock can be held during the
+whole synchronous session. stdout/stderr are combined into the log; the CLI
+returns a JSON exit receipt even for a nonzero child exit. This is a process
+primitive, not game-cache admission. Linux process groups do not contain
+children that deliberately change groups, and abrupt Linux supervisor death
+is not yet guaranteed to terminate descendants. Nonblocking launcher controls,
+actual runner admission, and live cache-miss handling are subsequent stages.
+
+## B7b: authenticated bounded headless runner
+
+`run-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE RUNNER RUNNER_SHA256 SESSION MAX_DISPATCHES TIMEOUT_MS`
+validates the selected generation while holding both the shared IR and native
+active-pointer locks, and retains ownership until the child exits. The caller
+must provide an independently trusted runner hash; the backend does not yet
+prove its build provenance. The runner receives fixed bounded unpatched
+headless arguments, no inherited PS2 settings, no memory-card writes, and a
+fresh session-local report/log. The receipt records child exit status, timeout,
+report identity and stopped state when available. Failed launches preserve
+diagnostic output if a session was already reserved. Tests compare the real
+runner's direct and supervised reports for the same synthetic ELF and library.
+This does not authorize arbitrary production sessions, live expansion,
+patches, disc/IOP setup or graphical launch; runtime_launch_allowed remains
+false as a production-admission indicator.
+
+## B7c-a: isolated native cache-miss lift and append staging
+
+`stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC` acquires the
+actual shared IR lock, validates canonical source provenance, refuses already
+owned, unaligned, zero, ambiguous, non-file-backed or non-executable PCs,
+and invokes the existing native ee_recomp for exactly one guest-proven entry.
+It reuses a verified-current discovery-cache input when present (the recompiler
+validates its identity), checks the generated module and unique entry/block
+map, excludes existing PC owners, and preserves the original function prefix.
+The fresh staging directory contains the lift, merged-metadata.json and a
+completion receipt binding the original map, new bytes and merged inventory.
+No existing IR, metadata, provenance, generation or active pointer is mutated.
+The merged map is a publication plan, not a standalone runnable metadata file.
+Failures after lifting begins retain diagnostics without a completion receipt.
+The existing synthetic caller/callee fixture compares the new IR and merged map
+with Python's append transaction on an independent clone. Live request polling,
+immutable replacement linking and acknowledged publication are still pending.
+
+## B7c-b: incremental isolated replacement linking
+
+`link-miss ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE STAGE STAGE_SHA256 FRESH_DIRECTORY WORKERS`
+validates the current active generation and exact staged receipt under both
+locks, requires an append-only metadata prefix and uses the existing IR paths
+plus the one staged module. No baseline IR is copied. The existing batch and
+runtime reuse mechanisms authenticate and copy unchanged objects, compile the
+new IR, regenerate dispatch data and link a separate immutable library. The
+replacement receipt is distinct from a generation activation receipt. The
+original IR store and active generation are unchanged. The fixture compares
+actual runner state against an independently prepared full append generation.
+Guest object reuse currently copies verified object bytes rather than using
+shared object references. Live handshake, persistent append publication and
+multi-miss chaining remain outstanding.
+
+## B7c-c1: single-miss live full replacement
+
+`run-active-live` takes the run-active arguments plus MISS_BUDGET (0 or 1)
+and WORKERS. The process supervisor now supports a synchronous polling
+callback; callback exceptions terminate and reap the child before returning.
+While the original runner waits at its existing zero-dispatch checkpoint,
+the callback validates the numbered two-line request, stages the missing
+function, reuses existing guest/runtime objects, links a distinct full
+replacement, and atomically publishes a matching response. A second miss
+receives STOP. Both generation locks remain held throughout. Receipts count
+responses, not independent runner acknowledgements; the integration fixture
+checks the actual no-replay resume log and final guest report against a full
+native generation. No persistent IR/provenance or active pointer changes.
+Timeouts are checked between polling callbacks, so synchronous compiler work
+can extend the configured wall-clock limit. Multi-miss chaining, durable
+publication and explicit admission acknowledgements remain pending.
+
+## B7c-c2: cumulative live replacement chain
+
+run-active-live accepts 0..128 misses. Session-local cumulative metadata and
+explicit IR paths carry prior discoveries forward without duplicating or
+modifying the original shared IR. Each new link reuses the immediate preceding
+batch and runtime objects and binds its predecessor's receipt digest. The
+original generation remains the source-provenance anchor. Final session
+receipts include the complete replacement chain. A real two-callee fixture
+checks two successive no-replay resumes, guest-object reuse of one then two
+objects, full-generation architectural parity and STOP on budget exhaustion.
+Durable append publication remains separate. Full replacement libraries and
+verified object copies are retained for diagnostics; this is not yet sparse
+live-overlay linking or a production cache admission mechanism.
+
+## B7c-c3: opt-in persistent discovery append
+
+run-active-live-persist accepts the same arguments as run-active-live. It
+requires a stopped report, no timeout or fatal runner exit, and one ordered
+resume acknowledgement from the existing runner log per replacement. The
+final compiled replacement is retained as a separate native generation.
+Shared IR publication uses a complete append journal in the actual EE work
+root (.native-append). It records exact old/new metadata and provenance,
+current source identities and only newly appended IR. Recovery accepts only
+known old/new states and never replaces baseline modules or unknown bytes.
+recover-append ELF META RECOMP SOURCE TOOLS JOURNAL_SHA256 completes an
+interrupted prepared journal under the shared lock. An incomplete journal
+without journal.json is not automatically recovered; no authoritative files
+have been modified by the preparation phase. The transaction protects against
+process interruption, not guaranteed power-loss durability. Once verified,
+shared history is Python-compatible and the native pointer is activated
+without recompilation. If activation fails after shared publication, the old
+pointer is stale and refuses launch; prepare/activate a new generation.
+Session artifacts are preserved (final batch/link objects are copied to the
+new generation). Legacy translation-cache.json remains untouched. Tests cover
+persistent two-miss publication, warm no-miss replay and interrupted-append
+roll-forward on a separate clone. This is still bounded headless execution.
+
+## B7d-a: authenticated fixed-generation RAM patch supervision
+
+run-active-data accepts the run-active arguments plus PATCH_DIRECTORY,
+PATCH_SHA256 and one or more explicit group names. The source must be the
+CRC-matched PNACH with the independently supplied digest. Selection uses the
+native catalogue, rejects incompatible/overlapping groups, requires only
+bounded timing-1 BSS/unmapped RAM writes, and checks exact instruction
+ownership from the authenticated original metadata (not just block entries).
+It emits the existing ps2-data-vsync-v1 format and invokes the real runner
+with HLE startup and reference-compatible timing. Both locks remain held;
+patch/plan identities are checked before and after the session. No hot
+expansion, persistence, boot writes, executable patches, graphical launch or
+live toggles in this path. The synthetic fixture verifies plan parity with
+Python, refusal cases, runner plan admission and direct/supervised report
+parity. It is a bounded admission test, not proof of retail VSync effects.
+
+## B7d-b1: bounded same-ownership executable VSync patch pilot
+
+run-active-code accepts the same arguments as run-active-data. It requires
+explicit timing-1 file-backed executable writes with known exact instruction
+owners, produces the existing typed VSync v2 plan, and prepares a fresh
+projected ELF. The native recompiler lowers the projected image in isolation;
+function count, entries, host symbols, block PCs and instruction ownership
+must match the original. The projected batch reuses unchanged guest objects
+when IR hashes match and reuses runtime objects. The original generation
+remains locked and untouched; the runner receives the original ELF/library
+and the projected library and plan. The fixture checks projection/plan bytes
+against Python and direct/supervised runner parity. This is deliberately a
+strict same-ownership pilot: full projected lowering is used, CFG-changing
+patches, injected code, combined RAM/code, live controls and retail effects
+are not yet validated. No claim of production patch admission is made.
+
+## B7d-b2: combined fixed-generation patch supervision
+
+run-active-combined takes the run-active arguments plus PATCH_DIRECTORY,
+PATCH_SHA256, executable group names, --, and RAM group names. It checks
+one PNACH identity and the full selection for conflicts, prepares the
+existing executable and RAM plan formats, and checks the RAM writes against
+both original and projected exact instruction ownership. The projected
+ELF, map, plan, library and subreceipt digests remain bound throughout the
+session. Corrects the executable-only post-run check to use the executable
+validator rather than the RAM validator. Integration tests now surface
+subprocess stdout/stderr on failure and compare combined direct and
+supervised execution. Still restricted to fixed-generation, same-ownership
+headless sessions; hybrid/sparse preparation, live controls and retail
+VSync validation remain outstanding.
+
+## B7d-c1: selective owner lowering pilot
+
+run-active-code-sparse accepts the run-active-code arguments. Initially it
+requires changed ADDIU immediates with unchanged register operands, exact
+known instruction ownership, no unsupported instructions in affected owners,
+unique affected dispatch ownership, and at most 128 owners. The projected
+recompiler receives only those entries, with no original discovery cache.
+The unchanged function rows and IR paths are carried directly from the
+locked original generation; affected rows must match the original entry,
+block and instruction ownership. The existing full-library linker then
+reuses unchanged native objects and runtime objects. There is no duplicate
+baseline IR. This is sparse lowering, not yet sparse overlay linking or
+Hybrid JIT admission. Full projected lowering remains the reference path.
+The fixture compares the complete projected IR hash inventory and direct
+projected execution, ensuring the changed instructions execute even before
+VSync. Opcode-changing patches are refused before session reservation.

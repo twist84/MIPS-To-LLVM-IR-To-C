@@ -1,0 +1,583 @@
+"""Real ELF lowering and dispatch through the source-bound native generation."""
+import hashlib
+import json
+import os
+import shutil
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tools_r5900"), str(ROOT / "tests_r5900/tools")]
+from test_recomp_discovery_cache import make_elf
+from test_game_runner import make_call_elf
+import run_game
+import shared_ee_ir
+import audit_ps2_patch_spans as audit
+import project_ps2_patches as project
+import prepare_ps2_patch_runtime as patch_runtime
+from common.ps2_patches import parse_pnach, select_groups
+from r5900_layout import game_identity
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main():
+    cli, recomp = (Path(p).resolve() for p in sys.argv[1:3])
+    compiler = Path(sys.argv[3]).absolute()
+    runner = Path(sys.argv[4]).resolve()
+    source = ROOT / "r5900"
+    tools = ROOT / "tools_r5900"
+
+    def run(args):
+        result = subprocess.run([str(a) for a in args], capture_output=True,
+                                encoding="utf-8", errors="replace", timeout=300)
+        assert result.returncode == 0, result
+        return result.stdout
+
+    with tempfile.TemporaryDirectory(prefix="native-generation-") as temp:
+        root = Path(temp).resolve()
+        elf = root / "fixture.elf"
+        make_elf(elf)
+        image = bytearray(elf.read_bytes())
+        for offset, word in ((0x108, 0x03e08021), (0x10c, 0x0c040010),
+                             (0x110, 0x24840001), (0x114, 0x00441021),
+                             (0x118, 0x0200f821), (0x11c, 0x03e00008),
+                             (0x120, 0x24420001)):
+            struct.pack_into("<I", image, offset, word)
+        elf.write_bytes(image)
+        work = root / "ee"
+        ir = work / "ir"
+        run([recomp, elf, ir])
+        meta = ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(meta, elf)
+        metadata = json.loads(meta.read_text(encoding="utf-8"))
+        hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in metadata["functions"]}
+        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source), hashes)
+        provenance = ir / ".shared-ir-provenance.json"
+        original_meta, original_provenance = meta.read_bytes(), provenance.read_bytes()
+        exe = root / "dispatch.exe"
+        flags = ["--rtlib=compiler-rt", "-fms-runtime-lib=dll", "-fuse-ld=lld",
+                 "-Wl,/STACK:8388608"] if sys.platform == "win32" else ["-ldl"]
+        run([compiler, "-std=c++23", "-O2", "-I", source / "include",
+             "-I", source / "include/ee", "-I", source / "src/runtime",
+             ROOT / "tests_llvm_to_c/ee_link_driver.cpp", *flags, "-o", exe])
+        args = [cli, "prepare-generation", elf, meta, recomp, source, tools, compiler]
+        transcript = None
+        with shared_ee_ir.ir_lock(work):
+            blocked = root / "blocked"
+            result = subprocess.run([str(a) for a in [*args, blocked, 2, 2]], capture_output=True)
+            assert result.returncode != 0 and b"lock" in result.stderr and not blocked.exists()
+        for profile in (0, 2, 5):
+            dest = root / f"generation-{profile}"
+            receipt = json.loads(run([*args, dest, profile, 2]))
+            assert receipt == json.loads((dest / "generation.json").read_text())
+            assert receipt["inputs"]["ir_hashes"] == hashes
+            assert receipt["inputs"]["map_sha256"] == shared_ee_ir.map_digest(metadata)
+            assert receipt["profile"] == profile and not receipt["runtime_launch_allowed"]
+            library = dest / receipt["library"]
+            assert digest(library) == receipt["library_sha256"]
+            output = run([exe, library])
+            assert len(output.splitlines()) == 64
+            if transcript is None:
+                transcript = output
+            else:
+                assert output == transcript, f"profile {profile} dispatch diverged"
+        def select(command, profile, *extra, ok=True):
+            result = subprocess.run([str(a) for a in [cli, command, elf, meta, recomp,
+                source, tools, compiler, root, profile, *extra]], capture_output=True,
+                encoding="utf-8", errors="replace")
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+
+        first, second = root / "generation-0", root / "generation-2"
+        active = root / "native-active.json"
+        select("activate-generation", 0, first.name, digest(first / "generation.json"))
+        saved = active.read_bytes()
+        assert select("check-active", 0)["pointer"]["generation"] == first.name
+        select("activate-generation", 2, second.name, "0" * 64, ok=False)
+        assert active.read_bytes() == saved
+        with shared_ee_ir.ir_lock(work):
+            select("activate-generation", 2, second.name, digest(second / "generation.json"), ok=False)
+        assert active.read_bytes() == saved
+        select("activate-generation", 2, second.name, digest(second / "generation.json"))
+        assert select("check-active", 2)["pointer"]["generation"] == second.name
+        saved = active.read_bytes()
+        linked = json.loads((first / "generation.json").read_text())
+        library = first / linked["library"]
+        original = library.read_bytes()
+        library.write_bytes(b"corrupted")
+        select("activate-generation", 0, first.name, digest(first / "generation.json"), ok=False)
+        assert active.read_bytes() == saved
+        library.write_bytes(original)
+        select("activate-generation", 0, first.name, digest(first / "generation.json"))
+        assert select("check-active", 0)["pointer"]["generation"] == first.name
+        # Exercise the existing runner, not just the ABI driver.
+        session = root / "supervised session"
+        direct = root / "direct session"
+        direct.mkdir()
+        report = direct / "runner-report.json"
+        env = {k: v for k, v in os.environ.items()
+               if not k.upper().startswith(("PS2_", "EE_WEBGPU_")) and k.upper() != "LLVM_PROFILE_FILE"}
+        env["PS2_HOST_AUDIO"] = "0"
+        direct_run = subprocess.run([str(runner), str(elf), str(library),
+            "--max-dispatches=16", "--loop-budget=0", "--loop-yield-resumes=0",
+            "--memcard-discard-writes", f"--report={report}"], cwd=direct, env=env,
+            capture_output=True, timeout=120)
+        assert report.is_file(), direct_run.stderr
+        launch = [cli, "run-active", elf, meta, recomp, source, tools, compiler,
+                  root, 0, runner, digest(runner)]
+        def execute(path, args=launch, ok=True):
+            result = subprocess.run([str(a) for a in [*args, path, 16, 120000]],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+        with shared_ee_ir.ir_lock(work):
+            execute(root / "blocked launch", ok=False)
+        assert not (root / "blocked launch").exists()
+        execute(root / "wrong runner", [*launch[:-1], "0" * 64], ok=False)
+        assert not (root / "wrong runner").exists()
+        session_receipt = execute(session)
+        assert session_receipt == json.loads((session / "session.json").read_text())
+        assert not session_receipt["timed_out"]
+        assert session_receipt["exit_code"] == direct_run.returncode
+        assert session_receipt["report"]["sha256"] == digest(session / "runner-report.json")
+        assert session_receipt["log_sha256"] == digest(session / "runner.log")
+        actual = json.loads((session / "runner-report.json").read_text())
+        expected = json.loads(report.read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        # Fixed-generation RAM-only supervision: same runner and authenticated
+        # original code. Compare plan bytes with the legacy ownership audit.
+        patches = root / "patches"
+        patches.mkdir()
+        _, identity = game_identity(elf)
+        pnach = patches / (identity["crc"] + ".pnach")
+        pnach.write_text("gametitle=Fixture\n[RAM]\npatch=1,EE,00300000,word,12345678\n"
+                         "patch=1,EE,00300004,byte,00000012\n"
+                         "[Code]\npatch=1,EE,00100040,word,24020009\n"
+                         "[Boot]\npatch=0,EE,00300000,word,12345678\n", encoding="utf-8")
+        patch_args = list(launch)
+        patch_args[1] = "run-active-data"
+        def patch_run(path, group, sha=None, ok=True):
+            result = subprocess.run([str(a) for a in [*patch_args, path, 16, 120000,
+                patches, sha or digest(pnach), group]], capture_output=True,
+                encoding="utf-8", errors="replace", timeout=180)
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+        for group in ("Code", "Boot", "Unknown"):
+            bad = root / ("bad-patch-" + group)
+            patch_run(bad, group, ok=False)
+            assert not bad.exists()
+        patch_run(root / "wrong-patch", "RAM", "0" * 64, ok=False)
+        assert not (root / "wrong-patch").exists()
+        patched = root / "patched-session"
+        patched_receipt = patch_run(patched, "RAM")
+        expected_plan = audit.data_plan_bytes(audit.classify(elf.read_bytes(),
+            select_groups(parse_pnach(pnach.read_bytes()), ["RAM"]), metadata))
+        assert (patched / "data-vsync.txt").read_bytes() == expected_plan
+        assert patched_receipt["data_patch"]["plan_sha256"] == digest(patched / "data-vsync.txt")
+        assert not patched_receipt["timed_out"]
+        patched_log = (patched / "runner.log").read_text(errors="replace")
+        assert "EE data patch VSync: 2 writes prepared (inactive)" in patched_log, patched_log
+        assert "EE data patch VSync summary:" in patched_log, patched_log
+        # Same bounded run with the existing runner's direct plan arguments.
+        patch_direct_report = root / "patched-direct-report.json"
+        patch_direct = subprocess.run([str(runner), str(elf), str(library),
+            "--max-dispatches=16", "--loop-budget=0", "--loop-yield-resumes=0",
+            "--memcard-discard-writes", "--hle-startup", "--ee-clock=reference-compat",
+            "--kseg-ram", f"--patch-data-vsync-plan={patched / 'data-vsync.txt'}",
+            f"--report={patch_direct_report}"], cwd=root, env=env, capture_output=True, timeout=120)
+        assert patch_direct_report.is_file(), patch_direct.stderr
+        assert patched_receipt["exit_code"] == patch_direct.returncode
+        actual = json.loads((patched / "runner-report.json").read_text())
+        expected = json.loads(patch_direct_report.read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        code_session = root / "code-session"
+        code_args = list(patch_args)
+        code_args[1] = "run-active-code"
+        code_receipt = json.loads(run([*code_args, code_session, 16, 120000,
+                                      patches, digest(pnach), "Code"]))
+        projection, projected_image = project.projection_report(elf.read_bytes(),
+            parse_pnach(pnach.read_bytes()), ["Code"], normalize=True, project=True)
+        assert (code_session / "code-vsync.txt").read_bytes() == patch_runtime.plan_bytes(projection)
+        assert (code_session / "projected/patched.elf").read_bytes() == projected_image
+        assert code_receipt["code_patch"]["plan_sha256"] == digest(code_session / "code-vsync.txt")
+        assert code_receipt["projected_link"]["reused_runtime_objects"] == 7
+        assert not code_receipt["timed_out"]
+        code_log = (code_session / "runner.log").read_text(errors="replace")
+        assert "EE patch VSync:" in code_log and "EE patch VSync summary:" in code_log, code_log
+        code_direct_report = root / "code-direct-report.json"
+        code_direct = subprocess.run([str(runner), str(elf), str(library),
+            "--max-dispatches=16", "--loop-budget=0", "--loop-yield-resumes=0",
+            "--memcard-discard-writes", "--hle-startup", "--ee-clock=reference-compat",
+            "--kseg-ram", f"--patch-vsync-plan={code_session / 'code-vsync.txt'}",
+            f"--patch-vsync-library={code_receipt['projected_link']['library']}",
+            f"--report={code_direct_report}"], cwd=root, env=env, capture_output=True, timeout=120)
+        assert code_direct_report.is_file(), code_direct.stderr
+        assert code_receipt["exit_code"] == code_direct.returncode
+        actual = json.loads((code_session / "runner-report.json").read_text())
+        expected = json.loads(code_direct_report.read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        for group in ("RAM", "Boot", "Unknown"):
+            bad = root / ("bad-code-" + group)
+            result = subprocess.run([str(x) for x in [*code_args, bad, 16, 120000,
+                patches, digest(pnach), group]], capture_output=True)
+            assert result.returncode != 0 and not bad.exists()
+        # Sparse lowering must retain the complete function map without
+        # writing the unaffected original IR into the patch directory.
+        sparse_session = root / "sparse-session"
+        sparse_args = list(code_args)
+        sparse_args[1] = "run-active-code-sparse"
+        sparse = json.loads(run([*sparse_args, sparse_session, 16, 120000,
+                                 patches, digest(pnach), "Code"]))
+        assert sparse["code_patch"] == code_receipt["code_patch"]
+        assert sparse["projected_link"]["sparse_lowering"]
+        assert sparse["projected_link"]["lowered_functions"] == 1
+        assert sparse["projected_link"]["total_functions"] == len(metadata["functions"])
+        assert sparse["projected_link"]["reused_guest_objects"] >= len(metadata["functions"]) - 1
+        assert sparse["projected_link"]["reused_runtime_objects"] == 7
+        assert len(list((sparse_session / "projected/ir").glob("*.ll"))) == 1
+        # Compare all module hashes, including unchanged original IR,
+        # against the independently full-lowered projected generation.
+        def batch_hashes(session):
+            record = json.loads((session / "projected/batch/native-batch.json").read_text())
+            return {row["name"]: row["receipt"]["ir_sha256"] for row in record["modules"]}
+        assert batch_hashes(sparse_session) == batch_hashes(code_session)
+        # This short fixture may end before VSync. Run both projected
+        # libraries against the projected ELF directly as well, so the
+        # changed instructions actually execute in the comparison.
+        projected_results = []
+        for label, receipt, folder in (("full", code_receipt, code_session),
+                                       ("sparse", sparse, sparse_session)):
+            out = root / (label + "-projected-report.json")
+            result = subprocess.run([str(runner), str(folder / "projected/patched.elf"),
+                receipt["projected_link"]["library"], "--max-dispatches=16",
+                "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
+                f"--report={out}"], cwd=root, env=env, capture_output=True, timeout=120)
+            assert out.is_file(), result.stderr
+            projected_results.append((result.returncode, json.loads(out.read_text())))
+        assert projected_results[0][0] == projected_results[1][0]
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert projected_results[0][1][key] == projected_results[1][1][key], key
+        assert projected_results[0][1]["gpr_lo"][2] != actual["gpr_lo"][2]
+        # A same-ownership edit outside the pilot's allowed opcode gate
+        # must not enter sparse compilation.
+        old_pnach = pnach.read_bytes()
+        pnach.write_bytes(old_pnach.replace(b"24020009", b"34020009"))
+        denied = root / "sparse-denied"
+        result = subprocess.run([str(x) for x in [*sparse_args, denied, 16, 120000,
+            patches, digest(pnach), "Code"]], capture_output=True)
+        assert result.returncode != 0 and not denied.exists()
+        pnach.write_bytes(old_pnach)
+        combined_args = list(patch_args)
+        combined_args[1] = "run-active-combined"
+        combined_session = root / "combined-session"
+        combined = json.loads(run([*combined_args, combined_session, 16, 120000,
+                                   patches, digest(pnach), "Code", "--", "RAM"]))
+        assert combined["code_patch"] == code_receipt["code_patch"]
+        assert combined["data_patch"] == patched_receipt["data_patch"]
+        assert (combined_session / "code-vsync.txt").read_bytes() == patch_runtime.plan_bytes(projection)
+        assert (combined_session / "data-vsync.txt").read_bytes() == expected_plan
+        combined_log = (combined_session / "runner.log").read_text(errors="replace")
+        assert "EE data patch VSync summary:" in combined_log and "EE patch VSync summary:" in combined_log
+        direct_report = root / "combined-direct-report.json"
+        direct_combined = subprocess.run([str(runner), str(elf), str(library),
+            "--max-dispatches=16", "--loop-budget=0", "--loop-yield-resumes=0",
+            "--memcard-discard-writes", "--hle-startup", "--ee-clock=reference-compat", "--kseg-ram",
+            f"--patch-vsync-plan={combined_session / 'code-vsync.txt'}",
+            f"--patch-vsync-library={combined['projected_link']['library']}",
+            f"--patch-data-vsync-plan={combined_session / 'data-vsync.txt'}",
+            f"--report={direct_report}"], cwd=root, env=env, capture_output=True, timeout=120)
+        assert direct_report.is_file(), direct_combined.stderr
+        assert combined["exit_code"] == direct_combined.returncode and not combined["timed_out"]
+        actual = json.loads((combined_session / "runner-report.json").read_text())
+        expected = json.loads(direct_report.read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        for index, groups in enumerate((["Code", "--", "Code"], ["Code", "--", "Boot"],
+                                        ["Code", "--"], ["RAM", "--", "Code"],
+                                        ["Code", "RAM"])):
+            bad = root / f"bad-combined-{index}"
+            result = subprocess.run([str(x) for x in [*combined_args, bad, 16, 120000,
+                patches, digest(pnach), *groups]], capture_output=True)
+            assert result.returncode != 0 and not bad.exists()
+        execute(session, ok=False)
+        # Corrupt provenance history without changing the ELF or IR.
+        stale = json.loads(original_provenance)
+        stale["history"][stale["metadata_sha256"]]["map"] = "0" * 64
+        provenance.write_text(json.dumps(stale))
+        bad = root / "stale"
+        result = subprocess.run([str(a) for a in [*args, bad, 2, 2]], capture_output=True)
+        assert result.returncode != 0 and not bad.exists()
+        provenance.write_bytes(original_provenance)
+        assert meta.read_bytes() == original_meta
+        assert not (work / "translation-cache.json").exists()
+        # Real cache-miss lift, differential against the existing append path.
+        caller = root / "caller.elf"
+        make_call_elf(caller)
+        miss_work = root / "miss-ee"
+        miss_ir = miss_work / "ir"
+        run([recomp, caller, miss_ir, "--function=0x00100008"])
+        miss_meta = miss_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(miss_meta, caller)
+        baseline = json.loads(miss_meta.read_text(encoding="utf-8"))
+        assert baseline["function_count"] == 1
+        before_hashes = {fn["ir_path"]: digest(miss_ir / fn["ir_path"]) for fn in baseline["functions"]}
+        shared_ee_ir.publish(miss_meta, run_game.ir_generation_inputs(caller, source), before_hashes)
+        original_files = {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()}
+        stage = root / "stage"
+        stage_args = [cli, "stage-miss", caller, miss_meta, recomp, source, tools]
+        def stage_call(path, pc, ok=True):
+            result = subprocess.run([str(a) for a in [*stage_args, path, pc]],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+        with shared_ee_ir.ir_lock(miss_work):
+            stage_call(root / "blocked miss", "0x00100030", ok=False)
+        for index, pc in enumerate(("0", "0x00100031", "0x00100008", "0x80000000")):
+            invalid = root / f"invalid-miss-{index}"
+            stage_call(invalid, pc, ok=False)
+            assert not invalid.exists()
+        staged = stage_call(stage, "0x00100030")
+        assert staged == json.loads((stage / "staged-miss.json").read_text())
+        assert staged["function_count"] == 2 and staged["pc"] == 0x00100030
+        assert not staged["runtime_launch_allowed"]
+        assert {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()} == original_files
+        merged = json.loads((stage / "merged-metadata.json").read_text())
+        assert merged["functions"][:-1] == baseline["functions"]
+        assert staged["merged_map_sha256"] == shared_ee_ir.map_digest(merged)
+        assert staged["new_module_sha256"] == digest(stage / staged["new_module"])
+        # Python mutates only an independent clone; the native lift is staged.
+        oracle = root / "oracle-ee"
+        shutil.copytree(miss_work, oracle)
+        oracle_meta = oracle / "ir/ee_functions.json"
+        with shared_ee_ir.ir_lock(oracle):
+            added = run_game.batch_append_functions(recomp, caller, oracle, oracle_meta, [0x00100030])
+        assert len(added) == 1
+        assert json.loads(oracle_meta.read_text()) == merged
+        assert digest(added[0]) == staged["new_module_sha256"]
+        miss_cache = root / "miss-cache"
+        miss_cache.mkdir()
+        base = miss_cache / "generation-base"
+        run([cli, "prepare-generation", caller, miss_meta, recomp, source, tools, compiler, base, 2, 2])
+        run([cli, "activate-generation", caller, miss_meta, recomp, source, tools, compiler,
+             miss_cache, 2, base.name, digest(base / "generation.json")])
+        base_hashes = {p.relative_to(base).as_posix(): digest(p) for p in base.rglob("*") if p.is_file()}
+        pointer = (miss_cache / "native-active.json").read_bytes()
+        stage_hash = digest(stage / "staged-miss.json")
+        link_args = [cli, "link-miss", caller, miss_meta, recomp, source, tools, compiler,
+                     miss_cache, 2, stage]
+        replacement = root / "replacement"
+        def link_miss(path, expected_hash=stage_hash, ok=True):
+            result = subprocess.run([str(a) for a in [*link_args, expected_hash, path, 2]],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+            assert result.returncode == (0 if ok else 1), result
+            return json.loads(result.stdout) if ok else None
+        link_miss(root / "wrong-miss", "0" * 64, ok=False)
+        assert not (root / "wrong-miss").exists()
+        linked = link_miss(replacement)
+        assert linked == json.loads((replacement / "replacement.json").read_text())
+        assert linked["ir_hashes"] == staged["ir_hashes"]
+        assert linked["reused_guest_objects"] == 1
+        assert linked["reused_runtime_objects"] == 7
+        assert linked["library_sha256"] == digest(replacement / linked["library"])
+        assert (miss_cache / "native-active.json").read_bytes() == pointer
+        assert {p.relative_to(base).as_posix(): digest(p) for p in base.rglob("*") if p.is_file()} == base_hashes
+        # Compare direct execution of the replacement with an independently
+        # published oracle append and ordinary native full generation.
+        oracle_generation = root / "oracle-generation"
+        oracle_receipt = json.loads(run([cli, "prepare-generation", caller, oracle_meta, recomp,
+                                         source, tools, compiler, oracle_generation, 2, 2]))
+        reports = []
+        for label, lib in (("replacement", replacement / linked["library"]),
+                           ("oracle", oracle_generation / oracle_receipt["library"])):
+            report_path = root / (label + "-report.json")
+            result = subprocess.run([str(runner), str(caller), str(lib), "--max-dispatches=8",
+                 "--memcard-discard-writes", f"--report={report_path}"], cwd=root, env=env,
+                 capture_output=True, timeout=120)
+            assert report_path.is_file(), result.stderr
+            reports.append((result.returncode, json.loads(report_path.read_text())))
+        assert reports[0][0] == reports[1][0]
+        assert reports[0][1]["dispatches"] == reports[1][1]["dispatches"] == 3
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert reports[0][1][key] == reports[1][1][key], key
+        # Real live handshake: launch only the caller, compile the callee
+        # while the same runner waits, then resume without replay.
+        live = root / "live session"
+        live_args = [cli, "run-active-live", caller, miss_meta, recomp, source, tools,
+                     compiler, miss_cache, 2, runner, digest(runner), live, 8, 120000, 1, 2]
+        live_receipt = json.loads(run(live_args))
+        assert live_receipt["replacement_responses"] == 1 and not live_receipt["timed_out"]
+        assert live_receipt["replacement"]["pc"] == 0x00100030
+        assert live_receipt["replacement"]["reused_guest_objects"] == 1
+        assert live_receipt["replacement"]["reused_runtime_objects"] == 7
+        assert live_receipt["report"]["dispatches"] == 3
+        live_log = (live / "runner.log").read_text(errors="replace")
+        assert "EE hot-expand: resumed guest pc=0x00100030" in live_log, live_log
+        assert "(no replay)" in live_log and live_log.count("EE ELF entry") == 1, live_log
+        actual = json.loads((live / "runner-report.json").read_text())
+        assert live_receipt["exit_code"] == reports[1][0]
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == reports[1][1][key], key
+        assert (miss_cache / "native-active.json").read_bytes() == pointer
+        assert {p.relative_to(base).as_posix(): digest(p) for p in base.rglob("*") if p.is_file()} == base_hashes
+        # Two independent callees. The second replacement must retain
+        # the first callee and reuse both already-compiled guest objects.
+        multi = root / "multi.elf"
+        make_call_elf(multi)
+        image = bytearray(multi.read_bytes())
+        for offset, word in ((0x110, 0x0c04000e), (0x114, 0),
+                             (0x118, 0x00000008), (0x11c, 0),
+                             (0x130, 0x03e00008), (0x134, 0x24020007),
+                             (0x138, 0x03e00008), (0x13c, 0x24420009)):
+            struct.pack_into("<I", image, offset, word)
+        multi.write_bytes(image)
+        multi_work = root / "multi-ee"
+        multi_ir = multi_work / "ir"
+        run([recomp, multi, multi_ir, "--function=0x00100008"])
+        multi_meta = multi_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(multi_meta, multi)
+        multi_map = json.loads(multi_meta.read_text())
+        multi_hashes = {fn["ir_path"]: digest(multi_ir / fn["ir_path"]) for fn in multi_map["functions"]}
+        shared_ee_ir.publish(multi_meta, run_game.ir_generation_inputs(multi, source), multi_hashes)
+        multi_old_meta = multi_meta.read_bytes()
+        multi_old_prov = (multi_ir / ".shared-ir-provenance.json").read_bytes()
+        multi_original = {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()}
+        multi_cache = root / "multi-cache"
+        multi_cache.mkdir()
+        multi_base = multi_cache / "generation-base"
+        run([cli, "prepare-generation", multi, multi_meta, recomp, source, tools, compiler, multi_base, 2, 2])
+        run([cli, "activate-generation", multi, multi_meta, recomp, source, tools, compiler,
+             multi_cache, 2, multi_base.name, digest(multi_base / "generation.json")])
+        multi_pointer = (multi_cache / "native-active.json").read_bytes()
+        multi_args = [cli, "run-active-live", multi, multi_meta, recomp, source, tools, compiler,
+                      multi_cache, 2, runner, digest(runner)]
+        multi_live = root / "multi-live"
+        multi_receipt = json.loads(run([*multi_args, multi_live, 16, 120000, 2, 2]))
+        assert multi_receipt["replacement_responses"] == 2 and not multi_receipt["timed_out"]
+        assert not multi_receipt["expansion_budget_reached"]
+        chain = multi_receipt["replacement_chain"]
+        assert [row["receipt"]["pc"] for row in chain] == [0x00100030, 0x00100038]
+        assert [row["receipt"]["reused_guest_objects"] for row in chain] == [1, 2]
+        assert [row["receipt"]["reused_runtime_objects"] for row in chain] == [7, 7]
+        assert chain[0]["receipt"]["previous_replacement_sha256"] is None
+        assert chain[1]["receipt"]["previous_replacement_sha256"] == chain[0]["sha256"]
+        for row in chain:
+            assert digest(multi_live / row["directory"] / "replacement.json") == row["sha256"]
+        log = (multi_live / "runner.log").read_text(errors="replace")
+        assert log.count("EE ELF entry") == 1 and log.count("(no replay)") == 2, log
+        multi_oracle = root / "multi-oracle"
+        shutil.copytree(multi_work, multi_oracle)
+        multi_oracle_meta = multi_oracle / "ir/ee_functions.json"
+        with shared_ee_ir.ir_lock(multi_oracle):
+            for pc in (0x00100030, 0x00100038):
+                assert len(run_game.batch_append_functions(recomp, multi, multi_oracle, multi_oracle_meta, [pc])) == 1
+        multi_full = root / "multi-full"
+        full_receipt = json.loads(run([cli, "prepare-generation", multi, multi_oracle_meta, recomp,
+                                       source, tools, compiler, multi_full, 2, 2]))
+        full_report = root / "multi-full-report.json"
+        direct_result = subprocess.run([str(runner), str(multi), str(multi_full / full_receipt["library"]),
+             "--max-dispatches=16", "--memcard-discard-writes", f"--report={full_report}"], cwd=root,
+             env=env, capture_output=True, timeout=120)
+        assert full_report.is_file(), direct_result.stderr
+        expected = json.loads(full_report.read_text())
+        actual = json.loads((multi_live / "runner-report.json").read_text())
+        assert multi_receipt["exit_code"] == direct_result.returncode
+        assert actual["dispatches"] == expected["dispatches"] == 5
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert actual[key] == expected[key], key
+        limited = root / "multi-limited"
+        limited_receipt = json.loads(run([*multi_args, limited, 16, 120000, 1, 2]))
+        assert limited_receipt["replacement_responses"] == 1 and limited_receipt["expansion_budget_reached"]
+        assert (limited / "hot-expand/response-2.txt").read_bytes() == b"2\nSTOP\n"
+        assert (multi_cache / "native-active.json").read_bytes() == multi_pointer
+        assert {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()} == multi_original
+        # Opt-in persistence: both admitted misses become a shared append
+        # and the final linked replacement becomes the next active generation.
+        persisted = root / "multi-persisted"
+        persisted_args = list(multi_args)
+        persisted_args[1] = "run-active-live-persist"
+        persisted_receipt = json.loads(run([*persisted_args, persisted, 16, 120000, 2, 2]))
+        published = persisted_receipt["publication"]
+        assert published["appended_functions"] == 2
+        assert published["inputs"]["ir_hashes"] == full_receipt["inputs"]["ir_hashes"]
+        assert json.loads(multi_meta.read_text()) == json.loads(multi_oracle_meta.read_text())
+        current = shared_ee_ir.current_state(multi_meta, run_game.ir_generation_inputs(multi, source),
+                                             published["inputs"]["ir_hashes"])
+        assert current["history"][multi_original["ee_functions.json"]]["count"] == 1
+        assert current["history"][digest(multi_meta)]["count"] == 3
+        assert not (multi_work / ".native-append").exists()
+        assert not (multi_work / "translation-cache.json").exists()
+        warm_session = root / "multi-warm"
+        warm = json.loads(run([*multi_args, warm_session, 16, 120000, 2, 2]))
+        assert warm["replacement_responses"] == 0 and warm["publication"] is None
+        warm_report = json.loads((warm_session / "runner-report.json").read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert warm_report[key] == expected[key], key
+        # Reconstruct a prepared journal on a separate clone, simulating
+        # interruption after one module and before metadata replacement.
+        recover_work = root / "recover-ee"
+        recover_ir = recover_work / "ir"
+        recover_ir.mkdir(parents=True)
+        recover_meta = recover_ir / "ee_functions.json"
+        # The canonical ELF path is relative to metadata; both clones have
+        # identical directory depth and share the original ELF.
+        for fn in multi_map["functions"]:
+            name = fn["ir_path"]
+            shutil.copyfile(multi_ir / name, recover_ir / name)
+        journal = recover_work / ".native-append"
+        (journal / "modules").mkdir(parents=True)
+        # Original bytes are available in the first independent session
+        # provenance only through the baseline clone captured before append.
+        # Use exactly the original Python metadata bytes saved below.
+        (journal / "old-metadata.json").write_bytes(multi_old_meta)
+        (journal / "old-provenance.json").write_bytes(multi_old_prov)
+        recover_meta.write_bytes(multi_old_meta)
+        (recover_ir / ".shared-ir-provenance.json").write_bytes(multi_old_prov)
+        shutil.copyfile(multi_meta, journal / "new-metadata.json")
+        shutil.copyfile(multi_ir / ".shared-ir-provenance.json", journal / "new-provenance.json")
+        appended = [name for name in published["inputs"]["ir_hashes"] if name not in multi_hashes]
+        for name in appended:
+            shutil.copyfile(multi_ir / name, journal / "modules" / name)
+        shutil.copyfile(multi_ir / appended[0], recover_ir / appended[0])
+        journal_plan = {"schema": "ps2-native-append-journal-v1", "complete": True,
+                        "metadata": recover_meta.as_posix(),
+                        "guest_sources": published["inputs"]["guest_sources"],
+                        "host_sources": published["inputs"]["host_sources"]}
+        for label in ("old", "new"):
+            for kind in ("metadata", "provenance"):
+                journal_plan[f"{label}_{kind}_sha256"] = digest(journal / f"{label}-{kind}.json")
+        journal_marker = journal / "journal.json"
+        journal_marker.write_text(json.dumps(journal_plan))
+        recover_args = [cli, "recover-append", multi, recover_meta, recomp, source, tools]
+        wrong = subprocess.run([str(x) for x in [*recover_args, "0" * 64]], capture_output=True)
+        assert wrong.returncode != 0 and journal_marker.is_file()
+        recovered = json.loads(run([*recover_args, digest(journal_marker)]))
+        assert recovered["appended_functions"] == 2
+        assert recovered["inputs"]["ir_hashes"] == published["inputs"]["ir_hashes"]
+        assert not journal.exists()
+        link_miss(replacement, ok=False)
+        stage_call(stage, "0x00100030", ok=False)
+        assert {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()} == original_files
+    print("source-bound real EE dispatch: 192/192 executions; exact cross-profile transcripts")
+    print("native cache-miss staging: exact Python append parity; baseline unchanged")
+
+
+if __name__ == "__main__":
+    main()
