@@ -44,6 +44,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Checkout runtime source for ABI fixture
+        run: git submodule update --init r5900
       - uses: ./.github/actions/setup-cmake
       - name: Resolve installed LLVM SDK cache key
         id: sdk-key
@@ -84,7 +86,7 @@ jobs:
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
           cmake --build build-ps2-backend-llvm --parallel 2
       - name: Link and execute native object fixtures
-        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_(emit|batch)$'
+        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_(emit|batch|link)$'
 
   llvm-windows:
     needs: opt-in
@@ -92,6 +94,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Checkout runtime source for ABI fixture
+        run: git submodule update --init r5900
       - uses: ./.github/actions/setup-msvc
       - uses: ./.github/actions/setup-cmake
       - name: Restore installed Windows LLVM development SDK
@@ -140,4 +144,4 @@ jobs:
           cmake --build build-ps2-backend-llvm --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Link and execute native object fixtures
-        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_(emit|batch)$'
+        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_(emit|batch|link)$'

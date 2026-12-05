@@ -199,8 +199,9 @@ namespace ps2_backend
         dispatch += "};\n";
 
         const auto root = std::filesystem::canonical(source);
-        const auto driver = std::filesystem::canonical(compiler);
-        const auto driver_hash = digest_regular_file(driver).sha256;
+        // Preserve the driver basename (clang++ may be a symlink to clang).
+        const auto driver = std::filesystem::absolute(compiler).lexically_normal();
+        const auto driver_hash = digest_regular_file(std::filesystem::canonical(driver)).sha256;
         const auto dest = std::filesystem::absolute(output).lexically_normal();
 #ifdef _WIN32
         auto driver_name = utf8(driver.filename());

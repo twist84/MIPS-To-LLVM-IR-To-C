@@ -70,8 +70,7 @@ endif()
 if(MIPS_BUILD_PS2_BACKEND_LLVM)
     # The pinned Windows LLVM development SDK uses the static MSVC CRT.
     # Match that ABI for every object linked into the LLVM CLI.
-    if(WIN32 AND (MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU" AND
-        CMAKE_CXX_COMPILER_SIMULATE_ID STREQUAL "MSVC"))
+    if(WIN32 AND (MSVC OR CMAKE_CXX_COMPILER_SIMULATE_ID STREQUAL "MSVC"))
         set_property(TARGET ps2_backend ps2_backend_cli PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
     endif()
     find_package(LLVM REQUIRED CONFIG)
@@ -85,7 +84,7 @@ if(MIPS_BUILD_PS2_BACKEND_LLVM)
     llvm_map_components_to_libnames(ps2_backend_llvm_libs core asmparser support native passes)
     separate_arguments(ps2_backend_llvm_definitions NATIVE_COMMAND "${LLVM_DEFINITIONS}")
     find_package(Threads REQUIRED)
-    add_library(ps2_backend_llvm STATIC src/native_emit.cpp src/native_batch.cpp)
+    add_library(ps2_backend_llvm STATIC src/native_emit.cpp src/native_batch.cpp src/native_link.cpp)
     target_link_libraries(ps2_backend_llvm PUBLIC ps2_backend PRIVATE ${ps2_backend_llvm_libs} Threads::Threads)
     target_include_directories(ps2_backend_llvm SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
     target_compile_options(ps2_backend_llvm PRIVATE ${ps2_backend_llvm_definitions})
@@ -116,5 +115,12 @@ if(MIPS_BUILD_PS2_BACKEND_LLVM)
         add_test(NAME ps2_backend_native_batch
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_batch.py"
                 "$<TARGET_FILE:ps2_backend_llvm_cli>" "${PS2_BACKEND_CLANG}")
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../r5900/src/runtime/ee_dispatch_data_glue.cpp")
+            find_program(PS2_BACKEND_CLANGXX NAMES clang++-22 clang++ HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
+            add_test(NAME ps2_backend_native_link
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_link.py"
+                    "$<TARGET_FILE:ps2_backend_llvm_cli>" "${PS2_BACKEND_CLANGXX}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../r5900")
+        endif()
     endif()
 endif()

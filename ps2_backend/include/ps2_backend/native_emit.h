@@ -23,6 +23,13 @@ namespace ps2_backend
         const std::filesystem::path& output, const std::filesystem::path& emitter,
         unsigned profile, unsigned workers, const std::optional<s_previous_batch>& previous = {});
 
+    // Run the experimental data-dispatch link in an exclusively reserved
+    // directory. The receipt is not a production runtime admission record.
+    t_json execute_data_link(const std::filesystem::path& metadata,
+        const std::filesystem::path& batch, std::string_view receipt_sha256,
+        const std::filesystem::path& source, const std::filesystem::path& compiler,
+        const std::filesystem::path& directory);
+
     t_json emit_native_module(const std::filesystem::path& input,
                               const std::filesystem::path& output, unsigned profile);
 }

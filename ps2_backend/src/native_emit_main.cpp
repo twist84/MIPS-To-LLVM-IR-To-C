@@ -69,9 +69,18 @@ namespace
                     parse_number(argv[5], 64), previous).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if (command == "link-batch" && argc == 8)
+            {
+                const auto hash = std::filesystem::path(argv[4]).u8string();
+                std::cout << ps2_backend::execute_data_link(argv[2], argv[3],
+                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
+                    argv[5], argv[6], argv[7]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
-                "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n";
+                "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
+                "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY\n";
             return command == "--help" ? 0 : 2;
         }
         catch (const std::exception& error)

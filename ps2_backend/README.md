@@ -221,3 +221,22 @@ the six runtime sources and data-dispatch glue. The compiler and runtime
 source digests are included. Windows requires the GNU-style clang++ driver.
 The plan is read-only, not a production link receipt: no compiler is executed,
 no cache is published, and target/ABI/toolchain admission remains outstanding.
+
+## B6d-c2: isolated native link execution
+
+`link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY` runs the
+validated data-dispatch plan using LLVM's native process API (literal argv,
+no shell). It requires the current SDK/CPU identity, fingerprints runtime
+headers, compiles the seven existing runtime/glue sources and C dispatch
+table, and links the guest objects via a response file. Inputs are rechecked
+before the completion receipt is published. Failed output directories are
+removed. Compiler stderr is inherited; stdout is logged separately, and the
+CLI emits only its JSON receipt on success. The caller must keep the inputs,
+toolchain environment and output parent exclusively owned during execution.
+The compiler has a per-command 600-second limit; full process-tree/job
+supervision is deferred. No runtime cache is published or loaded by the
+backend. Tests link against the actual R5900 runtime and check the existing
+three exports, native entry resolution, owner mapping and synthetic guest
+function execution. Full EE dispatch replay and production linking remain
+separate validation. The Windows SDK build uses its matching static CRT;
+linked game DLLs retain their existing compiler flags.
