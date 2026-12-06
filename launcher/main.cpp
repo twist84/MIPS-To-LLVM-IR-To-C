@@ -751,6 +751,12 @@ namespace
 
         bool live_eligible() const
         {
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            if (m_native_replay && m_patch_mode != 0)
+            {
+                return false;
+            }
+#endif
             if (m_saved_groups.empty() || m_patch_mode > 1 || m_discovery != 0 ||
                 !m_runtime_options.at("hybrid_toggle").empty() || !m_runtime_options.at("hybrid_data_toggle").empty())
             {
@@ -844,7 +850,7 @@ namespace
             }
 #ifdef MIPS_NATIVE_REPLAY_CLI
             if (button({496, 550, 220, 34}, m_native_replay ? "C++23 replay: On" : "C++23 replay: Off",
-                       idle, m_native_replay, "Opt-in native unpatched Full replay. Other modes require the legacy backend."))
+                       idle, m_native_replay, "Opt-in native Full replay with supported patches. Other modes require the legacy backend."))
             {
                 m_native_replay = !m_native_replay;
             }
@@ -1982,20 +1988,6 @@ namespace
                 m_status = error;
                 return;
             }
-#ifdef MIPS_NATIVE_REPLAY_CLI
-            if (m_native_replay)
-            {
-                if (!m_saved_groups.empty() || m_runtime_options.at("session_mode") != "Full replay" ||
-                    runtime_enabled("unpatched_orc") || !runtime_enabled("precompile_all") ||
-                    !runtime_enabled("cache_miss_resume") || !runtime_enabled("fast_overlays"))
-                {
-                    m_status = "C++23 pilot requires unpatched Full replay with AOT and live resume; disable C++23 replay for other modes.";
-                    return;
-                }
-                start_session({}, runtime_enabled("window"), false, true);
-                return;
-            }
-#endif
             for (const auto& group : m_catalogue.groups)
             {
                 if (is_selected(group.name) && !group.aspect.empty())
@@ -2003,6 +1995,31 @@ namespace
                     m_aspect = group.aspect;
                 }
             }
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            if (m_native_replay)
+            {
+                if (m_runtime_options.at("session_mode") != "Full replay" ||
+                    runtime_enabled("unpatched_orc") || !runtime_enabled("precompile_all") ||
+                    !runtime_enabled("cache_miss_resume") || !runtime_enabled("fast_overlays"))
+                {
+                    m_status = "C++23 pilot requires Full replay with AOT and live resume.";
+                    return;
+                }
+                if (!m_saved_groups.empty() && (m_disc != m_catalogue_disc || m_patch != m_catalogue_patch))
+                {
+                    m_status = "Disc or PNACH directory changed; refresh patches.";
+                    return;
+                }
+                if (!m_saved_groups.empty() && (m_patch_mode == 3 || (m_patch_mode == 2 && m_prepare_missing) ||
+                    (m_patch_mode != 0 && m_discovery != 0)))
+                {
+                    m_status = "Native patches require Hybrid JIT or Sparse AOT/RAM-only with zero discovery; retained pairs require legacy.";
+                    return;
+                }
+                start_session({}, runtime_enabled("window"), false, true);
+                return;
+            }
+#endif
             auto args = command("launch");
             args.insert(args.end(), {"--aspect", m_aspect, "--scale", std::to_string(m_scale),
                                      "--texture-upscale", m_upscale ? "2" : "0",
@@ -2168,15 +2185,34 @@ namespace
                 }
                 settings["parent_hwnd"] = value;
             }
+            if (!m_saved_groups.empty())
+            {
+                ps2_backend::t_json patch{{"directory", path_utf8(absolute(m_patch))},
+                    {"catalogue_key", m_catalogue.key}, {"mode", patch_modes[m_patch_mode]},
+                    {"groups", m_saved_groups}, {"live", live_eligible()}};
+                if (m_patch_mode == 0)
+                {
+                    const auto bridge = absolute(m_bridge);
+                    patch["bridge"] = path_utf8(bridge);
+                    patch["bridge_sha256"] = ps2_backend::digest_regular_file(bridge).sha256;
+                }
+                settings["patch"] = std::move(patch);
+                settings["runtime"]["runtime_idle_skip"] = m_idle_skip ? "1" : "0";
+            }
             // The child repeats all validation under its own generation locks.
             const auto typed = ps2_backend::read_native_replay_request(launch.workspace, launch.disc, settings);
-            (void)ps2_backend::plan_native_replay(typed, launch.session);
+            const auto plan = ps2_backend::plan_native_replay(typed, launch.session);
             std::ofstream output(launch.settings, std::ios::binary);
             output << settings.dump(2) << '\n';
             output.close();
             if (!output)
             {
                 throw std::runtime_error("Cannot publish native replay settings.");
+            }
+            if (plan.patch && plan.patch->live &&
+                !m_live.await_native(launch.session / "live", m_saved_groups))
+            {
+                throw std::runtime_error("Cannot attach native live group controller.");
             }
             trace("Native replay evidence: " + path_utf8(launch.session));
             return launcher::native_replay_arguments(launch);
@@ -2258,6 +2294,7 @@ namespace
                     m_viewport.reset();
                     m_session_embedded = false;
                     m_session_graphical = false;
+                    m_live.reset();
                     m_status = error.what();
                     trace(m_status);
                     return;

@@ -13,6 +13,7 @@ namespace ps2_backend
         std::filesystem::path directory;
         std::string sha256;
         std::vector<std::string> groups;
+        bool operator==(const s_data_patch_selection&) const = default;
     };
 
     // Validate the exact typed RAM writes against a second ELF/ownership map.

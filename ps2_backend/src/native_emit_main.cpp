@@ -97,6 +97,16 @@ namespace
                 const auto profile = parse_number(argv[8], 5);
                 const auto workers = parse_number(argv[9], 64);
                 const auto budget = parse_number(argv[14], 128);
+                const auto& patch = plan.patch;
+                std::optional<ps2_backend::s_orc_bridge> bridge;
+                if (patch && !patch->bridge.empty())
+                {
+                    bridge = ps2_backend::s_orc_bridge{patch->bridge, patch->bridge_sha256};
+                }
+                if (patch && ((!bridge && budget != 0) || (patch->live && budget != 0)))
+                {
+                    throw std::runtime_error("native patched discovery requires Hybrid JIT without live group control");
+                }
                 const auto emitter = std::filesystem::canonical(argv[0]);
                 const auto runner = std::filesystem::absolute(argv[10]).lexically_normal();
                 const auto raw_hash = std::filesystem::path(argv[11]).u8string();
@@ -121,7 +131,10 @@ namespace
                 const auto result = ps2_backend::run_active_generation(plan.elf, path("metadata"), argv[4],
                     argv[5], argv[6], argv[7], emitter, path("cache"), profile, runner, hash,
                     argv[12], plan.max_dispatches, plan.timeout_ms, budget, workers, false,
-                    {}, false, {}, false, false, {}, false, {}, replay, stream_output);
+                    patch ? std::optional<ps2_backend::s_data_patch_selection>(patch->primary) : std::nullopt,
+                    patch && patch->executable, patch ? patch->ram : std::nullopt,
+                    patch && patch->executable, patch && patch->overlay, bridge,
+                    patch && patch->live, {}, replay, stream_output);
                 if (stream_output)
                 {
                     // Machine-readable session receipt remains on disk.

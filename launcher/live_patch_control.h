@@ -135,6 +135,29 @@ namespace launcher
             return false;
         }
 
+        // Native supervisor exclusively publishes this directory and
+        // its immutable catalogue. The GUI waits; it never creates it.
+        bool await_native(const std::filesystem::path& path, const std::vector<std::string>& names)
+        {
+            reset();
+            std::error_code error;
+            if (names.empty() || !path.is_absolute())
+            {
+                return false;
+            }
+            const auto status = std::filesystem::symlink_status(path, error);
+            if (status.type() != std::filesystem::file_type::not_found ||
+                (error && error != std::errc::no_such_file_or_directory))
+            {
+                return false;
+            }
+            m_path = path;
+            m_names = names;
+            m_pending = true;
+            m_status = "Waiting for certified live group acknowledgement";
+            return true;
+        }
+
         void reset()
         {
             m_path.clear();

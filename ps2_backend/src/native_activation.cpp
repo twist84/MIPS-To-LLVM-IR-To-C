@@ -3118,9 +3118,7 @@ namespace ps2_backend
         const std::optional<s_native_replay_request>& replay, bool stream_output)
     {
         require(!stream_output || replay.has_value(), "streaming requires typed native replay");
-        require(!replay || (!data_patch && !executable_patch && !combined_ram &&
-            !sparse_patch && !overlay_patch && !orc_bridge && !live_groups && !persist_discovery),
-            "native Full replay pilot is unpatched, with session-local expansion");
+        require(!replay || !persist_discovery, "native Full replay requires session-local expansion");
         require((!live_groups && diagnostic_masks.empty()) ||
             (live_groups && orc_bridge && data_patch && executable_patch && miss_budget == 0 &&
                 !persist_discovery && diagnostic_masks.size() <= 64u), "incompatible live group session");
@@ -3160,6 +3158,27 @@ namespace ps2_backend
         const auto executable_elf = std::filesystem::canonical(elf);
         const auto elf_hash = digest_regular_file(executable_elf).sha256;
         const auto active_hash = digest_regular_file(cache / "native-active.json").sha256;
+        const auto replay_plan = replay ? std::optional<s_native_replay_plan>(
+            plan_native_replay(*replay, dest)) : std::nullopt;
+        if (replay_plan)
+        {
+            require(replay_plan->elf == executable_elf && replay_plan->max_dispatches == max_dispatches &&
+                replay_plan->timeout_ms == timeout_ms, "native replay preparation differs");
+            const auto& selected = replay_plan->patch;
+            if (selected)
+            {
+                require(data_patch && *data_patch == selected->primary && combined_ram == selected->ram &&
+                    executable_patch == selected->executable && sparse_patch == selected->executable &&
+                    overlay_patch == selected->overlay && live_groups == selected->live &&
+                    (orc_bridge ? (bridge == selected->bridge && orc_bridge->sha256 == selected->bridge_sha256) :
+                        selected->bridge.empty()), "native replay patch plan differs");
+            }
+            else
+            {
+                require(!data_patch && !combined_ram && !executable_patch && !sparse_patch &&
+                    !overlay_patch && !orc_bridge && !live_groups, "unexpected native replay patch");
+            }
+        }
         require(!executable_patch || data_patch.has_value(), "missing executable patch selection");
         if (combined_ram)
         {
@@ -3190,13 +3209,6 @@ namespace ps2_backend
         }
         const auto patch = code ? code->receipt :
             data_patch ? prepare_data_patch(executable_elf, metadata, *data_patch) : t_json(nullptr);
-        const auto replay_plan = replay ? std::optional<s_native_replay_plan>(
-            plan_native_replay(*replay, dest)) : std::nullopt;
-        if (replay_plan)
-        {
-            require(replay_plan->elf == executable_elf && replay_plan->max_dispatches == max_dispatches &&
-                replay_plan->timeout_ms == timeout_ms, "native replay preparation differs");
-        }
         require(std::filesystem::create_directory(dest), "session directory appeared");
         s_process_request request;
         request.executable = executable;
@@ -3252,9 +3264,17 @@ namespace ps2_backend
                         overlay_patch || orc_bridge.has_value()).receipt :
                     prepare_data_patch(executable_elf, metadata, *data_patch)) == patch,
                 "RAM patch plan changed");
-            request.arguments.insert(request.arguments.end(),
-                {"--hle-startup", "--ee-clock=reference-compat", "--kseg-ram",
-                 std::string(code ? "--patch-vsync-plan=" : "--patch-data-vsync-plan=") + utf8(patch_plan)});
+            if (stream_output)
+            {
+                std::cout << "Native backend: Preparing authenticated patch selection" << std::endl;
+            }
+            if (!replay_plan)
+            {
+                request.arguments.insert(request.arguments.end(),
+                    {"--hle-startup", "--ee-clock=reference-compat", "--kseg-ram"});
+            }
+            request.arguments.push_back(std::string(code ? "--patch-vsync-plan=" : "--patch-data-vsync-plan=") +
+                utf8(patch_plan));
             if (code)
             {
                 const auto base = cache / from_utf8(json_text(selection.at("pointer").at("generation")));
@@ -3450,10 +3470,13 @@ namespace ps2_backend
             }
             request.arguments.push_back("--patch-live-group-control=" + utf8(control));
             // Match the established VBlank reference's bounded loop service.
-            request.arguments.push_back("--loop-budget=1000000");
-            request.arguments.push_back("--loop-yield-resumes=16");
-            request.arguments.push_back("--sif-poll-limit=2048");
-            request.environment["PS2_IDLE_SKIP"] = "0";
+            if (!replay_plan)
+            {
+                request.arguments.push_back("--loop-budget=1000000");
+                request.arguments.push_back("--loop-yield-resumes=16");
+                request.arguments.push_back("--sif-poll-limit=2048");
+                request.environment["PS2_IDLE_SKIP"] = "0";
+            }
         }
         const auto collect_live_acks = [&]()
         {
@@ -4097,6 +4120,7 @@ namespace ps2_backend
         }
         const t_json receipt{{"schema", replay_plan ? "ps2-native-replay-session-v1" : "ps2-native-headless-session-v1"},
             {"replay_plan", replay_plan ? native_replay_plan_json(*replay_plan) : t_json(nullptr)},
+            {"runner_arguments", request.arguments}, {"runner_environment", request.environment},
             {"selection", selection}, {"runner_sha256", runner_sha256}, {"elf_sha256", elf_hash},
             {"exit_code", result.exit_code}, {"timed_out", result.timed_out},
             {"report", stopped}, {"log_sha256", digest_regular_file(request.log).sha256},

@@ -3,6 +3,7 @@
 #include "ps2_backend/layout.h"
 #include "ps2_backend/options.h"
 #include "ps2_backend/json.h"
+#include "ps2_backend/data_patch.h"
 
 #include <optional>
 
@@ -29,12 +30,31 @@ namespace ps2_backend
 
     // Typed outer settings for native Full replay, using the existing
     // runtime option vocabulary. No arbitrary runner argv or environment.
+    struct s_native_patch_request
+    {
+        std::filesystem::path directory, bridge;
+        std::string catalogue_key, mode, bridge_sha256;
+        std::vector<std::string> groups;
+        bool live{};
+    };
+
+    struct s_native_patch_plan
+    {
+        s_data_patch_selection primary;
+        std::optional<s_data_patch_selection> ram;
+        std::filesystem::path bridge;
+        std::string bridge_sha256, catalogue_key, mode;
+        bool executable{}, overlay{}, live{};
+        bool operator==(const s_native_patch_plan&) const = default;
+    };
+
     struct s_native_replay_request
     {
         s_session_request session;
         std::string aspect = "4:3", scale = "1", texture_upscale = "0", deinterlace = "0";
         std::filesystem::path aspect_file, deinterlace_file, memcard;
         bool discard_card_writes = false;
+        std::optional<s_native_patch_request> patch;
     };
 
     struct s_native_replay_plan
@@ -44,6 +64,7 @@ namespace ps2_backend
         t_options environment;
         std::vector<std::filesystem::path> output_directories;
         std::uint32_t max_dispatches{}, timeout_ms{};
+        std::optional<s_native_patch_plan> patch;
         bool operator==(const s_native_replay_plan&) const = default;
     };
 

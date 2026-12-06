@@ -1599,6 +1599,62 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
             settings.write_text(json.dumps(dict(config, **change)), encoding="utf-8")
             denied = subprocess.run([str(x) for x in bad_command], capture_output=True)
             assert denied.returncode != 0 and not invalid.exists(), denied
+        # The native disc entry point must route the same authenticated
+        # patch admission paths, with actual VBlank execution and UI catalogue.
+        patches = root / "patches"
+        patches.mkdir()
+        pnach = patches / (identity["crc"] + ".pnach")
+        pnach.write_bytes(b"[code]\npatch=1,EE,20100040,extended,26100002\n"
+                          b"[ram]\npatch=1,EE,20100080,extended,12345678\n"
+                          b"[mixed]\npatch=1,EE,20100040,extended,26100002\n"
+                          b"patch=1,EE,20100080,extended,12345678\n")
+        key = digest(elf) + ":" + digest(pnach)
+        patch_config = dict(config, runtime=dict(config["runtime"],
+            numeric_max_replay_dispatches="2048", runtime_idle_skip="0", pad_profile="Neutral"))
+        def replay_patch(name, mode, groups, live=False, budget=0, overrides=None, ok=True):
+            patch = {"directory": str(patches), "catalogue_key": key,
+                     "mode": mode, "groups": groups, "live": live}
+            if mode == "hybrid-jit":
+                patch.update(bridge=str(bridge), bridge_sha256=digest(bridge))
+            if overrides:
+                patch.update(overrides)
+            settings.write_text(json.dumps(dict(patch_config, patch=patch)), encoding="utf-8")
+            dest = root / name
+            args = list(command)
+            args[12], args[14] = dest, budget
+            process = subprocess.run([str(x) for x in args], capture_output=True,
+                                     encoding="utf-8", errors="replace", timeout=180)
+            if not ok:
+                assert process.returncode != 0 and not (dest / "runner.log").exists(), process
+                return
+            assert process.returncode == 0, process
+            session = json.loads(process.stdout)["session"]
+            report = json.loads((dest / "runner-report.json").read_text())
+            assert session["exit_code"] == 3 and not session["timed_out"], (session, report)
+            assert report["gs_fields_started"] >= 2, report
+            assert session["replay_plan"]["patch"]["catalogue_key"] == key
+            assert session["runner_arguments"].count("--hle-startup") == 1
+            assert session["runner_arguments"].count("--loop-budget=1000000") == 1
+            assert digest(card) == card_hash
+            return session, report
+
+        ram, state = replay_patch("replay-ram", "authenticated", ["ram"])
+        assert state["gpr_lo"][16] == 2 and state["gpr_lo"][3] == 0x12345678
+        assert ram["data_patch"] is not None and ram["code_patch"] is None
+        sparse, state = replay_patch("replay-sparse", "sparse-aot", ["code"])
+        assert state["gpr_lo"][16] == 3 and sparse["projected_link"]["admission"] is not None
+        hybrid, state = replay_patch("replay-hybrid", "hybrid-jit", ["ram", "code"], live=True)
+        assert state["gpr_lo"][16] == 3 and state["gpr_lo"][3] == 0x12345678
+        assert hybrid["live_groups"]["active_mask"] == 3
+        assert [ack["mask"] for ack in hybrid["live_groups"]["acknowledgements"]] == [3]
+        assert (root / "replay-hybrid/live/native-groups.txt").is_file()
+        assert hybrid["runner_environment"]["PS2_EE_JIT_LIBRARY"] == str(bridge)
+        replay_patch("bad-patch-key", "hybrid-jit", ["code"], overrides={"catalogue_key": "bad"}, ok=False)
+        replay_patch("bad-patch-bridge", "hybrid-jit", ["code"], overrides={"bridge_sha256": "0" * 64}, ok=False)
+        replay_patch("bad-patch-mixed", "hybrid-jit", ["mixed"], ok=False)
+        replay_patch("bad-patch-combined-overlay", "sparse-aot", ["code", "ram"], ok=False)
+        replay_patch("bad-patch-live-discover", "hybrid-jit", ["code"], live=True, budget=1, ok=False)
+        replay_patch("bad-patch-ram-discover", "authenticated", ["ram"], budget=1, ok=False)
         # Unidentified directories and corrupt existing IR are never adopted.
         other = root / "unidentified"
         unknown = other / "generated" / game

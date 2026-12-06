@@ -923,3 +923,31 @@ is retained below the launcher process directory in native-N/replay.
 The protocol test checks command construction and limit refusal. Actual
 window rendering, nested job ownership and cancellation still require
 retail validation; GUI execution is not the production default.
+
+
+## B8e: native patched Full replay and live group attachment
+
+The same run-disc-session and streaming command accept an optional patch
+object in settings: directory, catalogue_key (ELF SHA256:PNACH SHA256),
+mode, groups, live, and bridge/bridge_sha256 for Hybrid JIT. The planner
+rechecks the catalogue, compatible selection and aspect; partitions
+separate executable and RAM groups; and verifies the bridge. Under the
+execution locks the typed plan must match the actual patch arguments.
+Hybrid JIT supports executable-only or separate executable/RAM groups;
+Sparse AOT supports executable-only; Authenticated currently supports
+RAM-only without a retained pair. Mixed groups and retained optimized
+pairs are refused. Patched discovery requires Hybrid JIT, and live group
+control requires zero discovery. Existing V1-V5 admission and restart
+restrictions remain unchanged. Native GUI launch reuses the saved patch
+selection, the existing bridge path, and patch idle-skip setting. For
+eligible Hybrid JIT selections it attaches the existing checkbox client
+to the supervisor-owned live directory, waiting for its catalogue and
+actual VBlank acknowledgements; it never creates the backend's inventory.
+Sparse AOT live controls and scheduled diagnostic toggles remain legacy.
+The session receipt includes effective runner argv/environment and the
+selected catalogue identity. Headless disc-session tests cover RAM,
+sparse executable and combined ORC with initial live acknowledgement,
+actual guest patch effects and source/bridge/mode/budget refusal. Existing
+B7 tests cover independent toggling. Interactive graphical control and
+retail qualification remain pending; the C++23 execution switch stays
+opt-in.

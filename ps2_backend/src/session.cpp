@@ -1,6 +1,7 @@
 #include "ps2_backend/session.h"
 #include "ps2_backend/disc.h"
 #include "ps2_backend/inventory.h"
+#include "ps2_backend/catalogue.h"
 
 #include <algorithm>
 #include <charconv>
@@ -336,6 +337,50 @@ namespace ps2_backend
                     result.session.runtime.emplace(name, json_text(raw));
                 }
             }
+            else if (key == "patch")
+            {
+                s_native_patch_request patch;
+                for (const auto& [name, raw] : json_object(value))
+                {
+                    if (name == "directory" || name == "bridge")
+                    {
+                        const auto& path = json_text(raw);
+                        if (path.empty() || path.find('\0') != path.npos)
+                        {
+                            throw std::runtime_error("invalid native patch path");
+                        }
+                        (name == "directory" ? patch.directory : patch.bridge) = from_utf8(path);
+                    }
+                    else if (name == "catalogue_key")
+                    {
+                        patch.catalogue_key = json_text(raw);
+                    }
+                    else if (name == "mode")
+                    {
+                        patch.mode = json_text(raw);
+                    }
+                    else if (name == "bridge_sha256")
+                    {
+                        patch.bridge_sha256 = json_text(raw);
+                    }
+                    else if (name == "groups")
+                    {
+                        for (const auto& group : json_array(raw))
+                        {
+                            patch.groups.push_back(json_text(group));
+                        }
+                    }
+                    else if (name == "live")
+                    {
+                        patch.live = json_boolean(raw);
+                    }
+                    else
+                    {
+                        throw std::runtime_error("unknown native patch setting: " + name);
+                    }
+                }
+                result.patch = std::move(patch);
+            }
             else if (key == "parent_hwnd")
             {
                 if (!value.is_null())
@@ -499,6 +544,97 @@ namespace ps2_backend
             env["PS2_PAD0_CROSS_POLL_COUNT"] = "8";
         }
         env["EE_WEBGPU_ASPECT"] = request.aspect;
+        if (request.patch)
+        {
+            const auto& wanted = *request.patch;
+            if (wanted.directory.empty() || wanted.groups.empty() || wanted.groups.size() > 128u)
+            {
+                throw std::runtime_error("native patch selection requires explicit groups and directory");
+            }
+            const auto directory = resolve_path(root, utf8_path(wanted.directory));
+            const auto catalogue = inspect_catalogue(plan.elf, directory);
+            if (!catalogue || catalogue->identity.sha256 + ":" + catalogue->patch.sha256 != wanted.catalogue_key)
+            {
+                throw std::runtime_error("ELF or PNACH changed; refresh the patch catalogue");
+            }
+            const auto preview = preview_selection(*catalogue, wanted.groups);
+            std::vector<std::string> code, ram;
+            std::optional<std::string> aspect;
+            for (std::size_t i = 0; i < catalogue->patch.groups.size(); ++i)
+            {
+                const auto& group = catalogue->patch.groups[i];
+                if (std::find(preview.groups.begin(), preview.groups.end(), group.name) == preview.groups.end())
+                {
+                    continue;
+                }
+                const auto& kind = catalogue->kinds.at(i);
+                if (kind == "executable")
+                {
+                    code.push_back(group.name);
+                }
+                else if (kind == "ram")
+                {
+                    ram.push_back(group.name);
+                }
+                else
+                {
+                    throw std::runtime_error("mixed native patch groups require separate execution parity");
+                }
+                if (const auto item = group.metadata.find("gsaspectratio"); item != group.metadata.end())
+                {
+                    if (aspect && *aspect != item->second)
+                    {
+                        throw std::runtime_error("selected groups have conflicting aspect ratios");
+                    }
+                    aspect = item->second;
+                }
+            }
+            s_native_patch_plan patch;
+            patch.catalogue_key = wanted.catalogue_key;
+            patch.mode = wanted.mode;
+            patch.live = wanted.live;
+            patch.executable = !code.empty();
+            patch.primary = {directory, catalogue->patch.sha256, patch.executable ? code : ram};
+            if (patch.executable && !ram.empty())
+            {
+                patch.ram = s_data_patch_selection{directory, catalogue->patch.sha256, ram};
+            }
+            if (patch.mode == "hybrid-jit" && patch.executable)
+            {
+                if (wanted.bridge.empty() || !valid_sha256(wanted.bridge_sha256))
+                {
+                    throw std::runtime_error("Hybrid JIT requires an authenticated native ORC bridge");
+                }
+                patch.bridge = resolve_path(root, utf8_path(wanted.bridge));
+                patch.bridge_sha256 = wanted.bridge_sha256;
+                if (digest_regular_file(patch.bridge).sha256 != patch.bridge_sha256)
+                {
+                    throw std::runtime_error("native replay ORC bridge digest differs");
+                }
+            }
+            else if (patch.mode == "sparse-aot" && patch.executable && ram.empty())
+            {
+                patch.overlay = true;
+            }
+            else if (patch.mode != "authenticated" || patch.executable)
+            {
+                throw std::runtime_error("native patch mode requires Hybrid JIT, executable-only Sparse AOT or authenticated RAM-only");
+            }
+            if ((patch.bridge.empty() && (!wanted.bridge.empty() || !wanted.bridge_sha256.empty() || patch.live)) ||
+                (!patch.executable && patch.primary.groups.empty()))
+            {
+                throw std::runtime_error("incompatible native patch bridge or live group request");
+            }
+            if (aspect)
+            {
+                if (!in(*aspect, {"4:3", "16:9", "21:9", "32:9", "native", "1:1"}))
+                {
+                    throw std::runtime_error("unsupported patch aspect ratio");
+                }
+                env["EE_WEBGPU_ASPECT"] = *aspect;
+            }
+            plan.patch = std::move(patch);
+        }
         env["PS2_SCALE"] = request.scale;
         env["PS2_TEXTURE_UPSCALE"] = request.texture_upscale;
         env["EE_WEBGPU_DEINTERLACE"] = request.deinterlace;
@@ -532,7 +668,18 @@ namespace ps2_backend
         {
             directories.push_back(utf8_path(path));
         }
-        return t_json{{"disc", utf8_path(plan.disc)}, {"elf", utf8_path(plan.elf)},
+        t_json patch = nullptr;
+        if (plan.patch)
+        {
+            const auto& selected = *plan.patch;
+            patch = t_json{{"mode", selected.mode}, {"catalogue_key", selected.catalogue_key},
+                {"directory", utf8_path(selected.primary.directory)}, {"sha256", selected.primary.sha256},
+                {"groups", selected.primary.groups}, {"ram_groups", selected.ram ?
+                    t_json(selected.ram->groups) : t_json::array()},
+                {"executable", selected.executable}, {"overlay", selected.overlay}, {"live", selected.live},
+                {"bridge", utf8_path(selected.bridge)}, {"bridge_sha256", selected.bridge_sha256}};
+        }
+        return t_json{{"disc", utf8_path(plan.disc)}, {"elf", utf8_path(plan.elf)}, {"patch", patch},
             {"arguments", plan.arguments}, {"environment", plan.environment},
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
             {"timeout_ms", plan.timeout_ms}};

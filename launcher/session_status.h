@@ -24,6 +24,7 @@ namespace launcher
                 if (stage == "Inspecting disc and shared IR" || stage == "Authenticating existing guest IR" ||
                     stage == "Recompiling guest IR" || stage == "Authenticating native generation" ||
                     stage == "Compiling and linking native generation" || stage == "Native library ready" ||
+                    stage == "Preparing authenticated patch selection" ||
                     stage == "Executing guest" || stage == "Finishing session")
                 {
                     m_stage = stage;
