@@ -2060,6 +2060,37 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert old_files == {p.relative_to(original_generation).as_posix(): digest(p)
                              for p in original_generation.rglob("*") if p.is_file()}
 
+        # Missing canonical IR: use a content-addressed ordered history
+        # snapshot. A larger but invalid candidate must never win.
+        known = [fn["ir_path"] for fn in json.loads(meta.read_text())["functions"]]
+        archived = {"schema": "ee-translation-cache-v1", "emit_opt": 0,
+                    "inputs": {"ELF": digest(elf)}, "ir_sources": sources,
+                    "known_entries": known, "ir_hashes": hashes}
+        # This ELF's initial inventory is reproducible by explicit entries
+        # only when the exact hashes match. Use the single-entry fixture.
+        assert len(known) == 1
+        history = root / "runtime" / game / "recovery/ee-known-manifests"
+        history.mkdir(parents=True)
+        raw = (json.dumps(archived, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        name = "known-" + hashlib.sha256(raw).hexdigest()[:16] + ".json"
+        historical = history / name
+        historical.write_bytes(raw)
+        (history / "altered-0000000000000000.json").write_bytes(raw)
+        previous_ir = root / "removed-ir"
+        ir.rename(previous_ir)
+        recovery_command[12] = root / "missing-ir-recovery"
+        restored = json.loads(run(recovery_command))
+        assert not restored["ir_hit"] and restored["recovery"]["guest_ir_rebuilt"]
+        reconstruction = restored["recovery"]["reconstruction"]
+        assert reconstruction["known_entries"] == known
+        assert reconstruction["manifest_sha256"] == digest(historical)
+        assert Path(reconstruction["manifest"]) == historical
+        assert reconstruction["inputs"]["ir_hashes"] == hashes
+        assert json.loads(run(args))["selection"] == restored["selection"]
+        assert {fn["ir_path"]: digest(ir / fn["ir_path"])
+                for fn in json.loads(meta.read_text())["functions"]} == hashes
+        assert original_ir == {p.name: digest(p) for p in previous_ir.iterdir() if p.is_file()}
+
 
 FIXTURES = {
     "generation": generation,

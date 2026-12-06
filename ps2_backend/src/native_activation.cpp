@@ -333,7 +333,7 @@ namespace ps2_backend
         };
         preflight(layout.generated);
         preflight(layout.runtime);
-        require(!(existing_only || recover_native) || present(layout.ee / "ir"),
+        require(!existing_only || recover_native || present(layout.ee / "ir"),
             "existing authenticated guest IR required");
         const auto claim = [&](const std::filesystem::path& path)
         {
@@ -376,13 +376,54 @@ namespace ps2_backend
         const auto metadata = ir / "ee_functions.json";
         const auto executable = std::filesystem::absolute(recompiler).lexically_normal();
         const auto inputs = translation_sources(elf, executable, source, tools, false);
-        bool ir_hit = present(ir);
-        require(!(existing_only || recover_native) || ir_hit, "existing guest IR disappeared before authentication");
+        const bool ir_hit = present(ir);
+        require(!existing_only || recover_native || ir_hit, "existing guest IR disappeared before authentication");
+        t_json reconstruction = nullptr;
         if (ir_hit)
         {
             progress("Authenticating existing guest IR");
             check_directory(ir);
             (void)verify_shared_source(elf, metadata, inputs);
+        }
+        else if (recover_native)
+        {
+            require(!present(layout.ee / ".native-ir-pending") &&
+                !present(layout.ee / ".native-append"), "interrupted IR preparation or append requires inspection");
+            progress("Selecting ordered known-function manifest");
+            const auto known = select_known_ir_manifest(elf, executable, source, tools,
+                layout.ee / "translation-cache.json", layout.history);
+            // Keep the reconstruction at the same depth as canonical ee/ir.
+            // This permits a single exclusive directory rename without
+            // changing its authenticated relative ELF path.
+            std::filesystem::path stage;
+            for (unsigned i = 1; i <= 4096u; ++i)
+            {
+                const auto path = layout.generated / (".native-reconstruction-" + std::to_string(i));
+                if (!present(path))
+                {
+                    stage = path;
+                    break;
+                }
+            }
+            require(!stage.empty(), "reconstruction staging limit reached");
+            const auto staged_ir = stage / "ir";
+            require(elf.lexically_relative(staged_ir) == elf.lexically_relative(ir),
+                "reconstruction cannot relocate relative ELF identity");
+            progress("Reconstructing known guest IR");
+            reconstruction = reconstruct_known_ir(elf, executable, source, tools,
+                known.path, known.sha256, stage, timeout_ms);
+            const auto current = translation_sources(elf, executable, source, tools, false);
+            require(verify_shared_source(elf, staged_ir / "ee_functions.json", current) ==
+                reconstruction.at("inputs") && digest_regular_file(known.path).sha256 == known.sha256,
+                "reconstruction evidence changed");
+            verify_boot();
+            require(!present(ir) && !present(layout.ee / "shared-ir.json"),
+                "canonical IR appeared during reconstruction");
+            std::filesystem::rename(staged_ir, ir);
+            require(verify_shared_source(elf, metadata, current) == reconstruction.at("inputs"),
+                "published reconstructed IR differs");
+            reconstruction["manifest"] = utf8(known.path);
+            reconstruction["staging"] = utf8(stage);
         }
         else
         {
@@ -480,7 +521,7 @@ namespace ps2_backend
                     {"previous_pointer_sha256", previous ? t_json(*previous) : t_json(nullptr)},
                     {"previous_pointer_backup", previous ? t_json("previous-native-active.json") : t_json(nullptr)},
                     {"metadata_sha256", before_ir.at("metadata_sha256")},
-                    {"guest_ir_rebuilt", false},
+                    {"guest_ir_rebuilt", !reconstruction.is_null()}, {"reconstruction", reconstruction},
                     {"generation_sha256", digest_regular_file(candidate / "generation.json").sha256}};
                 std::ofstream receipt(candidate / "recovery.json", std::ios::binary);
                 receipt << recovery.dump(2) << '\n';

@@ -144,6 +144,119 @@ namespace ps2_backend
         return identity;
     }
 
+    namespace
+    {
+        struct s_known_entries
+        {
+            std::vector<std::uint32_t> entries;
+            std::map<std::uint32_t, std::string> names;
+        };
+
+        s_known_entries validate_known_entries(const t_json& saved,
+            const s_translation_sources& sources, const s_elf_mapping& mapping)
+        {
+            require(saved.at("schema") == "ee-translation-cache-v1" &&
+                saved.at("inputs").at("ELF") == sources.guest.current.at("ELF") &&
+                matching_sources(saved.at("ir_sources"), sources.guest),
+                "known inventory ELF or lowering source differs");
+            const auto& hashes = json_object(saved.at("ir_hashes"));
+            const auto& order = json_array(saved.at("known_entries"));
+            require(!hashes.empty() && order.size() == hashes.size(), "invalid ordered known inventory");
+            s_known_entries result;
+            auto& entries = result.entries;
+            auto& names = result.names;
+            std::set<std::string> unique_names;
+            for (const auto& item : order)
+            {
+                const auto& name = json_text(item);
+                const auto stem = std::string_view(name);
+                require(stem.starts_with("sub_0x") && stem.ends_with(".ll") &&
+                    unique_names.insert(name).second && hashes.contains(name) &&
+                    valid_sha256(json_text(hashes.at(name))), "invalid known module name or digest");
+                const auto split = stem.find("_0x", 6);
+                require(split != stem.npos && split > 6 && split - 6 <= 8 &&
+                    stem.size() > split + 6 && stem.size() - split - 6 <= 8, "invalid known module entry");
+                const auto first = stem.substr(6, split - 6);
+                const auto second = stem.substr(split + 3, stem.size() - split - 6);
+                std::uint32_t pc{}, duplicate{};
+                const auto a = std::from_chars(first.data(), first.data() + first.size(), pc, 16);
+                const auto b = std::from_chars(second.data(), second.data() + second.size(), duplicate, 16);
+                require(a.ec == std::errc{} && a.ptr == first.data() + first.size() &&
+                    b.ec == std::errc{} && b.ptr == second.data() + second.size() &&
+                    pc == duplicate && executable_pc(mapping, pc) && names.emplace(pc, name).second,
+                    "invalid or duplicate known entry");
+                entries.push_back(pc);
+            }
+            return result;
+        }
+    }
+
+    s_known_ir_manifest select_known_ir_manifest(const std::filesystem::path& elf,
+        const std::filesystem::path& recompiler, const std::filesystem::path& source,
+        const std::filesystem::path& tools, const std::filesystem::path& canonical_manifest,
+        const std::filesystem::path& history)
+    {
+        const auto sources = translation_sources(elf, recompiler, source, tools, false);
+        const auto mapping = load_segments(read_elf_bytes(elf));
+        s_known_ir_manifest selected;
+        const auto inspect = [&](const std::filesystem::path& path, bool archived)
+        {
+            try
+            {
+                const auto hash = digest_regular_file(path).sha256;
+                if (archived)
+                {
+                    require(utf8(path.filename()).ends_with("-" + hash.substr(0, 16) + ".json"),
+                        "historical manifest content address differs");
+                }
+                const auto data = read_manifest(path);
+                const auto profile = json_unsigned(data.at("emit_opt"));
+                require(profile <= 5u, "unknown historical profile");
+                const auto pipeline = data.value("ir_pipeline", t_json(nullptr));
+                require((profile == 4u && pipeline == "llvm-default-O2-v1") ||
+                    (profile == 5u && (pipeline.is_null() || pipeline == "llvm-vu0-fmac-selective-O2-v1")) ||
+                    (profile < 4u && pipeline.is_null()), "historical IR pipeline differs");
+                const auto known = validate_known_entries(data, sources, mapping);
+                require(digest_regular_file(path).sha256 == hash, "known manifest changed");
+                // Prefer canonical on ties, then deterministic lexical
+                // history order. Do not trust filesystem timestamps.
+                if (known.entries.size() > selected.entries)
+                {
+                    selected = {path, hash, known.entries.size()};
+                }
+            }
+            catch (const std::exception&)
+            {
+                // An invalid candidate is never a reconstruction authority.
+            }
+        };
+        if (std::filesystem::exists(canonical_manifest))
+        {
+            inspect(canonical_manifest, false);
+        }
+        if (std::filesystem::exists(history) ||
+            std::filesystem::is_symlink(std::filesystem::symlink_status(history)))
+        {
+            require(std::filesystem::is_directory(history) &&
+                std::filesystem::canonical(history) == history, "redirected recovery history");
+            std::vector<std::filesystem::path> candidates;
+            for (const auto& item : std::filesystem::directory_iterator(history))
+            {
+                if (item.path().extension() == ".json")
+                {
+                    candidates.push_back(item.path());
+                }
+            }
+            std::sort(candidates.begin(), candidates.end());
+            for (const auto& path : candidates)
+            {
+                inspect(path, true);
+            }
+        }
+        require(selected.entries != 0, "no matching ordered known-function recovery manifest");
+        return selected;
+    }
+
     t_json reconstruct_known_ir(const std::filesystem::path& elf,
         const std::filesystem::path& recompiler, const std::filesystem::path& source,
         const std::filesystem::path& tools, const std::filesystem::path& manifest,
@@ -158,38 +271,12 @@ namespace ps2_backend
             "invalid reconstruction limits or manifest digest");
         const auto saved = read_manifest(manifest);
         const auto sources = translation_sources(executable, recomp, source, tools, false);
-        require(saved.at("schema") == "ee-translation-cache-v1" &&
-            saved.at("inputs").at("ELF") == sources.guest.current.at("ELF") &&
-            matching_sources(saved.at("ir_sources"), sources.guest),
-            "known inventory ELF or lowering source differs");
+        const auto mapping = load_segments(read_elf_bytes(executable));
+        const auto known = validate_known_entries(saved, sources, mapping);
+        const auto& entries = known.entries;
+        const auto& names = known.names;
         const auto& hashes = json_object(saved.at("ir_hashes"));
         const auto& order = json_array(saved.at("known_entries"));
-        require(!hashes.empty() && order.size() == hashes.size(), "invalid ordered known inventory");
-        const auto mapping = load_segments(read_elf_bytes(executable));
-        std::vector<std::uint32_t> entries;
-        std::map<std::uint32_t, std::string> names;
-        std::set<std::string> unique_names;
-        for (const auto& item : order)
-        {
-            const auto& name = json_text(item);
-            const auto stem = std::string_view(name);
-            require(stem.starts_with("sub_0x") && stem.ends_with(".ll") &&
-                unique_names.insert(name).second && hashes.contains(name) &&
-                valid_sha256(json_text(hashes.at(name))), "invalid known module name or digest");
-            const auto split = stem.find("_0x", 6);
-            require(split != stem.npos && split > 6 && split - 6 <= 8 &&
-                stem.size() > split + 6 && stem.size() - split - 6 <= 8, "invalid known module entry");
-            const auto first = stem.substr(6, split - 6);
-            const auto second = stem.substr(split + 3, stem.size() - split - 6);
-            std::uint32_t pc{}, duplicate{};
-            const auto a = std::from_chars(first.data(), first.data() + first.size(), pc, 16);
-            const auto b = std::from_chars(second.data(), second.data() + second.size(), duplicate, 16);
-            require(a.ec == std::errc{} && a.ptr == first.data() + first.size() &&
-                b.ec == std::errc{} && b.ptr == second.data() + second.size() &&
-                pc == duplicate && executable_pc(mapping, pc) && names.emplace(pc, name).second,
-                "invalid or duplicate known entry");
-            entries.push_back(pc);
-        }
         require(std::filesystem::is_directory(dest.parent_path()) &&
             std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
             !std::filesystem::exists(dest) && !std::filesystem::is_symlink(std::filesystem::symlink_status(dest)),

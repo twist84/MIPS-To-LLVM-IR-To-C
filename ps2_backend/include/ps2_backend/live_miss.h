@@ -17,6 +17,20 @@ namespace ps2_backend
 
     t_json verify_live_prefix(const s_live_prefix& prefix, const t_json& baseline);
 
+    struct s_known_ir_manifest
+    {
+        std::filesystem::path path;
+        std::string sha256;
+        std::size_t entries{};
+    };
+
+    // Select the largest compatible explicitly ordered inventory from the
+    // canonical manifest and content-addressed recovery history.
+    s_known_ir_manifest select_known_ir_manifest(const std::filesystem::path& elf,
+        const std::filesystem::path& recompiler, const std::filesystem::path& source,
+        const std::filesystem::path& tools, const std::filesystem::path& canonical_manifest,
+        const std::filesystem::path& history);
+
     // Strict, isolated known-entry reconstruction; no guest execution or activation.
     t_json reconstruct_known_ir(const std::filesystem::path& elf,
         const std::filesystem::path& recompiler, const std::filesystem::path& source,

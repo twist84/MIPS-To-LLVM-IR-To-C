@@ -158,7 +158,7 @@ namespace
                     std::filesystem::rename(pending, dest / "recovery.json");
                     if (stream_output)
                     {
-                        std::cout << "Native backend: SDK cache recovery complete; guest IR preserved" << std::endl;
+                        std::cout << "Native backend: cache recovery complete; authenticated guest IR ready" << std::endl;
                     }
                     else
                     {

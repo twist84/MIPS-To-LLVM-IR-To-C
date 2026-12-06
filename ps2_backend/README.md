@@ -1174,3 +1174,19 @@ native linking or canonical cache activation occurs. Timeouts apply per
 lowering invocation. Old unordered manifests, ZIP extraction, source-change
 acceptance, canonical promotion and recovery candidate selection are not
 implemented here. Failed evidence is retained without a completion receipt.
+
+## B8h-g-b2: missing canonical IR recovery
+
+Explicit recovery now selects the largest compatible ordered manifest from
+canonical ee/translation-cache.json and content-addressed recovery history.
+ELF, lowering source fingerprints, historical profile/pipeline, entry
+names, digest syntax and executable PCs must validate; history filenames
+must match their content hash. Ties prefer the canonical manifest, then
+lexical order. Reconstruction remains strict: all IR hashes must match.
+Only a missing canonical IR directory is restored by one exclusive rename
+from a verified same-depth staging directory. Native SDK preparation then
+rebuilds and authenticates the selected profile; other profiles and legacy
+artifacts are retained. If native linking fails after IR publication, the
+restored verified IR remains available for explicit SDK recovery. Existing
+invalid IR, interrupted append/staging, older unordered manifests and
+source changes still refuse. No automatic destructive replacement is done.
