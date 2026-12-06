@@ -1242,3 +1242,15 @@ Source-change acceptance, ZIP ingestion, arbitrary pointer migration and
 historical object/link reuse remain excluded. Tests cover the live legacy
 ordering fallback, unordered archive rejection and incompatible larger
 legacy candidate during exact repair.
+
+## B8h-i-a: legacy settings conversion
+
+`ps2_backend_cli migrate-settings WORKSPACE LEGACY_JSON` reads strict JSON and
+returns the existing launcher key/value preferences as JSON. Runtime options
+reuse the native option table; legacy dispatch-limit aliases, inferred gates,
+paths, presentation and authenticated patch selection are migrated without
+modifying the original file. Selection uses current disc/PNACH identity and
+file-order preview; no runtime launch is authorized by the settings. Invalid
+JSON and duplicate keys refuse. Direct argument conversion is still pending;
+the command reports that limitation and the existing launcher importer remains
+unchanged until the full conversion is available.

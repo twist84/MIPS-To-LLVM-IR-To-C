@@ -8,6 +8,7 @@
 #include "ps2_backend/provenance.h"
 #include "ps2_backend/link_plan.h"
 #include "ps2_backend/process.h"
+#include "ps2_backend/settings.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -52,6 +53,7 @@ namespace
             "       ps2_backend_cli projection|normalize ELF PNACH [GROUP ...]\n"
             "       ps2_backend_cli catalogue ELF DIRECTORY | catalogue-preview ELF DIRECTORY [GROUP ...]\n"
             "       ps2_backend_cli launcher-catalogue DISC DIRECTORY\n"
+            "       ps2_backend_cli migrate-settings WORKSPACE LEGACY_JSON\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
@@ -79,6 +81,7 @@ namespace
               (command == "verify-translation" && argc == 11) ||
               (command == "link-plan" && argc == 8) ||
               (command == "supervise" && argc == 3) ||
+              (command == "migrate-settings" && argc == 4) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
@@ -87,6 +90,13 @@ namespace
         }
         try
         {
+            if (command == "migrate-settings")
+            {
+                const auto saved = ps2_backend::read_manifest(argv[3]);
+                std::cout << ps2_backend::options_json(
+                    ps2_backend::migrate_legacy_settings(saved, argv[2])) << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "launcher-catalogue")
             {
                 const auto elf = ps2_backend::resolve_boot_elf(argv[2]);

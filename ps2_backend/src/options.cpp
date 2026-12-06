@@ -1,5 +1,6 @@
 #include "ps2_backend/options.h"
 #include "ps2_backend/json.h"
+#include "ps2_backend/settings.h"
 
 #include <algorithm>
 #include <array>
@@ -203,6 +204,95 @@ namespace ps2_backend
         for (const auto& option : option_table)
         {
             result.emplace(option.key, option.initial);
+        }
+        return result;
+    }
+
+    t_options migrate_legacy_runtime_settings(const t_json& saved)
+    {
+        json_object(saved);
+        const auto lookup = [](const t_json& object, const std::string& key) -> t_json
+        {
+            if (object.is_object())
+            {
+                const auto found = object.find(key);
+                if (found != object.end())
+                {
+                    return *found;
+                }
+            }
+            return nullptr;
+        };
+        const auto numeric = lookup(saved, "numeric");
+        const auto diagnostics = lookup(saved, "diagnostics");
+        t_options result;
+        for (const auto& option : option_table)
+        {
+            const std::string key(option.key);
+            t_json raw;
+            if (key == "unpatched_orc")
+            {
+                raw = lookup(saved, "patch_launch_mode") == "Unpatched (ORC JIT)";
+            }
+            else if (key.starts_with("numeric_"))
+            {
+                auto env_key = key.substr(8);
+                for (auto& ch : env_key)
+                {
+                    if (ch >= 'a' && ch <= 'z')
+                    {
+                        ch = static_cast<char>(ch - 'a' + 'A');
+                    }
+                }
+                raw = lookup(numeric, env_key);
+                if (raw.is_null() && (env_key == "MAX_EXPANSION_DISPATCHES" ||
+                                      env_key == "MAX_REPLAY_DISPATCHES"))
+                {
+                    raw = lookup(numeric, "MAX_DISPATCHES");
+                }
+            }
+            else if (key.starts_with("diagnostic_"))
+            {
+                const char* label = key == "diagnostic_ps2_watch_word" ? "Watch guest word" :
+                    key == "diagnostic_ps2_trace_store" ? "Trace guest stores" : "Trace V0 writes";
+                raw = lookup(diagnostics, label);
+            }
+            else if (key.starts_with("runtime_"))
+            {
+                const auto old = key.substr(8);
+                raw = lookup(saved, old);
+                if (old.ends_with("_enabled") && raw.is_null())
+                {
+                    const auto previous = lookup(saved, old.substr(0, old.size() - 8));
+                    raw = previous.is_string() && !trim(json_text(previous)).empty();
+                }
+            }
+            else
+            {
+                raw = lookup(saved, key == "session_mode" ? "mode" :
+                                    key == "pad_profile" ? "pad" : key);
+            }
+            if (option.toggle)
+            {
+                if (raw.is_boolean())
+                {
+                    result.emplace(key, json_boolean(raw) ? "1" : "0");
+                }
+            }
+            else if (raw.is_string())
+            {
+                const auto& value = json_text(raw);
+                if (value.size() > 8192 || std::any_of(value.begin(), value.end(),
+                    [](unsigned char ch) { return ch < 32 || ch == 127; }) ||
+                    (key == "session_mode" && std::find(std::begin(session_modes),
+                        std::end(session_modes), value) == std::end(session_modes)) ||
+                    (key == "pad_profile" && std::find(std::begin(pad_profiles),
+                        std::end(pad_profiles), value) == std::end(pad_profiles)))
+                {
+                    continue;
+                }
+                result.emplace(key, value);
+            }
         }
         return result;
     }

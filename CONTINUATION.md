@@ -34,7 +34,9 @@ B8h-g-c2 adds historical profile/recovery-root discovery, legacy live
 filtering before ranking. Unordered history still refuses.
 
 [Backend run 47658062901](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47658062901)
-was in progress at handoff; 15 other reported workflows had succeeded.
+completed with successful Linux LLVM and both standalone jobs, but the Windows
+LLVM job was cancelled by the documentation handoff. Full validation remains
+outstanding on the next code-bearing revision.
 Check the run for the **implementation commit**, even if a subsequent
 documentation-only commit skips backend CI. If documentation superseded
 or cancelled that run, obtain actual backend validation on a code-bearing
@@ -57,7 +59,8 @@ Latest implementation checkpoint: [PR comment 7458601520](https://github.com/twi
 | B8h-g-b1–b3: ordered reconstruction, missing/corrupt IR recovery | Passed |
 | B8h-g-c1: native known-inventory snapshots | Passed |
 | B8h-g-c2: historical manifest compatibility | Implemented, CI pending |
-| B8h-i: settings migration | Next |
+| B8h-i-a: native legacy settings conversion | Implemented, CI pending |
+| B8h-i-b: Direct preferences and launcher adoption | Next |
 | B8h-j: Direct tools | Pending |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
