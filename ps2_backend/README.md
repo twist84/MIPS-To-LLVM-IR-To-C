@@ -1069,10 +1069,9 @@ The native replay pilot also accepts unpatched Automatic sessions when a
 window or snapshot is enabled, matching the legacy launcher's full traced
 branch. Blank limits select 6M dispatches and 600 seconds; explicit limits
 are preserved. The typed planner is shared by the launcher and supervisor.
-Headless Automatic still needs cold/warm Quick probe selection and remains
-unsupported, as do Automatic with patches or unpatched ORC. Bounded Quick
-probe is described below; matched replay and explicit cache recovery remain
-on the legacy path.
+Headless Automatic is described in B8h-e below. Automatic with patches or
+unpatched ORC remains unsupported. Matched replay and explicit cache recovery
+remain on the legacy path.
 
 `ps2_backend_cli native-replay-plan WORKSPACE DISC SESSION SETTINGS_JSON`
 prints the read-only typed execution plan for preflight and regression tests;
@@ -1090,9 +1089,9 @@ discarded. Acknowledged AOT discoveries use the existing recoverable append
 publication and authenticated generation activation; warm probes reuse the
 published result. No patch or ORC discovery is admitted in this mode.
 
-The B8h-d extension below adds bounded multi-pass retries. Headless
-Automatic's cache-state-dependent mode choice and retail qualification
-remain outstanding.
+The B8h-d extension below adds bounded multi-pass retries, and B8h-e adds
+headless Automatic's cache-state-dependent mode choice. Retail qualification
+remains outstanding.
 
 ## B8h-d: native multi-pass Quick probe
 

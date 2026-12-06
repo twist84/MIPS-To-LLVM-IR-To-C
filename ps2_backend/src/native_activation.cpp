@@ -3241,6 +3241,7 @@ namespace ps2_backend
             plan_native_replay(*replay, dest)) : std::nullopt;
         if (replay_plan)
         {
+            require(!replay_plan->automatic_pending, "headless Automatic must resolve before execution");
             require(replay_plan->elf == executable_elf && replay_plan->max_dispatches == max_dispatches &&
                 replay_plan->timeout_ms == timeout_ms, "native replay preparation differs");
             require(persist_discovery == replay_plan->quick_probe &&
