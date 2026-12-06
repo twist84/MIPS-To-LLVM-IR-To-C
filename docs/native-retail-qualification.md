@@ -76,8 +76,9 @@ and session.json where present. If interrupted or refused, preserve the
 partial evidence and stop. Return recovery output if recovery failed.
 
 The first ORC run completed all 40M dispatches with 11 acknowledged misses,
-no timeout and no AOT replacement. The next required exercise is the warm
-run below. Use the identical host binaries, settings and profile-5 cache;
+no timeout and no AOT replacement. The warm run below has now also passed all 40M dispatches, ten successful
+admissions, five object-cache hits and five new entries; all prior journal
+records retained (16 total). It need not be repeated. Historical command: Use the identical host binaries, settings and profile-5 cache;
 do not rebuild or recover again. A warm run may still encounter misses;
 compare repeated-entry object-cache hits and successful acknowledgement.
 Return warm-console.log and the complete warm session evidence. If the
@@ -89,7 +90,8 @@ call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-b10-orc\p40.json 
 
 ## 3. Launcher and patch controls
 
-Only after first/warm replay succeeds:
+First/warm standalone qualification has passed. Use the existing host
+binaries without rebuilding or recovery:
 
 ```bat
 build-ps2-native\launcher\ps2_launcher.exe
@@ -99,12 +101,18 @@ build-ps2-native\launcher\ps2_launcher.exe
   For saved settings, verify disc, runner and ORC bridge paths:
   build-ps2-native/r5900/ee_game_runner.exe and
   build-ps2-native/ee_orc/ee_orc_native.dll.
+- Clear selected patches, enable unpatched ORC, set discovery budget 128,
+  enable window and embedded game, and select Full replay. Use a separate
+  copy of the memory card (the GUI may persist writes).
 - First test embedded unpatched playback, input, aspect and resizing,
   fullscreen, progress/output, and normal stop. Native launcher Full replay
   is not the P40 preset; do not compare its throughput directly.
 - Test one already-known compatible patch selection via Hybrid JIT;
-  check its expected gameplay effect, and toggle a live-eligible group
-  only if the catalogue admits it. Check acknowledgement/active status.
+  disable unpatched ORC, set discovery budget to zero for live group
+  controls, clear scheduled toggles and select only non-restart-only groups.
+  Check the expected effect and toggle a live-eligible group, verifying
+  acknowledgement/active status. If an actual miss stops this zero-budget
+  session, retain evidence rather than bypassing the live admission gate.
   Preserve restart-only restrictions. Do not force historical retained pairs.
 - Return the launcher session log and relevant native replay evidence under
   runtime/raylib-launcher, plus any visual or input issues.

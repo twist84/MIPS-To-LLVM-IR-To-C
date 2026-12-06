@@ -46,7 +46,8 @@ Pinned R3000A: `b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c`.
 | B9i: unified Windows host bootstrap | Passed |
 | B9j: production dependency boundary and cold/warm synthetic replay | Passed |
 | B10a: first retail P40 ORC run and SDK recovery | Passed |
-| B10b: warm retail replay and graphical/patch qualification | Awaiting user |
+| B10b: warm retail replay and persistent ORC reuse | Passed |
+| B10c: embedded launcher and active patch/live controls | Awaiting user |
 | B11: native production default | Awaiting qualification and explicit approval |
 
 Passed denotes synthetic/hosted CI validation, not retail qualification.
@@ -61,8 +62,9 @@ Perform the bounded retail qualification described in
 [docs/native-retail-qualification.md](docs/native-retail-qualification.md).
 The first retail P40 AOT attempt was interrupted during its first miss.
 The P40 ORC retry passed all 40M dispatches with 11 acknowledged admissions.
-Next repeat the existing P40 ORC settings on the unchanged host/cache for
-warm reuse, then check embedded presentation and supported patch/live controls. Do not delete caches or bypass provenance refusals.
+The warm run also passed all 40M dispatches, with five reused objects and
+five new journal entries. Next check embedded presentation and supported
+patch/live controls using the same host; no more standalone replay required. Do not delete caches or bypass provenance refusals.
 If a first retail run fails, obtain its log/receipt and repair that issue
 before requesting additional exercises. Do not require repetition of already
 passed synthetic recovery/patch fixtures unless a real regression warrants it.
@@ -156,3 +158,23 @@ Next: warm replay same settings and binaries (no rebuild/recovery), return
 warm session and console log, then embedded and live-patch checks. Warm
 object hits are expected only for repeated entries; existing journal alone
 does not establish that misses are pre-admitted. No default switch/merge.
+
+Warm retail evidence (cpp23-retail-b10-orc(1).7z): PASS. Same active
+selection, runner, ELF and bridge SHA-256 as first run; log/report hashes
+match session receipt in both arms. Exactly 40M dispatches, exit code 4,
+no timeout, 10/10 acknowledged ORC admissions, zero AOT replacements,
+no AOT publication. Five repeated PCs (00336360, 003388e0, 0033ce20,
+0033ce40, 00338820) reused matching object identities; five new PCs added,
+all 11 previous journal records unchanged, total 16. Cache 5 hits / 5 misses /
+5 writes; materialization 0.051370 s. Plan mean 2.8403 s, acknowledgement
+mean 3.1168 s (total 31.168 s), observed wall times rather than exclusive
+pause time. Performance CSV ends at 72.481 s; 37.5M–40M contained intervals
+5.751 s at 19.48 Hz versus first 37.28 Hz. Runs have different guest paths
+(14.985B vs 23.465B attempted instructions; 3083 vs 4881 fields), not a
+controlled performance comparison. VU1 710167 native runs, zero interpreter
+fallbacks/captures/errors. Remaining per-miss preparation latency is an
+optimization follow-up, not a failed admission. Next only GUI qualification:
+embedded Full replay with unpatched ORC and positive discovery; then
+compatible Hybrid JIT patch with unpatched ORC off, zero discovery for live
+control and non-restart-only selection. Use a disposable card copy. No
+production default switch or merge until explicit approval.
