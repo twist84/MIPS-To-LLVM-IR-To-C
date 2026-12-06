@@ -75,8 +75,13 @@ directory including hot-expand evidence, runner.log, runner-report.json
 and session.json where present. If interrupted or refused, preserve the
 partial evidence and stop. Return recovery output if recovery failed.
 
-Only after this run succeeds, repeat using the same settings and a fresh
-session directory:
+The first ORC run completed all 40M dispatches with 11 acknowledged misses,
+no timeout and no AOT replacement. The next required exercise is the warm
+run below. Use the identical host binaries, settings and profile-5 cache;
+do not rebuild or recover again. A warm run may still encounter misses;
+compare repeated-entry object-cache hits and successful acknowledgement.
+Return warm-console.log and the complete warm session evidence. If the
+warm path is refused, preserve the error and stop.
 
 ```bat
 call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-b10-orc\p40.json runtime\cpp23-retail-b10-orc\warm auto 8 128 >runtime\cpp23-retail-b10-orc\warm-console.log 2>&1

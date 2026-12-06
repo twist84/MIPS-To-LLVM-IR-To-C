@@ -45,7 +45,8 @@ Pinned R3000A: `b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c`.
 | B9e–h: static VU1 admission, builder, static-linked fixtures, alternate inventory and automatic profile | Passed |
 | B9i: unified Windows host bootstrap | Passed |
 | B9j: production dependency boundary and cold/warm synthetic replay | Passed |
-| B10: retail and graphical qualification | Awaiting user |
+| B10a: first retail P40 ORC run and SDK recovery | Passed |
+| B10b: warm retail replay and graphical/patch qualification | Awaiting user |
 | B11: native production default | Awaiting qualification and explicit approval |
 
 Passed denotes synthetic/hosted CI validation, not retail qualification.
@@ -58,10 +59,10 @@ provenance hashing, without executing them.
 
 Perform the bounded retail qualification described in
 [docs/native-retail-qualification.md](docs/native-retail-qualification.md).
-The first retail P40 AOT attempt reached gameplay but stalled during the
-first miss replacement. Retry with the explicitly authenticated P40 ORC
-route after recovering SDK profile 5 from verified IR. Then check warm reuse,
-embedded presentation and supported patch/live controls only after success. Do not delete caches or bypass provenance refusals.
+The first retail P40 AOT attempt was interrupted during its first miss.
+The P40 ORC retry passed all 40M dispatches with 11 acknowledged admissions.
+Next repeat the existing P40 ORC settings on the unchanged host/cache for
+warm reuse, then check embedded presentation and supported patch/live controls. Do not delete caches or bypass provenance refusals.
 If a first retail run fails, obtain its log/receipt and repair that issue
 before requesting additional exercises. Do not require repetition of already
 passed synthetic recovery/patch fixtures unless a real regression warrants it.
@@ -131,3 +132,27 @@ CI pending. The older 528434c Windows run was partially cancelled by the
 newer commit; do not claim its aggregate passed. No local retry requested.
 
 `9ddb6e6` passed all 15 actual BACKEND jobs ([47694217239](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47694217239)), including both real profile-5 P40/ORC cold/warm discovery fixtures. GPU/launcher builds skipped by gate (not claimed as passed at this revision); their latest executed jobs passed at `528434c`. Retail retry now required. The new emitter identity invalidates earlier SDK generations, so explicitly recover profile 5 using verified canonical IR before replay. Retain old generations and all prior evidence. Follow the ORC retry commands in docs/native-retail-qualification.md. Do not switch defaults or merge.
+
+Retail P40 ORC first run (user archive cpp23-retail-b10-orc.7z, code
+9ddb6e6, documentation head df4185e): PASS. SDK recovery selected
+profile-5/generation-2 from authenticated 15,926-function IR without guest
+IR reconstruction; prior pointer backed up. Final stopped report: exactly
+40,000,000 dispatches, exit code 4, exit reason DISPATCH (3), dispatch
+status 1, no timeout, 4,881 GS fields. Runner log and stopped-report SHA-256
+match session receipt. All 11 ORC requests acknowledged, journal has 11
+entries, zero AOT replacement responses, no AOT append publication. ORC
+cache: 0 hits / 11 misses / 11 writes, materialization 0.263934 s total.
+Plan readiness mean 2.913 s (2.883–2.983), acknowledgement plus journal
+verification mean 3.212 s (3.163–3.399), summed 35.333 s; these are
+observations, not exact exclusive guest pause time. Performance CSV spans
+73.184 s; wholly contained 37.5M–40M intervals total 3.300 s at 37.28 Hz,
+not a deterministic gameplay benchmark. VU1: 55 programs, 324,069 native
+runs, 20,418 interpreter fallbacks (15,209 no entry, 5,209 code mismatch),
+14 captures, zero capture errors. No inference of gameplay correctness
+from the report alone. The AOT stall is avoided on the ORC path; remaining
+per-miss preparation latency is visible, not a confirmed deadlock. Do not
+expand runtime optimization scope during backend migration without need.
+Next: warm replay same settings and binaries (no rebuild/recovery), return
+warm session and console log, then embedded and live-patch checks. Warm
+object hits are expected only for repeated entries; existing journal alone
+does not establish that misses are pre-admitted. No default switch/merge.
