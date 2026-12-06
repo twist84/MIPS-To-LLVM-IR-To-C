@@ -24,12 +24,12 @@ namespace ps2_backend
         std::size_t entries{};
     };
 
-    // Select the largest compatible explicitly ordered inventory from the
-    // canonical manifest and content-addressed recovery history.
+    // Select compatible canonical/legacy profile and history inventories.
+    // Existing-map repair additionally filters by the authenticated prior map.
     s_known_ir_manifest select_known_ir_manifest(const std::filesystem::path& elf,
         const std::filesystem::path& recompiler, const std::filesystem::path& source,
         const std::filesystem::path& tools, const std::filesystem::path& canonical_manifest,
-        const std::filesystem::path& history);
+        const std::filesystem::path& history, const t_json* expected = nullptr);
 
     // Strict, isolated known-entry reconstruction; no guest execution or activation.
     t_json reconstruct_known_ir(const std::filesystem::path& elf,

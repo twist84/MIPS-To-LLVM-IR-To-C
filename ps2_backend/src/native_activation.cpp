@@ -612,14 +612,7 @@ namespace ps2_backend
             const auto prior = ir_hit ? original_identity(ir) : t_json(nullptr);
             const auto previous_files = ir_hit ? snapshot(ir) : t_json(nullptr);
             const auto known = select_known_ir_manifest(elf, executable, source, tools,
-                layout.ee / "translation-cache.json", layout.history);
-            if (ir_hit)
-            {
-                const auto expected = read_manifest(known.path);
-                require(expected.at("known_entries") == prior.at("known_entries") &&
-                    expected.at("ir_hashes") == prior.at("ir_hashes"),
-                    "recovery manifest would change the existing known inventory");
-            }
+                layout.ee / "translation-cache.json", layout.history, ir_hit ? &prior : nullptr);
             // Keep the reconstruction at the same depth as canonical ee/ir.
             // This permits a single exclusive directory rename without
             // changing its authenticated relative ELF path.

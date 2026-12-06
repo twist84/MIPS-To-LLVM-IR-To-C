@@ -1038,6 +1038,27 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         denied = subprocess.run([str(x) for x in reconstruct], capture_output=True)
         assert denied.returncode != 0 and not (bad / "reconstruction.json").exists()
         assert not (bad / "ir/.shared-ir-provenance.json").exists()
+        # Historical live receipts may lack an explicit order array. The
+        # serialized IR dictionary still supplies its original order.
+        legacy = root / "translation-cache.json"
+        legacy.write_text(json.dumps({"schema": "ee-translation-cache-v1",
+            "inputs": {"ELF": digest(multi)},
+            "ir_sources": run_game.ir_generation_inputs(multi, source),
+            "ir_hashes": {name: digest(multi_oracle_meta.parent / name) for name in known}}),
+            encoding="utf-8")
+        reconstruct[6] = legacy
+        reconstruct[7] = digest(legacy)
+        reconstruct[8] = root / "legacy-reconstructed"
+        legacy_receipt = json.loads(run(reconstruct))
+        assert legacy_receipt["known_entries"] == known
+        assert legacy_receipt["inputs"]["map_sha256"] == receipt["inputs"]["map_sha256"]
+        unordered_history = root / "unordered-history.json"
+        shutil.copyfile(legacy, unordered_history)
+        reconstruct[6] = unordered_history
+        reconstruct[7] = digest(unordered_history)
+        reconstruct[8] = root / "unordered-history-denied"
+        denied = subprocess.run([str(x) for x in reconstruct], capture_output=True)
+        assert denied.returncode != 0 and not reconstruct[8].exists()
         multi_full = root / "multi-full"
         full_receipt = json.loads(run([cli, "prepare-generation", multi, multi_oracle_meta, recomp,
                                        source, tools, compiler, multi_full, 2, 2]))
@@ -1163,6 +1184,15 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         # Repair an altered module with the same authenticated map and
         # retain the complete previous directory. Simulate interruption
         # after the backup rename and resume the journal, without replay.
+        # A larger but incompatible legacy recovery inventory must not
+        # prevent an exact repair of the existing authenticated map.
+        incompatible = dict(archived)
+        extra_name = "sub_0x0010000c_0x0010000c.ll"
+        incompatible["known_entries"] = [*known, extra_name]
+        incompatible["ir_hashes"] = dict(hashes, **{extra_name: "0" * 64})
+        legacy_profile = generated / "ee-recovery-old-O2"
+        legacy_profile.mkdir()
+        (legacy_profile / "translation-cache.json").write_text(json.dumps(incompatible), encoding="utf-8")
         corrupt = probe_ir / known[-1]
         corrupt.write_bytes(corrupt.read_bytes() + b"\n; damaged IR\n")
         damaged = {p.name: digest(p) for p in probe_ir.iterdir() if p.is_file()}

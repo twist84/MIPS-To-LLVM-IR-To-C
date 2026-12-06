@@ -146,6 +146,40 @@ namespace ps2_backend
 
     namespace
     {
+        t_json read_known_manifest(const std::filesystem::path& path, std::string_view expected_hash,
+            bool allow_legacy_order)
+        {
+            const auto digest = digest_regular_file(path);
+            require(digest.sha256 == expected_hash && digest.size <= 256u * 1024u * 1024u,
+                "known manifest digest or size differs");
+            std::ifstream stream(path, std::ios::binary);
+            require(static_cast<bool>(stream), "cannot open known manifest");
+            std::string bytes(static_cast<std::size_t>(digest.size), '\0');
+            stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            require(static_cast<bool>(stream) && stream.peek() == std::char_traits<char>::eof() &&
+                !stream.bad() && hash_text(bytes) == expected_hash &&
+                digest_regular_file(path).sha256 == expected_hash, "known manifest changed");
+            auto data = parse_json(bytes);
+            if (!data.contains("known_entries"))
+            {
+                // Strict parser already rejected duplicate keys and deep
+                // input. Preserve original key order only in live legacy
+                // translation-cache.json; sorted history lost this evidence.
+                require(allow_legacy_order && data.at("schema") == "ee-translation-cache-v1" &&
+                    path.filename() == "translation-cache.json", "ordered known entries required");
+                const auto ordered = nlohmann::ordered_json::parse(bytes);
+                const auto& raw = ordered.at("ir_hashes");
+                require(raw.is_object(), "invalid legacy IR inventory");
+                auto entries = t_json::array();
+                for (auto it = raw.begin(); it != raw.end(); ++it)
+                {
+                    entries.push_back(it.key());
+                }
+                data["known_entries"] = entries;
+            }
+            return data;
+        }
+
         struct s_known_entries
         {
             std::vector<std::uint32_t> entries;
@@ -195,7 +229,7 @@ namespace ps2_backend
     s_known_ir_manifest select_known_ir_manifest(const std::filesystem::path& elf,
         const std::filesystem::path& recompiler, const std::filesystem::path& source,
         const std::filesystem::path& tools, const std::filesystem::path& canonical_manifest,
-        const std::filesystem::path& history)
+        const std::filesystem::path& history, const t_json* expected)
     {
         const auto sources = translation_sources(elf, recompiler, source, tools, false);
         const auto mapping = load_segments(read_elf_bytes(elf));
@@ -210,7 +244,7 @@ namespace ps2_backend
                     require(utf8(path.filename()).ends_with("-" + hash.substr(0, 16) + ".json"),
                         "historical manifest content address differs");
                 }
-                const auto data = read_manifest(path);
+                const auto data = read_known_manifest(path, hash, !archived);
                 if (data.at("schema") == "ee-translation-cache-v1")
                 {
                     const auto profile = json_unsigned(data.at("emit_opt"));
@@ -227,6 +261,14 @@ namespace ps2_backend
                         "invalid native inventory snapshot");
                 }
                 const auto known = validate_known_entries(data, sources, mapping);
+                if (expected != nullptr)
+                {
+                    require(data.at("known_entries") == expected->at("known_entries") &&
+                        data.at("ir_hashes") == expected->at("ir_hashes") &&
+                        (data.at("schema") != "ps2-native-known-ir-v1" ||
+                            data.at("map_sha256") == expected->at("map_sha256")),
+                        "recovery candidate differs from prior map");
+                }
                 require(digest_regular_file(path).sha256 == hash, "known manifest changed");
                 // Prefer canonical on ties, then deterministic lexical
                 // history order. Do not trust filesystem timestamps.
@@ -243,6 +285,52 @@ namespace ps2_backend
         if (std::filesystem::exists(canonical_manifest))
         {
             inspect(canonical_manifest, false);
+        }
+        const auto base = canonical_manifest.parent_path();
+        const auto parent = base.parent_path();
+        const auto base_name = utf8(base.filename());
+        const auto inspect_root = [&](const std::filesystem::path& root)
+        {
+            if (std::filesystem::is_directory(root) && std::filesystem::canonical(root) == root &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(root)))
+            {
+                const auto path = root / "translation-cache.json";
+                if (path != canonical_manifest && std::filesystem::exists(path))
+                {
+                    inspect(path, false);
+                }
+            }
+        };
+        constexpr std::string_view suffixes[]{"-O1", "-O2", "-O3", "-IR-O2", "-O2-native"};
+        const auto inspect_profiles = [&](const std::filesystem::path& root)
+        {
+            inspect_root(root);
+            for (const auto suffix : suffixes)
+            {
+                inspect_root(root / from_utf8(suffix.substr(1)));
+                inspect_root(root.parent_path() / from_utf8(utf8(root.filename()) + std::string(suffix)));
+            }
+        };
+        inspect_profiles(base);
+        std::vector<std::filesystem::path> old_roots;
+        for (const auto& item : std::filesystem::directory_iterator(parent))
+        {
+            if (utf8(item.path().filename()).starts_with(base_name + "-recovery-"))
+            {
+                old_roots.push_back(item.path());
+            }
+        }
+        for (const auto& item : std::filesystem::directory_iterator(base))
+        {
+            if (utf8(item.path().filename()).starts_with("recovery-"))
+            {
+                old_roots.push_back(item.path());
+            }
+        }
+        std::sort(old_roots.begin(), old_roots.end());
+        for (const auto& root : old_roots)
+        {
+            inspect_profiles(root);
         }
         if (std::filesystem::exists(history) ||
             std::filesystem::is_symlink(std::filesystem::symlink_status(history)))
@@ -279,7 +367,8 @@ namespace ps2_backend
         require(timeout_ms > 0 && timeout_ms <= 86400000u &&
             valid_sha256(manifest_sha256) && digest_regular_file(manifest).sha256 == manifest_sha256,
             "invalid reconstruction limits or manifest digest");
-        const auto saved = read_manifest(manifest);
+        const auto saved = read_known_manifest(manifest, manifest_sha256,
+            manifest.filename() == "translation-cache.json");
         const auto sources = translation_sources(executable, recomp, source, tools, false);
         const auto mapping = load_segments(read_elf_bytes(executable));
         const auto known = validate_known_entries(saved, sources, mapping);

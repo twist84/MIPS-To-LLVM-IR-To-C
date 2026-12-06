@@ -1226,3 +1226,19 @@ A snapshot is evidence of known IR, not a guarantee that an arbitrary
 historical full-discovery inventory is reproducible with explicit entry lifts;
 nonidentical reconstruction still refuses. Interrupted snapshot staging
 requires inspection. No archived native code or source-change acceptance.
+
+## B8h-g-c2: historical live receipt compatibility
+
+Native recovery now inspects the known legacy sibling and nested profile
+locations and recovery roots, without following arbitrary legacy active
+pointer text or importing native artifacts. Older live translation-cache.json
+receipts without known_entries retain the serialized IR dictionary order;
+read their exact bytes with strict duplicate-key and nesting validation before
+extracting insertion order. Historical archived JSON without explicit order
+still refuses. Existing canonical module repair filters candidates by the
+prior authenticated inventory (and native map hash where present) before
+ranking, so an incompatible larger inventory cannot shadow an exact match.
+Source-change acceptance, ZIP ingestion, arbitrary pointer migration and
+historical object/link reuse remain excluded. Tests cover the live legacy
+ordering fallback, unordered archive rejection and incompatible larger
+legacy candidate during exact repair.
