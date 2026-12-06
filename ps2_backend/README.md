@@ -1532,3 +1532,20 @@ no new external package dependency is introduced. The Python installer remains
 as a legacy/development reference. Native graphics CI configures with
 `-DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE`; explicit Python differential tests
 may still be run separately. Cold Windows CI validation is pending.
+
+### Native P40 static VU1 admission
+
+Typed P40 now accepts `vu1_aot` values `auto`, `static`, and `off`.
+The canonical generated static inventory must have a matching LLVM receipt,
+exact canonical manifest text, ordered table/program object names and matching
+object digests. The selected runner embeds a SHA-256 over the manifest and
+ordered object hashes at CMake configuration. The runtime checks the expected
+identity before guest execution; a mismatch or missing static build refuses.
+Explicit capture-only mode disables automatic static-table selection even when
+using a runner built with an inventory. Existing runtime microcode matching
+is unchanged. Build the selected runner against the canonical manifest with
+`-DEE_VU1_AOT_STATIC_MANIFEST=<absolute canonical manifest path>`.
+This stage admits existing inventories only; native static inventory production
+and stronger concurrent build publication are still outstanding. Configure and
+build against an unchanged inventory; the identity is not a signature or a
+proof against a concurrent modification between configuration and linking.

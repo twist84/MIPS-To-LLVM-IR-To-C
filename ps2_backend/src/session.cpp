@@ -2,11 +2,15 @@
 #include "ps2_backend/disc.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/catalogue.h"
+#include "ps2_backend/sha256.h"
+
+#include <fstream>
 
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
 #include <limits>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 #ifdef _WIN32
@@ -120,6 +124,76 @@ namespace ps2_backend
                 }
             }
             return false;
+        }
+
+        // Admit only the canonical generated static inventory format, not
+        // arbitrary executable CMake text or unidentified legacy objects.
+        std::string static_vu1_identity(const std::filesystem::path& folder)
+        {
+#ifdef _WIN32
+            constexpr std::string_view extension = ".obj";
+#else
+            constexpr std::string_view extension = ".o";
+#endif
+            const auto receipt_path = folder / "vu1-static-receipt.json";
+            const auto receipt_hash = digest_regular_file(receipt_path).sha256;
+            const auto receipt = read_manifest(receipt_path);
+            if (receipt.value("backend", std::string("llvm")) != "llvm" ||
+                receipt.value("table_backend", std::string("llvm")) != "llvm")
+            {
+                throw std::runtime_error("P40 requires a static LLVM VU1 inventory");
+            }
+            const auto& programs = json_array(receipt.at("programs"));
+            if (programs.empty() || programs.size() > 65536u)
+            {
+                throw std::runtime_error("invalid static VU1 program count");
+            }
+            std::string manifest = "set(EE_VU1_AOT_OBJECTS\n";
+            std::string identities;
+            const auto append = [&](const std::string& name, const t_json& expected)
+            {
+                const auto& hash = json_text(expected);
+                if (!valid_sha256(hash) || digest_regular_file(folder / name).sha256 != hash)
+                {
+                    throw std::runtime_error("static VU1 object digest differs");
+                }
+                manifest += "    \"${CMAKE_CURRENT_LIST_DIR}/" + name + "\"\n";
+                identities += hash + "\n";
+            };
+            append("table" + std::string(extension), receipt.at("table_sha256"));
+            for (std::size_t index = 0; index < programs.size(); ++index)
+            {
+                const auto& row = programs.at(index);
+                const auto name = "program_" + std::to_string(index) + std::string(extension);
+                if (json_text(row.at("object")) != name)
+                {
+                    throw std::runtime_error("invalid static VU1 object order");
+                }
+                append(name, row.at("object_sha256"));
+            }
+            manifest += ")\n";
+            const auto manifest_path = folder / "vu1-objects.cmake";
+            const auto manifest_digest = digest_regular_file(manifest_path);
+            if (manifest_digest.size > 8u * 1024u * 1024u)
+            {
+                throw std::runtime_error("static VU1 manifest too large");
+            }
+            // Python writes platform-native line endings. Compare the
+            // canonical text in text mode but bind the exact on-disk bytes.
+            std::ifstream input(manifest_path);
+            const std::string actual((std::istreambuf_iterator<char>(input)),
+                std::istreambuf_iterator<char>());
+            if (actual != manifest ||
+                digest_regular_file(manifest_path).sha256 != manifest_digest.sha256 ||
+                digest_regular_file(receipt_path).sha256 != receipt_hash)
+            {
+                throw std::runtime_error("static VU1 manifest or receipt differs");
+            }
+            const auto identity = "ps2-vu1-static-v1\n" + manifest_digest.sha256 + "\n" + identities;
+            c_sha256 hash;
+            hash.update(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(identity.data()), identity.size()));
+            return hash.finish();
         }
 
         void require_directory_destination(const std::filesystem::path& path)
@@ -389,9 +463,9 @@ namespace ps2_backend
                     else if (name == "vu1_aot")
                     {
                         preset.vu1_aot = json_text(raw);
-                        if (!in(preset.vu1_aot, {"auto", "off"}))
+                        if (!in(preset.vu1_aot, {"auto", "off", "static"}))
                         {
-                            throw std::runtime_error("native P40 supports capture-only VU1; static inventory selection is not yet supported");
+                            throw std::runtime_error("invalid native P40 VU1 mode");
                         }
                     }
                     else if (name == "host_audio")
@@ -664,10 +738,18 @@ namespace ps2_backend
         {
             const auto& preset = *request.p40;
             const auto layout = inspect_game_layout(root, plan.elf);
-            if (preset.vu1_aot == "auto" &&
-                std::filesystem::exists(layout.generated / "vu1" / "static" / "vu1-objects.cmake"))
+            const auto static_folder = layout.generated / "vu1" / "static";
+            if (preset.vu1_aot == "static" || (preset.vu1_aot == "auto" &&
+                std::filesystem::exists(static_folder / "vu1-objects.cmake")))
             {
-                throw std::runtime_error("P40 static VU1 inventory requires explicit native build selection; use vu1_aot=off for capture-only");
+                env["PS2_VU1_STATIC_IDENTITY"] = static_vu1_identity(static_folder);
+                env["PS2_VU1_AOT"] = "static";
+            }
+            else
+            {
+                // A static-linked runner would otherwise auto-select its
+                // embedded table even when the caller selected capture-only.
+                env["PS2_VU1_STATIC_IDENTITY"] = "off";
             }
             const auto capture = layout.generated / "vu1" / "capture";
             require_directory_destination(capture);

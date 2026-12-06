@@ -1,4 +1,5 @@
 """Read-only native session planning against the existing Python supervisor."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -211,7 +212,7 @@ def main():
                 assert listen["environment"][key] == "1"
             assert native_plan("Full replay", outer={"p40": {"listen": True}})["environment"]["PS2_HOST_AUDIO"] == "1"
             for bad in ({"max_dispatches": 0}, {"max_dispatches": 4294967296},
-                        {"listen": "1"}, {"vu1_aot": "static"}, {"unknown": True}):
+                        {"listen": "1"}, {"vu1_aot": "invalid"}, {"unknown": True}):
                 native_plan("Full replay", outer={"p40": bad}, ok=False)
             native_plan("Quick probe", outer={"p40": {}}, ok=False)
             native_plan("Full replay", {"unpatched_orc": "1"}, {"p40": {}}, ok=False)
@@ -219,7 +220,33 @@ def main():
             manifest.parent.mkdir(parents=True)
             manifest.touch()
             native_plan("Full replay", outer={"p40": {}}, ok=False)
-            native_plan("Full replay", outer={"p40": {"vu1_aot": "off"}})
+            off = native_plan("Full replay", outer={"p40": {"vu1_aot": "off"}})
+            assert off["environment"]["PS2_VU1_STATIC_IDENTITY"] == "off"
+            assert "PS2_VU1_AOT" not in off["environment"]
+            ext = ".obj" if os.name == "nt" else ".o"
+            table = manifest.parent / ("table" + ext)
+            program = manifest.parent / ("program_0" + ext)
+            table.write_bytes(b"table fixture")
+            program.write_bytes(b"program fixture")
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            receipt = manifest.parent / "vu1-static-receipt.json"
+            receipt.write_text(json.dumps({"backend": "llvm", "table_backend": "llvm",
+                "table_sha256": digest(table), "programs": [
+                    {"object": program.name, "object_sha256": digest(program)}]}), encoding="utf-8")
+            manifest.write_text("set(EE_VU1_AOT_OBJECTS\n" +
+                "".join('    "${CMAKE_CURRENT_LIST_DIR}/' + path.name + '"\n'
+                        for path in (table, program)) + ")\n", encoding="utf-8")
+            expected_identity = hashlib.sha256(("ps2-vu1-static-v1\n" +
+                "\n".join(digest(path) for path in (manifest, table, program)) + "\n").encode()).hexdigest()
+            for mode in ("auto", "static"):
+                static = native_plan("Full replay", outer={"p40": {"vu1_aot": mode}})
+                assert static["environment"]["PS2_VU1_STATIC_IDENTITY"] == expected_identity
+                assert static["environment"]["PS2_VU1_AOT"] == "static"
+            program.write_bytes(b"changed")
+            native_plan("Full replay", outer={"p40": {}}, ok=False)
+            program.unlink()
+            table.unlink()
+            receipt.unlink()
             manifest.unlink()
             manifest.parent.rmdir()
             manifest.parent.parent.rmdir()

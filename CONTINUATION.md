@@ -28,8 +28,10 @@ Last fully validated backend and launcher code commit: [`fbba43c`](https://githu
 Both standalone, both LLVM builds, all eight shards and aggregate checks passed
 ([backend run 47672338404](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47672338404));
 [launcher run 47672338479](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47672338479) passed.
-Latest backend-validated revision: `428c28e`, all 15 jobs passed
-([backend run 47674746330](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47674746330)).
+Latest fully validated revision: `a0190a2`; all 22 BACKEND/GPU/launcher
+jobs passed ([backend 47676113942](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47676113942),
+[GPU 47676114102](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47676114102),
+[launcher 47676114034](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47676114034)).
 The CI-only revision `92129ef` passed both LLVM builds, all eight fixture
 shards, both aggregate checks and both standalone jobs (run 47665895440).
 Baseline warm-cache LLVM jobs: Windows 12m30s; Linux 7m04s.
@@ -125,7 +127,9 @@ See PR #205 comments for subsequent checkpoints.
 | B9b2a: native captured IOP module build/publication | Passed |
 | B9b2b: post-session bootstrap | Passed |
 | B9c: typed capture-only P40 | Passed |
-| B9d: Python-free Windows WebGPU provisioning | Implemented, CI pending |
+| B9d: Python-free Windows WebGPU provisioning | Passed |
+| B9e: canonical static VU1 inventory admission | Implemented, CI pending |
+| B9f: native static VU1 preparation | Pending |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -197,3 +201,9 @@ Keep PR checkpoints accurate; prefer comments while CI runs, consolidate the
 PR description at completed milestones, and refresh this handoff as needed.
 Continue independent work while CI is active when safe; do not stop merely
 to wait. Ask the user only for genuinely necessary input or approval.
+
+Latest batch: R5900 `f26234f` binds the configured static VU1
+manifest and object bytes to the runner; native P40 verifies the canonical
+receipt and manifest and passes the expected identity. Explicit off suppresses
+static autoselection. Native static preparation and stronger immutable build
+publication still need implementation. Full BACKEND/GPU validation pending.
