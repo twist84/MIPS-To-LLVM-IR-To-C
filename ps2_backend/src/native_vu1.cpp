@@ -215,7 +215,7 @@ namespace ps2_backend
         require(std::filesystem::create_directory(staged) &&
             std::filesystem::create_directory(publish) &&
             std::filesystem::create_directory(ir_dir), "VU1 stage directory appeared");
-        const auto version = run_tool(driver, stage, stage / "compiler-version.log", {"--version"});
+        const auto version = run_tool(driver_file, stage, stage / "compiler-version.log", {"--driver-mode=gcc", "--version"});
         require(!version.timed_out && version.exit_code == 0, "VU1 compiler version failed");
         const auto compiler_version = read_bytes(stage / "compiler-version.log", 65536u);
         require(compiler_version.find("clang version 22.") != compiler_version.npos,
@@ -234,7 +234,7 @@ namespace ps2_backend
             const auto before = digest_regular_file(ir).sha256;
             auto args = flags;
             args.insert(args.end(), {"-c", utf8(ir), "-o", utf8(object)});
-            const auto result = run_tool(driver, stage, stage / (utf8(object.filename()) + ".log"), args);
+            const auto result = run_tool(driver_file, stage, stage / (utf8(object.filename()) + ".log"), args);
             require(!result.timed_out && result.exit_code == 0 &&
                 digest_regular_file(object).size != 0 && digest_regular_file(ir).sha256 == before,
                 "VU1 object compilation failed");

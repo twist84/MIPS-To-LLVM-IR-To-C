@@ -1563,3 +1563,10 @@ Unsupported programs remain interpreter-only. Old static inventories are never
 replaced; select a fresh inventory and rebuild the host runner explicitly.
 This initial builder excludes experimental register/scalar/CFG/profile variants
 and host-tuned objects. CI validation is pending.
+
+Static host builds copy manifest/object bytes into a content-addressed private
+build-tree inventory and recheck the staged identity before and after linking.
+The static build must still use a trusted manifest and an ordinary build tree;
+these are integrity checks, not signatures or adversarial concurrent-write
+protection. CI tests matching/mismatching runner identities and native dispatch
+using the directly linked static fixture. No production default change.

@@ -214,3 +214,12 @@ verification, dense packaging, portable Clang O3 compilation and immutable
 fresh-directory publication. Real capture/lift/compiled table execution and
 refusal fixtures run in both LLVM build jobs. Static-linked runner build
 admission, concurrent configure/link integrity and retail remain outstanding.
+
+B9f validation at `8ffd334`: Windows passed builder execution and all fixture
+shards; Linux failed native VU1 preparation before compilation. The original
+Clang symlink was incompatible with the strict process supervisor; the next
+batch invokes the canonical compiler with explicit GCC driver mode and prints
+child logs on failure. R5900 `f1766b9` stages content-addressed static
+link inputs and verifies them before/after linking. Both backend build jobs now
+also reconfigure and exercise the real static-linked runner/fixture after packing
+the ordinary runner bundle. Full BACKEND/GPU CI pending; retail not qualified.
