@@ -1513,6 +1513,75 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
                                  cache, 0, runner, digest(runner), session, 16, 120000]))
         assert result["report"] is not None and not result["timed_out"]
         assert result["exit_code"] not in (1, 2)
+        # Use the real Full replay settings on the authenticated warm cache.
+        # Headless fixture deliberately disables WebGPU and card writes.
+        settings = root / "native-settings.json"
+        card = root / "card.raw"
+        card.write_bytes(bytes(8650752))
+        config = {"aspect": "16:9", "scale": "2", "texture_upscale": "2",
+                  "deinterlace": "1", "speed": "0", "memcard": str(card),
+                  "discard_card_writes": True,
+                  "runtime": {"window": "0", "snapshot": "0", "pad_profile": "Cross replay",
+                              "numeric_max_replay_dispatches": "16",
+                              "numeric_boot_timeout_seconds": "120"}}
+        settings.write_text(json.dumps(config), encoding="utf-8")
+        production = root / "native-replay"
+        command = [cli, "run-disc-session", root, disc, recomp, source, tools, compiler,
+                   0, 2, runner, digest(runner), production, settings, 0]
+        card_hash = digest(card)
+        # The supervisor must not inherit an unrelated patch, card or GPU setting.
+        dirty = dict(os.environ, PS2_MEMCARD=str(root / "missing.raw"),
+                     PS2_EE_JIT_LIBRARY=str(root / "missing.dll"), EE_WEBGPU_ASPECT="invalid")
+        completed = subprocess.run([str(x) for x in command], env=dirty,
+                                   capture_output=True, encoding="utf-8", timeout=180)
+        assert completed.returncode == 0, completed
+        replay = json.loads(completed.stdout)
+        assert replay["preparation"]["generation_hit"]
+        session_receipt = replay["session"]
+        assert session_receipt["schema"] == "ps2-native-replay-session-v1"
+        assert session_receipt["report"] is not None and not session_receipt["timed_out"]
+        assert session_receipt["exit_code"] not in (1, 2), (production / "runner.log").read_text(errors="replace")
+        plan = session_receipt["replay_plan"]
+        assert plan["max_dispatches"] == 16 and plan["timeout_ms"] == 120000
+        assert plan["environment"]["PS2_MEMCARD"] == str(card)
+        assert plan["environment"]["PS2_PAD0_CROSS_FIRST_POLL"] == "200"
+        assert plan["environment"]["PS2_PAD0_CROSS_POLL_COUNT"] == "8"
+        assert plan["environment"]["EE_WEBGPU_ASPECT"] == "16:9"
+        assert "--hle-startup" in plan["arguments"] and "--kseg-ram" in plan["arguments"]
+        assert "--loop-budget=1000000" in plan["arguments"]
+        assert "--sif-poll-limit=2048" in plan["arguments"]
+        assert "--gs-webgpu-window" not in plan["arguments"]
+        assert not any(x.startswith("--gs-webgpu-snapshot=") for x in plan["arguments"])
+        assert all(key.startswith(("PS2_", "EE_WEBGPU_")) for key in plan["environment"])
+        assert "PS2_EE_JIT_LIBRARY" not in plan["environment"]
+        assert digest(card) == card_hash
+        # Independent direct runner with the same full HLE configuration.
+        reference_report = root / "native-replay-reference.json"
+        direct_env = {k: v for k, v in os.environ.items()
+                      if not k.startswith(("PS2_", "EE_WEBGPU_")) and k != "LLVM_PROFILE_FILE"}
+        direct_env.update(plan["environment"])
+        direct = subprocess.run([str(runner), str(elf), replay["preparation"]["selection"]["library"],
+            "--max-dispatches=16", "--loop-budget=1000000", "--loop-yield-resumes=16",
+            "--sif-poll-limit=2048", "--hle-startup", "--kseg-ram", "--ee-clock=reference-compat",
+            "--trace", f"--disc-folder={disc}", f"--report={reference_report}", "--memcard-discard-writes"],
+            cwd=root, env=direct_env, capture_output=True, timeout=120)
+        assert direct.returncode == session_receipt["exit_code"], direct.stderr
+        a = json.loads((production / "runner-report.json").read_text())
+        b = json.loads(reference_report.read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert a[key] == b[key], key
+        assert digest(card) == card_hash
+        invalid = root / "invalid-replay"
+        bad_command = list(command)
+        bad_command[12] = invalid
+        for change in ({"aspect": "bad"}, {"memcard": str(elf)}, {"unknown": "x"},
+                       {"runtime": {"session_mode": "Recover translation cache"}},
+                       {"runtime": {"unpatched_orc": "1"}},
+                       {"runtime": {"numeric_boot_timeout_seconds": "86401"}}):
+            settings.write_text(json.dumps(dict(config, **change)), encoding="utf-8")
+            denied = subprocess.run([str(x) for x in bad_command], capture_output=True)
+            assert denied.returncode != 0 and not invalid.exists(), denied
         # Unidentified directories and corrupt existing IR are never adopted.
         other = root / "unidentified"
         unknown = other / "generated" / game

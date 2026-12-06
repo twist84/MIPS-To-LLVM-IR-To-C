@@ -3099,8 +3099,12 @@ namespace ps2_backend
         const std::optional<s_data_patch_selection>& data_patch, bool executable_patch,
         const std::optional<s_data_patch_selection>& combined_ram, bool sparse_patch, bool overlay_patch,
         const std::optional<s_orc_bridge>& orc_bridge, bool live_groups,
-        const std::vector<std::uint32_t>& diagnostic_masks)
+        const std::vector<std::uint32_t>& diagnostic_masks,
+        const std::optional<s_native_replay_request>& replay)
     {
+        require(!replay || (!data_patch && !executable_patch && !combined_ram &&
+            !sparse_patch && !overlay_patch && !orc_bridge && !live_groups && !persist_discovery),
+            "native Full replay pilot is unpatched, with session-local expansion");
         require((!live_groups && diagnostic_masks.empty()) ||
             (live_groups && orc_bridge && data_patch && executable_patch && miss_budget == 0 &&
                 !persist_discovery && diagnostic_masks.size() <= 64u), "incompatible live group session");
@@ -3118,7 +3122,7 @@ namespace ps2_backend
             "patched discovery requires ORC and forbids AOT append publication");
         require(!combined_ram || (data_patch && executable_patch), "combined patch requires executable selection");
         require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
-        require(max_dispatches > 0 && max_dispatches <= 1000000000u &&
+        require(max_dispatches > 0 && (replay || max_dispatches <= 1000000000u) &&
             timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
         const auto executable = std::filesystem::absolute(runner).lexically_normal();
         require(valid_sha256(runner_sha256) &&
@@ -3170,6 +3174,13 @@ namespace ps2_backend
         }
         const auto patch = code ? code->receipt :
             data_patch ? prepare_data_patch(executable_elf, metadata, *data_patch) : t_json(nullptr);
+        const auto replay_plan = replay ? std::optional<s_native_replay_plan>(
+            plan_native_replay(*replay, dest)) : std::nullopt;
+        if (replay_plan)
+        {
+            require(replay_plan->elf == executable_elf && replay_plan->max_dispatches == max_dispatches &&
+                replay_plan->timeout_ms == timeout_ms, "native replay preparation differs");
+        }
         require(std::filesystem::create_directory(dest), "session directory appeared");
         s_process_request request;
         request.executable = executable;
@@ -3180,6 +3191,12 @@ namespace ps2_backend
             "--max-dispatches=" + std::to_string(max_dispatches),
             "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
             "--report=" + utf8(report)};
+        if (replay_plan)
+        {
+            request.arguments = {utf8(executable_elf), utf8(library)};
+            request.arguments.insert(request.arguments.end(), replay_plan->arguments.begin(),
+                replay_plan->arguments.end());
+        }
         const auto patch_plan = dest / (code ? "code-vsync.txt" : "data-vsync.txt");
         t_json projected_link = nullptr;
         t_json stage_inputs = nullptr;
@@ -3291,7 +3308,7 @@ namespace ps2_backend
                 }
             }
         }
-        request.environment = {{"PS2_HOST_AUDIO", "0"}};
+        request.environment = replay_plan ? replay_plan->environment : t_options{{"PS2_HOST_AUDIO", "0"}};
         if (overlay_patch || orc_bridge)
         {
             request.environment["PS2_EE_DIRECT_DISPATCH"] = "1";
@@ -3861,7 +3878,21 @@ namespace ps2_backend
                 ++sequence;
             };
         }
+        if (replay_plan)
+        {
+            require(plan_native_replay(*replay, dest) == *replay_plan, "native replay plan changed");
+            for (const auto& path : replay_plan->output_directories)
+            {
+                std::filesystem::create_directories(path);
+                require(std::filesystem::is_directory(path) && std::filesystem::canonical(path) == path,
+                    "redirected native replay output directory");
+            }
+        }
         const auto result = supervise_process(request);
+        if (replay_plan)
+        {
+            require(resolve_boot_elf(replay_plan->disc) == executable_elf, "disc BOOT2 changed during replay");
+        }
         collect_live_acks();
         if (live_groups && !diagnostic_masks.empty() && !result.timed_out &&
             result.exit_code != 1 && result.exit_code != 2)
@@ -4039,7 +4070,8 @@ namespace ps2_backend
                 source, tools, compiler, emitter, cache, profile,
                 s_previous_batch{std::filesystem::path(name), digest_regular_file(marker).sha256});
         }
-        const t_json receipt{{"schema", "ps2-native-headless-session-v1"},
+        const t_json receipt{{"schema", replay_plan ? "ps2-native-replay-session-v1" : "ps2-native-headless-session-v1"},
+            {"replay_plan", replay_plan ? native_replay_plan_json(*replay_plan) : t_json(nullptr)},
             {"selection", selection}, {"runner_sha256", runner_sha256}, {"elf_sha256", elf_hash},
             {"exit_code", result.exit_code}, {"timed_out", result.timed_out},
             {"report", stopped}, {"log_sha256", digest_regular_file(request.log).sha256},

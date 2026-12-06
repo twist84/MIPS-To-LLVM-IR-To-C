@@ -2,6 +2,7 @@
 #include "ps2_backend/file_lock.h"
 #include "ps2_backend/live_miss.h"
 #include "ps2_backend/append_publication.h"
+#include "ps2_backend/inventory.h"
 
 #include <exception>
 #include <charconv>
@@ -85,6 +86,42 @@ namespace
                 std::cout << ps2_backend::execute_data_link(argv[2], argv[3],
                     std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
                     argv[5], argv[6], argv[7], previous).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "run-disc-session" && argc == 15)
+            {
+                const auto replay = ps2_backend::read_native_replay_request(argv[2], argv[3],
+                    ps2_backend::read_manifest(argv[13]));
+                const auto plan = ps2_backend::plan_native_replay(replay, argv[12]);
+                const auto profile = parse_number(argv[8], 5);
+                const auto workers = parse_number(argv[9], 64);
+                const auto budget = parse_number(argv[14], 128);
+                const auto emitter = std::filesystem::canonical(argv[0]);
+                const auto runner = std::filesystem::absolute(argv[10]).lexically_normal();
+                const auto raw_hash = std::filesystem::path(argv[11]).u8string();
+                const std::string hash(reinterpret_cast<const char*>(raw_hash.data()), raw_hash.size());
+                if (!ps2_backend::valid_sha256(hash) ||
+                    ps2_backend::digest_regular_file(runner).sha256 != hash)
+                {
+                    throw std::runtime_error("native replay runner digest differs");
+                }
+                const auto prepared = ps2_backend::prepare_disc_generation(argv[2], plan.disc, argv[4],
+                    argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms);
+                const auto path = [&](const char* key)
+                {
+                    const auto& value = ps2_backend::json_text(prepared.at(key));
+                    return std::filesystem::path(std::u8string(
+                        reinterpret_cast<const char8_t*>(value.data()), value.size()));
+                };
+                if (path("elf") != plan.elf || ps2_backend::plan_native_replay(replay, argv[12]) != plan)
+                {
+                    throw std::runtime_error("native replay settings or boot changed during preparation");
+                }
+                const auto result = ps2_backend::run_active_generation(plan.elf, path("metadata"), argv[4],
+                    argv[5], argv[6], argv[7], emitter, path("cache"), profile, runner, hash,
+                    argv[12], plan.max_dispatches, plan.timeout_ms, budget, workers, false,
+                    {}, false, {}, false, false, {}, false, {}, replay);
+                std::cout << ps2_backend::t_json{{"preparation", prepared}, {"session", result}}.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "prepare-disc" && argc == 11)
@@ -263,6 +300,7 @@ namespace
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
                 "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
                 "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"
+                "       ps2_backend_llvm_cli run-disc-session WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS RUNNER SHA256 SESSION SETTINGS_JSON MISS_BUDGET\n"
                 "       ps2_backend_llvm_cli prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS\n"
                 "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n"
                 "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"

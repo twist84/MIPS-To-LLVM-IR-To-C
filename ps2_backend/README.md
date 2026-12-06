@@ -844,3 +844,33 @@ against the Python reference, warm reuse, bounded native execution and
 unidentified/corrupt inventory refusal. Production UI wiring, alias
 migration, automatic stale-generation rebuild, discovery-journal seeding,
 full graphical session options and retail qualification remain separate.
+
+
+## B8c: native Full replay supervision
+
+run-disc-session WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE
+WORKERS RUNNER SHA256 SESSION SETTINGS_JSON MISS_BUDGET combines the
+native cold/warm preparation path with authenticated execution under
+both generation locks. SETTINGS_JSON accepts the existing runtime
+option map under runtime plus speed, parent_hwnd, aspect, scale,
+texture_upscale, deinterlace, aspect_file, deinterlace_file, memcard
+and discard_card_writes. Unknown settings are refused; no arbitrary
+runner arguments or environment overrides are accepted. Full replay
+uses the existing disc/IOP planner and HLE boot, loop watchdog,
+controller profiles, trace limits, presentation and snapshot settings.
+Memory cards must be exact raw images; writes are discarded only when
+requested. The process supervisor sanitizes inherited runtime settings.
+The runner digest is checked before preparation and again under the
+execution locks. A bounded miss budget (0 disables expansion) uses
+the existing session-local in-process AOT replacement path. The
+returned JSON contains preparation and session receipts; session.json
+contains the actual plan, exit code, timeout, report and log identity.
+The headless test compares against an independently invoked runner,
+including a mounted disc/card, Cross profile, sanitized inherited
+settings and refusal of unsupported settings. Graphical flags are
+implemented but require graphical/retail validation. Automatic,
+Quick probe, matched and recovery modes, unpatched ORC, IOP bootstrap
+compilation, persistent expansion publication, launcher wiring and
+production progress/cancellation transport are not switched by this
+pilot. No runtime or guest ABI changes. The existing Python launch
+path remains available.

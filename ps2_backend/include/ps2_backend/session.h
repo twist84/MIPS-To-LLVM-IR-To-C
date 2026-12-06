@@ -2,6 +2,7 @@
 
 #include "ps2_backend/layout.h"
 #include "ps2_backend/options.h"
+#include "ps2_backend/json.h"
 
 #include <optional>
 
@@ -25,4 +26,30 @@ namespace ps2_backend
     // clear inherited runtime variables, and prepare the listed directories.
     s_unpatched_plan plan_unpatched_session(const s_session_request& request);
     std::string unpatched_plan_json(const s_unpatched_plan& plan);
+
+    // Typed outer settings for native Full replay, using the existing
+    // runtime option vocabulary. No arbitrary runner argv or environment.
+    struct s_native_replay_request
+    {
+        s_session_request session;
+        std::string aspect = "4:3", scale = "1", texture_upscale = "0", deinterlace = "0";
+        std::filesystem::path aspect_file, deinterlace_file, memcard;
+        bool discard_card_writes = false;
+    };
+
+    struct s_native_replay_plan
+    {
+        std::filesystem::path disc, elf;
+        std::vector<std::string> arguments;
+        t_options environment;
+        std::vector<std::filesystem::path> output_directories;
+        std::uint32_t max_dispatches{}, timeout_ms{};
+        bool operator==(const s_native_replay_plan&) const = default;
+    };
+
+    s_native_replay_request read_native_replay_request(const std::filesystem::path& workspace,
+        const std::filesystem::path& disc, const t_json& settings);
+    s_native_replay_plan plan_native_replay(const s_native_replay_request& request,
+        const std::filesystem::path& session);
+    t_json native_replay_plan_json(const s_native_replay_plan& plan);
 }

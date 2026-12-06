@@ -1,5 +1,6 @@
 #include "ps2_backend/session.h"
 #include "ps2_backend/disc.h"
+#include "ps2_backend/inventory.h"
 
 #include <algorithm>
 #include <charconv>
@@ -318,6 +319,223 @@ namespace ps2_backend
         env["PS2_DISC_ROOT"] = utf8_path(disc);
         env["PS2_SPEED_PERCENT"] = request.speed;
         return plan;
+    }
+
+    s_native_replay_request read_native_replay_request(const std::filesystem::path& workspace,
+        const std::filesystem::path& disc, const t_json& settings)
+    {
+        s_native_replay_request result;
+        result.session.workspace = workspace;
+        result.session.disc = disc;
+        for (const auto& [key, value] : json_object(settings))
+        {
+            if (key == "runtime")
+            {
+                for (const auto& [name, raw] : json_object(value))
+                {
+                    result.session.runtime.emplace(name, json_text(raw));
+                }
+            }
+            else if (key == "parent_hwnd")
+            {
+                if (!value.is_null())
+                {
+                    result.session.parent_hwnd = json_unsigned(value);
+                }
+            }
+            else if (key == "discard_card_writes")
+            {
+                result.discard_card_writes = json_boolean(value);
+            }
+            else if (key == "speed")
+            {
+                result.session.speed = json_text(value);
+            }
+            else if (key == "aspect")
+            {
+                result.aspect = json_text(value);
+            }
+            else if (key == "scale")
+            {
+                result.scale = json_text(value);
+            }
+            else if (key == "texture_upscale")
+            {
+                result.texture_upscale = json_text(value);
+            }
+            else if (key == "deinterlace")
+            {
+                result.deinterlace = json_text(value);
+            }
+            else if (key == "aspect_file" || key == "deinterlace_file" || key == "memcard")
+            {
+                const auto& raw = json_text(value);
+                if (raw.find('\0') != raw.npos)
+                {
+                    throw std::runtime_error("invalid presentation or memory card path");
+                }
+                auto path = from_utf8(raw);
+                if (key == "aspect_file")
+                {
+                    result.aspect_file = std::move(path);
+                }
+                else if (key == "deinterlace_file")
+                {
+                    result.deinterlace_file = std::move(path);
+                }
+                else
+                {
+                    result.memcard = std::move(path);
+                }
+            }
+            else
+            {
+                throw std::runtime_error("unknown native replay setting: " + key);
+            }
+        }
+        return result;
+    }
+
+    s_native_replay_plan plan_native_replay(const s_native_replay_request& request,
+        const std::filesystem::path& session)
+    {
+        std::vector<std::string> settings;
+        for (const auto& [key, value] : request.session.runtime)
+        {
+            settings.push_back(key + "=" + value);
+        }
+        const auto config = parse_runtime_options(settings);
+        const auto enabled = [&](const char* key) { return config.at(key) == "1"; };
+        if (config.at("session_mode") != "Full replay" || enabled("accept_ir") ||
+            enabled("unpatched_orc") || !enabled("precompile_all") ||
+            !enabled("cache_miss_resume") || !enabled("fast_overlays") ||
+            !config.at("hybrid_toggle").empty() || !config.at("hybrid_data_toggle").empty())
+        {
+            throw std::runtime_error("native replay requires Full replay, complete AOT IR and in-process expansion");
+        }
+        const auto in = [](std::string_view value, std::initializer_list<std::string_view> choices)
+        {
+            return std::find(choices.begin(), choices.end(), value) != choices.end();
+        };
+        if (!in(request.aspect, {"4:3", "16:9", "21:9", "32:9", "native", "1:1"}) ||
+            !in(request.scale, {"1", "2", "3", "4"}) || !in(request.texture_upscale, {"0", "2"}) ||
+            !in(request.deinterlace, {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}))
+        {
+            throw std::runtime_error("invalid native replay presentation settings");
+        }
+        const auto root = std::filesystem::canonical(request.session.workspace);
+        const auto dest = std::filesystem::absolute(session).lexically_normal();
+        auto core = plan_unpatched_session(request.session);
+        s_native_replay_plan plan;
+        plan.disc = std::filesystem::canonical(request.session.disc.is_absolute() ?
+            request.session.disc : root / request.session.disc);
+        plan.elf = resolve_boot_elf(plan.disc);
+        plan.environment = std::move(core.session.environment);
+        plan.output_directories = std::move(core.output_directories);
+        auto& env = plan.environment;
+        if (env.contains("PS2_IOP_AOT_BUILD_OUT"))
+        {
+            throw std::runtime_error("native replay does not yet build captured IOP modules");
+        }
+        const auto consume_number = [&](const char* key, std::uint32_t fallback, std::uint32_t maximum)
+        {
+            const auto found = env.find(key);
+            if (found == env.end())
+            {
+                return fallback;
+            }
+            std::uint32_t value{};
+            const auto& raw = found->second;
+            const auto parsed = std::from_chars(raw.data(), raw.data() + raw.size(), value);
+            if (parsed.ec != std::errc{} || parsed.ptr != raw.data() + raw.size() || value > maximum)
+            {
+                throw std::runtime_error("native replay numeric limit exceeded");
+            }
+            env.erase(found);
+            return value;
+        };
+        plan.max_dispatches = consume_number("MAX_REPLAY_DISPATCHES", 6000000u, 0xffffffffu);
+        const auto seconds = consume_number("BOOT_TIMEOUT_SECONDS", 600u, 86400u);
+        if (plan.max_dispatches == 0 || seconds == 0)
+        {
+            throw std::runtime_error("native replay requires nonzero dispatch and timeout limits");
+        }
+        plan.timeout_ms = seconds * 1000u;
+        const auto sif = consume_number("SIF_POLL_LIMIT", 2048u, 0xffffffffu);
+        const auto yields = consume_number("LOOP_YIELD_RESUMES", 16u, 0xffffffffu);
+        for (const char* key : {"PRECOMPILE_ALL", "MAX_EXPANSION_DISPATCHES", "EXPANSION_PASSES",
+            "EXPANSION_PER_PASS", "EMIT_JOBS", "EE_WEBGPU_WINDOW", "EE_WEBGPU_SNAPSHOT"})
+        {
+            env.erase(key);
+        }
+        auto& args = plan.arguments;
+        args = {"--max-dispatches=" + std::to_string(plan.max_dispatches), "--loop-budget=1000000",
+            "--loop-yield-resumes=" + std::to_string(yields), "--sif-poll-limit=" + std::to_string(sif),
+            "--hle-startup", "--kseg-ram", "--ee-clock=reference-compat", "--trace",
+            "--disc-folder=" + utf8_path(plan.disc), "--report=" + utf8_path(dest / "runner-report.json")};
+        for (const auto& [key, flag] : {std::pair{"PS2_WATCH_WORD", "--watch-word="},
+            std::pair{"PS2_TRACE_STORE", "--trace-store="}, std::pair{"PS2_TRACE_V0", "--trace-v0="}})
+        {
+            if (const auto found = env.find(key); found != env.end())
+            {
+                args.emplace_back(std::string(flag) + found->second);
+                env.erase(found);
+            }
+        }
+        if (enabled("window"))
+        {
+            args.emplace_back("--gs-webgpu-window");
+            args.push_back("--speed-percent=" + request.session.speed);
+        }
+        if (enabled("snapshot"))
+        {
+            args.push_back("--gs-snapshot=" + utf8_path(dest / "gs-display.ppm"));
+            args.push_back("--gs-upload-snapshot=" + utf8_path(dest / "gs-upload.ppm"));
+            args.push_back("--gs-webgpu-snapshot=" + utf8_path(dest / "gs-webgpu.ppm"));
+        }
+        if (config.at("pad_profile") == "Cross replay")
+        {
+            env["PS2_PAD0_CROSS_FIRST_POLL"] = "200";
+            env["PS2_PAD0_CROSS_POLL_COUNT"] = "8";
+        }
+        env["EE_WEBGPU_ASPECT"] = request.aspect;
+        env["PS2_SCALE"] = request.scale;
+        env["PS2_TEXTURE_UPSCALE"] = request.texture_upscale;
+        env["EE_WEBGPU_DEINTERLACE"] = request.deinterlace;
+        const auto input_file = [&](const std::filesystem::path& path, const char* key, bool card)
+        {
+            if (!path.empty())
+            {
+                const auto resolved = resolve_path(root, utf8_path(path));
+                const auto digest = digest_regular_file(resolved);
+                if (card && digest.size != 8650752u)
+                {
+                    throw std::runtime_error("memory card must be an 8650752-byte raw image");
+                }
+                env[key] = utf8_path(resolved);
+            }
+        };
+        input_file(request.aspect_file, "EE_WEBGPU_ASPECT_FILE", false);
+        input_file(request.deinterlace_file, "EE_WEBGPU_DEINTERLACE_FILE", false);
+        input_file(request.memcard, "PS2_MEMCARD", true);
+        if (request.discard_card_writes)
+        {
+            args.emplace_back("--memcard-discard-writes");
+        }
+        return plan;
+    }
+
+    t_json native_replay_plan_json(const s_native_replay_plan& plan)
+    {
+        auto directories = t_json::array();
+        for (const auto& path : plan.output_directories)
+        {
+            directories.push_back(utf8_path(path));
+        }
+        return t_json{{"disc", utf8_path(plan.disc)}, {"elf", utf8_path(plan.elf)},
+            {"arguments", plan.arguments}, {"environment", plan.environment},
+            {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
+            {"timeout_ms", plan.timeout_ms}};
     }
 
     std::string unpatched_plan_json(const s_unpatched_plan& plan)
