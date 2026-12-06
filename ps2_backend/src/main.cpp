@@ -132,7 +132,17 @@ namespace
                 {
                     request.shared_metadata = path(manifest.at("shared_metadata"));
                 }
+                if (manifest.contains("relay_output"))
+                {
+                    request.relay_output = ps2_backend::json_boolean(manifest.at("relay_output"));
+                }
                 const auto result = ps2_backend::supervise_process(request);
+                if (request.relay_output)
+                {
+                    std::cerr << ps2_backend::t_json{{"exit_code", result.exit_code},
+                        {"timed_out", result.timed_out}, {"runtime_launch_allowed", false}}.dump() << '\n';
+                    return std::cout && std::cerr ? 0 : 1;
+                }
                 std::cout << ps2_backend::t_json{{"exit_code", result.exit_code},
                     {"timed_out", result.timed_out}, {"runtime_launch_allowed", false}}.dump() << '\n';
                 return std::cout ? 0 : 1;

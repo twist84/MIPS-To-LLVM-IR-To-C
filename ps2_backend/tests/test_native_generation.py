@@ -1572,6 +1572,23 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert a[key] == b[key], key
         assert digest(card) == card_hash
+        stream_session = root / "stream-replay"
+        stream_command = list(command)
+        stream_command[1] = "run-disc-session-stream"
+        stream_command[12] = stream_session
+        streamed = subprocess.run([str(x) for x in stream_command], env=dirty, capture_output=True,
+                                  timeout=180)
+        assert streamed.returncode == session_receipt["exit_code"], streamed.stderr
+        raw_output = streamed.stdout.replace(b"\r\n", b"\n")
+        for stage in (b"Inspecting disc and shared IR", b"Authenticating existing guest IR",
+                      b"Authenticating native generation", b"Native library ready",
+                      b"Executing guest", b"Finishing session"):
+            assert b"Native backend: " + stage in raw_output, raw_output[-4096:]
+        assert (stream_session / "runner.log").read_bytes().replace(b"\r\n", b"\n") in raw_output
+        streamed_receipt = json.loads((stream_session / "session.json").read_text())
+        assert streamed_receipt["exit_code"] == session_receipt["exit_code"]
+        assert streamed_receipt["log_sha256"] == digest(stream_session / "runner.log")
+        assert digest(card) == card_hash
         invalid = root / "invalid-replay"
         bad_command = list(command)
         bad_command[12] = invalid

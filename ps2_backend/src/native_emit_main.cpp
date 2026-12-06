@@ -88,8 +88,9 @@ namespace
                     argv[5], argv[6], argv[7], previous).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if (command == "run-disc-session" && argc == 15)
+            if ((command == "run-disc-session" || command == "run-disc-session-stream") && argc == 15)
             {
+                const bool stream_output = command == "run-disc-session-stream";
                 const auto replay = ps2_backend::read_native_replay_request(argv[2], argv[3],
                     ps2_backend::read_manifest(argv[13]));
                 const auto plan = ps2_backend::plan_native_replay(replay, argv[12]);
@@ -106,7 +107,7 @@ namespace
                     throw std::runtime_error("native replay runner digest differs");
                 }
                 const auto prepared = ps2_backend::prepare_disc_generation(argv[2], plan.disc, argv[4],
-                    argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms);
+                    argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms, stream_output);
                 const auto path = [&](const char* key)
                 {
                     const auto& value = ps2_backend::json_text(prepared.at(key));
@@ -120,7 +121,16 @@ namespace
                 const auto result = ps2_backend::run_active_generation(plan.elf, path("metadata"), argv[4],
                     argv[5], argv[6], argv[7], emitter, path("cache"), profile, runner, hash,
                     argv[12], plan.max_dispatches, plan.timeout_ms, budget, workers, false,
-                    {}, false, {}, false, false, {}, false, {}, replay);
+                    {}, false, {}, false, false, {}, false, {}, replay, stream_output);
+                if (stream_output)
+                {
+                    // Machine-readable session receipt remains on disk.
+                    const auto code = ps2_backend::json_unsigned(result.at("exit_code"));
+                    const bool timed_out = ps2_backend::json_boolean(result.at("timed_out"));
+                    std::cout << "Native launcher: supervisor exited " << code
+                        << (timed_out ? " (timeout)" : "") << std::endl;
+                    return timed_out || code > 255u || !std::cout ? 1 : static_cast<int>(code);
+                }
                 std::cout << ps2_backend::t_json{{"preparation", prepared}, {"session", result}}.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
@@ -301,6 +311,7 @@ namespace
                 "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
                 "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"
                 "       ps2_backend_llvm_cli run-disc-session WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS RUNNER SHA256 SESSION SETTINGS_JSON MISS_BUDGET\n"
+                "       ps2_backend_llvm_cli run-disc-session-stream (same arguments; live output and guest exit status)\n"
                 "       ps2_backend_llvm_cli prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS\n"
                 "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n"
                 "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"

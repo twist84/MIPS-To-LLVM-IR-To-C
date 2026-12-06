@@ -18,6 +18,9 @@ namespace ps2_backend
         // Called on the supervisor thread while the child is alive.
         // Exceptions terminate and reap the owned child before propagating.
         std::function<void()> on_poll;
+        // Optional incremental relay to stdout, without changing the
+        // authoritative child log or the existing poll callback.
+        bool relay_output = false;
     };
 
     struct s_process_result

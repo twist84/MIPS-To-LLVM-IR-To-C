@@ -206,6 +206,21 @@ int main()
     {
         return 1;
     }
+    for (const std::string_view stage : {"Inspecting disc and shared IR", "Authenticating existing guest IR",
+            "Recompiling guest IR", "Authenticating native generation", "Compiling and linking native generation",
+            "Native library ready", "Executing guest", "Finishing session"})
+    {
+        session.observe("Native backend: " + std::string(stage), 13.0);
+        if (session.stage() != stage || !session.speed(13.0).empty())
+        {
+            return 1;
+        }
+    }
+    session.observe("Native backend: unrecognized", 13.0);
+    if (session.stage() != "Finishing session")
+    {
+        return 1;
+    }
     t_settings window_settings;
     save_window_settings(window_settings, {-1920, 40, 1440, 900, true});
     const auto placement = restore_window_settings(window_settings);

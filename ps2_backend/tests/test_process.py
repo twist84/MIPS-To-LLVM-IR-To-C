@@ -75,6 +75,33 @@ def main():
         assert not child_marker.exists()
         with shared_ee_ir.ir_lock(work):
             pass
+        # Verify incremental output before child exit, exact final drain,
+        # and the same timeout/descendant cleanup with the relay enabled.
+        log = write("relay", ["-c", "import sys,time;print('first',flush=True);"
+            "time.sleep(1);print('last',flush=True);sys.exit(7)"])
+        request = json.loads(manifest.read_text())
+        request["relay_output"] = True
+        manifest.write_text(json.dumps(request), encoding="utf-8")
+        with subprocess.Popen([str(cli), "supervise", str(manifest)], env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            first = process.stdout.readline()
+            assert first.rstrip(b"\r\n") == b"first" and process.poll() is None
+            remaining, status = process.communicate(timeout=20)
+            assert process.returncode == 0
+        assert (first + remaining).replace(b"\r\n", b"\n") == log.read_bytes().replace(b"\r\n", b"\n")
+        assert json.loads(status)["exit_code"] == 7
+        log = write("relay-timeout", ["-c", parent, child], timeout=1000)
+        request = json.loads(manifest.read_text())
+        request["relay_output"] = True
+        manifest.write_text(json.dumps(request), encoding="utf-8")
+        result = subprocess.run([str(cli), "supervise", str(manifest)], env=env,
+                                capture_output=True, timeout=20)
+        assert result.returncode == 0 and json.loads(result.stderr)["timed_out"]
+        assert b"ready" in result.stdout
+        time.sleep(2.1)
+        assert not child_marker.exists()
+        with shared_ee_ir.ir_lock(work):
+            pass
         invalid = write("invalid", ["-c", "pass"], overrides={"PATH": "bad"})
         invoke(False)
         assert not invalid.exists()

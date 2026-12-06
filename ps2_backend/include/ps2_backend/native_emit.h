@@ -58,7 +58,7 @@ namespace ps2_backend
         const std::filesystem::path& disc, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
-        unsigned profile, unsigned workers, std::uint32_t timeout_ms);
+        unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output = false);
 
     struct s_orc_bridge
     {
@@ -79,7 +79,7 @@ namespace ps2_backend
         const std::optional<s_data_patch_selection>& combined_ram = {}, bool sparse_patch = false, bool overlay_patch = false,
         const std::optional<s_orc_bridge>& orc_bridge = {}, bool live_groups = false,
         const std::vector<std::uint32_t>& diagnostic_masks = {},
-        const std::optional<s_native_replay_request>& replay = {});
+        const std::optional<s_native_replay_request>& replay = {}, bool stream_output = false);
 
     // Link a staged, append-only miss against the authenticated active batch.
     // The result is immutable and session-local, never an active generation.

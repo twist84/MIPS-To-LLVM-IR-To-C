@@ -874,3 +874,24 @@ compilation, persistent expansion publication, launcher wiring and
 production progress/cancellation transport are not switched by this
 pilot. No runtime or guest ABI changes. The existing Python launch
 path remains available.
+
+
+## B8d-a: native launcher output transport
+
+run-disc-session-stream accepts exactly the typed replay arguments of
+run-disc-session. The streaming form emits native preparation stage
+lines and relays the owned recompiler and runner logs incrementally
+through stdout, with a bounded 256 KiB read per poll and final drain.
+The existing miss callback is preserved and runs first. Session logs
+remain authoritative and unmodified; session.json retains the full
+machine-readable result. The streaming command returns the runner's
+exit status (timeout or status outside 0..255 maps to 1), rather than
+printing a large final JSON object to the UI. The original command
+continues to emit JSON. The launcher status parser recognizes the
+native stage names alongside its existing runner speed messages.
+Process fixtures verify output before child exit, final drain and
+owned-descendant timeout cleanup with streaming enabled; replay tests
+compare streamed bytes and on-disk receipts. This stage adds a transport
+for a future native-enabled GUI launch, not the GUI launch switch itself.
+Cancellation still uses existing process ownership; nested graphical
+job ownership and graceful window close need GUI/retail validation.

@@ -6,12 +6,18 @@
 #include <chrono>
 #include <cstddef>
 #include <exception>
+#include <array>
+#include <fstream>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
 #ifdef _WIN32
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#include <cstdio>
 #else
 #include <cerrno>
 #include <csignal>
@@ -458,6 +464,54 @@ namespace ps2_backend
         {
             lock = std::make_unique<c_file_lock>(shared_ir_lock_path(*request.shared_metadata));
         }
-        return run_owned(request, executable, cwd, log);
+        if (!request.relay_output)
+        {
+            return run_owned(request, executable, cwd, log);
+        }
+#ifdef _WIN32
+        // Relay the actual log bytes; the CRT must not translate CRLF
+        // into CRCRLF when stdout is redirected to the launcher.
+        require(_setmode(_fileno(stdout), _O_BINARY) != -1, "cannot set binary relay output");
+#endif
+        std::streamoff offset{};
+        const auto relay = [&](bool drain)
+        {
+            std::ifstream input(log, std::ios::binary);
+            if (!input)
+            {
+                return;
+            }
+            input.seekg(0, std::ios::end);
+            const std::streamoff end = input.tellg();
+            require(end >= offset, "child log truncated during relay");
+            input.seekg(offset);
+            std::array<char, 16384> bytes{};
+            // At most 256 KiB per poll; never starve the miss protocol.
+            for (unsigned i = 0; offset < end && (drain || i < 16u); ++i)
+            {
+                const auto wanted = std::min<std::streamoff>(
+                    static_cast<std::streamoff>(bytes.size()), end - offset);
+                input.read(bytes.data(), static_cast<std::streamsize>(wanted));
+                const auto count = input.gcount();
+                require(count > 0, "child log read failed");
+                std::cout.write(bytes.data(), count);
+                require(static_cast<bool>(std::cout), "child output relay failed");
+                offset += count;
+            }
+            std::cout.flush();
+            require(static_cast<bool>(std::cout), "child output relay flush failed");
+        };
+        auto forwarded = request;
+        forwarded.on_poll = [&]()
+        {
+            if (request.on_poll)
+            {
+                request.on_poll();
+            }
+            relay(false);
+        };
+        const auto result = run_owned(forwarded, executable, cwd, log);
+        relay(true);
+        return result;
     }
 }

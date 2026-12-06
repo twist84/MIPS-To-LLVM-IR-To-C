@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <iostream>
 #include <stdexcept>
 #ifdef _WIN32
 #include <windows.h>
@@ -263,8 +264,16 @@ namespace ps2_backend
         const std::filesystem::path& disc, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
-        unsigned profile, unsigned workers, std::uint32_t timeout_ms)
+        unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output)
     {
+        const auto progress = [&](const char* stage)
+        {
+            if (stream_output)
+            {
+                std::cout << "Native backend: " << stage << std::endl;
+            }
+        };
+        progress("Inspecting disc and shared IR");
         require(profile <= 5u && workers >= 1u && workers <= 64u && timeout_ms > 0,
             "invalid initial preparation limits");
         const auto root = std::filesystem::absolute(workspace).lexically_normal();
@@ -367,11 +376,13 @@ namespace ps2_backend
         bool ir_hit = present(ir);
         if (ir_hit)
         {
+            progress("Authenticating existing guest IR");
             check_directory(ir);
             (void)verify_shared_source(elf, metadata, inputs);
         }
         else
         {
+            progress("Recompiling guest IR");
             const auto pending = layout.ee / ".native-ir-pending";
             require(!present(pending) && std::filesystem::create_directory(pending),
                 "initial IR staging exists; inspect interrupted preparation");
@@ -384,6 +395,7 @@ namespace ps2_backend
                 request.log = pending / "recompiler.log";
                 request.arguments = {utf8(elf), utf8(pending)};
                 request.timeout_ms = timeout_ms;
+                request.relay_output = stream_output;
                 const auto result = supervise_process(request);
                 require(!result.timed_out && result.exit_code == 0, "initial EE recompilation failed");
                 verify_boot();
@@ -414,6 +426,7 @@ namespace ps2_backend
         t_json selection;
         if (generation_hit)
         {
+            progress("Authenticating native generation");
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
                 compiler, emitter, cache, profile, {});
         }
@@ -430,6 +443,7 @@ namespace ps2_backend
                 }
             }
             require(!candidate.empty(), "native generation directory limit reached");
+            progress("Compiling and linking native generation");
             (void)prepare_native_generation(elf, metadata, executable, source, tools, compiler,
                 emitter, candidate, profile, workers);
             verify_boot();
@@ -440,6 +454,7 @@ namespace ps2_backend
         verify_boot();
         preflight(layout.generated);
         preflight(layout.runtime);
+        progress("Native library ready");
         return t_json{{"schema", "ps2-native-disc-preparation-v1"}, {"elf", utf8(elf)},
             {"elf_identity", expected_identity}, {"game", layout.identity.key},
             {"metadata", utf8(metadata)}, {"cache", utf8(cache)}, {"ir_hit", ir_hit},
@@ -3100,8 +3115,9 @@ namespace ps2_backend
         const std::optional<s_data_patch_selection>& combined_ram, bool sparse_patch, bool overlay_patch,
         const std::optional<s_orc_bridge>& orc_bridge, bool live_groups,
         const std::vector<std::uint32_t>& diagnostic_masks,
-        const std::optional<s_native_replay_request>& replay)
+        const std::optional<s_native_replay_request>& replay, bool stream_output)
     {
+        require(!stream_output || replay.has_value(), "streaming requires typed native replay");
         require(!replay || (!data_patch && !executable_patch && !combined_ram &&
             !sparse_patch && !overlay_patch && !orc_bridge && !live_groups && !persist_discovery),
             "native Full replay pilot is unpatched, with session-local expansion");
@@ -3186,6 +3202,7 @@ namespace ps2_backend
         request.executable = executable;
         request.working_directory = dest;
         request.log = dest / "runner.log";
+        request.relay_output = stream_output;
         const auto report = dest / "runner-report.json";
         request.arguments = {utf8(executable_elf), utf8(library),
             "--max-dispatches=" + std::to_string(max_dispatches),
@@ -3888,7 +3905,15 @@ namespace ps2_backend
                     "redirected native replay output directory");
             }
         }
+        if (stream_output)
+        {
+            std::cout << "Native backend: Executing guest" << std::endl;
+        }
         const auto result = supervise_process(request);
+        if (stream_output)
+        {
+            std::cout << "\nNative backend: Finishing session" << std::endl;
+        }
         if (replay_plan)
         {
             require(resolve_boot_elf(replay_plan->disc) == executable_elf, "disc BOOT2 changed during replay");
