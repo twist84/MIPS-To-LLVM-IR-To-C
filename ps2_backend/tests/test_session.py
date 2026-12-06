@@ -203,7 +203,15 @@ def main():
             native_plan("Matched neutral/Cross", {"accept_ir": "1"}, ok=False)
             native_plan("Matched neutral/Cross", outer={"patch": {}}, ok=False)
             native_plan("Matched neutral/Cross", outer={"parent_hwnd": 12345}, ok=False)
-            native_plan("Recover translation cache", ok=False)
+            recovery = native_plan("Recover translation cache")
+            assert recovery["recover"] and recovery["timeout_ms"] == 600000
+            assert recovery["max_dispatches"] == 0
+            assert not recovery["arguments"] and not recovery["environment"]
+            assert not recovery["output_directories"]
+            native_plan("Recover translation cache", {"accept_ir": "1"}, ok=False)
+            native_plan("Recover translation cache", {"unpatched_orc": "1"}, ok=False)
+            native_plan("Recover translation cache", outer={"patch": {}}, ok=False)
+            native_plan("Recover translation cache", outer={"parent_hwnd": 12345}, ok=False)
             assert not game.exists() and not runtime.exists() and not (root / "custom dir").exists()
             game.mkdir(parents=True)
             marker = game / "elf-identity.json"

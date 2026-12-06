@@ -464,6 +464,36 @@ namespace ps2_backend
         const auto config = parse_runtime_options(settings);
         const auto enabled = [&](const char* key) { return config.at(key) == "1"; };
         const auto& mode = config.at("session_mode");
+        if (mode == "Recover translation cache")
+        {
+            if (request.patch || enabled("unpatched_orc") || enabled("accept_ir") ||
+                request.session.parent_hwnd || !request.orc_bridge.empty() || !request.orc_bridge_sha256.empty() ||
+                !request.aspect_file.empty() || !request.deinterlace_file.empty())
+            {
+                throw std::runtime_error("native recovery requires unpatched verified IR; accepting new IR requires legacy recovery");
+            }
+            const auto core = plan_unpatched_session(request.session);
+            s_native_replay_plan plan;
+            plan.recover = true;
+            const auto root = std::filesystem::canonical(request.session.workspace);
+            plan.disc = std::filesystem::canonical(request.session.disc.is_absolute() ?
+                request.session.disc : root / request.session.disc);
+            plan.elf = resolve_boot_elf(plan.disc);
+            const auto found = core.session.environment.find("BOOT_TIMEOUT_SECONDS");
+            std::uint32_t seconds = 600u;
+            if (found != core.session.environment.end())
+            {
+                const auto& raw = found->second;
+                const auto parsed = std::from_chars(raw.data(), raw.data() + raw.size(), seconds);
+                if (parsed.ec != std::errc{} || parsed.ptr != raw.data() + raw.size() ||
+                    seconds == 0 || seconds > 86400u)
+                {
+                    throw std::runtime_error("native recovery timeout exceeds limit");
+                }
+            }
+            plan.timeout_ms = seconds * 1000u;
+            return plan;
+        }
         // Headless Automatic cannot choose from directory existence.
         // Preflight both candidate modes; execution resolves the choice
         // using the authenticated preparation receipt.
@@ -804,7 +834,7 @@ namespace ps2_backend
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
             {"timeout_ms", plan.timeout_ms}, {"quick_probe", plan.quick_probe},
             {"probe_miss_limit", plan.probe_miss_limit}, {"probe_passes", plan.probe_passes},
-            {"automatic_pending", plan.automatic_pending}, {"matched", plan.matched}};
+            {"automatic_pending", plan.automatic_pending}, {"matched", plan.matched}, {"recover", plan.recover}};
     }
 
     std::string unpatched_plan_json(const s_unpatched_plan& plan)

@@ -1143,3 +1143,19 @@ comparison.json contains both receipt/report hashes and generation identity.
 The legacy optional manifest reconstruction and branch-specific instruction
 tracing are not migrated. The native profile is selected by the launcher,
 not forced to the historical llvmlite O0 profile. Retail validation remains.
+
+## B8h-g-a: verified-IR native SDK recovery
+
+With native execution enabled, Recover translation cache explicitly rebuilds
+only the selected SDK profile from existing authenticated canonical guest
+IR. No guest process is launched, no discovery or guest lowering occurs,
+and no legacy native artifacts are imported. Recovery holds the normal
+preparation, shared IR and active-pointer locks, retains the previous native
+generation and backs up even a malformed regular active pointer before
+activating a fresh independently verified generation. The generation-local
+recovery.json records the old pointer hash and immutable new receipt;
+the launcher session records the full preparation result. Normal launch
+still refuses a damaged pointer. Missing or invalid guest IR, redirected
+paths, interrupted pointer staging and Accept new IR remain safe refusals.
+Historical manifest selection, ordered IR reconstruction, source-change
+migration and legacy backup/archive handling remain separate work.

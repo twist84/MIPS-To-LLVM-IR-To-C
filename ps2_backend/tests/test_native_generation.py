@@ -1816,7 +1816,7 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         bad_command = list(command)
         bad_command[12] = invalid
         for change in ({"aspect": "bad"}, {"memcard": str(elf)}, {"unknown": "x"},
-                       {"runtime": {"session_mode": "Recover translation cache"}},
+                       {"runtime": {"session_mode": "Recover translation cache", "accept_ir": "1"}},
                        {"runtime": {"unpatched_orc": "1"}},
                        {"runtime": {"numeric_boot_timeout_seconds": "86401"}}):
             settings.write_text(json.dumps(dict(config, **change)), encoding="utf-8")
@@ -1984,6 +1984,48 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         finally:
             module.write_bytes(saved)
         assert json.loads(run(args))["generation_hit"]
+
+        # Explicit SDK recovery repairs a damaged native pointer without
+        # modifying the known guest IR, old generation or other profiles.
+        recovery_settings = root / "recovery-settings.json"
+        recovery_settings.write_text(json.dumps({"runtime": {
+            "session_mode": "Recover translation cache",
+            "numeric_boot_timeout_seconds": "120"}}), encoding="utf-8")
+        recovery_dest = root / "sdk-recovery"
+        recovery_command = [cli, "run-disc-session", root, disc, recomp, source, tools, compiler,
+                            0, 2, runner, digest(runner), recovery_dest, recovery_settings, 128]
+        original_ir = {p.name: digest(p) for p in ir.iterdir() if p.is_file()}
+        original_generation = cache / cold["selection"]["pointer"]["generation"]
+        old_files = {p.relative_to(original_generation).as_posix(): digest(p)
+                     for p in original_generation.rglob("*") if p.is_file()}
+        active = cache / "native-active.json"
+        active.write_bytes(b"damaged pointer\n")
+        damaged_hash = digest(active)
+        denied = subprocess.run([str(x) for x in args], capture_output=True)
+        assert denied.returncode != 0 and digest(active) == damaged_hash
+        try:
+            module.write_bytes(saved + b"\n; altered IR\n")
+            denied = subprocess.run([str(x) for x in recovery_command], capture_output=True)
+            assert denied.returncode != 0 and not recovery_dest.exists()
+            assert digest(active) == damaged_hash
+        finally:
+            module.write_bytes(saved)
+        recovered = json.loads(run(recovery_command))
+        assert recovered == json.loads((recovery_dest / "recovery.json").read_text())
+        assert recovered["ir_hit"] and not recovered["generation_hit"]
+        recovery = recovered["recovery"]
+        assert not recovery["guest_ir_rebuilt"]
+        assert recovery["previous_pointer_sha256"] == damaged_hash
+        new_generation = cache / recovery["generation"]
+        assert new_generation != original_generation
+        assert digest(new_generation / recovery["previous_pointer_backup"]) == damaged_hash
+        assert recovery == json.loads((new_generation / "recovery.json").read_text())
+        assert not (recovery_dest / "runner.log").exists()
+        assert recovered["selection"]["pointer"] == json.loads(active.read_text())
+        assert recovered["selection"] == json.loads(run(args))["selection"]
+        assert original_ir == {p.name: digest(p) for p in ir.iterdir() if p.is_file()}
+        assert old_files == {p.relative_to(original_generation).as_posix(): digest(p)
+                             for p in original_generation.rglob("*") if p.is_file()}
 
 
 FIXTURES = {

@@ -844,7 +844,7 @@ namespace
             }
 #ifdef MIPS_NATIVE_REPLAY_CLI
             if (button({496, 550, 220, 34}, m_native_replay ? "C++23 replay: On" : "C++23 replay: Off",
-                       idle, m_native_replay, "Opt-in native Full replay, unpatched Automatic, Quick probe or matched known-IR replay."))
+                       idle, m_native_replay, "Opt-in native replay, matched known-IR sessions and verified-IR SDK cache recovery."))
             {
                 m_native_replay = !m_native_replay;
             }
@@ -1999,11 +1999,13 @@ namespace
                     !runtime_enabled("unpatched_orc");
                 const bool matched = mode == "Matched neutral/Cross" && m_saved_groups.empty() &&
                     !runtime_enabled("unpatched_orc");
-                if ((mode != "Full replay" && !automatic && !quick_probe && !matched) ||
-                    (!matched && (!runtime_enabled("precompile_all") ||
+                const bool recover = mode == "Recover translation cache" && m_saved_groups.empty() &&
+                    !runtime_enabled("unpatched_orc") && !runtime_enabled("accept_ir");
+                if ((mode != "Full replay" && !automatic && !quick_probe && !matched && !recover) ||
+                    (!matched && !recover && (!runtime_enabled("precompile_all") ||
                     !runtime_enabled("cache_miss_resume") || !runtime_enabled("fast_overlays"))))
                 {
-                    m_status = "C++23 requires Full replay, unpatched Automatic, Quick probe or matched known-IR replay.";
+                    m_status = "C++23 requires Full replay, unpatched Automatic, Quick probe, matched replay or verified-IR recovery.";
                     return;
                 }
                 if (runtime_enabled("unpatched_orc") && (!m_saved_groups.empty() || m_discovery == 0))
@@ -2021,7 +2023,7 @@ namespace
                     m_status = "Native patches require Hybrid JIT or Sparse AOT/Authenticated with zero discovery; retained optimized pairs require legacy.";
                     return;
                 }
-                start_session({}, !quick_probe && !matched && runtime_enabled("window"), false, true);
+                start_session({}, !quick_probe && !matched && !recover && runtime_enabled("window"), false, true);
                 return;
             }
 #endif

@@ -264,7 +264,8 @@ namespace ps2_backend
         const std::filesystem::path& disc, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
-        unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output, bool existing_only)
+        unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output, bool existing_only,
+        bool recover_native)
     {
         const auto progress = [&](const char* stage)
         {
@@ -332,8 +333,8 @@ namespace ps2_backend
         };
         preflight(layout.generated);
         preflight(layout.runtime);
-        require(!existing_only || present(layout.ee / "ir"),
-            "matched replay requires existing authenticated guest IR");
+        require(!(existing_only || recover_native) || present(layout.ee / "ir"),
+            "existing authenticated guest IR required");
         const auto claim = [&](const std::filesystem::path& path)
         {
             ensure_directory(path);
@@ -376,7 +377,7 @@ namespace ps2_backend
         const auto executable = std::filesystem::absolute(recompiler).lexically_normal();
         const auto inputs = translation_sources(elf, executable, source, tools, false);
         bool ir_hit = present(ir);
-        require(!existing_only || ir_hit, "existing guest IR disappeared before authentication");
+        require(!(existing_only || recover_native) || ir_hit, "existing guest IR disappeared before authentication");
         if (ir_hit)
         {
             progress("Authenticating existing guest IR");
@@ -425,9 +426,11 @@ namespace ps2_backend
         const auto cache = native_root / ("profile-" + std::to_string(profile));
         ensure_directory(cache);
         const c_file_lock pointer_lock(cache / ".native-active.lock");
-        const bool generation_hit = present(cache / "native-active.json");
+        const auto active = cache / "native-active.json";
+        const bool generation_hit = present(active);
         t_json selection;
-        if (generation_hit)
+        t_json recovery = nullptr;
+        if (generation_hit && !recover_native)
         {
             progress("Authenticating native generation");
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
@@ -446,10 +449,44 @@ namespace ps2_backend
                 }
             }
             require(!candidate.empty(), "native generation directory limit reached");
-            progress("Compiling and linking native generation");
+            // Recovery never interprets a stale pointer as executable
+            // authority. Keep its exact bytes and rebuild solely from the
+            // already authenticated canonical guest IR.
+            const auto previous = recover_native && generation_hit ?
+                std::optional<std::string>(digest_regular_file(active).sha256) : std::nullopt;
+            const auto before_ir = recover_native ?
+                verify_shared_source(elf, metadata, inputs) : t_json(nullptr);
+            progress(recover_native ? "Rebuilding native generation from verified IR" :
+                "Compiling and linking native generation");
             (void)prepare_native_generation(elf, metadata, executable, source, tools, compiler,
                 emitter, candidate, profile, workers);
             verify_boot();
+            if (recover_native)
+            {
+                require(verify_shared_source(elf, metadata, inputs) == before_ir &&
+                    present(active) == generation_hit &&
+                    (!previous || digest_regular_file(active).sha256 == *previous),
+                    "recovery inputs changed before activation");
+                if (previous)
+                {
+                    const auto backup = candidate / "previous-native-active.json";
+                    require(std::filesystem::copy_file(active, backup) &&
+                        digest_regular_file(backup).sha256 == *previous &&
+                        digest_regular_file(active).sha256 == *previous,
+                        "previous active pointer backup differs");
+                }
+                recovery = t_json{{"schema", "ps2-native-sdk-recovery-v1"},
+                    {"generation", utf8(candidate.filename())},
+                    {"previous_pointer_sha256", previous ? t_json(*previous) : t_json(nullptr)},
+                    {"previous_pointer_backup", previous ? t_json("previous-native-active.json") : t_json(nullptr)},
+                    {"metadata_sha256", before_ir.at("metadata_sha256")},
+                    {"guest_ir_rebuilt", false},
+                    {"generation_sha256", digest_regular_file(candidate / "generation.json").sha256}};
+                std::ofstream receipt(candidate / "recovery.json", std::ios::binary);
+                receipt << recovery.dump(2) << '\n';
+                receipt.close();
+                require(static_cast<bool>(receipt), "recovery evidence write failed");
+            }
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
                 compiler, emitter, cache, profile, s_previous_batch{candidate.filename(),
                     digest_regular_file(candidate / "generation.json").sha256});
@@ -461,8 +498,8 @@ namespace ps2_backend
         return t_json{{"schema", "ps2-native-disc-preparation-v1"}, {"elf", utf8(elf)},
             {"elf_identity", expected_identity}, {"game", layout.identity.key},
             {"metadata", utf8(metadata)}, {"cache", utf8(cache)}, {"ir_hit", ir_hit},
-            {"generation_hit", generation_hit}, {"selection", selection},
-            {"runtime_launch_allowed", false}};
+            {"generation_hit", generation_hit && !recover_native}, {"selection", selection},
+            {"recovery", recovery}, {"runtime_launch_allowed", false}};
     }
 
     struct s_replacement_prefix
@@ -3244,7 +3281,8 @@ namespace ps2_backend
             plan_native_replay(*replay, dest)) : std::nullopt;
         if (replay_plan)
         {
-            require(!replay_plan->automatic_pending, "headless Automatic must resolve before execution");
+            require(!replay_plan->automatic_pending && !replay_plan->recover,
+                "unresolved Automatic or recovery plan cannot execute guest code");
             require(!replay_plan->matched || (miss_budget == 0 && !persist_discovery && expected_selection.has_value()),
                 "matched replay requires a fixed authenticated generation and no discovery");
             require(replay_plan->elf == executable_elf && replay_plan->max_dispatches == max_dispatches &&

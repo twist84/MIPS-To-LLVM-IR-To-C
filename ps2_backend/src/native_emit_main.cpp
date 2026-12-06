@@ -130,6 +130,42 @@ namespace
                     throw std::runtime_error("native patched discovery requires Hybrid JIT without live or scheduled group control");
                 }
                 const auto emitter = std::filesystem::canonical(argv[0]);
+                if (plan.recover)
+                {
+                    const auto dest = std::filesystem::absolute(argv[12]).lexically_normal();
+                    if (!std::filesystem::is_directory(dest.parent_path()) ||
+                        std::filesystem::canonical(dest.parent_path()) != dest.parent_path() ||
+                        std::filesystem::exists(dest) ||
+                        std::filesystem::is_symlink(std::filesystem::symlink_status(dest)))
+                    {
+                        throw std::runtime_error("recovery evidence directory must be fresh");
+                    }
+                    const auto prepared = ps2_backend::prepare_disc_generation(argv[2], plan.disc, argv[4],
+                        argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms,
+                        stream_output, true, true);
+                    if (!std::filesystem::create_directory(dest))
+                    {
+                        throw std::runtime_error("recovery evidence directory already exists");
+                    }
+                    const auto pending = dest / "recovery.json.tmp";
+                    std::ofstream output(pending, std::ios::binary);
+                    output << prepared.dump(2) << '\n';
+                    output.close();
+                    if (!output)
+                    {
+                        throw std::runtime_error("recovery evidence write failed");
+                    }
+                    std::filesystem::rename(pending, dest / "recovery.json");
+                    if (stream_output)
+                    {
+                        std::cout << "Native backend: SDK cache recovery complete; guest IR preserved" << std::endl;
+                    }
+                    else
+                    {
+                        std::cout << prepared.dump() << '\n';
+                    }
+                    return std::cout ? 0 : 1;
+                }
                 const auto runner = std::filesystem::absolute(argv[10]).lexically_normal();
                 const auto raw_hash = std::filesystem::path(argv[11]).u8string();
                 const std::string hash(reinterpret_cast<const char*>(raw_hash.data()), raw_hash.size());
