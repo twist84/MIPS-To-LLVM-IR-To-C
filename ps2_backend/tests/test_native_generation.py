@@ -1120,6 +1120,40 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert a[key] == b[key], key
+        # Missing canonical IR recovery uses the exact known-entry fixture,
+        # not an assumption that all-function discovery matches explicit lifts.
+        known = [fn["ir_path"] for fn in json.loads(probe_meta.read_text())["functions"]]
+        hashes = {name: digest(probe_ir / name) for name in known}
+        archived = {"schema": "ee-translation-cache-v1", "emit_opt": 2,
+                    "inputs": {"ELF": digest(probe_elf)},
+                    "ir_sources": run_game.ir_generation_inputs(probe_elf, source),
+                    "known_entries": known, "ir_hashes": hashes}
+        history = runtime / "recovery/ee-known-manifests"
+        history.mkdir(parents=True)
+        raw = (json.dumps(archived, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        historical = history / ("known-" + hashlib.sha256(raw).hexdigest()[:16] + ".json")
+        historical.write_bytes(raw)
+        (history / "altered-0000000000000000.json").write_bytes(raw)
+        previous_ir = probe_root / "removed-ir"
+        previous_hashes = {p.name: digest(p) for p in probe_ir.iterdir() if p.is_file()}
+        probe_ir.rename(previous_ir)
+        settings.write_text(json.dumps({"runtime": {
+            "session_mode": "Recover translation cache",
+            "numeric_boot_timeout_seconds": "120"}}), encoding="utf-8")
+        command[12] = probe_root / "missing-ir-recovery"
+        restored = json.loads(run(command))
+        assert not restored["ir_hit"] and restored["recovery"]["guest_ir_rebuilt"]
+        reconstruction = restored["recovery"]["reconstruction"]
+        assert reconstruction["known_entries"] == known
+        assert reconstruction["manifest_sha256"] == digest(historical)
+        assert Path(reconstruction["manifest"]) == historical
+        assert reconstruction["inputs"]["ir_hashes"] == hashes
+        prepared = json.loads(run([cli, "prepare-disc", probe_root, probe_root, recomp,
+                                   source, tools, compiler, 2, 2, 120000]))
+        assert prepared["selection"] == restored["selection"]
+        assert {fn["ir_path"]: digest(probe_ir / fn["ir_path"])
+                for fn in json.loads(probe_meta.read_text())["functions"]} == hashes
+        assert previous_hashes == {p.name: digest(p) for p in previous_ir.iterdir() if p.is_file()}
         # Opt-in persistence: both admitted misses become a shared append
         # and the final linked replacement becomes the next active generation.
         persisted = root / "multi-persisted"
@@ -2060,36 +2094,6 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert old_files == {p.relative_to(original_generation).as_posix(): digest(p)
                              for p in original_generation.rglob("*") if p.is_file()}
 
-        # Missing canonical IR: use a content-addressed ordered history
-        # snapshot. A larger but invalid candidate must never win.
-        known = [fn["ir_path"] for fn in json.loads(meta.read_text())["functions"]]
-        archived = {"schema": "ee-translation-cache-v1", "emit_opt": 0,
-                    "inputs": {"ELF": digest(elf)}, "ir_sources": sources,
-                    "known_entries": known, "ir_hashes": hashes}
-        # This ELF's initial inventory is reproducible by explicit entries
-        # only when the exact hashes match. Use the single-entry fixture.
-        assert len(known) == 1
-        history = root / "runtime" / game / "recovery/ee-known-manifests"
-        history.mkdir(parents=True)
-        raw = (json.dumps(archived, sort_keys=True, indent=2) + "\n").encode("utf-8")
-        name = "known-" + hashlib.sha256(raw).hexdigest()[:16] + ".json"
-        historical = history / name
-        historical.write_bytes(raw)
-        (history / "altered-0000000000000000.json").write_bytes(raw)
-        previous_ir = root / "removed-ir"
-        ir.rename(previous_ir)
-        recovery_command[12] = root / "missing-ir-recovery"
-        restored = json.loads(run(recovery_command))
-        assert not restored["ir_hit"] and restored["recovery"]["guest_ir_rebuilt"]
-        reconstruction = restored["recovery"]["reconstruction"]
-        assert reconstruction["known_entries"] == known
-        assert reconstruction["manifest_sha256"] == digest(historical)
-        assert Path(reconstruction["manifest"]) == historical
-        assert reconstruction["inputs"]["ir_hashes"] == hashes
-        assert json.loads(run(args))["selection"] == restored["selection"]
-        assert {fn["ir_path"]: digest(ir / fn["ir_path"])
-                for fn in json.loads(meta.read_text())["functions"]} == hashes
-        assert original_ir == {p.name: digest(p) for p in previous_ir.iterdir() if p.is_file()}
 
 
 FIXTURES = {
