@@ -143,3 +143,11 @@ legacy Python launcher script at startup. The Python path field is only for
 legacy mode. Enable C++23 replay to use native preparation and supervision,
 including preparation-backed Direct Boot/Game choices. The opt-in typed
 command-line entry point is documented in [the backend README](../ps2_backend/README.md).
+
+### Python-independent WebGPU configuration (native backend)
+
+The pinned R5900 CMake configuration can provision the existing Windows WebGPU
+SDK without executing Python. Configure with `-DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE`
+to explicitly exclude interpreter-dependent test registration. Existing complete
+SDK layouts are reused; incomplete nonempty installs must be repaired explicitly.
+This does not change legacy launcher execution or the production default.

@@ -29,7 +29,7 @@ jobs:
       - uses: ./.github/actions/setup-msvc
       - uses: ./.github/actions/setup-cmake
       - name: Configure native launcher
-        run: cmake -S . -B build-launcher -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_RAYLIB_LAUNCHER=ON -DMIPS_BUILD_PS2_BACKEND=ON -DEE_ENABLE_WEBGPU=ON -DEE_ENABLE_RAYLIB_WINDOW=ON
+        run: cmake -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE -S . -B build-launcher -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_RAYLIB_LAUNCHER=ON -DMIPS_BUILD_PS2_BACKEND=ON -DEE_ENABLE_WEBGPU=ON -DEE_ENABLE_RAYLIB_WINDOW=ON
       - name: Build native launcher and protocol tests
         run: cmake --build build-launcher --target ps2_launcher ps2_launcher_protocol_test --parallel 2
       - name: Test native launcher transport

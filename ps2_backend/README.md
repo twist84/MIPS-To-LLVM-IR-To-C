@@ -1520,3 +1520,15 @@ Explicit `off` allows capture-only operation, retaining VU1 miss captures.
 No Git pull, automatic host build, alternate static inventory, arbitrary
 inherited environment or Python fallback is performed. CI and retail
 qualification of this new pilot are pending.
+
+### Python-independent graphical host configuration
+
+The pinned R5900 submodule now provisions the Windows x64 MSVC wgpu-native
+v29.0.1.1 SDK through CMake, retaining the existing release SHA-256. Complete
+installed SDKs are reused (layout check, not per-file authentication), incomplete
+nonempty destinations refuse, and downloads are authenticated before staged
+extraction and locked publication. The archive size check occurs after download;
+no new external package dependency is introduced. The Python installer remains
+as a legacy/development reference. Native graphics CI configures with
+`-DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE`; explicit Python differential tests
+may still be run separately. Cold Windows CI validation is pending.
