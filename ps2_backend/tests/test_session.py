@@ -170,6 +170,7 @@ def main():
                                                  "numeric_boot_timeout_seconds": "3"})
             assert custom["max_dispatches"] == 19 and custom["timeout_ms"] == 3000
             assert custom["probe_miss_limit"] == 5
+            assert all(key.startswith(("PS2_", "EE_WEBGPU_")) for key in custom["environment"])
             native_plan("Quick probe", outer={"parent_hwnd": 12345}, ok=False)
             native_plan("Quick probe", outer={"patch": {}}, ok=False)
             native_plan("Quick probe", {"unpatched_orc": "1"}, ok=False)

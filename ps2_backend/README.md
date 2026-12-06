@@ -1070,8 +1070,9 @@ window or snapshot is enabled, matching the legacy launcher's full traced
 branch. Blank limits select 6M dispatches and 600 seconds; explicit limits
 are preserved. The typed planner is shared by the launcher and supervisor.
 Headless Automatic still needs cold/warm Quick probe selection and remains
-unsupported, as do Automatic with patches or unpatched ORC. Quick probe,
-matched replay and explicit cache recovery remain on the legacy path.
+unsupported, as do Automatic with patches or unpatched ORC. Bounded Quick
+probe is described below; matched replay and explicit cache recovery remain
+on the legacy path.
 
 `ps2_backend_cli native-replay-plan WORKSPACE DISC SESSION SETTINGS_JSON`
 prints the read-only typed execution plan for preflight and regression tests;

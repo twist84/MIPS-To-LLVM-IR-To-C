@@ -562,7 +562,7 @@ namespace ps2_backend
         plan.timeout_ms = seconds * 1000u;
         const auto sif = consume_number("SIF_POLL_LIMIT", 2048u, 0xffffffffu);
         const auto yields = consume_number("LOOP_YIELD_RESUMES", 16u, 0xffffffffu);
-        for (const char* key : {"PRECOMPILE_ALL", "MAX_EXPANSION_DISPATCHES", "EXPANSION_PASSES",
+        for (const char* key : {"PRECOMPILE_ALL", "MAX_EXPANSION_DISPATCHES", "MAX_REPLAY_DISPATCHES", "EXPANSION_PASSES",
             "EXPANSION_PER_PASS", "EMIT_JOBS", "EE_WEBGPU_WINDOW", "EE_WEBGPU_SNAPSHOT"})
         {
             env.erase(key);
