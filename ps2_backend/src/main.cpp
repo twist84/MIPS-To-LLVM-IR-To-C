@@ -46,6 +46,7 @@ namespace
             "       ps2_backend_cli runtime-options|session-core [key=value ...]\n"
             "       ps2_backend_cli toggle-fields|pad-script VALUE\n"
             "       ps2_backend_cli session-plan WORKSPACE DISC BRIDGE|- SPEED HWND|- [key=value ...]\n"
+            "       ps2_backend_cli native-replay-plan WORKSPACE DISC SESSION SETTINGS_JSON\n"
             "       ps2_backend_cli pnach FILE | pnach-select FILE [GROUP ...]\n"
             "       ps2_backend_cli find-pnach DIRECTORY CRC\n"
             "       ps2_backend_cli projection|normalize ELF PNACH [GROUP ...]\n"
@@ -67,6 +68,7 @@ namespace
               (command == "identity" && argc == 3) || (command == "layout" && (argc == 3 || argc == 4)) ||
               command == "runtime-options" || command == "session-core" ||
               (command == "session-plan" && argc >= 7) ||
+              (command == "native-replay-plan" && argc == 6) ||
               (command == "pnach" && argc == 3) || (command == "pnach-select" && argc >= 3) ||
               (command == "find-pnach" && argc == 4) ||
               ((command == "projection" || command == "normalize" || command == "catalogue-preview") && argc >= 4) ||
@@ -313,6 +315,14 @@ namespace
                 {
                     std::cout << "null\n";
                 }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "native-replay-plan")
+            {
+                const auto request = ps2_backend::read_native_replay_request(argv[2], argv[3],
+                    ps2_backend::read_manifest(argv[5]));
+                std::cout << ps2_backend::native_replay_plan_json(
+                    ps2_backend::plan_native_replay(request, argv[4])).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "session-plan")

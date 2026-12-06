@@ -463,11 +463,16 @@ namespace ps2_backend
         }
         const auto config = parse_runtime_options(settings);
         const auto enabled = [&](const char* key) { return config.at(key) == "1"; };
-        if (config.at("session_mode") != "Full replay" || enabled("accept_ir") ||
+        const auto& mode = config.at("session_mode");
+        // Legacy Automatic selects a full traced replay when graphics are
+        // requested. Headless Automatic depends on cold/warm cache state.
+        const bool graphical_automatic = mode == "Automatic" && !request.patch &&
+            !enabled("unpatched_orc") && (enabled("window") || enabled("snapshot"));
+        if ((mode != "Full replay" && !graphical_automatic) || enabled("accept_ir") ||
             !enabled("precompile_all") ||
             !enabled("cache_miss_resume") || !enabled("fast_overlays"))
         {
-            throw std::runtime_error("native replay requires Full replay, complete AOT IR and in-process expansion");
+            throw std::runtime_error("native replay requires Full replay or unpatched graphical Automatic, complete AOT IR and in-process expansion");
         }
         const auto code_toggle_fields = parse_hybrid_fields(config.at("hybrid_toggle"));
         const auto ram_toggle_fields = parse_hybrid_fields(config.at("hybrid_data_toggle"));

@@ -120,6 +120,47 @@ def main():
             compare(["session_mode=Quick probe"], hwnd=1)
             compare([], hwnd=0, stricter=True)
             compare([], speed="123", stricter=True)
+
+            # Automatic is the full traced path when a window or snapshot
+            # is requested. Headless Automatic still needs cache-state
+            # dependent Quick probe semantics and must refuse.
+            settings = root / "native-settings.json"
+            dest = root / "native-session"
+            def native_plan(mode, overrides=None, outer=None, ok=True):
+                options = {"session_mode": mode, "numeric_max_replay_dispatches": "",
+                           "numeric_boot_timeout_seconds": ""}
+                options.update(overrides or {})
+                settings.write_text(json.dumps({"runtime": options, **(outer or {})}), encoding="utf-8")
+                run = subprocess.run([str(cli), "native-replay-plan", str(root), str(disc),
+                                      str(dest), str(settings)], capture_output=True, encoding="utf-8")
+                assert not dest.exists()
+                if not ok:
+                    assert run.returncode == 1 and not run.stdout, run
+                    return None
+                assert run.returncode == 0, run
+                return json.loads(run.stdout)
+
+            for graphics in ({"window": "1", "snapshot": "0"},
+                             {"window": "0", "snapshot": "1"},
+                             {"window": "1", "snapshot": "1"}):
+                outer = {"parent_hwnd": 12345} if graphics["window"] == "1" else {}
+                auto = native_plan("Automatic", graphics, outer)
+                assert auto == native_plan("Full replay", graphics, outer)
+                assert auto["max_dispatches"] == 6000000 and auto["timeout_ms"] == 600000
+                assert ("--gs-webgpu-window" in auto["arguments"]) == (graphics["window"] == "1")
+                assert any(x.startswith("--gs-webgpu-snapshot=") for x in auto["arguments"]) == (graphics["snapshot"] == "1")
+            explicit = native_plan("Automatic", {"numeric_max_replay_dispatches": "17",
+                                                 "numeric_boot_timeout_seconds": "3"})
+            assert explicit["max_dispatches"] == 17 and explicit["timeout_ms"] == 3000
+            native_plan("Automatic", {"window": "0", "snapshot": "0"}, ok=False)
+            native_plan("Automatic", {"unpatched_orc": "1"}, ok=False)
+            native_plan("Automatic", outer={"patch": {}}, ok=False)
+            native_plan("Automatic", {"precompile_all": "0"}, ok=False)
+            native_plan("Automatic", {"cache_miss_resume": "0"}, ok=False)
+            native_plan("Automatic", {"fast_overlays": "0"}, ok=False)
+            native_plan("Quick probe", ok=False)
+            native_plan("Matched neutral/Cross", ok=False)
+            native_plan("Recover translation cache", ok=False)
             assert not game.exists() and not runtime.exists() and not (root / "custom dir").exists()
             game.mkdir(parents=True)
             marker = game / "elf-identity.json"

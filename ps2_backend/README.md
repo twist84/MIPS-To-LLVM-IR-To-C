@@ -1062,3 +1062,17 @@ journal/admission evidence, repeated guest report parity and invalid
 bridge/zero-budget refusal. Historical retained optimized execution
 remains on its exact legacy allowlist: current R5900 pin is not one of
 the accepted historical source pins. No relaxed admission is added.
+
+## B8h-b: graphical Automatic sessions
+
+The native replay pilot also accepts unpatched Automatic sessions when a
+window or snapshot is enabled, matching the legacy launcher's full traced
+branch. Blank limits select 6M dispatches and 600 seconds; explicit limits
+are preserved. The typed planner is shared by the launcher and supervisor.
+Headless Automatic still needs cold/warm Quick probe selection and remains
+unsupported, as do Automatic with patches or unpatched ORC. Quick probe,
+matched replay and explicit cache recovery remain on the legacy path.
+
+`ps2_backend_cli native-replay-plan WORKSPACE DISC SESSION SETTINGS_JSON`
+prints the read-only typed execution plan for preflight and regression tests;
+it does not create a session or prepare or execute guest code.
