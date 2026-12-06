@@ -1249,13 +1249,7 @@ namespace ps2_backend
                 }
             }
         }
-        // The current native miss supervisor has exact-entry discovery,
-        // not legacy sibling-prefetch. Do not silently drop that request.
         t_json pending = t_json::array();
-        if (table_budget != 0 && miss_budget != 0)
-        {
-            pending.push_back("legacy sibling function prefetch");
-        }
         return t_json{{"schema", "ps2-native-direct-preparation-plan-v1"}, {"tool", tool},
             {"workspace", path_text(root)}, {"elf", path_text(elf)}, {"disc", path_text(disc)},
             {"work", path_text(layout.ee)}, {"build", path_text(build)}, {"configuration", configuration},

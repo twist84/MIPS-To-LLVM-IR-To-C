@@ -1407,3 +1407,18 @@ candidates additionally require an unambiguous, file-backed executable
 instruction, and guarded tables must have a single file-backed mapping.
 Candidates alone authorize neither translation nor execution. The live
 batched append and acknowledged replacement path remains the next step.
+
+### Direct live sibling prefetch
+
+Direct Game and Boot now consume `--auto-expand-table` (default 24). A real
+miss remains the mandatory first entry. The guarded table takes precedence
+over the pointer-run heuristic; already-owned candidates are filtered, and
+the remaining function cap bounds the request. One recompiler batch and
+one immutable incremental replacement admit the ordered valid suffix;
+missing/overlapping speculative entries are skipped, while integrity failures
+refuse. Baseline IR and block ownership stay unchanged. The replacement linker
+checks the staged ordered sibling provenance, module hashes and prefix. The
+runner acknowledges the actual guest anchor once per replacement, and the
+persistent publication counts admitted functions, not responses. Non-Direct
+replay retains its existing exact-entry policy. CI exercises a real two-entry
+append against the Python reference and a subsequent warm replay.

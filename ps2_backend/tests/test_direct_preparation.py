@@ -83,7 +83,7 @@ def main():
 
         quick = invoke(boot, ["--quick-probe", "--iop-irx", first, "--iop-irx", second])
         assert quick["quick_probe"] and quick["final_arguments"] == []
-        assert quick["pending"] == ["legacy sibling function prefetch"]
+        assert not quick["pending"] and quick["auto_expand_table"] == 24
         assert quick["iop_catalogue_enabled"]
         for options in [
             ["--no-recompile", "--relink-existing"], ["--link-only", "--auto-expand=1"],

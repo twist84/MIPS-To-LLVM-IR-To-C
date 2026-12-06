@@ -4,6 +4,7 @@
 #include "ps2_backend/link_plan.h"
 
 #include <filesystem>
+#include <span>
 
 namespace ps2_backend
 {
@@ -38,11 +39,13 @@ namespace ps2_backend
         std::string_view manifest_sha256, const std::filesystem::path& output,
         std::uint32_t timeout_ms);
 
-    // Stage one guest-proven cache miss; caller holds the actual IR lock.
+    // Stage a guest-proven cache miss and optional bounded table siblings;
+    // the caller holds the actual IR lock. The first entry is mandatory.
     // Never modifies the authoritative shared IR or publishes a response.
     t_json stage_live_miss(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& output, std::uint32_t pc,
-        const s_live_prefix* prefix = nullptr);
+        const s_live_prefix* prefix = nullptr,
+        std::span<const std::uint32_t> siblings = {});
 }

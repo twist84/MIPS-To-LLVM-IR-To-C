@@ -6,6 +6,7 @@
 #include "ps2_backend/process.h"
 #include "ps2_backend/sha256.h"
 #include "ps2_backend/live_miss.h"
+#include "ps2_backend/sibling_tables.h"
 #include "ps2_backend/append_publication.h"
 #include "ps2_backend/catalogue.h"
 #include "ps2_backend/disc.h"
@@ -869,7 +870,9 @@ namespace ps2_backend
         const auto original = read_manifest(previous == nullptr ? metadata : previous->ir.metadata);
         const auto& old_functions = json_array(original.at("functions"));
         const auto& new_functions = json_array(merged.at("functions"));
-        require(new_functions.size() == old_functions.size() + 1 &&
+        const auto added = new_functions.size() >= old_functions.size() ?
+            new_functions.size() - old_functions.size() : 0;
+        require(added > 0 && added <= 128 &&
             json_unsigned(merged.at("function_count")) == new_functions.size() &&
             miss.at("function_count") == merged.at("function_count") &&
             std::equal(old_functions.begin(), old_functions.end(), new_functions.begin()),
@@ -878,15 +881,67 @@ namespace ps2_backend
         prefix["functions"] = original.at("functions");
         prefix["function_count"] = original.at("function_count");
         require(prefix == original, "staged miss changed baseline metadata");
-        const auto& filename = json_text(new_functions.back().at("ir_path"));
-        const auto name = from_utf8(filename);
-        require(name == name.filename() && name.extension() == ".ll" &&
-            miss.at("new_module") == "lift/" + filename &&
-            !prior.at("inputs").at("ir_hashes").contains(filename), "invalid appended module name");
-        const auto module = stage / "lift" / name;
-        verify_digest(module, miss.at("new_module_sha256"), miss.at("new_module_size"));
+        const auto modules = miss.contains("new_modules") ? miss.at("new_modules") :
+            t_json::array({t_json{{"pc", miss.at("pc")}, {"module", miss.at("new_module")},
+                {"sha256", miss.at("new_module_sha256")}, {"size", miss.at("new_module_size")}}});
+        require(json_array(modules).size() == added &&
+            modules.front().at("pc") == miss.at("pc") &&
+            modules.front().at("module") == miss.at("new_module") &&
+            modules.front().at("sha256") == miss.at("new_module_sha256") &&
+            modules.front().at("size") == miss.at("new_module_size"), "staged batch anchor differs");
         auto hashes = prior.at("inputs").at("ir_hashes");
-        hashes[filename] = miss.at("new_module_sha256");
+        t_ir_paths appended;
+        std::set<std::uint32_t> entries;
+        // Accept only the ordered, guest-anchored table candidate sequence
+        // for a multi-entry receipt, not arbitrary new module names.
+        std::vector<std::uint32_t> candidates;
+        if (added > 1)
+        {
+            const auto anchor = static_cast<std::uint32_t>(json_unsigned(miss.at("pc")));
+            const auto image = read_elf_bytes(elf);
+            const c_sibling_tables tables(image);
+            candidates = tables.guarded(anchor, 128);
+            if (candidates.empty())
+            {
+                candidates = tables.pointers(anchor, 128);
+            }
+        }
+        auto candidate = candidates.begin();
+        for (std::size_t i = 0; i < added; ++i)
+        {
+            const auto& row = modules.at(i);
+            const auto& fn = new_functions.at(old_functions.size() + i);
+            const auto pc = static_cast<std::uint32_t>(json_unsigned(row.at("pc")));
+            const auto& filename = json_text(fn.at("ir_path"));
+            const auto name = from_utf8(filename);
+            require(pc != 0 && (pc & 3u) == 0 && entries.insert(pc).second &&
+                row.at("pc") == pc && [&]()
+                {
+                    const auto& raw = json_text(fn.at("vaddr"));
+                    std::string_view value(raw);
+                    if (!value.starts_with("0x") && !value.starts_with("0X"))
+                    {
+                        return false;
+                    }
+                    value.remove_prefix(2);
+                    std::uint32_t entry{};
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), entry, 16);
+                    return parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size() && entry == pc;
+                }() &&
+                name == name.filename() && name.extension() == ".ll" &&
+                row.at("module") == "lift/" + filename && !hashes.contains(filename),
+                "invalid appended module or entry");
+            if (i != 0)
+            {
+                candidate = std::find(candidate, candidates.end(), pc);
+                require(candidate != candidates.end(), "staged sibling lacks table provenance");
+                ++candidate;
+            }
+            const auto module = stage / "lift" / name;
+            verify_digest(module, row.at("sha256"), row.at("size"));
+            hashes[filename] = row.at("sha256");
+            require(appended.emplace(filename, module).second, "duplicate appended module");
+        }
         require(hashes == miss.at("ir_hashes"), "staged inventory differs");
         const auto ir = std::filesystem::absolute(metadata).lexically_normal().parent_path();
         t_ir_paths paths;
@@ -896,7 +951,9 @@ namespace ps2_backend
             const auto& key = json_text(fn.at("ir_path"));
             const auto leaf = from_utf8(key);
             require(leaf == leaf.filename() && leaf.extension() == ".ll", "invalid IR basename");
-            const auto path = key == filename ? module : previous == nullptr ? ir / leaf : previous->ir.paths.at(key);
+            const auto found = appended.find(key);
+            const auto path = found != appended.end() ? found->second :
+                previous == nullptr ? ir / leaf : previous->ir.paths.at(key);
             require(paths.emplace(key, path).second &&
                 hashes.at(key) == digest_regular_file(path).sha256, "staged IR inventory differs");
             manifest.push_back(utf8(path));
@@ -939,12 +996,17 @@ namespace ps2_backend
                 digest_regular_file(link_dir / "native-link.json").sha256 == link_hash,
                 "replacement inputs changed");
             verify_previous();
-            verify_digest(module, miss.at("new_module_sha256"), miss.at("new_module_size"));
+            for (const auto& row : modules)
+            {
+                verify_digest(stage / from_utf8(json_text(row.at("module"))),
+                    row.at("sha256"), row.at("size"));
+            }
             const t_json receipt{{"schema", "ps2-native-staged-replacement-v1"}, {"complete", true},
                 {"base_generation_sha256", pointer.at("generation_sha256")},
                 {"previous_replacement_sha256", previous == nullptr ? t_json(nullptr) : t_json(previous->receipt_sha256)},
                 {"merged_map_sha256", miss.at("merged_map_sha256")},
                 {"staged_miss_sha256", stage_sha256}, {"pc", miss.at("pc")},
+                {"appended_entries", added},
                 {"merged_metadata_sha256", merged_hash}, {"ir_hashes", hashes},
                 {"batch_sha256", batch_hash}, {"link_sha256", link_hash},
                 {"library", "link/" + library_name}, {"library_sha256", linked.at("library_sha256")},
@@ -4344,6 +4406,10 @@ namespace ps2_backend
         std::vector<s_replacement_prefix> chain;
         unsigned sequence = 1;
         unsigned responses = 0;
+        unsigned expanded_functions = 0;
+        const auto table_limit = direct_plan ?
+            static_cast<unsigned>(json_unsigned(direct_plan->at("auto_expand_table"))) : 0u;
+        std::optional<c_sibling_tables> sibling_tables;
         bool budget_reached = false;
         if (miss_budget != 0)
         {
@@ -4393,7 +4459,7 @@ namespace ps2_backend
                     parsed.ptr == raw.data() + raw.size() && pc != 0 && (pc & 3u) == 0,
                     "invalid cache miss request PC");
                 std::string response = "STOP";
-                if (responses < miss_budget && ordinary_discovery)
+                if (expanded_functions < miss_budget && ordinary_discovery)
                 {
                     collect_ordinary();
                     require(!pending_ordinary && !ordinary_reserved.contains(pc) && !ordinary_blocks.contains(pc) &&
@@ -4453,13 +4519,35 @@ namespace ps2_backend
                     response = "jit=" + utf8(plan);
                     require(response.find_first_of("\r\n") == response.npos, "invalid ordinary response path");
                     ++responses;
+                    ++expanded_functions;
                 }
-                else if (responses < miss_budget)
+                else if (expanded_functions < miss_budget)
                 {
                     const auto stage = dest / ("miss-" + std::to_string(sequence));
                     const auto* previous = chain.empty() ? nullptr : &chain.back();
+                    const auto available = std::min(table_limit, miss_budget - expanded_functions - 1);
+                    std::vector<std::uint32_t> siblings;
+                    if (available != 0)
+                    {
+                        if (!sibling_tables)
+                        {
+                            require(digest_regular_file(executable_elf).sha256 == elf_hash,
+                                "ELF changed before sibling index");
+                            sibling_tables.emplace(read_elf_bytes(executable_elf));
+                            require(digest_regular_file(executable_elf).sha256 == elf_hash,
+                                "ELF changed while indexing siblings");
+                        }
+                        siblings = sibling_tables->guarded(pc, available);
+                        if (siblings.empty())
+                        {
+                            siblings = sibling_tables->pointers(pc, available);
+                        }
+                    }
                     const auto miss = stage_live_miss(executable_elf, metadata, recompiler, source,
-                        tools, stage, pc, previous == nullptr ? nullptr : &previous->ir);
+                        tools, stage, pc, previous == nullptr ? nullptr : &previous->ir, siblings);
+                    const auto added = json_array(miss.at("new_modules")).size();
+                    require(added > 0 && added <= miss_budget - expanded_functions,
+                        "cache miss batch exceeded remaining function budget");
                     const auto stage_hash = digest_regular_file(stage / "staged-miss.json").sha256;
                     replacement_dir = dest / ("replacement-" + std::to_string(sequence));
                     replacement = link_staged_miss_locked(executable_elf, metadata, recompiler,
@@ -4488,9 +4576,12 @@ namespace ps2_backend
                             prefix.paths.emplace(name, std::filesystem::absolute(metadata).lexically_normal().parent_path() / from_utf8(name));
                         }
                     }
-                    const auto module = stage / from_utf8(json_text(miss.at("new_module")));
-                    require(prefix.paths.emplace(utf8(module.filename()), module).second,
-                        "replacement path collides");
+                    for (const auto& row : json_array(miss.at("new_modules")))
+                    {
+                        const auto module = stage / from_utf8(json_text(row.at("module")));
+                        require(prefix.paths.emplace(utf8(module.filename()), module).second,
+                            "replacement path collides");
+                    }
                     // Use the original shared-source identity, not the
                     // synthetic cumulative map as the provenance anchor.
                     const auto baseline = verify_shared_source(executable_elf, metadata,
@@ -4498,6 +4589,7 @@ namespace ps2_backend
                     (void)verify_live_prefix(prefix, baseline);
                     chain.push_back({std::move(prefix), replacement_dir, replacement, replacement_hash});
                     ++responses;
+                    expanded_functions += static_cast<unsigned>(added);
                 }
                 else
                 {
@@ -4757,6 +4849,7 @@ namespace ps2_backend
             {"report", stopped}, {"log_sha256", digest_regular_file(request.log).sha256},
             {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
             {"miss_budget", miss_budget}, {"replacement_responses", ordinary_discovery ? 0u : responses},
+            {"expanded_functions", expanded_functions},
             {"ordinary_discovery_admissions", ordinary_admissions},
             {"ordinary_discovery_journal", ordinary_discovery ? original_journal : t_json(nullptr)},
             {"live_groups", live_groups ? t_json{{"status", live_status}, {"plan_sha256", group_plan_hash},

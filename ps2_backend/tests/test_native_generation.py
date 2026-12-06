@@ -1005,6 +1005,64 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         with shared_ee_ir.ir_lock(multi_oracle):
             for pc in (0x00100030, 0x00100038):
                 assert len(run_game.batch_append_functions(recomp, multi, multi_oracle, multi_oracle_meta, [pc])) == 1
+        # Direct preparation with a guest-anchored contiguous pointer
+        # array: two real callees admitted by one replacement. The cap
+        # counts functions, not responses, and does not admit other siblings.
+        table_root = root / "direct-prefetch"
+        table_disc = table_root / "disc"
+        table_disc.mkdir(parents=True)
+        table_elf = table_disc / "GAME.ELF"
+        table_image = bytearray(multi.read_bytes())
+        for offset, value in ((0x140, 0x03e00008), (0x144, 0), (0x148, 0x03e00008), (0x14c, 0),
+                              (0x1c0, 0x00100030), (0x1c4, 0x00100038),
+                              (0x1c8, 0x00100040), (0x1cc, 0x00100048)):
+            struct.pack_into("<I", table_image, offset, value)
+        table_elf.write_bytes(table_image)
+        (table_disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:/GAME.ELF;1\n", encoding="ascii")
+        table_game, table_identity = game_identity(table_elf)
+        table_ir = table_root / "generated" / table_game / "ee/ir"
+        table_runtime = table_root / "runtime" / table_game
+        for folder in (table_ir.parent.parent, table_runtime):
+            folder.mkdir(parents=True)
+            (folder / "elf-identity.json").write_text(json.dumps(table_identity), encoding="utf-8")
+        run([recomp, table_elf, table_ir, "--function=0x00100008"])
+        table_meta = table_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(table_meta, table_elf)
+        table_initial = json.loads(table_meta.read_text())
+        table_hashes = {fn["ir_path"]: digest(table_ir / fn["ir_path"]) for fn in table_initial["functions"]}
+        shared_ee_ir.publish(table_meta, run_game.ir_generation_inputs(table_elf, source), table_hashes)
+        table_oracle = table_root / "oracle"
+        shutil.copytree(table_ir.parent, table_oracle)
+        table_oracle_meta = table_oracle / "ir/ee_functions.json"
+        with shared_ee_ir.ir_lock(table_oracle):
+            assert len(run_game.batch_append_functions(recomp, table_elf, table_oracle, table_oracle_meta,
+                                                      [0x00100030, 0x00100038])) == 2
+        table_session = table_root / "session"
+        table_args = [str(table_elf), "--disc-folder=" + str(table_disc), "--functions=all",
+                      "--build-dir=" + str(recomp.parent), "--emit-opt=2", "--emit-jobs=2",
+                      "--auto-expand=2", "--max-dispatches=16", "--timeout-seconds=120",
+                      "--memcard-discard-writes"]
+        table_command = [cli, "run-direct-game", table_root, recomp, source, tools, compiler,
+                         runner, digest(runner), table_session,
+                         *("--direct-arg=" + arg for arg in table_args)]
+        prefetch = json.loads(run(table_command))["session"]
+        assert prefetch["expanded_functions"] == 2 and prefetch["replacement_responses"] == 1
+        assert prefetch["publication"]["appended_functions"] == 2
+        assert not prefetch["expansion_budget_reached"]
+        assert prefetch["replacement_chain"][0]["receipt"]["appended_entries"] == 2
+        assert json.loads(table_meta.read_text()) == json.loads(table_oracle_meta.read_text())
+        for name in prefetch["publication"]["inputs"]["ir_hashes"]:
+            assert digest(table_ir / name) == digest(table_oracle_meta.parent / name)
+        assert (table_session / "runner.log").read_text(errors="replace").count("(no replay)") == 1
+        table_command[9] = table_root / "warm"
+        table_command.append("--direct-arg=--no-recompile")
+        warm = json.loads(run(table_command))["session"]
+        assert warm["expanded_functions"] == 0 and warm["publication"] is None
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert json.loads((table_session / "runner-report.json").read_text())[key] == json.loads(
+                (table_root / "warm/runner-report.json").read_text())[key], key
+
         # Reconstruct the exact ordered historical inventory without
         # executing a guest or touching the existing cache.
         oracle_map = json.loads(multi_oracle_meta.read_text())
@@ -2209,7 +2267,7 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert linked["schema"] == "ps2-native-direct-link-only-v1"
         assert linked["preparation"]["selection"] == selected
         assert not (root / "direct-link/runner.log").exists()
-        denied = subprocess.run([str(x) for x in direct_command("direct-bad", ["--auto-expand=1"])],
+        denied = subprocess.run([str(x) for x in direct_command("direct-bad", ["--auto-expand-table=129"])],
                                 capture_output=True)
         assert denied.returncode != 0 and not (root / "direct-bad").exists()
         previous = digest(active)

@@ -579,7 +579,8 @@ namespace ps2_backend
     t_json stage_live_miss(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
-        const std::filesystem::path& output, std::uint32_t pc, const s_live_prefix* prefix)
+        const std::filesystem::path& output, std::uint32_t pc, const s_live_prefix* prefix,
+        std::span<const std::uint32_t> siblings)
     {
         const auto executable = std::filesystem::absolute(elf).lexically_normal();
         const auto meta_path = std::filesystem::absolute(metadata).lexically_normal();
@@ -607,6 +608,17 @@ namespace ps2_backend
             }
         }
         require(!owned.contains(pc), "cache miss PC already owned");
+        require(siblings.size() < 128, "too many staged sibling candidates");
+        std::vector<std::uint32_t> targets{pc};
+        std::set<std::uint32_t> requested{pc};
+        for (const auto sibling : siblings)
+        {
+            if (executable_pc(mapping, sibling) && !owned.contains(sibling) &&
+                requested.insert(sibling).second)
+            {
+                targets.push_back(sibling);
+            }
+        }
         const auto discovery = meta_path.parent_path() / "ee_discovery_cache.bin";
         const bool has_discovery = std::filesystem::exists(discovery) ||
             std::filesystem::is_symlink(std::filesystem::symlink_status(discovery));
@@ -625,7 +637,16 @@ namespace ps2_backend
         request.executable = recomp;
         request.working_directory = dest;
         request.log = dest / "recompiler.log";
-        request.arguments = {utf8(executable), utf8(lift), "--functions=" + hex_address(pc)};
+        std::string entries = "--functions=";
+        for (const auto target : targets)
+        {
+            if (target != pc)
+            {
+                entries += ',';
+            }
+            entries += hex_address(target);
+        }
+        request.arguments = {utf8(executable), utf8(lift), entries};
         if (has_discovery)
         {
             request.arguments.push_back("--discovery-cache=" + utf8(discovery));
@@ -636,72 +657,120 @@ namespace ps2_backend
         const auto lifted_path = lift / "ee_functions.json";
         const auto lifted = read_manifest(lifted_path);
         const auto& functions = json_array(lifted.at("functions"));
-        require(functions.size() == 1 && json_unsigned(lifted.at("function_count")) == 1,
-            "cache miss did not produce exactly one function");
-        auto fn = functions.front();
-        require(address(fn.at("vaddr")) == pc &&
+        require(functions.size() <= targets.size() &&
+            json_unsigned(lifted.at("function_count")) == functions.size() &&
             address(lifted.at("entry_point")) == address(original.at("entry_point")),
-            "cache miss function or ELF entry differs");
-        const auto& symbol = json_text(fn.at("host_symbol"));
-        require(!symbol.empty() && !symbols.contains(symbol), "cache miss host symbol collides");
-        const auto raw = from_utf8(json_text(fn.at("ir_path")));
-        const auto module = (raw.is_absolute() ? raw : lift / raw).lexically_normal();
-        const auto filename = utf8(module.filename());
-        const auto stem = utf8(module.stem());
-        require(module.parent_path() == lift && module.extension() == ".ll" &&
-            !stem.empty() && stem.size() <= 128 &&
-            std::all_of(stem.begin(), stem.end(), [](char ch)
-            {
-                return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
-                    (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
-            }) && !before.at("ir_hashes").contains(filename) &&
-            !std::filesystem::exists(meta_path.parent_path() / module.filename()),
-            "cache miss IR path or name collides");
-        const auto digest = digest_regular_file(module);
-        require(digest.size > 0, "empty cache miss IR");
+            "cache miss function count or ELF entry differs");
+        std::map<std::uint32_t, const t_json*> generated;
+        std::set<std::filesystem::path> emitted_modules;
+        for (const auto& fn : functions)
+        {
+            const auto entry = address(fn.at("vaddr"));
+            require(requested.contains(entry) && generated.emplace(entry, &fn).second,
+                "unexpected or duplicate lifted entry");
+            const auto raw = from_utf8(json_text(fn.at("ir_path")));
+            const auto module = (raw.is_absolute() ? raw : lift / raw).lexically_normal();
+            const auto stem = utf8(module.stem());
+            require(module.parent_path() == lift && module.extension() == ".ll" &&
+                !stem.empty() && stem.size() <= 128 &&
+                std::all_of(stem.begin(), stem.end(), [](char ch)
+                {
+                    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+                }) && emitted_modules.insert(module).second, "invalid lifted IR module name");
+            (void)digest_regular_file(module);
+        }
         for (const auto& item : std::filesystem::directory_iterator(lift))
         {
             if (item.path().extension() == ".ll")
             {
-                require(item.path() == module, "unexpected staged IR module");
+                require(emitted_modules.contains(item.path()), "unexpected staged IR module");
             }
         }
-        std::set<std::uint32_t> unique;
-        auto blocks = t_json::array();
-        std::size_t excluded = 0;
-        for (const auto& block : json_array(fn.at("block_pcs")))
-        {
-            const auto value = address(block);
-            require(unique.insert(value).second && executable_pc(mapping, value),
-                "invalid or duplicate lifted block PC");
-            if (owned.contains(value))
-            {
-                ++excluded;
-            }
-            else
-            {
-                blocks.push_back(block);
-            }
-        }
-        require(unique.contains(pc) && !blocks.empty(), "lift does not cover requested entry");
-        fn["block_pcs"] = blocks;
-        fn["ir_path"] = filename;
-        merged.at("functions").push_back(fn);
-        merged["function_count"] = merged.at("functions").size();
         auto hashes = before.at("ir_hashes");
-        hashes[filename] = digest.sha256;
+        auto modules = t_json::array();
+        auto skipped = t_json::array();
+        std::size_t total_excluded = 0;
+        for (const auto target : targets)
+        {
+            const auto found = generated.find(target);
+            if (found == generated.end() || owned.contains(target))
+            {
+                require(target != pc, "mandatory cache miss did not produce a new entry");
+                skipped.push_back(target);
+                continue;
+            }
+            auto fn = *found->second;
+            std::set<std::uint32_t> unique;
+            auto blocks = t_json::array();
+            std::size_t excluded = 0;
+            bool valid = true;
+            for (const auto& block : json_array(fn.at("block_pcs")))
+            {
+                const auto value = address(block);
+                if (!unique.insert(value).second || !executable_pc(mapping, value))
+                {
+                    valid = false;
+                }
+                if (owned.contains(value))
+                {
+                    ++excluded;
+                }
+                else
+                {
+                    blocks.push_back(block);
+                }
+            }
+            if (!valid || !unique.contains(target) || blocks.empty())
+            {
+                require(target != pc, "mandatory lift does not uniquely cover requested entry");
+                skipped.push_back(target);
+                continue;
+            }
+            const auto& symbol = json_text(fn.at("host_symbol"));
+            require(!symbol.empty() && symbols.insert(symbol).second, "cache miss host symbol collides");
+            const auto raw = from_utf8(json_text(fn.at("ir_path")));
+            const auto module = (raw.is_absolute() ? raw : lift / raw).lexically_normal();
+            const auto filename = utf8(module.filename());
+            require(!hashes.contains(filename) &&
+                !std::filesystem::exists(meta_path.parent_path() / module.filename()) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(
+                    meta_path.parent_path() / module.filename())), "cache miss IR name collides");
+            const auto digest = digest_regular_file(module);
+            require(digest.size > 0, "empty cache miss IR");
+            for (const auto& block : blocks)
+            {
+                owned.insert(address(block));
+            }
+            fn["block_pcs"] = blocks;
+            fn["ir_path"] = filename;
+            merged.at("functions").push_back(fn);
+            hashes[filename] = digest.sha256;
+            total_excluded += excluded;
+            modules.push_back(t_json{{"pc", target}, {"module", "lift/" + filename},
+                {"sha256", digest.sha256}, {"size", digest.size}, {"removed_overlapping_blocks", excluded}});
+        }
+        require(!modules.empty() && modules.front().at("pc") == pc, "missing mandatory staged entry");
+        merged["function_count"] = merged.at("functions").size();
         require(identity() == before &&
             (!has_discovery || digest_regular_file(discovery).sha256 == json_text(discovery_hash)) &&
-            (has_discovery || !std::filesystem::exists(discovery)) &&
-            digest_regular_file(module).sha256 == digest.sha256, "cache miss inputs changed during lift");
+            (has_discovery || !std::filesystem::exists(discovery)), "cache miss inputs changed during lift");
+        for (const auto& module : modules)
+        {
+            const auto digest = digest_regular_file(dest / from_utf8(json_text(module.at("module"))));
+            require(digest.sha256 == module.at("sha256") && digest.size == json_unsigned(module.at("size")),
+                "staged IR changed during lift");
+        }
         // The merged map references the eventual canonical IR directory,
         // not this staging directory. It is not yet a runnable metadata file.
         const auto merged_path = dest / "merged-metadata.json";
         write_json(merged_path, merged);
+        const auto& first = modules.front();
         const t_json receipt{{"schema", "ps2-native-staged-miss-v1"}, {"complete", true},
             {"pc", pc}, {"base", before}, {"discovery_sha256", discovery_hash},
-            {"new_module", "lift/" + filename}, {"new_module_sha256", digest.sha256},
-            {"new_module_size", digest.size}, {"removed_overlapping_blocks", excluded},
+            {"new_module", first.at("module")}, {"new_module_sha256", first.at("sha256")},
+            {"new_module_size", first.at("size")}, {"removed_overlapping_blocks", total_excluded},
+            {"requested_entries", targets}, {"skipped_entries", skipped}, {"new_modules", modules},
             {"merged_metadata_sha256", digest_regular_file(merged_path).sha256},
             {"merged_map_sha256", hash_text(canonical_json(merged))},
             {"ir_hashes", hashes}, {"function_count", merged.at("function_count")},

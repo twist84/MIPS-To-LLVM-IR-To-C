@@ -61,8 +61,10 @@ Latest implementation batches (2026-12-06):
 - `80209b5`: repeated canonical diagnostic destinations, retained prior
   bytes and derived sidecar output publication; all four backend jobs passed.
 - `92129ef`: LLVM CI build-once fixture matrix (four shards per OS), all passed.
-- Latest batch: native read-only sibling table candidate index with
-  differential coverage; live batched append remains pending.
+- `32c8cc7`: native read-only sibling table candidate index with differential
+  coverage; backend run 47667539109 initiated.
+- Latest batch: bounded live batched sibling append and incremental replacement
+  on Direct Game/Boot; CI pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -93,7 +95,8 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-b2c2: runtime IOP evidence and Boot catalogue integration | Passed |
 | B8h-j-b2c3: repeated canonical diagnostic outputs and sidecars | Passed |
 | B8h-j-b2c4a: sibling table candidate index | Implemented, CI pending |
-| B8h-j-b2c4b: live batched append and launcher adoption | Next |
+| B8h-j-b2c4b: live batched sibling append | Implemented, CI pending |
+| B8h-j-b2c5: Direct launcher adoption | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
