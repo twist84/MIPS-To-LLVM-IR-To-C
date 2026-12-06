@@ -4,6 +4,7 @@
 #include "ps2_backend/session.h"
 #include "ps2_backend/process.h"
 #include "ps2_backend/inventory.h"
+#include "ps2_backend/iop_catalogue.h"
 
 #include <fstream>
 #include <limits>
@@ -984,9 +985,31 @@ namespace ps2_backend
         {
             throw std::runtime_error("native Direct catalog root must match the disc folder");
         }
-        if (parsed.values.contains("--iop-auto-irx"))
+        const auto automatic_irx = parsed.values.find("--iop-auto-irx");
+        const bool catalogue_enabled = boot && !flag("--no-iop-catalog");
+        if (automatic_irx != parsed.values.end() && (!catalogue_enabled ||
+            parsed.values.contains("--iop-irx") || parsed.values.contains("--iop-irx-list")))
         {
-            throw std::runtime_error("automatic IRX catalogue resolution is not yet native");
+            throw std::runtime_error("automatic IRX selection requires catalogue discovery and no manual IRX list");
+        }
+        t_json catalogue = nullptr;
+        std::string catalogue_error;
+        if (catalogue_enabled)
+        {
+            try
+            {
+                catalogue = inspect_iop_catalogue(elf, disc);
+            }
+            catch (const std::exception& error)
+            {
+                // Diagnostic discovery alone must not prevent boot. An
+                // explicit bootstrap request, however, requires resolution.
+                if (automatic_irx != parsed.values.end())
+                {
+                    throw;
+                }
+                catalogue_error = error.what();
+            }
         }
         std::vector<std::filesystem::path> irx;
         const auto list = value("--iop-irx-list");
@@ -1008,6 +1031,15 @@ namespace ps2_backend
             for (const auto& item : explicit_irx->second)
             {
                 const auto path = input_path(root, item);
+                (void)digest_regular_file(path);
+                irx.push_back(path);
+            }
+        }
+        if (automatic_irx != parsed.values.end())
+        {
+            for (const auto& item : select_iop_bootstrap(catalogue, automatic_irx->second))
+            {
+                const auto path = from_text(json_text(item));
                 (void)digest_regular_file(path);
                 irx.push_back(path);
             }
@@ -1148,17 +1180,12 @@ namespace ps2_backend
                 }
             }
         }
-        // The current native miss supervisor has exact-entry discovery, not
-        // the legacy sibling-prefetch or diagnostic IOP catalogue. Preserve
-        // those requested behaviours explicitly instead of silently dropping them.
+        // The current native miss supervisor has exact-entry discovery,
+        // not legacy sibling-prefetch. Do not silently drop that request.
         t_json pending = t_json::array();
         if (table_budget != 0 && miss_budget != 0)
         {
             pending.push_back("legacy sibling function prefetch");
-        }
-        if (boot && !flag("--no-iop-catalog"))
-        {
-            pending.push_back("IOP disc catalogue");
         }
         return t_json{{"schema", "ps2-native-direct-preparation-plan-v1"}, {"tool", tool},
             {"workspace", path_text(root)}, {"elf", path_text(elf)}, {"disc", path_text(disc)},
@@ -1170,7 +1197,9 @@ namespace ps2_backend
             {"final_miss_budget", final_budget}, {"auto_expand_table", table_budget},
             {"expansion_arguments", boot ? t_json(expansion_args) : t_json::array()},
             {"final_arguments", quick || link_only ? t_json::array() : t_json(final_args)},
-            {"outputs", outputs}, {"pending", pending}, {"runtime_launch_allowed", false}};
+            {"outputs", outputs}, {"pending", pending}, {"runtime_launch_allowed", false},
+            {"iop_catalogue_enabled", catalogue_enabled}, {"iop_catalogue", catalogue},
+            {"iop_catalogue_error", catalogue_error}};
     }
 
     t_json plan_direct_preparation_session(const s_direct_preparation_request& request,

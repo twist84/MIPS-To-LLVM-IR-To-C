@@ -47,6 +47,7 @@ namespace
             "       ps2_backend_cli identity ELF\n"
             "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
             "       ps2_backend_cli iop-bootstrap ELF DISC NAME [NAME ...]\n"
+            "       ps2_backend_cli iop-loadfile CATALOGUE_JSON FINAL_LOG SHA256\n"
             "       ps2_backend_cli layout ELF [workspace]\n"
             "       ps2_backend_cli runtime-options|session-core [key=value ...]\n"
             "       ps2_backend_cli toggle-fields|pad-script VALUE\n"
@@ -78,6 +79,7 @@ namespace
               (command == "iop-irx-imports" && argc == 3) ||
               (command == "iop-disc-catalogue" && argc == 4) ||
               (command == "iop-bootstrap" && argc >= 5) ||
+              (command == "iop-loadfile" && argc == 5) ||
               (command == "identity" && argc == 3) || (command == "layout" && (argc == 3 || argc == 4)) ||
               command == "runtime-options" || command == "session-core" ||
               (command == "session-plan" && argc >= 7) ||
@@ -116,6 +118,12 @@ namespace
                 {
                     std::cout << ps2_backend::settings_transport(values);
                 }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "iop-loadfile")
+            {
+                std::cout << ps2_backend::reconcile_iop_loadfile(ps2_backend::read_manifest(argv[2]),
+                    argv[3], utf8_argument(argv[4])).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "iop-irx-imports" || command == "iop-disc-catalogue" || command == "iop-bootstrap")

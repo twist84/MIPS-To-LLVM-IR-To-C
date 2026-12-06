@@ -1,5 +1,6 @@
 """Compare native read-only IOP diagnostics to the Python reference."""
 
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -10,9 +11,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools_r5900"))
 sys.path.insert(0, str(ROOT / "tests_r5900" / "tools"))
-from test_iop_disc_catalog import make_test_elf, write_mips_elf, write_irx_import_fixture
+from test_iop_disc_catalog import (make_test_elf, write_mips_elf, write_irx_import_fixture,
+                                   rpc_commit, sample_commits)
 from test_iop_irx_imports import image, table
-from iop_disc_catalog import build_catalog
+from iop_disc_catalog import build_catalog, reconcile_runtime_loadfile
 from iop_irx_imports import scan_irx_imports
 
 
@@ -44,7 +46,30 @@ def main():
         # lui a0,0x10; addiu a0,a0,0x60; jal; nop.
         struct.pack_into("<4I", raw, 0x100, 0x3c040010, 0x24840060, 0x0c040000, 0)
         elf.write_bytes(raw)
-        assert call("iop-disc-catalogue", elf, disc) == build_catalog(elf, disc)
+        catalogue = build_catalog(elf, disc)
+        assert call("iop-disc-catalogue", elf, disc) == catalogue
+        saved = disc / "catalogue.json"
+        saved.write_text(json.dumps(catalogue), encoding="utf-8")
+        log = disc / "final.log"
+
+        def reconcile(payload, fail=False):
+            log.write_bytes(payload.encode("utf-8"))
+            return call("iop-loadfile", saved, log, hashlib.sha256(log.read_bytes()).hexdigest(),
+                        fail=fail)
+
+        commits = sample_commits() + rpc_commit(6, path="cdrom0:/a path.irx", load=0,
+                                                link=0, module=2, thread=3, started=1) + "\n"
+        expected = reconcile_runtime_loadfile(json.loads(saved.read_text()), commits)
+        assert reconcile(commits.replace("\n", "\r\n")) == expected
+        assert reconcile("uncommitted packet\n") == reconcile_runtime_loadfile(
+            json.loads(saved.read_text()), "uncommitted packet\n")
+        for bad in (commits + "IOP HLE RPC committed: bad\n", rpc_commit(2),
+                    rpc_commit(1) + "\n" + rpc_commit(3),
+                    rpc_commit(1).replace("started=0", "started=00"),
+                    rpc_commit(1).replace("client=0x00564d40", "client=0x00564d4g")):
+            reconcile(bad, fail=True)
+        call("iop-loadfile", saved, log, "0" * 64, fail=True)
+        assert json.loads(saved.read_text()) == catalogue
         assert call("iop-bootstrap", elf, disc, "ARIKA.IRX", "PADMAN.IRX") == [
             str(arika), str(pad)]
         call("iop-bootstrap", elf, disc, "missing.irx", fail=True)

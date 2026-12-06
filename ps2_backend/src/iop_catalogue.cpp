@@ -5,6 +5,8 @@
 #include "ps2_backend/sha256.h"
 
 #include <algorithm>
+#include <charconv>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <set>
@@ -393,12 +395,129 @@ namespace ps2_backend
                 "Runtime LOADFILE RPC handling is not yet attached to the catalog."}}};
     }
 
-    t_json select_iop_bootstrap(const std::filesystem::path& elf,
-                                const std::filesystem::path& disc,
+    t_json reconcile_iop_loadfile(const t_json& catalogue,
+                                  const std::filesystem::path& final_log,
+                                  std::string_view expected_sha256)
+    {
+        require(catalogue.at("schema") == "iop-disc-catalog-v1" &&
+            valid_sha256(expected_sha256), "invalid IOP evidence input");
+        const auto digest = digest_regular_file(final_log);
+        require(digest.sha256 == expected_sha256 && digest.size <= 1024ull * 1024u * 1024u,
+            "final IOP log identity or size differs");
+        std::ifstream input(final_log, std::ios::binary);
+        require(static_cast<bool>(input), "cannot open final IOP log");
+        constexpr std::string_view prefix = "IOP HLE RPC committed: ";
+        constexpr std::string_view source = "final-replay-committed-sifrpc";
+        std::uint64_t sequence = 0;
+        std::size_t successes = 0;
+        auto events = t_json::array();
+        const auto decimal = [](std::string_view field)
+        {
+            std::uint64_t value{};
+            const auto parsed = std::from_chars(field.data(), field.data() + field.size(), value);
+            require(!field.empty() && parsed.ec == std::errc{} &&
+                parsed.ptr == field.data() + field.size(), "unparseable committed SIFRPC decimal");
+            return value;
+        };
+        const auto hexadecimal = [](std::string_view field, bool prefixed)
+        {
+            require(field.size() == (prefixed ? 10u : 8u) &&
+                (!prefixed || field.starts_with("0x")), "unparseable committed SIFRPC hex");
+            if (prefixed)
+            {
+                field.remove_prefix(2);
+            }
+            std::uint32_t value{};
+            const auto parsed = std::from_chars(field.data(), field.data() + field.size(), value, 16);
+            require(parsed.ec == std::errc{} && parsed.ptr == field.data() + field.size(),
+                "unparseable committed SIFRPC hex");
+            return value;
+        };
+        for (std::string line; std::getline(input, line);)
+        {
+            if (!line.starts_with(prefix))
+            {
+                continue;
+            }
+            require(line.size() <= 65536u && line.find('\0') == line.npos,
+                "unparseable committed SIFRPC diagnostic");
+            if (!line.empty() && line.back() == '\r')
+            {
+                line.pop_back();
+            }
+            std::string_view remaining(line);
+            remaining.remove_prefix(prefix.size());
+            const auto field = [&](std::string_view key, std::string_view next = " ")
+            {
+                require(remaining.starts_with(key), "unparseable committed SIFRPC field");
+                remaining.remove_prefix(key.size());
+                const auto end = remaining.find(next);
+                require(end != remaining.npos, "unparseable committed SIFRPC delimiter");
+                const auto value = remaining.substr(0, end);
+                remaining.remove_prefix(end + 1);
+                return value;
+            };
+            const auto current = decimal(field("seq="));
+            require(sequence != std::numeric_limits<std::uint64_t>::max() &&
+                current == sequence + 1, "non-monotonic or gapped committed SIFRPC sequence");
+            sequence = current;
+            const auto cid = hexadecimal(field("cid="), true);
+            const auto server = hexadecimal(field("server="), true);
+            const auto method = hexadecimal(field("method="), true);
+            (void)hexadecimal(field("client="), true);
+            (void)decimal(field("send="));
+            (void)decimal(field("recv="));
+            (void)hexadecimal(field("result="), true);
+            const auto path = field("path=", " load_status=");
+            const auto load = decimal(field("load_status="));
+            const auto link = decimal(field("link_status="));
+            const auto module = decimal(field("module="));
+            const auto thread = decimal(field("thread="));
+            const auto started_raw = field("started=");
+            require(started_raw == "0" || started_raw == "1", "unparseable committed SIFRPC started flag");
+            const bool started = started_raw == "1";
+            (void)hexadecimal(field("irx_entry="), false);
+            (void)hexadecimal(field("irx_gp="), false);
+            (void)hexadecimal(field("irx_image="), false);
+            require(remaining.starts_with("unresolved="), "unparseable committed SIFRPC diagnostic suffix");
+            if (cid != 0x8000000au || server != 0x80000006u || method != 0)
+            {
+                continue;
+            }
+            require(events.size() < 65536u, "IOP LOADFILE event limit exceeded");
+            const bool success = load == 0 && link == 0 && module != 0 && thread != 0 && started;
+            successes += success ? 1u : 0u;
+            events.push_back({{"sequence", current}, {"guest_path", path}, {"load_status", load},
+                {"link_status", link}, {"module_id", module}, {"thread_id", thread},
+                {"module_started", started}, {"success", success}, {"source", source}});
+        }
+        require(input.eof() && !input.bad() && digest_regular_file(final_log).sha256 == digest.sha256,
+            "final IOP log changed or could not be read");
+        auto result = catalogue;
+        result["runtime_rpc_commit_count"] = sequence;
+        result["runtime_load_attempt_count"] = events.size();
+        result["runtime_load_count"] = successes;
+        result["runtime_load_events"] = std::move(events);
+        result["runtime_evidence_source"] = source;
+        auto limitations = t_json::array();
+        for (const auto& item : json_array(catalogue.at("limitations")))
+        {
+            if (item != "Runtime LOADFILE RPC handling is not yet attached to the catalog.")
+            {
+                limitations.push_back(item);
+            }
+        }
+        limitations.push_back("Only the final replay's committed SIFRPC LOADFILE method-0 "
+            "diagnostics are counted; no inference from static ELF paths, "
+            "expansion replays, or uncommitted packets.");
+        result["limitations"] = std::move(limitations);
+        return result;
+    }
+
+    t_json select_iop_bootstrap(const t_json& catalogue,
                                 std::span<const std::string> names)
     {
         require(names.size() <= 32, "too many explicit IOP bootstrap names");
-        const auto catalogue = inspect_iop_catalogue(elf, disc);
         auto result = t_json::array();
         for (const auto& name : names)
         {
@@ -420,5 +539,12 @@ namespace ps2_backend
             result.push_back(match->at("host_path"));
         }
         return result;
+    }
+
+    t_json select_iop_bootstrap(const std::filesystem::path& elf,
+                                const std::filesystem::path& disc,
+                                std::span<const std::string> names)
+    {
+        return select_iop_bootstrap(inspect_iop_catalogue(elf, disc), names);
     }
 }

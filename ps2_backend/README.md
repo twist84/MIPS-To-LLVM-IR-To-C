@@ -1352,3 +1352,19 @@ resolved host paths in caller order; it does not infer dependency order or execu
 modules. Ambiguity, redirected disc components and invalid IRX headers refuse.
 The catalogue contains static evidence only until final-replay LOADFILE reconciliation
 and Boot publication are wired in. Existing Boot pilot gates remain in force.
+
+### Native Boot IOP catalogue and committed LOADFILE evidence
+
+The Boot pilot now builds its read-only catalogue by default and supports
+ordered explicit `--iop-auto-irx` choices (mutually exclusive with manual
+IRX inputs and `--no-iop-catalog`). A diagnostic scan failure alone does
+not prevent boot; a requested bootstrap must resolve uniquely. Static
+evidence is retained separately in the session. Normal Boot reconciles
+only the authenticated final stopped replay log, checking every committed
+SIFRPC sequence and counting LOADFILE method-0 successes. Quick probe and
+failed replays retain static-only evidence; invalid runtime diagnostics do
+not promote static candidates. The session summary binds the catalogue
+file hash. `iop-loadfile CATALOGUE_JSON FINAL_LOG SHA256` provides independent
+read-only reconciliation. Repeated canonical diagnostic destinations and
+legacy sibling prefetch are still outstanding; catalogue files currently
+remain in the fresh Boot session.

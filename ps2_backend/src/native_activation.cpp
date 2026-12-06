@@ -9,6 +9,7 @@
 #include "ps2_backend/append_publication.h"
 #include "ps2_backend/catalogue.h"
 #include "ps2_backend/disc.h"
+#include "ps2_backend/iop_catalogue.h"
 #include <set>
 #include <charconv>
 
@@ -4866,7 +4867,8 @@ namespace ps2_backend
         {
             const auto current = plan_direct_preparation_session(phase, folder);
             for (const char* key : {"elf", "disc", "work", "build", "configuration", "profile",
-                                    "workers", "timeout_ms", "outputs", "input_hashes"})
+                                    "workers", "timeout_ms", "outputs", "input_hashes",
+                                    "iop_catalogue", "iop_catalogue_error"})
             {
                 require(current.at(key) == plan.at(key), "Direct preparation input changed between phases");
             }
@@ -4885,6 +4887,46 @@ namespace ps2_backend
                 {"session", result}, {"exit_code", result.at("exit_code")}, {"timed_out", result.at("timed_out")}};
         }
         require(std::filesystem::create_directory(dest), "Direct Boot session appeared");
+        auto catalogue = plan.at("iop_catalogue");
+        auto catalogue_error = json_text(plan.at("iop_catalogue_error"));
+        const auto catalogue_path = dest / (json_boolean(plan.at("quick_probe")) ?
+            "quick-probe-iop-disc-catalog.json" : "iop-disc-catalog.json");
+        const auto write_catalogue = [&](const t_json& value)
+        {
+            // The Boot session is fresh and private; publication uses a
+            // temporary file and preserves static evidence separately.
+            const auto target = catalogue_path;
+            require(!std::filesystem::exists(target) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(target)),
+                "Direct IOP catalogue destination appeared");
+            const auto temporary = dest / ".iop-catalogue.tmp";
+            require(!std::filesystem::exists(temporary) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(temporary)),
+                "Direct IOP catalogue staging appeared");
+            std::ofstream output(temporary, std::ios::binary);
+            output << value.dump(2) << '\n';
+            output.close();
+            require(static_cast<bool>(output), "Direct IOP catalogue write failed");
+            std::filesystem::rename(temporary, target);
+        };
+        if (!catalogue.is_null())
+        {
+            // Retain the pre-execution evidence even if the runner fails.
+            const auto initial = dest / "iop-static-catalog.json";
+            std::ofstream output(initial, std::ios::binary);
+            output << catalogue.dump(2) << '\n';
+            output.close();
+            require(static_cast<bool>(output), "Direct static IOP catalogue write failed");
+            if (stream_output)
+            {
+                std::cout << "IOP disc discovery: " << catalogue.at("resolved_count") << '/'
+                    << catalogue.at("candidates").size() << " candidates resolved; no modules started" << std::endl;
+            }
+        }
+        else if (stream_output && !catalogue_error.empty())
+        {
+            std::cout << "IOP disc discovery unavailable: " << catalogue_error << std::endl;
+        }
         const auto limit = number("expansion_passes");
         const auto budget = number("miss_budget");
         const bool quick = json_boolean(plan.at("quick_probe"));
@@ -4957,7 +4999,35 @@ namespace ps2_backend
                 published = result.at("published_outputs");
             }
         }
+        t_json catalogue_receipt = nullptr;
+        if (!catalogue.is_null())
+        {
+            // Quick probe and failed expansion retain only static evidence.
+            // A valid final stopped report binds the sole runtime log.
+            if (!quick && !final.is_null() && valid_stop(result))
+            {
+                try
+                {
+                    catalogue = reconcile_iop_loadfile(catalogue, last / "runner.log",
+                        json_text(result.at("log_sha256")));
+                }
+                catch (const std::exception& error)
+                {
+                    catalogue_error = error.what();
+                    if (stream_output)
+                    {
+                        std::cout << "IOP committed LOADFILE evidence unavailable: "
+                            << catalogue_error << std::endl;
+                    }
+                }
+            }
+            write_catalogue(catalogue);
+            catalogue_receipt = t_json{{"file", utf8(catalogue_path.filename())},
+                {"sha256", digest_regular_file(catalogue_path).sha256},
+                {"runtime_evidence_source", catalogue.at("runtime_evidence_source")}};
+        }
         const t_json summary{{"schema", "ps2-native-direct-boot-v1"}, {"preparation", prepared},
+            {"iop_catalogue", catalogue_receipt}, {"iop_catalogue_error", catalogue_error},
             {"quick_probe", quick}, {"expansion_passes", passes}, {"budget_exhausted", exhausted},
             {"final_replay", final}, {"published_outputs", published},
             {"exit_code", result.at("exit_code")}, {"timed_out", result.at("timed_out")}};

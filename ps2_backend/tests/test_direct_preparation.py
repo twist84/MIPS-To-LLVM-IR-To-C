@@ -82,7 +82,8 @@ def main():
 
         quick = invoke(boot, ["--quick-probe", "--iop-irx", first, "--iop-irx", second])
         assert quick["quick_probe"] and quick["final_arguments"] == []
-        assert quick["pending"] == ["legacy sibling function prefetch", "IOP disc catalogue"]
+        assert quick["pending"] == ["legacy sibling function prefetch"]
+        assert quick["iop_catalogue_enabled"]
         for options in [
             ["--no-recompile", "--relink-existing"], ["--link-only", "--auto-expand=1"],
             ["--auto-expand=129"], ["--emit-jobs=0"], ["--timeout-seconds=3601"],
@@ -97,6 +98,8 @@ def main():
             invoke(game, options, False)
         invoke(boot, ["--quick-probe", "--gs-webgpu-window"], False)
         invoke(boot, ["--iop-auto-irx=provider.irx"], False)
+        invoke(boot, ["--iop-auto-irx=provider.irx", "--no-iop-catalog"], False)
+        invoke(boot, ["--iop-auto-irx=provider.irx", "--iop-irx", first], False)
         for invalid in (b"# no modules\n", b"missing.irx\n", b"\xff\n"):
             manifest.write_bytes(invalid)
             invoke(game, ["--iop-irx-list", manifest], False)

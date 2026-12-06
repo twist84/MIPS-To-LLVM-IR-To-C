@@ -49,8 +49,10 @@ Latest implementation batches (2026-12-06):
   replay orchestration on the same authenticated generation supervisor.
 - `9627e89`: canonical Boot expansion/final pilot. Both standalone jobs in
   backend 47662358616 passed; LLVM jobs were in progress at handoff.
-- Latest batch: read-only native IOP diagnostics and explicit bootstrap selection;
-  final-replay reconciliation and Boot adoption still pending.
+- `e9ac67d`: read-only native IOP diagnostics and explicit bootstrap selection;
+  backend 47662934681 both standalone jobs passed, LLVM jobs in progress.
+- Latest batch: native final-replay LOADFILE reconciliation and Boot catalogue
+  integration, including ordered explicit automatic IRX selection.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -78,7 +80,8 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-b2b1: canonical Direct Game runner execution pilot | Implemented, CI pending |
 | B8h-j-b2b2: canonical Direct Boot expansion/final pilot | Implemented, CI pending |
 | B8h-j-b2c1: static IOP catalogue/imports and explicit bootstrap selection | Implemented, CI pending |
-| B8h-j-b2c2: runtime IOP evidence, Boot integration, repeated outputs and launcher adoption | Next |
+| B8h-j-b2c2: runtime IOP evidence and Boot catalogue integration | Implemented, CI pending |
+| B8h-j-b2c3: repeated outputs, sibling prefetch and launcher adoption | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -94,13 +97,11 @@ historical manifest compatibility work. Fix failures before claiming validation.
 
 ### B8h-j — Direct tools (native runner implemented)
 
-Next: validate both canonical Direct execution pilots. Complete the native
-IOP catalogue and explicit bootstrap selection, safe repeated diagnostic
-output publication, and assess sibling prefetch and other noncanonical
-preparation controls. Broaden launcher adoption only after confirming
-preparation/reuse and execution parity. Complete native
-IOP disc catalogue/automatic IRX resolution and classify custom/noncanonical
-preparation options. Reuse the native replay, link, recovery and supervision paths.
+Next: validate both canonical Direct execution pilots and IOP integration.
+Complete safe repeated diagnostic output publication, and assess sibling
+prefetch and other noncanonical preparation controls. Broaden launcher
+adoption only after confirming preparation/reuse and execution parity.
+Reuse the native replay, link, recovery and supervision paths.
 Distinguish supported operations from development-only scripts and unsupported
 historical/experimental modes. Do not delegate production work to Python.
 

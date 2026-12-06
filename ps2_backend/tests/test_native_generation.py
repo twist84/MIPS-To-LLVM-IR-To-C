@@ -2205,7 +2205,7 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         # append publication. Expansion is headless, and only the final
         # traced replay (or last Quick probe pass) publishes the report.
         direct_base[1] = "run-direct-boot"
-        boot_options = ["--no-recompile", "--no-iop-catalog", "--auto-expand-table=0",
+        boot_options = ["--no-recompile", "--auto-expand-table=0",
                         "--expansion-passes=2", "--expansion-per-pass=1",
                         "--max-expansion-dispatches=8", "--max-replay-dispatches=16"]
         boot_report = root / "runtime" / game / "direct-boot-report.json"
@@ -2222,12 +2222,19 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert expansion["published_outputs"] == {}
         assert digest(boot_report) == final["report"]["sha256"]
         assert boot["published_outputs"]["--report"]["sha256"] == digest(boot_report)
+        catalog = root / "direct-boot/iop-disc-catalog.json"
+        assert boot["iop_catalogue"]["sha256"] == digest(catalog)
+        assert json.loads(catalog.read_text())["runtime_evidence_source"] == "final-replay-committed-sifrpc"
+        assert json.loads((root / "direct-boot/iop-static-catalog.json").read_text())[
+            "runtime_evidence_source"] == "static-only"
         quick_report = root / "runtime" / game / "direct-quick-report.json"
         quick = json.loads(run(direct_command("direct-quick", boot_options +
             ["--quick-probe", "--report=" + str(quick_report)])))
         assert quick["quick_probe"] and quick["final_replay"] is None
         assert quick["published_outputs"]["--report"]["sha256"] == digest(quick_report)
         assert not (root / "direct-quick/final").exists()
+        assert quick["iop_catalogue"]["runtime_evidence_source"] == "static-only"
+        assert (root / "direct-quick/quick-probe-iop-disc-catalog.json").is_file()
 
 
 
