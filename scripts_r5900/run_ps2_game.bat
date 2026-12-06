@@ -7,6 +7,7 @@ rem BOOT2 in SYSTEM.CNF chooses the executable; no region/ELF is hardcoded.
 rem Never switch branches, fetch ROM0, or require an ISO.
 cd /d "%~dp0.."
 if errorlevel 1 exit /b 1
+if /I "%~1"=="--cpp23" goto :cpp23
 
 rem Usage: scripts_r5900\run_ps2_game.bat [--p40^|--p40-listen] [--full^|--quick^|--matched^|--recover-cache] [--cross^|--neutral]
 rem --recover-cache reconstructs known IR without a game replay. Optional
@@ -671,3 +672,9 @@ if errorlevel 1 (
     exit /b 1
 )
 exit /b 0
+
+:cpp23
+rem The opt-in entry point takes explicit typed settings instead of legacy
+rem environment-driven experiments. Never silently fall back to Python.
+call "%~dp0run_ps2_game_cpp23.bat" %*
+exit /b %ERRORLEVEL%

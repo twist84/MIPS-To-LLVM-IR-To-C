@@ -799,7 +799,7 @@ namespace
         {
             draw_text("Game and runtime paths", 20, 125, 22, ink);
             const int input_width = width - 330;
-            path_edit("Python", m_python, 0, 163, input_width, idle, false);
+            path_edit("Python (legacy)", m_python, 0, 163, input_width, idle, false);
             path_edit("Disc directory", m_disc, 1, 203, input_width, idle, true);
             path_edit("PNACH directory", m_patch, 2, 243, input_width, idle, true);
             path_edit("Native runner", m_runner, 3, 283, input_width, idle, false);
@@ -866,7 +866,7 @@ namespace
                        bool idle, bool directory)
         {
             constexpr const char* path_help[] = {
-                "Python executable used by the launcher backend.",
+                "Python executable for the legacy backend only; not used by C++23 replay.",
                 "Extracted PS2 disc directory containing SYSTEM.CNF and the boot ELF.",
                 "Directory containing PNACH patch files.",
                 "Native EE game runner executable.",
@@ -2771,7 +2771,16 @@ namespace
 
 int main()
 {
+#ifdef MIPS_NATIVE_CATALOGUE_CLI
+    // Native startup only needs the workspace and source tree. The legacy
+    // launcher script is not a prerequisite for native catalogue/settings
+    // inspection or C++23 replay.
+    if (!std::filesystem::is_regular_file("CMakeLists.txt") ||
+        !std::filesystem::is_directory("r5900") ||
+        !std::filesystem::is_directory("tools_r5900"))
+#else
     if (!std::filesystem::is_regular_file("tools_r5900/native_launcher_backend.py"))
+#endif
     {
         return 1; // Start from the repository root.
     }

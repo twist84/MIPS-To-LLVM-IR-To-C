@@ -120,6 +120,40 @@ namespace
                 std::cout << result.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if ((command == "run-disc-config" || command == "run-disc-config-stream") && argc == 14)
+            {
+                // Resolve the exact single/multi-config tools and pin the
+                // runner digest. Dispatch the same typed replay entry point
+                // in-process; no shell, Python or second supervisor.
+                const auto workspace = std::filesystem::canonical(argv[2]);
+                const auto build = std::filesystem::absolute(workspace / argv[4]).lexically_normal();
+                const auto build_text = build.u8string();
+                const auto config_text = std::filesystem::path(argv[5]).u8string();
+                const ps2_backend::t_json selection{
+                    {"build", std::string(build_text.begin(), build_text.end())},
+                    {"configuration", std::string(config_text.begin(), config_text.end())}};
+                const auto [recompiler, runner] = ps2_backend::direct_build_tools(selection);
+                const auto runner_hash = ps2_backend::digest_regular_file(runner).sha256;
+                const std::vector<std::filesystem::path> arguments{
+                    argv[0], command == "run-disc-config-stream" ?
+                        "run-disc-session-stream" : "run-disc-session",
+                    workspace, argv[3], recompiler, argv[6], argv[7], argv[8],
+                    argv[11], argv[12], runner, runner_hash, argv[9], argv[10], argv[13]};
+                std::vector<std::basic_string<Char>> values;
+                values.reserve(arguments.size());
+                for (const auto& argument : arguments)
+                {
+                    values.push_back(argument.native());
+                }
+                std::vector<Char*> pointers;
+                pointers.reserve(values.size() + 1);
+                for (auto& value : values)
+                {
+                    pointers.push_back(value.data());
+                }
+                pointers.push_back(nullptr);
+                return run(static_cast<int>(values.size()), pointers.data());
+            }
             if ((command == "run-disc-session" || command == "run-disc-session-stream") && argc == 15)
             {
                 const bool stream_output = command == "run-disc-session-stream";
@@ -591,6 +625,7 @@ namespace
                 "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"
                 "       ps2_backend_llvm_cli run-disc-session WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS RUNNER SHA256 SESSION SETTINGS_JSON MISS_BUDGET\n"
                 "       ps2_backend_llvm_cli run-disc-session-stream (same arguments; live output and guest exit status)\n"
+                "       ps2_backend_llvm_cli run-disc-config|run-disc-config-stream WORKSPACE DISC BUILD CONFIG SOURCE TOOLS COMPILER SESSION SETTINGS_JSON PROFILE WORKERS MISS_BUDGET\n"
                 "       ps2_backend_llvm_cli run-direct-game|run-direct-boot WORKSPACE RECOMP SOURCE TOOLS COMPILER RUNNER SHA SESSION [OPTIONS...]\n"
                 "       ps2_backend_llvm_cli run-direct-game-stream|run-direct-boot-stream (same arguments; live output and guest exit status)\n"
                 "       ps2_backend_llvm_cli prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS\n"

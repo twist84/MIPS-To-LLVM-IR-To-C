@@ -1268,6 +1268,12 @@ namespace ps2_backend
     std::pair<std::filesystem::path, std::filesystem::path> direct_build_tools(const t_json& plan)
     {
         auto build = from_text(json_text(plan.at("build")));
+        const auto& configuration = json_text(plan.at("configuration"));
+        if (configuration != "Release" && configuration != "Debug" &&
+            configuration != "RelWithDebInfo" && configuration != "MinSizeRel")
+        {
+            throw std::runtime_error("invalid Direct build configuration");
+        }
         const auto cache = build / "CMakeCache.txt";
         if (std::filesystem::is_regular_file(cache))
         {

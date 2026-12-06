@@ -1854,7 +1854,15 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         auto_dest = root / "automatic-cold"
         auto_command = [cli, "run-disc-session", root, disc, recomp, source, tools, compiler,
                         0, 2, runner, digest(runner), auto_dest, auto_settings, 0]
-        auto = json.loads(run(auto_command))
+        # The production command-line adapter resolves the same native tools
+        # itself; all execution and receipt validation is the same path.
+        config_command = [cli, "run-disc-config", root, disc, recomp.parent, "Release",
+                          source, tools, compiler, auto_dest, auto_settings, 0, 2, 0]
+        bad_config = list(config_command)
+        bad_config[5] = "../wrong"
+        denied = subprocess.run([str(x) for x in bad_config], capture_output=True)
+        assert denied.returncode != 0 and not auto_dest.exists()
+        auto = json.loads(run(config_command))
         assert auto["automatic_selection"] == "Full replay"
         assert not auto["session"]["replay_plan"]["quick_probe"]
         assert not auto["session"]["replay_plan"]["automatic_pending"]

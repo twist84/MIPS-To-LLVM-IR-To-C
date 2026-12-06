@@ -24,9 +24,10 @@ checkpoint. Keep this file concise and refresh it at substantive handoffs.
 
 ## Checkpoint — 2026-12-06
 
-Last validated backend code commit: [`80209b5`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/80209b51909f66e4a70273f2c2725e6296439dda).
-Both standalone and both LLVM SDK jobs passed (7/7 generation fixtures per
-platform); [backend run 47664014884](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47664014884).
+Last validated backend and launcher code commit: [`a33d676`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/a33d676ef01dbc2fbc5dab45fda9856c422b0138).
+Both standalone, both LLVM builds, all eight shards and aggregate checks passed
+([backend run 47668858349](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47668858349));
+[launcher run 47668858316](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47668858316) passed.
 The CI-only revision `92129ef` passed both LLVM builds, all eight fixture
 shards, both aggregate checks and both standalone jobs (run 47665895440).
 Baseline warm-cache LLVM jobs: Windows 12m30s; Linux 7m04s.
@@ -71,8 +72,9 @@ Latest implementation batches (2026-12-06):
   invocation because the new synthetic ELF table exceeded its file size.
 - `e38c438`: Direct launcher Boot/Game native opt-in routing, shared
   build/config selection, native preview and help; CI initiated.
-- Latest batch: extend the synthetic ELF file and PT_LOAD for the table
-  differential; CI pending.
+- `a33d676`: synthetic ELF extension, full BACKEND and GPU validation passed.
+- Latest batch: Python-independent launcher startup and opt-in typed
+  command-line replay adapter/batch entry point; CI pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -102,9 +104,10 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-b2c1: static IOP catalogue/imports and explicit bootstrap selection | Passed |
 | B8h-j-b2c2: runtime IOP evidence and Boot catalogue integration | Passed |
 | B8h-j-b2c3: repeated canonical diagnostic outputs and sidecars | Passed |
-| B8h-j-b2c4a: sibling table candidate index | Implemented, CI pending |
-| B8h-j-b2c4b: live batched sibling append | Implemented, CI pending |
-| B8h-j-b2c5: Direct launcher adoption | Implemented, CI pending |
+| B8h-j-b2c4a: sibling table candidate index | Passed |
+| B8h-j-b2c4b: live batched sibling append | Passed |
+| B8h-j-b2c5: Direct launcher adoption | Passed |
+| B9a: native startup and command-line replay entry point | Implemented, CI pending |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 

@@ -1435,3 +1435,32 @@ a session; a launch reserves a fresh folder and revalidates the plan and tools.
 Live presentation files and embedded HWND are passed through the existing
 supervision path. Unsupported requests refuse without falling back to Python;
 the legacy setting remains available until full qualification.
+
+## Python-independent command-line replay (opt-in)
+
+The native-configured raylib launcher no longer requires the legacy Python
+launcher script merely to start. Existing source files used in provenance
+fingerprints (including reference Python files) still need to be present;
+none of these are executed by the native replay path.
+
+`run-disc-config[-stream] WORKSPACE DISC BUILD CONFIG SOURCE TOOLS COMPILER SESSION SETTINGS_JSON PROFILE WORKERS MISS_BUDGET`
+resolves the selected single/multi-config recompiler and runner, pins the
+runner digest, and dispatches the same typed `run-disc-session` handler in
+process. The Windows batch opt-in `scripts_r5900\run_ps2_game.bat --cpp23`
+(or `run_ps2_game_cpp23.bat`) supplies these paths without Python. It takes
+explicit typed settings, a fresh evidence directory with existing parent,
+and optional profile/workers/miss budget. It does not build host tools or
+fetch SDK dependencies. Use an existing configured x64 developer environment.
+
+```bat
+set "PS2_CPP23_COMPILER=C:\Dev\llvm-sdk-22\bin\clang++.exe"
+set "PS2_CPP23_BUILD=%CD%\build"
+mkdir runtime\cpp23-sessions
+scripts_r5900\run_ps2_game.bat --cpp23 settings.json runtime\cpp23-sessions\run-1 0 8 128
+```
+
+The settings file follows the existing native replay settings schema. Legacy
+P40/environment-driven batch presets, ISO/ROM0 diagnostics, changed-IR
+recovery and captured IOP AOT compilation are not silently translated into
+this mode. The old scripts remain available as legacy/development references.
+Native default selection remains unchanged until retail qualification.

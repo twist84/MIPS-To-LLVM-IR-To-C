@@ -135,3 +135,11 @@ placement still takes precedence. DPI awareness flags and the existing renderer
 embedding contract are unchanged. Unit coverage checks scale and coordinate
 round trips; mixed-DPI monitor movement and the embedded HWND still need a
 Windows visual test.
+
+### Native backend startup and command-line alternative
+
+A launcher built with `MIPS_BUILD_PS2_BACKEND=ON` no longer checks for the
+legacy Python launcher script at startup. The Python path field is only for
+legacy mode. Enable C++23 replay to use native preparation and supervision,
+including preparation-backed Direct Boot/Game choices. The opt-in typed
+command-line entry point is documented in [the backend README](../ps2_backend/README.md).
