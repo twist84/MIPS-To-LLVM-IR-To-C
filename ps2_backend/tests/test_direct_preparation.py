@@ -1,4 +1,5 @@
 """Direct preparation argument partition and read-only IOP bootstrap inputs."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -40,6 +41,44 @@ def main():
             assert Path(plan["work"]) == work
             assert Path(plan["elf"]) == elf
             return plan
+
+        # Native launcher preview selects the requested configuration, not
+        # a stale root executable or a legacy Python command.
+        build = root / "Build with spaces"
+        build.mkdir()
+        suffix = ".exe" if sys.platform == "win32" else ""
+        for directory in (build, build / "Debug"):
+            directory.mkdir(exist_ok=True)
+            for name in ("ee_recomp", "ee_game_runner"):
+                (directory / (name + suffix)).write_bytes((directory.name + name).encode())
+        (build / "CMakeCache.txt").write_text("CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n")
+        compiler = root / ("clang++" + suffix)
+        compiler.write_bytes(b"compiler")
+        session = root / "not-created" / "replay"
+        raw = [*base, "--build-dir=" + str(build), "--config=Debug", "--trace"]
+        wrapper = ["--direct-arg=" + arg for arg in raw] + ["--aspect", "16:9"]
+        preview = subprocess.run([str(cli), "direct-preparation-preview", str(root), game,
+                                  str(cli), str(compiler), str(session), *wrapper],
+                                 capture_output=True, text=True, encoding="utf-8")
+        assert preview.returncode == 0, preview.stderr
+        records = preview.stdout.splitlines()
+        assert records[0] == "MIPS_DIRECT_ARGV_V1" and records[-1] == "END"
+        runner = build / "Debug" / ("ee_game_runner" + suffix)
+        recomp = build / "Debug" / ("ee_recomp" + suffix)
+        expected = [str(cli), "run-direct-game-stream", str(root), str(recomp),
+                    str(root / "r5900"), str(root / "tools_r5900"), str(compiler),
+                    str(runner), hashlib.sha256(runner.read_bytes()).hexdigest(), str(session), *wrapper]
+        assert bytes.fromhex(records[1]).decode("utf-8") == subprocess.list2cmdline(expected)
+        assert not session.parent.exists()
+        assert not (root / "generated").exists() and not (root / "runtime").exists()
+        help_result = subprocess.run([str(cli), "direct-preparation-help", boot],
+                                     capture_output=True, text=True, encoding="utf-8")
+        assert help_result.returncode == 0 and "Native C++23" in help_result.stdout
+        assert "--auto-expand-table" in help_result.stdout
+        runner.unlink()
+        denied = subprocess.run([str(cli), "direct-preparation-preview", str(root), game,
+                                 str(cli), str(compiler), str(session), *wrapper], capture_output=True)
+        assert denied.returncode != 0 and not session.parent.exists()
 
         plan = invoke(game, ["--link-only", "--emit-opt=5", "--emit-jobs", "3",
                              "--relink-existing", "--work-dir", work])

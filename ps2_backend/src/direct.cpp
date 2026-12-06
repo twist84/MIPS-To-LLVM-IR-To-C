@@ -1265,6 +1265,120 @@ namespace ps2_backend
             {"iop_catalogue_error", catalogue_error}};
     }
 
+    std::pair<std::filesystem::path, std::filesystem::path> direct_build_tools(const t_json& plan)
+    {
+        auto build = from_text(json_text(plan.at("build")));
+        const auto cache = build / "CMakeCache.txt";
+        if (std::filesystem::is_regular_file(cache))
+        {
+            if (digest_regular_file(cache).size > 16u * 1024u * 1024u)
+            {
+                throw std::runtime_error("CMake cache exceeds Direct selection limit");
+            }
+            std::ifstream input(cache);
+            if (!input)
+            {
+                throw std::runtime_error("cannot open Direct build configuration");
+            }
+            for (std::string line; std::getline(input, line);)
+            {
+                if (line.starts_with("CMAKE_CONFIGURATION_TYPES:"))
+                {
+                    build /= from_text(json_text(plan.at("configuration")));
+                    break;
+                }
+            }
+            if (input.bad())
+            {
+                throw std::runtime_error("cannot read Direct build configuration");
+            }
+        }
+#ifdef _WIN32
+        constexpr const char* recomp_name = "ee_recomp.exe";
+        constexpr const char* runner_name = "ee_game_runner.exe";
+#else
+        constexpr const char* recomp_name = "ee_recomp";
+        constexpr const char* runner_name = "ee_game_runner";
+#endif
+        const auto recomp = std::filesystem::canonical(build / recomp_name);
+        const auto runner = std::filesystem::canonical(build / runner_name);
+        (void)digest_regular_file(recomp);
+        (void)digest_regular_file(runner);
+        return {recomp, runner};
+    }
+
+    std::vector<std::string> direct_preparation_invocation(const std::filesystem::path& workspace,
+        std::string_view tool, const std::filesystem::path& cli,
+        const std::filesystem::path& compiler, const std::filesystem::path& session,
+        std::span<const std::string> options)
+    {
+        const auto root = std::filesystem::canonical(workspace);
+        const auto parsed = parse_runner_options(options, true);
+        if (parsed.help || cli.empty() || compiler.empty() || session.empty())
+        {
+            throw std::runtime_error("native Direct requires LLVM CLI, Clang C++ driver and fresh session path");
+        }
+        const auto plan = direct_preparation_plan(root, tool, parsed.arguments);
+        const auto [recomp, runner] = direct_build_tools(plan);
+        const auto backend = std::filesystem::absolute(root / cli).lexically_normal();
+        // Preserve clang++ spelling: resolving a symlink to clang changes
+        // the driver mode on Linux.
+        const auto driver = std::filesystem::absolute(root / compiler).lexically_normal();
+        if (!std::filesystem::is_regular_file(backend) || !std::filesystem::is_regular_file(driver))
+        {
+            throw std::runtime_error("native Direct LLVM CLI or Clang C++ driver missing");
+        }
+        const auto dest = std::filesystem::absolute(root / session).lexically_normal();
+        if (std::filesystem::exists(dest) || std::filesystem::is_symlink(std::filesystem::symlink_status(dest)))
+        {
+            throw std::runtime_error("native Direct session is not fresh");
+        }
+        std::vector<std::string> args{path_text(backend),
+            tool == tools[0] ? "run-direct-boot-stream" : "run-direct-game-stream",
+            path_text(root), path_text(recomp), path_text(root / "r5900"),
+            path_text(root / "tools_r5900"), path_text(driver), path_text(runner),
+            digest_regular_file(runner).sha256, path_text(dest)};
+        args.insert(args.end(), options.begin(), options.end());
+        return args;
+    }
+
+    std::string direct_preparation_preview(const std::filesystem::path& workspace,
+        std::string_view tool, const std::filesystem::path& cli,
+        const std::filesystem::path& compiler, const std::filesystem::path& session,
+        std::span<const std::string> options)
+    {
+        std::string command;
+        for (const auto& arg : direct_preparation_invocation(workspace, tool, cli, compiler, session, options))
+        {
+            if (!command.empty())
+            {
+                command += ' ';
+            }
+            command += quote_preview(arg);
+        }
+        return transport(std::vector<std::string>{command});
+    }
+
+    std::string direct_preparation_help(std::string_view tool)
+    {
+        if (tool != tools[0] && tool != tools[1])
+        {
+            throw std::runtime_error("unknown native Direct preparation tool");
+        }
+        std::string result = tool == tools[0] ? "Native C++23 Direct Boot session\n" :
+            "Native C++23 Direct Game runner\n";
+        result += "Requires extracted BOOT2, canonical EE work, --functions=all, LLVM SDK and native tools.\n"
+            "Existing-only reuse requires authenticated native cache. Custom driver, entry-only lifts,\n"
+            "PDB, replay-after-expand and live-full-relink are not supported.\n"
+            "Discovery budgets are bounded to 128 new functions per pass.\n\n";
+        for (const auto& option : options_for(tool))
+        {
+            const auto& desc = *option.descriptor;
+            result += std::string(desc.name) + "  " + std::string(desc.help) + "\n";
+        }
+        return result;
+    }
+
     t_json plan_direct_preparation_session(const s_direct_preparation_request& request,
                                     const std::filesystem::path& session)
     {

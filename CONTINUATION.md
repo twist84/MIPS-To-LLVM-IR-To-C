@@ -65,8 +65,10 @@ Latest implementation batches (2026-12-06):
   coverage; backend run 47667539109 initiated.
 - `b55c33d`: bounded live batched sibling append; run 47667848418 failed
   compilation on both platforms (string/JSON comparison in staged digest check).
-- Latest batch: typed digest comparison repair and same-depth reference clone
-  for the new Direct prefetch differential; CI pending.
+- `bfe8526`: typed digest comparison repair and same-depth reference clone;
+  backend run 47668347254 initiated.
+- Latest batch: Direct launcher Boot/Game native opt-in routing, shared
+  build/config selection, native preview and help; CI pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -98,7 +100,7 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-b2c3: repeated canonical diagnostic outputs and sidecars | Passed |
 | B8h-j-b2c4a: sibling table candidate index | Implemented, CI pending |
 | B8h-j-b2c4b: live batched sibling append | Implemented, CI pending |
-| B8h-j-b2c5: Direct launcher adoption | Next |
+| B8h-j-b2c5: Direct launcher adoption | Implemented, CI pending |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -114,11 +116,9 @@ historical manifest compatibility work. Fix failures before claiming validation.
 
 ### B8h-j — Direct tools (native runner implemented)
 
-Next: validate both canonical Direct execution pilots and IOP integration.
-Validate repeated canonical diagnostic output publication and assess sibling
-prefetch and other noncanonical preparation controls. Broaden launcher
-adoption only after confirming preparation/reuse and execution parity.
-Reuse the native replay, link, recovery and supervision paths.
+Next: validate sibling batching and native Direct launcher routing. Audit
+remaining production Python/llvmlite dependencies and explicit safe refusals.
+Keep native execution opt-in until parity and retail qualification.
 Distinguish supported operations from development-only scripts and unsupported
 historical/experimental modes. Do not delegate production work to Python.
 

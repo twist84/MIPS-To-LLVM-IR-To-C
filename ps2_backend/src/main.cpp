@@ -63,6 +63,8 @@ namespace
             "       ps2_backend_cli migrate-settings|launcher-import-settings WORKSPACE LEGACY_JSON\n"
             "       ps2_backend_cli direct-options TOOL | direct-defaults WORKSPACE DISC TOOL\n"
             "       ps2_backend_cli direct-preparation-plan WORKSPACE TOOL ELF [OPTIONS...]\n"
+            "       ps2_backend_cli direct-preparation-preview WORKSPACE TOOL CLI COMPILER SESSION [OPTIONS...]\n"
+            "       ps2_backend_cli direct-preparation-help TOOL\n"
             "       ps2_backend_cli direct-runner-preview WORKSPACE RUNNER [OPTIONS...]\n"
             "       ps2_backend_cli direct-runner-launch WORKSPACE RUNNER SESSION_ROOT [OPTIONS...]\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
@@ -100,6 +102,8 @@ namespace
               ((command == "migrate-settings" || command == "launcher-import-settings") && argc == 4) ||
               (command == "direct-options" && argc == 3) || (command == "direct-defaults" && argc == 5) ||
               (command == "direct-preparation-plan" && argc >= 5) ||
+              (command == "direct-preparation-preview" && argc >= 8) ||
+              (command == "direct-preparation-help" && argc == 3) ||
               (command == "direct-runner-preview" && argc >= 4) || (command == "direct-runner-launch" && argc >= 5) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
@@ -176,6 +180,22 @@ namespace
                     result = ps2_backend::select_iop_bootstrap(argv[2], argv[3], names);
                 }
                 std::cout << result.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "direct-preparation-help")
+            {
+                std::cout << ps2_backend::direct_preparation_help(utf8_argument(argv[2]));
+                return std::cout ? 0 : 1;
+            }
+            if (command == "direct-preparation-preview")
+            {
+                std::vector<std::string> args;
+                for (int i = 7; i < argc; ++i)
+                {
+                    args.push_back(utf8_argument(argv[i]));
+                }
+                std::cout << ps2_backend::direct_preparation_preview(argv[2], utf8_argument(argv[3]),
+                    argv[4], argv[5], argv[6], args);
                 return std::cout ? 0 : 1;
             }
             if (command == "direct-preparation-plan")

@@ -18,6 +18,7 @@
 #include "ui_metrics.h"
 #ifdef MIPS_NATIVE_REPLAY_CLI
 #include "native_replay.h"
+#include "ps2_backend/direct.h"
 #include <charconv>
 #include <thread>
 #endif
@@ -844,7 +845,7 @@ namespace
             }
 #ifdef MIPS_NATIVE_REPLAY_CLI
             if (button({496, 550, 220, 34}, m_native_replay ? "C++23 replay: On" : "C++23 replay: Off",
-                       idle, m_native_replay, "Opt-in native replay, matched known-IR sessions and verified-IR SDK cache recovery."))
+                       idle, m_native_replay, "Opt-in native replay, verified-IR recovery and Direct Boot/Game preparation."))
             {
                 m_native_replay = !m_native_replay;
             }
@@ -1220,10 +1221,78 @@ namespace
             }
         }
 
+        bool native_direct_enabled() const
+        {
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            return m_native_replay && m_direct_tool != 2;
+#else
+            return false;
+#endif
+        }
+
+        std::vector<std::string> direct_wrapper_options() const
+        {
+            std::vector<std::string> args;
+            for (const auto& value : m_direct_args[static_cast<std::size_t>(m_direct_tool)])
+            {
+                if (!value.empty())
+                {
+                    args.push_back("--direct-arg=" + value);
+                }
+            }
+            args.insert(args.end(), {"--aspect", m_aspect, "--deinterlace", std::to_string(m_deinterlace),
+                "--scale", std::to_string(m_scale), "--texture-upscale", m_upscale ? "2" : "0"});
+            if (!m_card.empty())
+            {
+                args.insert(args.end(), {"--memcard", m_card});
+            }
+            return args;
+        }
+
+#ifdef MIPS_NATIVE_REPLAY_CLI
+        std::filesystem::path native_folder(bool reserve) const
+        {
+            const auto parent = std::filesystem::canonical(m_session_dir);
+            for (unsigned i = 1; i <= 4096u; ++i)
+            {
+                const auto candidate = parent / ("native-" + std::to_string(i));
+                if (reserve ? std::filesystem::create_directory(candidate) :
+                    (!std::filesystem::exists(candidate) &&
+                     !std::filesystem::is_symlink(std::filesystem::symlink_status(candidate))))
+                {
+                    return candidate;
+                }
+            }
+            throw std::runtime_error("Native session directory limit reached.");
+        }
+
+        std::vector<std::string> native_direct_preview_args() const
+        {
+            auto options = direct_wrapper_options();
+            const bool graphical = launcher::contains_name(
+                m_direct_args[static_cast<std::size_t>(m_direct_tool)], "--gs-webgpu-window");
+            if (graphical)
+            {
+                options.insert(options.end(), {"--aspect-file", path_utf8(m_aspect_path),
+                    "--deinterlace-file", path_utf8(m_deinterlace_path)});
+                if (m_embed && m_viewport.ready())
+                {
+                    options.insert(options.end(), {"--parent-hwnd", m_viewport.handle_string()});
+                }
+            }
+            std::vector<std::string> args{MIPS_NATIVE_CATALOGUE_CLI, "direct-preparation-preview",
+                ".", direct_tools[m_direct_tool], MIPS_NATIVE_REPLAY_CLI, MIPS_NATIVE_REPLAY_COMPILER,
+                path_utf8(native_folder(false) / "replay")};
+            args.insert(args.end(), options.begin(), options.end());
+            return args;
+        }
+#endif
+
         std::string direct_key() const
         {
             return m_python + "\n" + m_runner + "\n" + std::to_string(m_direct_tool) + "\n" +
-                launcher::pack_names(m_direct_args[static_cast<std::size_t>(m_direct_tool)]);
+                std::to_string(native_direct_enabled()) + "\n" + std::to_string(m_embed) + "\n" +
+                launcher::pack_names(direct_wrapper_options());
         }
 
         std::vector<std::string> direct_command_args(const char* action, bool help = false) const
@@ -1265,6 +1334,24 @@ namespace
 
         void request_direct(int action)
         {
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            if (action == 2 && native_direct_enabled())
+            {
+                try
+                {
+                    if (m_process.start(native_direct_preview_args(), m_direct_path, m_status))
+                    {
+                        m_direct_pending = action;
+                        m_status = "Building native Direct invocation...";
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    m_status = error.what();
+                }
+                return;
+            }
+#endif
 #ifdef MIPS_NATIVE_CATALOGUE_CLI
             const auto args = action == 3 ? std::vector<std::string>{
                 MIPS_NATIVE_CATALOGUE_CLI, "direct-options", direct_tools[m_direct_tool]} :
@@ -1473,7 +1560,9 @@ namespace
         void draw_direct(int width, int footer, bool idle)
         {
             draw_text("Direct command", 20, 125, 22, ink);
-            if (button({240, 125, 220, 32}, direct_tools[m_direct_tool], idle, false, "Cycle between Boot session, Python game runner and native runner."))
+            const char* tool_label = native_direct_enabled() ?
+                (m_direct_tool == 0 ? "Boot session (C++23)" : "Game runner (C++23)") : direct_tools[m_direct_tool];
+            if (button({240, 125, 220, 32}, tool_label, idle, false, "Cycle Direct tools. The C++23 replay setting selects the preparation backend."))
             {
                 m_direct_tool = (m_direct_tool + 1) % 3;
                 m_direct_group = 0;
@@ -2131,9 +2220,24 @@ namespace
                     return;
                 }
             }
-            auto args = direct_command_args("direct-launch", help);
             const auto& values = m_direct_args[static_cast<std::size_t>(m_direct_tool)];
             const bool graphical = !help && launcher::contains_name(values, "--gs-webgpu-window");
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            if (native_direct_enabled())
+            {
+                if (help)
+                {
+                    start_session({MIPS_NATIVE_CATALOGUE_CLI, "direct-preparation-help",
+                        direct_tools[m_direct_tool]}, false, true);
+                }
+                else
+                {
+                    start_session(direct_wrapper_options(), graphical, true, true);
+                }
+                return;
+            }
+#endif
+            auto args = direct_command_args("direct-launch", help);
             args.insert(args.end(), {"--aspect", m_aspect, "--deinterlace", std::to_string(m_deinterlace),
                 "--scale", std::to_string(m_scale), "--texture-upscale", m_upscale ? "2" : "0"});
             if (!help && !m_card.empty())
@@ -2184,21 +2288,7 @@ namespace
                 launch.workers = value;
             }
             launch.miss_budget = static_cast<unsigned>(m_discovery);
-            const auto parent = std::filesystem::canonical(m_session_dir);
-            std::filesystem::path folder;
-            for (unsigned i = 1; i <= 4096u; ++i)
-            {
-                const auto candidate = parent / ("native-" + std::to_string(i));
-                if (std::filesystem::create_directory(candidate))
-                {
-                    folder = candidate;
-                    break;
-                }
-            }
-            if (folder.empty())
-            {
-                throw std::runtime_error("Native session directory limit reached.");
-            }
+            const auto folder = native_folder(true);
             launch.session = folder / "replay";
             launch.settings = folder / "settings.json";
             ps2_backend::t_json settings{{"runtime", m_runtime_options}, {"aspect", m_aspect},
@@ -2289,7 +2379,7 @@ namespace
                 }
                 m_published_aspect = m_aspect;
                 m_published_deinterlace = m_deinterlace;
-                if (!native)
+                if (!native || direct)
                 {
                     args.insert(args.end(), {"--aspect-file", path_utf8(m_aspect_path),
                         "--deinterlace-file", path_utf8(m_deinterlace_path)});
@@ -2313,7 +2403,7 @@ namespace
                     m_status = "Cannot prepare embedded viewport.";
                     return;
                 }
-                if (!native)
+                if (!native || direct)
                 {
                     args.insert(args.end(), {"--parent-hwnd", m_viewport.handle_string()});
                 }
@@ -2337,7 +2427,18 @@ namespace
             {
                 try
                 {
-                    args = native_launch(graphical);
+                    if (direct)
+                    {
+                        const auto dest = native_folder(true) / "replay";
+                        args = ps2_backend::direct_preparation_invocation(std::filesystem::current_path(),
+                            direct_tools[m_direct_tool], MIPS_NATIVE_REPLAY_CLI, MIPS_NATIVE_REPLAY_COMPILER,
+                            dest, args);
+                        trace("Native Direct evidence: " + path_utf8(dest));
+                    }
+                    else
+                    {
+                        args = native_launch(graphical);
+                    }
                 }
                 catch (const std::exception& error)
                 {

@@ -1422,3 +1422,16 @@ runner acknowledges the actual guest anchor once per replacement, and the
 persistent publication counts admitted functions, not responses. Non-Direct
 replay retains its existing exact-entry policy. CI exercises a real two-entry
 append against the Python reference and a subsequent warm replay.
+
+### Native preparation-backed Direct launcher routing
+
+With the existing C++23 replay setting enabled, Boot session and Game runner
+now route to the streaming native SDK preparation supervisor, not the Python
+launcher backend. Their saved tool names/argument metadata remain compatible.
+The UI displays the native mode, provides native help and a read-only preview
+of the resolved command, and uses the selected Direct build directory/config
+rather than the separate explicit Native runner field. Preview does not reserve
+a session; a launch reserves a fresh folder and revalidates the plan and tools.
+Live presentation files and embedded HWND are passed through the existing
+supervision path. Unsupported requests refuse without falling back to Python;
+the legacy setting remains available until full qualification.

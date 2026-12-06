@@ -2,6 +2,8 @@
 
 #include "ps2_backend/settings.h"
 
+#include <utility>
+
 namespace ps2_backend
 {
     // Existing Direct transport and defaults, independently of launch execution.
@@ -14,6 +16,18 @@ namespace ps2_backend
     // Pending features are explicit; the plan is not a launch receipt.
     t_json direct_preparation_plan(const std::filesystem::path& workspace, std::string_view tool,
                                   std::span<const std::string> arguments);
+
+    // Shared single/multi-config selection; return recompiler, runner.
+    std::pair<std::filesystem::path, std::filesystem::path> direct_build_tools(const t_json& plan);
+    std::vector<std::string> direct_preparation_invocation(const std::filesystem::path& workspace,
+        std::string_view tool, const std::filesystem::path& cli,
+        const std::filesystem::path& compiler, const std::filesystem::path& session,
+        std::span<const std::string> options);
+    std::string direct_preparation_preview(const std::filesystem::path& workspace,
+        std::string_view tool, const std::filesystem::path& cli,
+        const std::filesystem::path& compiler, const std::filesystem::path& session,
+        std::span<const std::string> options);
+    std::string direct_preparation_help(std::string_view tool);
 
     enum class e_direct_phase
     {

@@ -4900,35 +4900,9 @@ namespace ps2_backend
         const auto path = [&](const char* key) { return from_utf8(json_text(plan.at(key))); };
         const auto number = [&](const char* key) { return static_cast<unsigned>(json_unsigned(plan.at(key))); };
         const auto root = std::filesystem::canonical(request.workspace);
-        // Match the legacy single/multi-config tool selection rather than
-        // accidentally choosing a stale executable from another build.
-        auto build = path("build");
-        const auto cache_file = build / "CMakeCache.txt";
-        if (std::filesystem::is_regular_file(cache_file))
-        {
-            require(digest_regular_file(cache_file).size <= 16u * 1024u * 1024u,
-                "CMake cache exceeds Direct selection limit");
-            std::ifstream input(cache_file);
-            require(static_cast<bool>(input), "cannot open Direct build configuration");
-            for (std::string line; std::getline(input, line);)
-            {
-                if (line.starts_with("CMAKE_CONFIGURATION_TYPES:"))
-                {
-                    build /= from_utf8(json_text(plan.at("configuration")));
-                    break;
-                }
-            }
-            require(!input.bad(), "cannot read Direct build configuration");
-        }
-#ifdef _WIN32
-        constexpr const char* recomp_name = "ee_recomp.exe";
-        constexpr const char* runner_name = "ee_game_runner.exe";
-#else
-        constexpr const char* recomp_name = "ee_recomp";
-        constexpr const char* runner_name = "ee_game_runner";
-#endif
-        require(std::filesystem::canonical(recompiler) == std::filesystem::canonical(build / recomp_name) &&
-            std::filesystem::canonical(runner) == std::filesystem::canonical(build / runner_name),
+        const auto [selected_recompiler, selected_runner] = direct_build_tools(plan);
+        require(std::filesystem::canonical(recompiler) == selected_recompiler &&
+            std::filesystem::canonical(runner) == selected_runner,
             "Direct build directory or configuration differs from supplied tools");
         require(valid_sha256(runner_sha256) && digest_regular_file(runner).sha256 == runner_sha256,
             "Direct game runner digest differs");
