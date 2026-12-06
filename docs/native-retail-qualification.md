@@ -33,38 +33,54 @@ The existing canonical static VU1 inventory is selected if present; otherwise
 the capture-only runner is built. Do not force admission of an incompatible
 legacy manifest. Existing canonical IOP modules may be selected by P40.
 
-## 2. Unpatched P40
+## 2. Retry unpatched P40 using ORC
 
-Run the commands below only after a successful build. Choose a new evidence
-parent if it already exists. P40 profile 5 is selected automatically, native
-discovery budget 128, 40M dispatches and 600-second guest session limit.
-Memory-card writes are discarded. Input is manual; use a controller to
-reach a match. Both attempts use the same settings; the first may reuse an
-already prepared SDK cache, so do not describe it as cold unless evidenced.
-
-```bat
-mkdir runtime\cpp23-retail-b10
-echo {"p40":{},"discard_card_writes":true,"runtime":{"runtime_idle_skip":"1"}}>runtime\cpp23-retail-b10\p40.json
-set "PYTHONHOME=%CD%\runtime\cpp23-retail-b10\missing-python-home"
-call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-b10\p40.json runtime\cpp23-retail-b10\first auto 8 128
-```
-
-Play through menus into a match; check graphics, controller and speed.
-Close the game normally or allow the bounded session to finish. Exit code
-3 or 4 can represent a bounded guest stop; inspect the stopped report and
-receipt rather than interpreting every nonzero exit as a crash. If first
-run fails, retain all evidence and stop; no forced cache repair.
-
-After a successful first run:
+The first retail AOT attempt reached gameplay but was interrupted before
+the first replacement response (PC 0x00408EA0). The new ORC combination
+passed all 15 BACKEND jobs at 9ddb6e6, including both cold/warm profile-5
+fixtures. Do not repeat the original full-library AOT miss experiment.
+After successfully rebuilding the unified host, use a fresh evidence parent
+(change the name if it already exists). The new emitter identity requires
+an explicit profile-5 SDK recovery, preserving verified guest IR and
+previous native generations.
 
 ```bat
-call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-b10\p40.json runtime\cpp23-retail-b10\warm auto 8 128
+mkdir runtime\cpp23-retail-b10-orc
+echo {"runtime":{"session_mode":"Recover translation cache"}}>runtime\cpp23-retail-b10-orc\recover.json
+set "PYTHONHOME=%CD%\runtime\cpp23-retail-b10-orc\missing-python-home"
+call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-b10-orc\recover.json runtime\cpp23-retail-b10-orc\recovery 5 8 0
 ```
 
-Repeat the same gameplay exercise. Return first/warm runner.log, session.json
-and runner-report.json (where present), plus any console error prior to
-session creation. Note approximate gameplay speed, not merely menu speed.
-These runs are not a deterministic benchmark or proof of performance parity.
+Stop if recovery fails. Do not delete any caches or bypass a provenance refusal.
+Hash the newly built bridge using the Windows PowerShell SHA-256 helper
+from CMD, then explicitly select unpatched ORC. Verify the digest variable
+is populated before writing the settings.
+
+```bat
+set "ORC_HASH="
+for /f %H in ('powershell -NoProfile -Command "(Get-FileHash -LiteralPath 'build-ps2-native\ee_orc\ee_orc_native.dll' -Algorithm SHA256).Hash.ToLowerInvariant()"') do set "ORC_HASH=%H"
+echo %ORC_HASH%
+echo {"p40":{},"discard_card_writes":true,"orc_bridge":"build-ps2-native/ee_orc/ee_orc_native.dll","orc_bridge_sha256":"%ORC_HASH%","runtime":{"runtime_idle_skip":"1","unpatched_orc":"1"}}>runtime\cpp23-retail-b10-orc\p40.json
+call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-b10-orc\p40.json runtime\cpp23-retail-b10-orc\first auto 8 128 >runtime\cpp23-retail-b10-orc\first-console.log 2>&1
+```
+
+The above FOR syntax is for interactive CMD, not a batch file. The console
+log includes supervisor phases and ORC admission timing; graphical playback
+remains enabled. Play into a match, checking actual response at new guest
+functions and approximate speed. P40 remains graphical and unlimited, with
+40M dispatches and 600-second timeout; card writes are discarded. Stop
+normally or allow the bounded session to finish. Exit codes 3 or 4 can
+represent bounded stops. Return first-console.log and the first session
+directory including hot-expand evidence, runner.log, runner-report.json
+and session.json where present. If interrupted or refused, preserve the
+partial evidence and stop. Return recovery output if recovery failed.
+
+Only after this run succeeds, repeat using the same settings and a fresh
+session directory:
+
+```bat
+call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-b10-orc\p40.json runtime\cpp23-retail-b10-orc\warm auto 8 128 >runtime\cpp23-retail-b10-orc\warm-console.log 2>&1
+```
 
 ## 3. Launcher and patch controls
 

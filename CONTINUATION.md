@@ -24,8 +24,8 @@ checkpoint. Keep this file concise and refresh it at substantive handoffs.
 
 ## Checkpoint — 2026-12-06
 
-Latest fully validated code: [`99faafe`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/99faafecd337691559bb7523a4aca6dcefce51c1).
-All 22 actual jobs passed:
+Last full BACKEND/GPU/launcher validation: [`99faafe`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/99faafecd337691559bb7523a4aca6dcefce51c1).
+All 22 actual jobs passed at that revision:
 
 - [BACKEND 47687566371](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47687566371): 15/15, both standalone builds, both SDK builds, eight fixture shards, two aggregates and selector.
 - [GPU 47687566462](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47687566462): 5/5.
@@ -58,9 +58,10 @@ provenance hashing, without executing them.
 
 Perform the bounded retail qualification described in
 [docs/native-retail-qualification.md](docs/native-retail-qualification.md).
-Start with native P40 unpatched gameplay using the unified host, repeat for
-warm reuse, then check native launcher embedded presentation and supported
-patch/live controls. Do not delete caches or bypass provenance refusals.
+The first retail P40 AOT attempt reached gameplay but stalled during the
+first miss replacement. Retry with the explicitly authenticated P40 ORC
+route after recovering SDK profile 5 from verified IR. Then check warm reuse,
+embedded presentation and supported patch/live controls only after success. Do not delete caches or bypass provenance refusals.
 If a first retail run fails, obtain its log/receipt and repair that issue
 before requesting additional exercises. Do not require repetition of already
 passed synthetic recovery/patch fixtures unless a real regression warrants it.
@@ -128,3 +129,5 @@ makes headless P40 CPU-only for GS (async and GPU VRAM authority off), leaves
 graphical P40 unchanged, and prints runner.log on fixture startup failure.
 CI pending. The older 528434c Windows run was partially cancelled by the
 newer commit; do not claim its aggregate passed. No local retry requested.
+
+`9ddb6e6` passed all 15 actual BACKEND jobs ([47694217239](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47694217239)), including both real profile-5 P40/ORC cold/warm discovery fixtures. GPU/launcher builds skipped by gate (not claimed as passed at this revision); their latest executed jobs passed at `528434c`. Retail retry now required. The new emitter identity invalidates earlier SDK generations, so explicitly recover profile 5 using verified canonical IR before replay. Retain old generations and all prior evidence. Follow the ORC retry commands in docs/native-retail-qualification.md. Do not switch defaults or merge.
