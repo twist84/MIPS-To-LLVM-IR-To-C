@@ -1445,6 +1445,47 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
         assert discovery_pointer == (discovery_cache / "native-active.json").read_bytes()
         assert discovery_baseline == {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
 
+        # A bounded native Quick probe uses the same original AOT cache,
+        # but publishes only authenticated, successfully resumed additions.
+        probe_card = discovery_root / "probe.raw"
+        probe_card.write_bytes(bytes(8650752))
+        probe_hash = digest(probe_card)
+        probe_config = {"memcard": str(probe_card),
+                        "runtime": {"session_mode": "Quick probe", "runtime_idle_skip": "0",
+                                    "numeric_max_expansion_dispatches": "16",
+                                    "numeric_max_replay_dispatches": "1",
+                                    "numeric_expansion_per_pass": "1",
+                                    "numeric_boot_timeout_seconds": "120"}}
+        settings.write_text(json.dumps(probe_config), encoding="utf-8")
+        command[14] = 2
+        for index in range(2):
+            dest = discovery_root / f"quick-probe-{index}"
+            command[12] = dest
+            result = json.loads(run(command))
+            assert result["preparation"]["generation_hit"]
+            session = result["session"]
+            assert session["report"] is not None and not session["timed_out"]
+            assert session["exit_code"] not in (1, 2)
+            assert session["miss_budget"] == 1 and session["max_dispatches"] == 16
+            assert session["replay_plan"]["quick_probe"]
+            assert "--trace" not in session["runner_arguments"]
+            assert "--memcard-discard-writes" in session["runner_arguments"]
+            assert not any(x.startswith("--gs-") for x in session["runner_arguments"])
+            assert session["replacement_responses"] == (1 if index == 0 else 0)
+            if index == 0:
+                assert session["publication"]["appended_functions"] == 1
+                assert (discovery_cache / "native-active.json").read_bytes() != discovery_pointer
+                probe_report = json.loads((dest / "runner-report.json").read_text())
+            else:
+                assert session["publication"] is None
+                warm_report = json.loads((dest / "runner-report.json").read_text())
+                for field in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                              "guest_instruction_attempts", "gpr_lo", "history"):
+                    assert probe_report[field] == warm_report[field], field
+            assert digest(probe_card) == probe_hash
+            for name, original_hash in discovery_hashes.items():
+                assert digest(discovery_ir / name) == original_hash
+
 
 def live_groups(cli, recomp, compiler, runner, bridge):
     source = ROOT / "r5900"

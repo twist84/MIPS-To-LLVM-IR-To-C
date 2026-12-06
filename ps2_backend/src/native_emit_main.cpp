@@ -5,6 +5,7 @@
 #include "ps2_backend/inventory.h"
 
 #include <exception>
+#include <algorithm>
 #include <charconv>
 #include <filesystem>
 #include <iostream>
@@ -96,7 +97,8 @@ namespace
                 const auto plan = ps2_backend::plan_native_replay(replay, argv[12]);
                 const auto profile = parse_number(argv[8], 5);
                 const auto workers = parse_number(argv[9], 64);
-                const auto budget = parse_number(argv[14], 128);
+                const auto requested_budget = parse_number(argv[14], 128);
+                const auto budget = plan.quick_probe ? std::min(requested_budget, plan.probe_miss_limit) : requested_budget;
                 const auto& patch = plan.patch;
                 if (!plan.orc_bridge.empty() && budget == 0)
                 {
@@ -135,7 +137,7 @@ namespace
                 }
                 const auto result = ps2_backend::run_active_generation(plan.elf, path("metadata"), argv[4],
                     argv[5], argv[6], argv[7], emitter, path("cache"), profile, runner, hash,
-                    argv[12], plan.max_dispatches, plan.timeout_ms, budget, workers, false,
+                    argv[12], plan.max_dispatches, plan.timeout_ms, budget, workers, plan.quick_probe,
                     patch ? std::optional<ps2_backend::s_data_patch_selection>(patch->primary) : std::nullopt,
                     patch && patch->executable, patch ? patch->ram : std::nullopt,
                     patch && patch->executable && patch->mode != "authenticated", patch && patch->overlay, bridge,

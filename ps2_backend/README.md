@@ -1076,3 +1076,20 @@ matched replay and explicit cache recovery remain on the legacy path.
 `ps2_backend_cli native-replay-plan WORKSPACE DISC SESSION SETTINGS_JSON`
 prints the read-only typed execution plan for preflight and regression tests;
 it does not create a session or prepare or execute guest code.
+
+## B8h-c: bounded native Quick probe
+
+Unpatched Quick probe runs a single headless expansion pass without the
+final traced replay, snapshots, embedded HWND or IOP disc catalogue. It
+uses the expansion dispatch limit (100,000 when blank) and the configured
+boot timeout (120 seconds when blank), not the final replay dispatch limit.
+The effective discovery budget is the lesser of the explicit miss budget,
+128, and the configured per-pass expansion limit. Card writes are always
+discarded. Acknowledged AOT discoveries use the existing recoverable append
+publication and authenticated generation activation; warm probes reuse the
+published result. No patch or ORC discovery is admitted in this mode.
+
+This is a bounded single-pass pilot: the legacy multi-pass retry policy,
+headless Automatic's cache-state-dependent mode choice and retail
+qualification are not implemented by this stage. Use the legacy path when
+those are required.

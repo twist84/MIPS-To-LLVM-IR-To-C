@@ -3191,7 +3191,6 @@ namespace ps2_backend
         const std::optional<s_native_replay_request>& replay, bool stream_output)
     {
         require(!stream_output || replay.has_value(), "streaming requires typed native replay");
-        require(!replay || !persist_discovery, "native Full replay requires session-local expansion");
         require((!live_groups && diagnostic_masks.empty()) ||
             (live_groups && (orc_bridge || overlay_patch) && data_patch && executable_patch && miss_budget == 0 &&
                 !persist_discovery && diagnostic_masks.size() <= 64u), "incompatible live group session");
@@ -3241,6 +3240,9 @@ namespace ps2_backend
         {
             require(replay_plan->elf == executable_elf && replay_plan->max_dispatches == max_dispatches &&
                 replay_plan->timeout_ms == timeout_ms, "native replay preparation differs");
+            require(persist_discovery == replay_plan->quick_probe &&
+                (!replay_plan->quick_probe || miss_budget <= replay_plan->probe_miss_limit),
+                "native replay discovery publication or budget differs");
             const auto& selected = replay_plan->patch;
             if (selected)
             {

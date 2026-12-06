@@ -468,11 +468,12 @@ namespace ps2_backend
         // requested. Headless Automatic depends on cold/warm cache state.
         const bool graphical_automatic = mode == "Automatic" && !request.patch &&
             !enabled("unpatched_orc") && (enabled("window") || enabled("snapshot"));
-        if ((mode != "Full replay" && !graphical_automatic) || enabled("accept_ir") ||
+        const bool quick_probe = mode == "Quick probe" && !request.patch && !enabled("unpatched_orc");
+        if ((mode != "Full replay" && !graphical_automatic && !quick_probe) || enabled("accept_ir") ||
             !enabled("precompile_all") ||
             !enabled("cache_miss_resume") || !enabled("fast_overlays"))
         {
-            throw std::runtime_error("native replay requires Full replay or unpatched graphical Automatic, complete AOT IR and in-process expansion");
+            throw std::runtime_error("native replay requires Full replay, unpatched graphical Automatic or unpatched Quick probe, complete AOT IR and in-process expansion");
         }
         const auto code_toggle_fields = parse_hybrid_fields(config.at("hybrid_toggle"));
         const auto ram_toggle_fields = parse_hybrid_fields(config.at("hybrid_data_toggle"));
@@ -499,6 +500,7 @@ namespace ps2_backend
         session_request.runtime["unpatched_orc"] = "0";
         auto core = plan_unpatched_session(session_request);
         s_native_replay_plan plan;
+        plan.quick_probe = quick_probe;
         plan.disc = std::filesystem::canonical(request.session.disc.is_absolute() ?
             request.session.disc : root / request.session.disc);
         plan.elf = resolve_boot_elf(plan.disc);
@@ -545,8 +547,14 @@ namespace ps2_backend
             env.erase(found);
             return value;
         };
-        plan.max_dispatches = consume_number("MAX_REPLAY_DISPATCHES", 6000000u, 0xffffffffu);
-        const auto seconds = consume_number("BOOT_TIMEOUT_SECONDS", 600u, 86400u);
+        plan.max_dispatches = quick_probe ?
+            consume_number("MAX_EXPANSION_DISPATCHES", 100000u, 0xffffffffu) :
+            consume_number("MAX_REPLAY_DISPATCHES", 6000000u, 0xffffffffu);
+        const auto seconds = consume_number("BOOT_TIMEOUT_SECONDS", quick_probe ? 120u : 600u, 86400u);
+        if (quick_probe)
+        {
+            plan.probe_miss_limit = std::min(128u, consume_number("EXPANSION_PER_PASS", 128u, 1024u));
+        }
         if (plan.max_dispatches == 0 || seconds == 0)
         {
             throw std::runtime_error("native replay requires nonzero dispatch and timeout limits");
@@ -562,8 +570,13 @@ namespace ps2_backend
         auto& args = plan.arguments;
         args = {"--max-dispatches=" + std::to_string(plan.max_dispatches), "--loop-budget=1000000",
             "--loop-yield-resumes=" + std::to_string(yields), "--sif-poll-limit=" + std::to_string(sif),
-            "--hle-startup", "--kseg-ram", "--ee-clock=reference-compat", "--trace",
+            "--hle-startup", "--kseg-ram", "--ee-clock=reference-compat",
             "--disc-folder=" + utf8_path(plan.disc), "--report=" + utf8_path(dest / "runner-report.json")};
+        if (!quick_probe)
+        {
+            // Preserve the original Full replay argument order.
+            args.insert(args.end() - 2, "--trace");
+        }
         for (const auto& [key, flag] : {std::pair{"PS2_WATCH_WORD", "--watch-word="},
             std::pair{"PS2_TRACE_STORE", "--trace-store="}, std::pair{"PS2_TRACE_V0", "--trace-v0="}})
         {
@@ -573,12 +586,12 @@ namespace ps2_backend
                 env.erase(found);
             }
         }
-        if (enabled("window"))
+        if (!quick_probe && enabled("window"))
         {
             args.emplace_back("--gs-webgpu-window");
             args.push_back("--speed-percent=" + request.session.speed);
         }
-        if (enabled("snapshot"))
+        if (!quick_probe && enabled("snapshot"))
         {
             args.push_back("--gs-snapshot=" + utf8_path(dest / "gs-display.ppm"));
             args.push_back("--gs-upload-snapshot=" + utf8_path(dest / "gs-upload.ppm"));
@@ -733,10 +746,17 @@ namespace ps2_backend
                 env[key] = utf8_path(resolved);
             }
         };
-        input_file(request.aspect_file, "EE_WEBGPU_ASPECT_FILE", false);
-        input_file(request.deinterlace_file, "EE_WEBGPU_DEINTERLACE_FILE", false);
+        if (!quick_probe)
+        {
+            input_file(request.aspect_file, "EE_WEBGPU_ASPECT_FILE", false);
+            input_file(request.deinterlace_file, "EE_WEBGPU_DEINTERLACE_FILE", false);
+        }
+        else if (!request.aspect_file.empty() || !request.deinterlace_file.empty())
+        {
+            throw std::runtime_error("Quick probe does not accept live presentation files");
+        }
         input_file(request.memcard, "PS2_MEMCARD", true);
-        if (request.discard_card_writes)
+        if (quick_probe || request.discard_card_writes)
         {
             args.emplace_back("--memcard-discard-writes");
         }
@@ -767,7 +787,8 @@ namespace ps2_backend
             {"orc_bridge", utf8_path(plan.orc_bridge)}, {"orc_bridge_sha256", plan.orc_bridge_sha256},
             {"arguments", plan.arguments}, {"environment", plan.environment},
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
-            {"timeout_ms", plan.timeout_ms}};
+            {"timeout_ms", plan.timeout_ms}, {"quick_probe", plan.quick_probe},
+            {"probe_miss_limit", plan.probe_miss_limit}};
     }
 
     std::string unpatched_plan_json(const s_unpatched_plan& plan)
