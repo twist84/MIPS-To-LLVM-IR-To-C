@@ -90,8 +90,24 @@ call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-b10-orc\p40.json 
 
 ## 3. Launcher and patch controls
 
-First/warm standalone qualification has passed. Use the existing host
-binaries without rebuilding or recovery:
+First/warm standalone qualification has passed and need not be repeated.
+The initial embedded run (5212.7z) connected the renderer and admitted 24
+ORC entries, but stopped at request 25 (0x0031bd1c) because overlapping CFG
+blocks produce 425 instruction occurrences across 420 unique addresses.
+The ordinary ORC coverage repair at 87b2d97 passed all 15 BACKEND jobs.
+Before the embedded retry, close the old launcher and repeat section 1
+from the same developer prompt, preserving the existing VU1 selection.
+Recover the changed emitter identity explicitly in a fresh evidence folder:
+
+```bat
+mkdir runtime\cpp23-retail-b10-gui-repair
+echo {"runtime":{"session_mode":"Recover translation cache"}}>runtime\cpp23-retail-b10-gui-repair\recover.json
+call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-b10-gui-repair\recover.json runtime\cpp23-retail-b10-gui-repair\recovery 5 8 0
+```
+
+Stop on any recovery refusal and preserve evidence. After successful recovery,
+launch from the same developer prompt so the compiler/linker environment
+matches. Do not delete prior caches or journal records.
 
 ```bat
 build-ps2-native\launcher\ps2_launcher.exe

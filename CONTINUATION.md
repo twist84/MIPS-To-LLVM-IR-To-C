@@ -196,3 +196,5 @@ coverage; actual retail entry still needs execution validation. CI pending.
 No further local testing until verified. Changed emitter requires explicit
 profile-5 recovery from authenticated IR after rebuild. GUI used 4x+Scale2x,
 no P40 preset; do not compare speed with standalone P40.
+
+`87b2d97`: all 15 actual BACKEND jobs passed ([47701707499](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47701707499)). Both SDK builds and all fixture shards passed, including the compile-time observed overlap count regression and existing live discovery tests. The exact retail function 0x0031bd1c has not yet been admitted in a repaired retail session. Next: rebuild unified host with the same static VU1 manifest, explicitly recover profile 5, launch GUI from the same x64 developer prompt and retry embedded Full replay with unpatched ORC. Preserve earlier session evidence and do not repeat standalone P40 runs. Patch/live controls remain pending. No default switch/merge.
