@@ -223,6 +223,9 @@ def main():
                 {"p40": {}, "orc_bridge": str(p40_bridge), "orc_bridge_sha256": bridge_hash})
             assert p40_orc["orc_bridge_sha256"] == bridge_hash
             assert p40_orc["environment"]["PS2_EE_DIRECT_DISPATCH"] == "1"
+            headless = native_plan("Full replay", outer={"p40": {"headless": True}})
+            assert not any(x.startswith("--gs-") for x in headless["arguments"])
+            native_plan("Full replay", outer={"p40": {"headless": "1"}}, ok=False)
             native_plan("Full replay", {"unpatched_orc": "1"},
                 {"p40": {}, "orc_bridge": str(p40_bridge), "orc_bridge_sha256": "0" * 64}, ok=False)
             manifest = game / "vu1/static/vu1-objects.cmake"

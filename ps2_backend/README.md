@@ -1641,3 +1641,10 @@ is unchanged. The bridge and positive discovery budget are still required,
 and existing original-word/dispatch ownership checks remain in force. The
 P40 combination needs retail qualification; planner coverage and existing
 unpatched ORC synthetic coverage are not retail proof.
+
+P40 additionally accepts an explicit boolean `headless` (default false),
+disabling window and snapshots without changing the selected SDK profile or
+ORC admission policy. This supports bounded hosted qualification of the
+combined P40/ORC path. Streaming ORC discovery reports validation/lifting,
+plan readiness and acknowledged journal verification with elapsed time;
+these are wall-clock observations, not exclusively guest pause duration.

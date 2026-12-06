@@ -4213,6 +4213,7 @@ namespace ps2_backend
         std::map<std::uint32_t, t_json> journal_entries;
         std::optional<t_json> pending_ordinary;
         std::filesystem::path pending_folder;
+        std::chrono::steady_clock::time_point ordinary_started{};
         const auto validate_discovery_record = [&](const t_json& record)
         {
             require(json_object(record).size() == 3 && valid_sha256(json_text(record.at("ir_sha256"))),
@@ -4412,6 +4413,13 @@ namespace ps2_backend
                 ordinary_blocks.insert(patch_pc(value));
             }
             ordinary_admissions.push_back(pending);
+            if (stream_output)
+            {
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - ordinary_started).count();
+                std::cout << "Native backend: ORC miss " << hex_word(entry)
+                    << " acknowledged and journal verified (" << elapsed << " ms)" << std::endl;
+            }
             pending_ordinary.reset();
         };
         request.timeout_ms = timeout_ms;
@@ -4481,6 +4489,12 @@ namespace ps2_backend
                 if (expanded_functions < miss_budget && ordinary_discovery)
                 {
                     collect_ordinary();
+                    ordinary_started = std::chrono::steady_clock::now();
+                    if (stream_output)
+                    {
+                        std::cout << "Native backend: Guest paused for ORC miss " << address
+                            << ", request " << sequence << "; validating and lifting" << std::endl;
+                    }
                     require(!pending_ordinary && !ordinary_reserved.contains(pc) && !ordinary_blocks.contains(pc) &&
                         mapped_word(original_image, original_mapping, pc, true).has_value(),
                         "ordinary discovery request overlaps existing or reserved ownership");
@@ -4537,6 +4551,13 @@ namespace ps2_backend
                     pending_folder = folder;
                     response = "jit=" + utf8(plan);
                     require(response.find_first_of("\r\n") == response.npos, "invalid ordinary response path");
+                    if (stream_output)
+                    {
+                        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - ordinary_started).count();
+                        std::cout << "Native backend: ORC miss plan ready (" << elapsed
+                            << " ms); awaiting runner admission" << std::endl;
+                    }
                     ++responses;
                     ++expanded_functions;
                 }

@@ -60,7 +60,7 @@ namespace ps2_backend
     struct s_p40_options
     {
         std::uint32_t max_dispatches = 40000000u;
-        bool listen{}, sync_vu1{}, sync_gs{}, runtime_profile{}, hotspots{}, boundary_timing{}, overlap_profile{};
+        bool listen{}, headless{}, sync_vu1{}, sync_gs{}, runtime_profile{}, hotspots{}, boundary_timing{}, overlap_profile{};
         std::optional<bool> host_audio;
         std::string vu1_aot = "auto";
         std::filesystem::path vu1_static_manifest;

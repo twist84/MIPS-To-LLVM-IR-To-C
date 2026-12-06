@@ -485,6 +485,10 @@ namespace ps2_backend
                     {
                         preset.listen = json_boolean(raw);
                     }
+                    else if (name == "headless")
+                    {
+                        preset.headless = json_boolean(raw);
+                    }
                     else if (name == "sync_vu1")
                     {
                         preset.sync_vu1 = json_boolean(raw);
@@ -643,8 +647,8 @@ namespace ps2_backend
                 throw std::runtime_error("P40 requires Full replay");
             }
             runtime["session_mode"] = "Full replay";
-            runtime["window"] = "1";
-            runtime["snapshot"] = "1";
+            runtime["window"] = preset.headless ? "0" : "1";
+            runtime["snapshot"] = preset.headless ? "0" : "1";
             runtime["numeric_max_expansion_dispatches"] = std::to_string(preset.max_dispatches);
             runtime["numeric_max_replay_dispatches"] = std::to_string(preset.max_dispatches);
             runtime["numeric_boot_timeout_seconds"] = "600";

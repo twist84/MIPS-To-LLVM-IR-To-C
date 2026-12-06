@@ -1702,6 +1702,35 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
         assert discovery_pointer == (discovery_cache / "native-active.json").read_bytes()
         assert discovery_baseline == {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
 
+        # Exercise the actual P40 + ORC combination at automatic SDK
+        # profile 5 without requiring a display on hosted runners.
+        p40_config = dict(config, p40={"headless": True, "max_dispatches": 16, "vu1_aot": "off"},
+                          discard_card_writes=True)
+        settings.write_text(json.dumps(p40_config), encoding="utf-8")
+        p40_cache = generated / "ee/native-sdk/profile-5"
+        p40_reports = []
+        for index in range(2):
+            dest = discovery_root / f"p40-orc-{index}"
+            result = json.loads(run([cli, "run-disc-session", discovery_root, discovery_root,
+                recomp, source, tools, compiler, "auto", 2, runner, digest(runner), dest, settings, 1]))
+            session = result["session"]
+            assert Path(result["preparation"]["cache"]) == p40_cache
+            assert result["preparation"]["generation_hit"] == (index == 1)
+            assert session["max_dispatches"] == 16 and not session["timed_out"]
+            assert session["report"] is not None and session["exit_code"] not in (1, 2)
+            assert session["replacement_responses"] == 0 and session["publication"] is None
+            assert len(session["ordinary_discovery_admissions"]) == 1
+            assert session["ordinary_discovery_admissions"][0]["record"] == discovery["ordinary_discovery_admissions"][0]["record"]
+            assert (dest / "hot-expand/jit-1/accepted.txt").read_bytes() == b"1048624\n"
+            assert not any(x.startswith("--gs-") for x in session["runner_arguments"])
+            assert (p40_cache / "jit-discovery.json").is_file()
+            p40_reports.append(json.loads((dest / "runner-report.json").read_text()))
+        for field in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                      "guest_instruction_attempts", "gpr_lo", "history"):
+            assert p40_reports[0][field] == p40_reports[1][field], field
+        assert discovery_pointer == (discovery_cache / "native-active.json").read_bytes()
+        assert discovery_baseline == {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
+
         # A bounded native Quick probe uses the same original AOT cache,
         # but publishes only authenticated, successfully resumed additions.
         probe_card = discovery_root / "probe.raw"

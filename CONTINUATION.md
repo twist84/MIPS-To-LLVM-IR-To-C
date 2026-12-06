@@ -110,3 +110,11 @@ Windows file hashing through BCrypt without relaxing integrity, logs AOT
 replacement phases and admits explicitly authenticated unpatched ORC with
 P40 (still opt-in). CI pending. Retry after validation; do not delete caches
 or request repeated unrelated retail exercises.
+
+Follow-up: `528434c` passed WebGPU and unified launcher, both standalone
+and SDK builds and Linux fixture aggregate; Windows fixture shards were
+still running when checked. Latest batch adds a bounded headless P40 option
+(default graphical behavior unchanged), end-to-end profile-5 P40/ORC
+cold/warm execution and acknowledgement regression, and ORC miss timing
+messages. CI pending; wait for full integration results before requesting
+another retail run. No cache deletion or validation relaxation.
