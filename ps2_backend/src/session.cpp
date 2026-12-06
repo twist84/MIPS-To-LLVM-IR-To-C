@@ -372,6 +372,67 @@ namespace ps2_backend
                     result.session.runtime.emplace(name, json_text(raw));
                 }
             }
+            else if (key == "p40")
+            {
+                s_p40_options preset;
+                for (const auto& [name, raw] : json_object(value))
+                {
+                    if (name == "max_dispatches")
+                    {
+                        const auto limit = json_unsigned(raw);
+                        if (limit == 0 || limit > std::numeric_limits<std::uint32_t>::max())
+                        {
+                            throw std::runtime_error("invalid P40 dispatch limit");
+                        }
+                        preset.max_dispatches = static_cast<std::uint32_t>(limit);
+                    }
+                    else if (name == "vu1_aot")
+                    {
+                        preset.vu1_aot = json_text(raw);
+                        if (!in(preset.vu1_aot, {"auto", "off"}))
+                        {
+                            throw std::runtime_error("native P40 supports capture-only VU1; static inventory selection is not yet supported");
+                        }
+                    }
+                    else if (name == "host_audio")
+                    {
+                        preset.host_audio = json_boolean(raw);
+                    }
+                    else if (name == "listen")
+                    {
+                        preset.listen = json_boolean(raw);
+                    }
+                    else if (name == "sync_vu1")
+                    {
+                        preset.sync_vu1 = json_boolean(raw);
+                    }
+                    else if (name == "sync_gs")
+                    {
+                        preset.sync_gs = json_boolean(raw);
+                    }
+                    else if (name == "runtime_profile")
+                    {
+                        preset.runtime_profile = json_boolean(raw);
+                    }
+                    else if (name == "hotspots")
+                    {
+                        preset.hotspots = json_boolean(raw);
+                    }
+                    else if (name == "boundary_timing")
+                    {
+                        preset.boundary_timing = json_boolean(raw);
+                    }
+                    else if (name == "overlap_profile")
+                    {
+                        preset.overlap_profile = json_boolean(raw);
+                    }
+                    else
+                    {
+                        throw std::runtime_error("unknown native P40 setting: " + name);
+                    }
+                }
+                result.p40 = std::move(preset);
+            }
             else if (key == "patch")
             {
                 s_native_patch_request patch;
@@ -485,6 +546,25 @@ namespace ps2_backend
                 throw std::runtime_error("unknown native replay setting: " + key);
             }
         }
+        if (result.p40)
+        {
+            auto& runtime = result.session.runtime;
+            const auto& preset = *result.p40;
+            const auto mode = runtime.find("session_mode");
+            if (mode != runtime.end() && mode->second != "Full replay")
+            {
+                throw std::runtime_error("P40 requires Full replay");
+            }
+            runtime["session_mode"] = "Full replay";
+            runtime["window"] = "1";
+            runtime["snapshot"] = "1";
+            runtime["numeric_max_expansion_dispatches"] = std::to_string(preset.max_dispatches);
+            runtime["numeric_max_replay_dispatches"] = std::to_string(preset.max_dispatches);
+            runtime["numeric_boot_timeout_seconds"] = "600";
+            runtime["numeric_ps2_report_snapshot_ms"] = "2000";
+            runtime["numeric_ps2_dispatch_trace_every"] = "1024";
+            result.session.speed = preset.listen ? "100" : "0";
+        }
         return result;
     }
 
@@ -499,6 +579,10 @@ namespace ps2_backend
         const auto config = parse_runtime_options(settings);
         const auto enabled = [&](const char* key) { return config.at(key) == "1"; };
         const auto& mode = config.at("session_mode");
+        if (request.p40 && (mode != "Full replay" || request.patch || enabled("unpatched_orc")))
+        {
+            throw std::runtime_error("native P40 requires unpatched Full replay without ORC");
+        }
         if (mode == "Recover translation cache")
         {
             if (request.patch || enabled("unpatched_orc") || enabled("accept_ir") ||
@@ -576,6 +660,39 @@ namespace ps2_backend
         plan.environment = std::move(core.session.environment);
         plan.output_directories = std::move(core.output_directories);
         auto& env = plan.environment;
+        if (request.p40)
+        {
+            const auto& preset = *request.p40;
+            const auto layout = inspect_game_layout(root, plan.elf);
+            if (preset.vu1_aot == "auto" &&
+                std::filesystem::exists(layout.generated / "vu1" / "static" / "vu1-objects.cmake"))
+            {
+                throw std::runtime_error("P40 static VU1 inventory requires explicit native build selection; use vu1_aot=off for capture-only");
+            }
+            const auto capture = layout.generated / "vu1" / "capture";
+            require_directory_destination(capture);
+            plan.output_directories.push_back(capture);
+            env["PS2_VU1_AOT_CAPTURE_MISSES"] = utf8_path(capture);
+            env["PS2_HOST_AUDIO"] = preset.host_audio.value_or(preset.listen) ? "1" : "0";
+            env["PS2_RUNTIME_PROFILE"] = preset.runtime_profile ? "1" : "0";
+            env["PS2_REPORT_HOTSPOTS"] = preset.hotspots ? "1" : "0";
+            env["PS2_REPORT_BOUNDARY_TIMING"] = preset.boundary_timing ? "1" : "0";
+            env["PS2_VU1_NATIVE_OVERLAP_PROFILE"] = preset.overlap_profile ? "1" : "0";
+            env["PS2_TRACE_BUFFERED"] = "1";
+            env["PS2_REPORT_PROGRESS_EVERY"] = "8192";
+            env["PS2_WINDOW_PUMP_STRIDE"] = "64";
+            env["PS2_EE_DIRECT_DISPATCH"] = "1";
+            env["PS2_VU1_ASYNC"] = preset.sync_vu1 ? "0" : "1";
+            env["PS2_GS_ASYNC"] = preset.sync_gs ? "0" : "1";
+            env["PS2_VU1_JOIN_AT_FIELD"] = "0";
+            env["PS2_GS_GPU_VRAM"] = "1";
+            env["PS2_GIF_IMAGE_DIGEST"] = "0";
+            const auto iop = layout.generated / "iop" / "aot" / "modules";
+            if (!enabled("runtime_iop_aot_enabled") && contains_iop_library(iop))
+            {
+                env["PS2_IOP_AOT"] = utf8_path(iop);
+            }
+        }
         if (enabled("unpatched_orc"))
         {
             if (request.patch || request.orc_bridge.empty() || !valid_sha256(request.orc_bridge_sha256))
@@ -841,7 +958,15 @@ namespace ps2_backend
         {
             throw std::runtime_error("headless diagnostic modes do not accept live presentation files");
         }
-        input_file(request.memcard, "PS2_MEMCARD", true);
+        const auto default_card = root / "runtime" / "memcards" / "slot1.ps2";
+        if (request.p40 && request.memcard.empty() && std::filesystem::exists(default_card))
+        {
+            input_file(default_card, "PS2_MEMCARD", true);
+        }
+        else
+        {
+            input_file(request.memcard, "PS2_MEMCARD", true);
+        }
         if (quick_probe || matched || request.discard_card_writes)
         {
             args.emplace_back("--memcard-discard-writes");

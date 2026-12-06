@@ -175,6 +175,10 @@ namespace
                     warm_plan = ps2_backend::plan_native_replay(warm, argv[12]);
                 }
                 const auto profile = parse_number(argv[8], 5);
+                if (replay.p40 && profile != 5)
+                {
+                    throw std::runtime_error("native P40 requires SDK profile 5");
+                }
                 const auto workers = parse_number(argv[9], 64);
                 const auto requested_budget = parse_number(argv[14], 128);
                 if (plan.matched)

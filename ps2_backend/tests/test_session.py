@@ -182,6 +182,49 @@ def main():
             assert custom["max_dispatches"] == 19 and custom["timeout_ms"] == 3000
             assert custom["probe_miss_limit"] == 5 and custom["probe_passes"] == 2
             assert all(key.startswith(("PS2_", "EE_WEBGPU_")) for key in custom["environment"])
+            # P40 owns its fixed limits and rendering flags; all settings
+            # are typed rather than inherited from the caller's environment.
+            p40 = native_plan("Full replay", {"window": "0", "snapshot": "0"},
+                              {"p40": {}})
+            assert p40["max_dispatches"] == 40000000 and p40["timeout_ms"] == 600000
+            assert "--gs-webgpu-window" in p40["arguments"]
+            assert "--speed-percent=0" in p40["arguments"]
+            expected = {"PS2_SPEED_PERCENT": "0", "PS2_HOST_AUDIO": "0",
+                        "PS2_RUNTIME_PROFILE": "0", "PS2_REPORT_HOTSPOTS": "0",
+                        "PS2_REPORT_BOUNDARY_TIMING": "0", "PS2_VU1_NATIVE_OVERLAP_PROFILE": "0",
+                        "PS2_TRACE_BUFFERED": "1", "PS2_REPORT_PROGRESS_EVERY": "8192",
+                        "PS2_REPORT_SNAPSHOT_MS": "2000", "PS2_DISPATCH_TRACE_EVERY": "1024",
+                        "PS2_WINDOW_PUMP_STRIDE": "64", "PS2_EE_DIRECT_DISPATCH": "1",
+                        "PS2_VU1_ASYNC": "1", "PS2_GS_ASYNC": "1", "PS2_VU1_JOIN_AT_FIELD": "0",
+                        "PS2_GS_GPU_VRAM": "1", "PS2_GIF_IMAGE_DIGEST": "0"}
+            assert all(p40["environment"][key] == value for key, value in expected.items()), p40
+            assert Path(p40["environment"]["PS2_VU1_AOT_CAPTURE_MISSES"]) == game / "vu1/capture"
+            assert [Path(x) for x in p40["output_directories"]] == [game / "vu1/capture"]
+            listen = native_plan("Full replay", outer={"p40": {"listen": True, "max_dispatches": 19,
+                "sync_vu1": True, "sync_gs": True, "runtime_profile": True, "hotspots": True,
+                "boundary_timing": True, "overlap_profile": True, "host_audio": False}})
+            assert listen["max_dispatches"] == 19 and "--speed-percent=100" in listen["arguments"]
+            for key in ("PS2_VU1_ASYNC", "PS2_GS_ASYNC", "PS2_HOST_AUDIO"):
+                assert listen["environment"][key] == "0"
+            for key in ("PS2_RUNTIME_PROFILE", "PS2_REPORT_HOTSPOTS",
+                        "PS2_REPORT_BOUNDARY_TIMING", "PS2_VU1_NATIVE_OVERLAP_PROFILE"):
+                assert listen["environment"][key] == "1"
+            assert native_plan("Full replay", outer={"p40": {"listen": True}})["environment"]["PS2_HOST_AUDIO"] == "1"
+            for bad in ({"max_dispatches": 0}, {"max_dispatches": 4294967296},
+                        {"listen": "1"}, {"vu1_aot": "static"}, {"unknown": True}):
+                native_plan("Full replay", outer={"p40": bad}, ok=False)
+            native_plan("Quick probe", outer={"p40": {}}, ok=False)
+            native_plan("Full replay", {"unpatched_orc": "1"}, {"p40": {}}, ok=False)
+            manifest = game / "vu1/static/vu1-objects.cmake"
+            manifest.parent.mkdir(parents=True)
+            manifest.touch()
+            native_plan("Full replay", outer={"p40": {}}, ok=False)
+            native_plan("Full replay", outer={"p40": {"vu1_aot": "off"}})
+            manifest.unlink()
+            manifest.parent.rmdir()
+            manifest.parent.parent.rmdir()
+            game.rmdir()
+
             bootstrap = native_plan("Full replay", {"runtime_iop_aot_enabled": "1",
                 "runtime_iop_capture_enabled": "1", "runtime_iop_aot": str(root / "native-aot/modules"),
                 "runtime_iop_capture": str(root / "native-capture")})

@@ -57,6 +57,14 @@ namespace ps2_backend
         bool operator==(const s_native_patch_plan&) const = default;
     };
 
+    struct s_p40_options
+    {
+        std::uint32_t max_dispatches = 40000000u;
+        bool listen{}, sync_vu1{}, sync_gs{}, runtime_profile{}, hotspots{}, boundary_timing{}, overlap_profile{};
+        std::optional<bool> host_audio;
+        std::string vu1_aot = "auto";
+    };
+
     struct s_native_replay_request
     {
         s_session_request session;
@@ -65,6 +73,7 @@ namespace ps2_backend
         std::string orc_bridge_sha256;
         bool discard_card_writes = false;
         std::optional<s_native_patch_request> patch;
+        std::optional<s_p40_options> p40;
     };
 
     struct s_native_replay_plan

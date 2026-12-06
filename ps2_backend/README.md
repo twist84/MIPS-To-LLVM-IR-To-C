@@ -1459,10 +1459,9 @@ mkdir runtime\cpp23-sessions
 scripts_r5900\run_ps2_game.bat --cpp23 settings.json runtime\cpp23-sessions\run-1 0 8 128
 ```
 
-The settings file follows the existing native replay settings schema. Legacy
-P40/environment-driven batch presets, ISO/ROM0 diagnostics, changed-IR
-recovery and captured IOP AOT compilation are not silently translated into
-this mode. The old scripts remain available as legacy/development references.
+The settings file follows the existing native replay settings schema. Legacy environment-driven batch presets, ISO/ROM0 diagnostics and changed-IR
+recovery are not silently translated into this mode. A typed P40 pilot is
+described below; captured IOP AOT has its own native builder. The old scripts remain available as legacy/development references.
 Native default selection remains unchanged until retail qualification.
 
 ### Captured IOP AOT bootstrap preparation
@@ -1499,3 +1498,25 @@ separate iop-bootstrap.json result without changing the completed guest exit
 status when building fails. A subsequent launch selects the published
 modules via the existing runtime path. Matched replay/recovery do not build.
 The existing runtime FNV admission and interpreter fallback remain unchanged.
+
+### Typed P40 preset (capture-only VU1 pilot)
+
+Set `"p40": {}` in the typed replay settings JSON and select SDK profile 5
+explicitly (for example, pass 5 as PROFILE to the native batch entry point).
+This selects unpatched Full replay, 40 million dispatches, a 600-second
+session timeout, window and snapshots, unlimited speed, lean diagnostics,
+asynchronous VU1/GS, GPU VRAM, direct dispatch and sampled trace/progress.
+The preset owns these fixed runtime settings; other supported typed settings
+including pad profile and presentation still apply. Optional P40 object keys:
+`listen`, `host_audio`, `sync_vu1`, `sync_gs`, `runtime_profile`, `hotspots`,
+`boundary_timing`, `overlap_profile` (booleans), `max_dispatches` (positive
+32-bit integer), and `vu1_aot` (`auto` or `off`). Listening selects 100% speed
+and audio unless explicitly overridden. Existing canonical IOP modules and
+the shared raw slot-1 memory card are selected if no explicit choice is given.
+
+The default auto mode refuses if a canonical static VU1 manifest exists:
+static build selection is not yet authenticated by the native entry point.
+Explicit `off` allows capture-only operation, retaining VU1 miss captures.
+No Git pull, automatic host build, alternate static inventory, arbitrary
+inherited environment or Python fallback is performed. CI and retail
+qualification of this new pilot are pending.

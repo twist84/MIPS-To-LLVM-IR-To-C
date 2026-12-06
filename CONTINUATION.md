@@ -24,10 +24,10 @@ checkpoint. Keep this file concise and refresh it at substantive handoffs.
 
 ## Checkpoint — 2026-12-06
 
-Last validated backend and launcher code commit: [`dc5a183`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/dc5a1839628b684fe2cb44df9cac11f0f2609c69).
+Last validated backend and launcher code commit: [`fbba43c`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/fbba43c9bc223eadc2eb7e69fdf38ef572573dce).
 Both standalone, both LLVM builds, all eight shards and aggregate checks passed
-([backend run 47670564564](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47670564564));
-[launcher run 47670564619](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47670564619) passed.
+([backend run 47672338404](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47672338404));
+[launcher run 47672338479](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47672338479) passed.
 The CI-only revision `92129ef` passed both LLVM builds, all eight fixture
 shards, both aggregate checks and both standalone jobs (run 47665895440).
 Baseline warm-cache LLVM jobs: Windows 12m30s; Linux 7m04s.
@@ -79,8 +79,10 @@ Latest implementation batches (2026-12-06):
 - `dc5a183`: IOP capture naming and identity inventory; full BACKEND/GPU passed.
 - `de69ef2`: explicit native captured IOP module compilation and immutable
   bootstrap publication, real lifter/LLVM/ABI differential fixture; CI initiated.
-- Latest batch: typed automatic IOP bootstrap after a valid guest stop;
-  preserve guest exit and record independent build failure, CI pending.
+- `fbba43c`: typed automatic IOP bootstrap after a valid guest stop;
+  preserve guest exit and record independent build failure; BACKEND/GPU passed.
+- Latest batch: typed capture-only P40 preset with profile 5 admission, fixed
+  runtime flags and typed diagnostics, safe static-inventory refusal; CI pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -115,8 +117,9 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-b2c5: Direct launcher adoption | Passed |
 | B9a: native startup and command-line replay entry point | Passed |
 | B9b1: verified IOP capture inventory and naming | Passed |
-| B9b2a: native captured IOP module build/publication | Implemented, CI pending |
-| B9b2b: post-session bootstrap | Implemented, CI pending |
+| B9b2a: native captured IOP module build/publication | Passed |
+| B9b2b: post-session bootstrap | Passed |
+| B9c: typed capture-only P40 | Implemented, CI pending |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -140,7 +143,8 @@ historical/experimental modes. Do not delegate production work to Python.
 
 ### Final integration and retail qualification
 
-- Audit residual Python/llvmlite invocations and dependency discovery.
+- Validate typed P40 and finish supported static VU1 selection with authenticated
+  host build provenance; audit residual Python/llvmlite invocations and dependency discovery.
 - Complete necessary session and IOP integration.
 - Verify cold/warm preparation, persistent discovery, recovery, supported
   patch modes and live controls.
