@@ -1598,3 +1598,19 @@ bootstrap configures capture-only host tools. Saved launcher settings remain
 authoritative; fresh integrated launcher settings use the built runner and
 ORC bridge. The SDK must already be installed; no Git updates, Python or
 llvmlite installation, or retail execution is performed by bootstrap.
+
+### Production dependency boundary
+
+The unified native host and typed replay path require the installed LLVM 22
+SDK, CMake/Ninja and the host C++ toolchain; no Python interpreter or llvmlite
+installation is required for those paths. Pinned graphical dependencies are
+provisioned by CMake. Five historical Python source files still participate
+in translation provenance and must remain present in the checkout; they are
+hashed, not imported or executed. A cold/warm synthetic replay fixture in
+unified-host CI replaces those reference files with invalid Python text and
+requires native generation and subsequent reuse to succeed. This is not a
+claim that the entire repository or a hosted runner has no Python installed.
+The explicitly selected legacy launcher backend and legacy Direct Native
+runner wrapper remain Python consumers; native preparation-backed Direct
+Boot/Game is the supported replacement. Retail and Windows visual tests are
+still required before switching defaults.

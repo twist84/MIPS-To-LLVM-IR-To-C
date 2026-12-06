@@ -51,7 +51,8 @@ namespace launcher
         std::optional<std::string> result;
         IFileDialog* dialog = nullptr;
         if (SUCCEEDED(CoCreateInstance(output ? CLSID_FileSaveDialog : CLSID_FileOpenDialog,
-                                        nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+                                        nullptr, CLSCTX_INPROC_SERVER, IID_IFileDialog,
+                                        reinterpret_cast<void**>(&dialog))))
         {
             FILEOPENDIALOGOPTIONS options{};
             if (SUCCEEDED(dialog->GetOptions(&options)) &&
@@ -69,7 +70,7 @@ namespace launcher
                     }
                     IShellItem* item = nullptr;
                     if (!error && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr,
-                                                                         IID_PPV_ARGS(&item))))
+                                                                         IID_IShellItem, reinterpret_cast<void**>(&item))))
                     {
                         dialog->SetFolder(item);
                         item->Release();

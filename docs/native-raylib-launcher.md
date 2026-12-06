@@ -163,3 +163,9 @@ The integrated build binds the native backend CLI, runner, compiler and ORC
 bridge paths; saved settings can override runner and bridge. Native replay
 remains opt-in in the UI. For Direct tools select the `build-ps2-native/r5900`
 build directory. See the backend README for static inventory selection.
+
+The Direct `Native runner` entry is a legacy Python-supervised wrapper around
+an existing native library/runner, distinct from the native preparation-backed
+Direct `Boot session (C++23)` and `Game runner (C++23)` entries. Use the latter
+or typed native replay for the Python-independent workflow. The legacy wrapper
+remains available explicitly; it is not evidence of native backend parity.

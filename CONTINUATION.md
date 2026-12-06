@@ -246,3 +246,14 @@ Native batch resolves the unified outputs, and fresh integrated launcher
 settings select the built runner/bridge. GPU CI now exercises the actual
 bootstrap; full BACKEND/GPU validation pending. SDK installation remains an
 explicit prerequisite. Native default is unchanged.
+
+At `fa8945c`, BACKEND 15/15 and WebGPU 5/5 passed; unified launcher
+failed Clang C++23 compilation at two IID_PPV_ARGS macro expansions
+(47684291423, job 146192265810). Latest batch uses the explicit SDK interface
+IIDs without Microsoft language extensions or warning suppressions. Adds a
+unified-host cold/warm replay regression using intentionally invalid Python
+provenance inputs, with a bounded headless synthetic ELF and native CLI.
+Production audit distinguishes provenance-only Python files, optional legacy
+execution (including the explicitly selected Direct Native runner wrapper),
+and native preparation-backed Direct Boot/Game. No native default change.
+Full validation and retail qualification remain pending.
