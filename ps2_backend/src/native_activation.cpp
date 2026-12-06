@@ -1126,8 +1126,10 @@ namespace ps2_backend
             require(catalogue && catalogue->patch.sha256 == selection.sha256 &&
                 digest_regular_file(catalogue->path).sha256 == selection.sha256, "patch source differs");
             const auto preview = preview_selection(*catalogue, selection.groups);
-            const auto writes = select_groups(catalogue->patch, preview.groups);
             const auto data = read_elf_bytes(elf);
+            const auto writes = selection.partition_mixed ?
+                select_groups(partition_mixed_selection(data, catalogue->patch, preview.groups, {}).executable,
+                    preview.groups) : select_groups(catalogue->patch, preview.groups);
             const auto spans = normalize_executable_writes(data, writes);
             require(!spans.empty() && spans.size() <= 4096, "invalid executable patch count");
             const auto meta_hash = digest_regular_file(metadata).sha256;
@@ -1249,6 +1251,10 @@ namespace ps2_backend
                 {"metadata_sha256", meta_hash}, {"patch_sha256", selection.sha256},
                 {"groups", preview.groups}, {"words", rows.size()}, {"plan", plan},
                 {"plan_sha256", plan_hash}, {"projected_elf_sha256", hash_bytes(image)}};
+            if (selection.partition_mixed)
+            {
+                receipt["partition_mixed"] = true;
+            }
             if (!file_data.empty())
             {
                 require(digest_regular_file(data_manifest).sha256 == data_manifest_hash,
@@ -3144,6 +3150,10 @@ namespace ps2_backend
         require(!data_patch || (!persist_discovery && (miss_budget == 0 || orc_bridge)),
             "patched discovery requires ORC and forbids AOT append publication");
         require(!combined_ram || (data_patch && executable_patch), "combined patch requires executable selection");
+        const bool mixed = data_patch && data_patch->partition_mixed;
+        require((!combined_ram || combined_ram->partition_mixed == mixed) &&
+            (!mixed || (replay && combined_ram && orc_bridge && !overlay_patch && !live_groups)),
+            "mixed partition requires restart-only combined Hybrid JIT replay");
         require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
         require(max_dispatches > 0 && (replay || max_dispatches <= 1000000000u) &&
             timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
@@ -3198,8 +3208,50 @@ namespace ps2_backend
             require(catalogue && catalogue->patch.sha256 == data_patch->sha256,
                 "combined catalogue differs");
             auto groups = data_patch->groups;
-            groups.insert(groups.end(), combined_ram->groups.begin(), combined_ram->groups.end());
-            (void)preview_selection(*catalogue, groups);
+            if (mixed)
+            {
+                // The two arms may share names only for genuinely mixed
+                // groups. Validate the full original selection before
+                // normalizing or preparing either arm independently.
+                const auto code_preview = preview_selection(*catalogue, data_patch->groups);
+                const auto ram_preview = preview_selection(*catalogue, combined_ram->groups);
+                std::vector<std::string> shared, pure_ram;
+                for (std::size_t i = 0; i < catalogue->patch.groups.size(); ++i)
+                {
+                    const auto& name = catalogue->patch.groups[i].name;
+                    const bool in_code = std::find(code_preview.groups.begin(), code_preview.groups.end(), name) !=
+                        code_preview.groups.end();
+                    const bool in_ram = std::find(ram_preview.groups.begin(), ram_preview.groups.end(), name) !=
+                        ram_preview.groups.end();
+                    if (!in_code && !in_ram)
+                    {
+                        continue;
+                    }
+                    const auto& kind = catalogue->kinds.at(i);
+                    require((kind == "mixed" && in_code && in_ram) ||
+                        (kind == "executable" && in_code && !in_ram) ||
+                        (kind == "ram" && in_ram && !in_code), "mixed selection arm membership differs");
+                    if (in_code && in_ram)
+                    {
+                        shared.push_back(name);
+                    }
+                    else if (in_ram)
+                    {
+                        pure_ram.push_back(name);
+                        groups.push_back(name);
+                    }
+                }
+                (void)preview_selection(*catalogue, groups);
+                const auto partition = partition_mixed_selection(read_elf_bytes(executable_elf),
+                    catalogue->patch, code_preview.groups, pure_ram);
+                require(!shared.empty() && partition.mixed == shared && !partition.ram.empty(),
+                    "mixed selection coverage differs");
+            }
+            else
+            {
+                groups.insert(groups.end(), combined_ram->groups.begin(), combined_ram->groups.end());
+                (void)preview_selection(*catalogue, groups);
+            }
         }
         const auto ram_patch = combined_ram ?
             prepare_data_patch(executable_elf, metadata, *combined_ram) : t_json(nullptr);
@@ -3213,7 +3265,7 @@ namespace ps2_backend
             replay_plan->patch->ram_toggle_fields : std::vector<std::uint32_t>{};
         if (!scheduled_code.empty() || !scheduled_ram.empty())
         {
-            require(!live_groups && miss_budget == 0 && code && (orc_bridge || overlay_patch),
+            require(!mixed && !live_groups && miss_budget == 0 && code && (orc_bridge || overlay_patch),
                 "scheduled toggles require isolated patch execution without discovery");
         }
         if (live_groups || !scheduled_code.empty())
@@ -3278,7 +3330,7 @@ namespace ps2_backend
                 const auto catalogue = inspect_catalogue(executable_elf, combined_ram->directory);
                 require(catalogue && catalogue->patch.sha256 == combined_ram->sha256,
                     "combined RAM catalogue differs");
-                const auto writes = select_groups(catalogue->patch, combined_ram->groups);
+                const auto writes = select_ram_patch_writes(executable_elf, *catalogue, *combined_ram);
                 const auto projected = dest / "projected/patched.elf";
                 const auto projected_meta = dest / "projected/ir/matched-metadata.json";
                 require(patch.at("projected_elf_sha256") == digest_regular_file(projected).sha256 &&

@@ -13,8 +13,17 @@ namespace ps2_backend
         std::filesystem::path directory;
         std::string sha256;
         std::vector<std::string> groups;
+        // True only for a certified restart-only mixed Hybrid JIT selection.
+        bool partition_mixed{};
         bool operator==(const s_data_patch_selection&) const = default;
     };
+
+    struct s_catalogue;
+
+    // Select only the RAM arm of an authenticated mixed selection. The
+    // caller must authenticate the complete executable/RAM union as well.
+    std::vector<s_patch_write> select_ram_patch_writes(const std::filesystem::path& elf,
+        const s_catalogue& catalogue, const s_data_patch_selection& selection);
 
     // Validate the exact typed RAM writes against a second ELF/ownership map.
     void validate_data_patch_writes(const std::filesystem::path& elf,

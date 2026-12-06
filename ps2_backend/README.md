@@ -992,3 +992,24 @@ initial Sparse AOT live acknowledgement and invalid combinations.
 Mixed groups, retained pairs, unpatched ORC and remaining orchestration
 modes are not changed by this stage. Retail graphical qualification
 remains pending.
+
+
+## B8f-b: restart-only mixed Hybrid JIT groups
+
+Native Full replay accepts mixed groups in Hybrid JIT. The original
+CRC-selected PNACH, full SHA256 and selected names are preserved. The
+existing ELF-map partitioner separates executable and RAM writes in
+catalogue order, checks complete write coverage, rejects overlapping
+selections and requires each mixed name to occur in both arms. The
+backend independently authenticates the executable sparse/ORC inventory
+and timing-1 RAM plan and checks RAM writes against original and
+projected instruction ownership, including on discovery revalidation.
+No synthetic PNACH or source mutation is needed. Mixed groups remain
+restart-only: live controls, scheduled toggles, Sparse AOT and retained
+pair modes are refused. Separate pure executable/RAM groups retain
+their existing control behaviour. The GUI already passes the original
+names and treats mixed groups as restart-only, so no launcher change is
+required. The integration fixture compares both plan byte streams,
+projected ELF digest and architectural guest report against the same
+writes in separate groups, verifies warm reuse and refuses incompatible
+mode/control/overlap combinations. Retail qualification remains pending.

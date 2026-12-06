@@ -3,6 +3,7 @@
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/sha256.h"
 
+#include <algorithm>
 #include <charconv>
 #include <limits>
 #include <set>
@@ -97,6 +98,35 @@ namespace ps2_backend
         }
     }
 
+    std::vector<s_patch_write> select_ram_patch_writes(const std::filesystem::path& elf,
+        const s_catalogue& catalogue, const s_data_patch_selection& selection)
+    {
+        require(catalogue.patch.sha256 == selection.sha256, "RAM patch catalogue differs");
+        const auto preview = preview_selection(catalogue, selection.groups);
+        if (!selection.partition_mixed)
+        {
+            return select_groups(catalogue.patch, preview.groups);
+        }
+        std::vector<std::string> mixed, ram;
+        for (std::size_t i = 0; i < catalogue.patch.groups.size(); ++i)
+        {
+            const auto& group = catalogue.patch.groups[i];
+            if (std::find(preview.groups.begin(), preview.groups.end(), group.name) == preview.groups.end())
+            {
+                continue;
+            }
+            const auto& kind = catalogue.kinds.at(i);
+            require(kind == "mixed" || kind == "ram", "invalid mixed RAM arm");
+            (kind == "mixed" ? mixed : ram).push_back(group.name);
+        }
+        const auto data = read_elf_bytes(elf);
+        require(!mixed.empty() && digest_regular_file(elf).sha256 == catalogue.identity.sha256,
+            "mixed RAM selection identity differs");
+        const auto partition = partition_mixed_selection(data, catalogue.patch, mixed, ram);
+        require(partition.mixed == mixed && !partition.ram.empty(), "mixed RAM partition differs");
+        return partition.ram;
+    }
+
     t_json prepare_data_patch(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const s_data_patch_selection& selection)
     {
@@ -107,7 +137,7 @@ namespace ps2_backend
             digest_regular_file(catalogue->path).sha256 == selection.sha256,
             "CRC-matched patch source differs");
         const auto preview = preview_selection(*catalogue, selection.groups);
-        const auto writes = select_groups(catalogue->patch, preview.groups);
+        const auto writes = select_ram_patch_writes(elf, *catalogue, selection);
         require(!writes.empty() && writes.size() <= 4096, "invalid RAM patch count");
         const auto meta_hash = digest_regular_file(metadata).sha256;
         validate_data_patch_writes(elf, metadata, writes);
@@ -122,9 +152,14 @@ namespace ps2_backend
             digest_regular_file(catalogue->path).sha256 == selection.sha256 &&
             discover_pnach(selection.directory, catalogue->identity.crc) == catalogue->path,
             "RAM patch inputs changed");
-        return t_json{{"schema", "ps2-native-data-patch-v1"}, {"elf_sha256", catalogue->identity.sha256},
+        t_json receipt{{"schema", "ps2-native-data-patch-v1"}, {"elf_sha256", catalogue->identity.sha256},
             {"metadata_sha256", meta_hash}, {"patch_sha256", selection.sha256},
             {"groups", preview.groups}, {"writes", writes.size()}, {"plan", plan},
             {"plan_sha256", hash_text(plan)}};
+        if (selection.partition_mixed)
+        {
+            receipt["partition_mixed"] = true;
+        }
+        return receipt;
     }
 }

@@ -1705,7 +1705,25 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
             replay_patch(name, "hybrid-jit", groups, live=live, budget=budget, toggles=toggles, ok=False)
         replay_patch("bad-patch-key", "hybrid-jit", ["code"], overrides={"catalogue_key": "bad"}, ok=False)
         replay_patch("bad-patch-bridge", "hybrid-jit", ["code"], overrides={"bridge_sha256": "0" * 64}, ok=False)
-        replay_patch("bad-patch-mixed", "hybrid-jit", ["mixed"], ok=False)
+        mixed, mixed_state = replay_patch("replay-mixed", "hybrid-jit", ["mixed"])
+        assert mixed_state["gpr_lo"][16] == 3 and mixed_state["gpr_lo"][3] == 0x12345678
+        assert mixed["replay_plan"]["patch"]["partition_mixed"]
+        assert mixed["code_patch"]["groups"] == ["mixed"] and mixed["code_patch"]["partition_mixed"]
+        assert mixed["data_patch"]["groups"] == ["mixed"] and mixed["data_patch"]["partition_mixed"]
+        assert mixed["code_patch"]["plan"] == hybrid["code_patch"]["plan"]
+        assert mixed["data_patch"]["plan"] == hybrid["data_patch"]["plan"]
+        assert mixed["code_patch"]["projected_elf_sha256"] == hybrid["code_patch"]["projected_elf_sha256"]
+        for field in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status", "gpr_lo"):
+            hybrid_state = json.loads((root / "replay-hybrid/runner-report.json").read_text())
+            assert mixed_state[field] == hybrid_state[field], field
+        mixed_warm, state = replay_patch("replay-mixed-warm", "hybrid-jit", ["mixed"])
+        assert state["gpr_lo"][16] == 3 and state["gpr_lo"][3] == 0x12345678
+        assert mixed_warm["patch_stage_cache"] == {"key": mixed["patch_stage_cache"]["key"], "hit": True}
+        assert mixed_warm["orc_object_cache"] == hybrid["orc_object_cache"]
+        replay_patch("bad-mixed-live", "hybrid-jit", ["mixed"], live=True, ok=False)
+        replay_patch("bad-mixed-toggle", "hybrid-jit", ["mixed"], toggles={"hybrid_data_toggle": "2"}, ok=False)
+        replay_patch("bad-mixed-overlap", "hybrid-jit", ["mixed", "ram"], ok=False)
+        replay_patch("bad-mixed-overlay", "sparse-aot", ["mixed"], ok=False)
         replay_patch("bad-patch-combined-overlay", "sparse-aot", ["code", "ram"], ok=False)
         replay_patch("bad-patch-live-discover", "hybrid-jit", ["code"], live=True, budget=1, ok=False)
         replay_patch("bad-patch-ram-discover", "authenticated", ["ram"], budget=1, ok=False)

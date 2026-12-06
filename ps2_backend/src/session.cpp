@@ -563,7 +563,7 @@ namespace ps2_backend
                 throw std::runtime_error("ELF or PNACH changed; refresh the patch catalogue");
             }
             const auto preview = preview_selection(*catalogue, wanted.groups);
-            std::vector<std::string> code, ram;
+            std::vector<std::string> code, ram, mixed, pure_ram;
             std::optional<std::string> aspect;
             for (std::size_t i = 0; i < catalogue->patch.groups.size(); ++i)
             {
@@ -580,10 +580,17 @@ namespace ps2_backend
                 else if (kind == "ram")
                 {
                     ram.push_back(group.name);
+                    pure_ram.push_back(group.name);
+                }
+                else if (kind == "mixed")
+                {
+                    code.push_back(group.name);
+                    ram.push_back(group.name);
+                    mixed.push_back(group.name);
                 }
                 else
                 {
-                    throw std::runtime_error("mixed native patch groups require separate execution parity");
+                    throw std::runtime_error("unsupported native patch group");
                 }
                 if (const auto item = group.metadata.find("gsaspectratio"); item != group.metadata.end())
                 {
@@ -594,15 +601,29 @@ namespace ps2_backend
                     aspect = item->second;
                 }
             }
+            if (!mixed.empty())
+            {
+                if (wanted.mode != "hybrid-jit" || wanted.live ||
+                    !code_toggle_fields.empty() || !ram_toggle_fields.empty())
+                {
+                    throw std::runtime_error("mixed groups require restart-only Hybrid JIT");
+                }
+                const auto partition = partition_mixed_selection(read_elf_bytes(plan.elf),
+                    catalogue->patch, code, pure_ram);
+                if (partition.mixed != mixed || partition.ram.empty())
+                {
+                    throw std::runtime_error("mixed selection partition differs");
+                }
+            }
             s_native_patch_plan patch;
             patch.catalogue_key = wanted.catalogue_key;
             patch.mode = wanted.mode;
             patch.live = wanted.live;
             patch.executable = !code.empty();
-            patch.primary = {directory, catalogue->patch.sha256, patch.executable ? code : ram};
+            patch.primary = {directory, catalogue->patch.sha256, patch.executable ? code : ram, !mixed.empty()};
             if (patch.executable && !ram.empty())
             {
-                patch.ram = s_data_patch_selection{directory, catalogue->patch.sha256, ram};
+                patch.ram = s_data_patch_selection{directory, catalogue->patch.sha256, ram, !mixed.empty()};
             }
             if (patch.mode == "hybrid-jit" && patch.executable)
             {
@@ -692,6 +713,7 @@ namespace ps2_backend
                 {"groups", selected.primary.groups}, {"ram_groups", selected.ram ?
                     t_json(selected.ram->groups) : t_json::array()},
                 {"executable", selected.executable}, {"overlay", selected.overlay}, {"live", selected.live},
+                {"partition_mixed", selected.primary.partition_mixed},
                 {"bridge", utf8_path(selected.bridge)}, {"bridge_sha256", selected.bridge_sha256},
                 {"code_toggle_fields", selected.code_toggle_fields}, {"ram_toggle_fields", selected.ram_toggle_fields}};
         }
