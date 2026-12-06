@@ -457,7 +457,7 @@ namespace ps2_backend
             check_directory(stage);
             require(digest_regular_file(stage / "promotion.json").sha256 == hash &&
                 digest_regular_file(stage / "reconstruction.json").sha256 ==
-                    transaction.at("receipt_sha256"), "IR promotion evidence differs");
+                    json_text(transaction.at("receipt_sha256")), "IR promotion evidence differs");
             const auto receipt = read_manifest(stage / "reconstruction.json");
             const auto staged_ir = stage / "ir";
             const auto backup = stage / "previous-ir";
