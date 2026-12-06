@@ -2423,6 +2423,47 @@ def captured_iop(cli, recomp, compiler, runner, bridge):
         bad = root / "bad"
         denied = subprocess.run([str(x) for x in [*command[:-1], bad]], capture_output=True)
         assert denied.returncode != 0 and not bad.exists()
+        (capture / "one.bin").write_bytes(before["one.bin"])
+
+        # The real replay handler uses the same builder after a completed
+        # stopped guest session. Preseed captured linked text to isolate
+        # orchestration from retail IRX loading (covered by the runtime).
+        disc = root / "disc"
+        disc.mkdir()
+        make_vsync_elf(disc / "GAME.ELF", 1)
+        (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:/GAME.ELF;1\n", encoding="ascii")
+        auto_out = root / "automatic-aot"
+        settings = root / "settings.json"
+        config = {"discard_card_writes": True, "runtime": {
+            "session_mode": "Full replay", "window": "0", "snapshot": "0",
+            "numeric_max_replay_dispatches": "16", "numeric_boot_timeout_seconds": "120",
+            "runtime_iop_aot_enabled": "1", "runtime_iop_capture_enabled": "1",
+            "runtime_iop_aot": str(auto_out / "modules"), "runtime_iop_capture": str(capture)}}
+        settings.write_text(json.dumps(config), encoding="utf-8")
+        session = root / "bootstrap-session"
+        launch = [cli, "run-disc-session", root, disc, recomp, ROOT / "r5900", ROOT / "tools_r5900",
+                  compiler, 0, 2, runner, digest(runner), session, settings, 0]
+        first = json.loads(run(launch))
+        bootstrap = first["iop_bootstrap"]
+        assert bootstrap["status"] == "published" and bootstrap["build"]["complete"], bootstrap
+        assert json.loads((session / "iop-bootstrap.json").read_text()) == bootstrap
+        assert "PS2_IOP_AOT" not in first["session"]["runner_environment"]
+        assert "PS2_IOP_AOT_BUILD_OUT" not in first["session"]["runner_environment"]
+        launch[12] = root / "warm-session"
+        warm = json.loads(run(launch))
+        assert "iop_bootstrap" not in warm
+        assert Path(warm["session"]["runner_environment"]["PS2_IOP_AOT"]) == auto_out / "modules"
+        assert first["session"]["exit_code"] == warm["session"]["exit_code"]
+        # Missing captures are a non-fatal bootstrap failure, not a change
+        # to the completed guest's result or a partially published library.
+        config["runtime"]["runtime_iop_capture"] = str(root / "empty-capture")
+        config["runtime"]["runtime_iop_aot"] = str(root / "empty-aot/modules")
+        settings.write_text(json.dumps(config), encoding="utf-8")
+        launch[12] = root / "empty-session"
+        empty = json.loads(run(launch))
+        assert empty["iop_bootstrap"]["status"] == "failed"
+        assert empty["session"]["exit_code"] == first["session"]["exit_code"]
+        assert not (root / "empty-aot/modules").exists()
 
 
 FIXTURES = {

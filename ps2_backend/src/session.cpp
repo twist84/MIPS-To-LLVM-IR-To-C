@@ -595,9 +595,30 @@ namespace ps2_backend
         {
             throw std::runtime_error("unexpected unpatched ORC bridge");
         }
-        if (env.contains("PS2_IOP_AOT_BUILD_OUT"))
+        if (const auto build = env.find("PS2_IOP_AOT_BUILD_OUT"); build != env.end())
         {
-            throw std::runtime_error("native replay does not yet build captured IOP modules");
+            plan.iop_build_out = from_utf8(build->second);
+            env.erase(build);
+            const auto capture = from_utf8(env.at("PS2_IOP_AOT_CAPTURE"));
+            const auto layout = inspect_game_layout(root, plan.elf);
+            const auto inside = [](const std::filesystem::path& parent, const std::filesystem::path& child)
+            {
+                const auto relative = child.lexically_relative(parent);
+                return !relative.empty() && *relative.begin() != "..";
+            };
+            const auto overlaps = [&](const std::filesystem::path& path)
+            {
+                return inside(path, plan.iop_build_out) || inside(plan.iop_build_out, path);
+            };
+            const auto modules = plan.iop_build_out / "modules";
+            if (overlaps(capture) || overlaps(plan.disc) || overlaps(layout.ee) ||
+                overlaps(dest) || overlaps(root / "r5900") || overlaps(root / "tools_r5900") ||
+                (std::filesystem::exists(modules) &&
+                    (!std::filesystem::is_directory(modules) || !std::filesystem::is_empty(modules))) ||
+                std::filesystem::is_symlink(std::filesystem::symlink_status(modules)))
+            {
+                throw std::runtime_error("unsafe native IOP bootstrap destination");
+            }
         }
         const auto consume_number = [&](const char* key, std::uint32_t fallback, std::uint32_t maximum)
         {
@@ -851,6 +872,7 @@ namespace ps2_backend
         return t_json{{"disc", utf8_path(plan.disc)}, {"elf", utf8_path(plan.elf)}, {"patch", patch},
             {"orc_bridge", utf8_path(plan.orc_bridge)}, {"orc_bridge_sha256", plan.orc_bridge_sha256},
             {"arguments", plan.arguments}, {"environment", plan.environment},
+            {"iop_build_out", utf8_path(plan.iop_build_out)},
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
             {"timeout_ms", plan.timeout_ms}, {"quick_probe", plan.quick_probe},
             {"probe_miss_limit", plan.probe_miss_limit}, {"probe_passes", plan.probe_passes},

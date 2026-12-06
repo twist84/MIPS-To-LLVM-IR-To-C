@@ -182,6 +182,17 @@ def main():
             assert custom["max_dispatches"] == 19 and custom["timeout_ms"] == 3000
             assert custom["probe_miss_limit"] == 5 and custom["probe_passes"] == 2
             assert all(key.startswith(("PS2_", "EE_WEBGPU_")) for key in custom["environment"])
+            bootstrap = native_plan("Full replay", {"runtime_iop_aot_enabled": "1",
+                "runtime_iop_capture_enabled": "1", "runtime_iop_aot": str(root / "native-aot/modules"),
+                "runtime_iop_capture": str(root / "native-capture")})
+            assert Path(bootstrap["iop_build_out"]) == root / "native-aot"
+            assert "PS2_IOP_AOT_BUILD_OUT" not in bootstrap["environment"]
+            assert "PS2_IOP_AOT" not in bootstrap["environment"]
+            assert Path(bootstrap["environment"]["PS2_IOP_AOT_CAPTURE"]) == root / "native-capture"
+            assert not (root / "native-aot").exists() and not (root / "native-capture").exists()
+            native_plan("Full replay", {"runtime_iop_aot_enabled": "1",
+                "runtime_iop_capture_enabled": "1", "runtime_iop_aot": str(root / "unsafe/modules"),
+                "runtime_iop_capture": str(root / "unsafe/capture")}, ok=False)
             native_plan("Quick probe", outer={"parent_hwnd": 12345}, ok=False)
             native_plan("Quick probe", outer={"patch": {}}, ok=False)
             native_plan("Quick probe", {"unpatched_orc": "1"}, ok=False)

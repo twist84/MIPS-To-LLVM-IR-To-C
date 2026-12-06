@@ -1489,3 +1489,13 @@ The new SDK integration fixture compares actual translated execution and
 module descriptors against Clang O2 using the existing IOP recompiler.
 Automatic post-session bootstrap is the next step. Experimental split/chain
 IOP and LLVM-to-C modes remain development-only.
+
+The typed replay planner consumes the legacy build-out marker itself; it is
+never forwarded into the guest environment. When IOP AOT and capture are both
+enabled and the selected modules directory is empty or absent, the supervisor
+preflights the sibling iop_recomp, runs the guest normally, and after a valid
+stopped report invokes the native builder. It retains captures and records a
+separate iop-bootstrap.json result without changing the completed guest exit
+status when building fails. A subsequent launch selects the published
+modules via the existing runtime path. Matched replay/recovery do not build.
+The existing runtime FNV admission and interpreter fallback remain unchanged.

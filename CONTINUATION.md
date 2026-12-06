@@ -77,8 +77,10 @@ Latest implementation batches (2026-12-06):
   command-line replay adapter/batch entry point; Linux standalone and LLVM
   build passed on run 47670142671, integration pending at the next checkpoint.
 - `dc5a183`: IOP capture naming and identity inventory; full BACKEND/GPU passed.
-- Latest batch: explicit native captured IOP module compilation and immutable
-  bootstrap publication, real lifter/LLVM/ABI differential fixture; CI pending.
+- `de69ef2`: explicit native captured IOP module compilation and immutable
+  bootstrap publication, real lifter/LLVM/ABI differential fixture; CI initiated.
+- Latest batch: typed automatic IOP bootstrap after a valid guest stop;
+  preserve guest exit and record independent build failure, CI pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -114,7 +116,7 @@ See PR #205 comments for subsequent checkpoints.
 | B9a: native startup and command-line replay entry point | Passed |
 | B9b1: verified IOP capture inventory and naming | Passed |
 | B9b2a: native captured IOP module build/publication | Implemented, CI pending |
-| B9b2b: post-session bootstrap | Next |
+| B9b2b: post-session bootstrap | Implemented, CI pending |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 

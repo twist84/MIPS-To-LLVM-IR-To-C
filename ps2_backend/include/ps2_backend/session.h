@@ -69,7 +69,7 @@ namespace ps2_backend
 
     struct s_native_replay_plan
     {
-        std::filesystem::path disc, elf, orc_bridge;
+        std::filesystem::path disc, elf, orc_bridge, iop_build_out;
         std::string orc_bridge_sha256;
         std::vector<std::string> arguments;
         t_options environment;

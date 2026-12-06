@@ -200,6 +200,21 @@ namespace
                     throw std::runtime_error("native patched discovery requires Hybrid JIT without live or scheduled group control");
                 }
                 const auto emitter = std::filesystem::canonical(argv[0]);
+                std::filesystem::path iop_lifter;
+                std::string iop_lifter_hash;
+                if (!plan.iop_build_out.empty())
+                {
+#ifdef _WIN32
+                    constexpr const char* iop_name = "iop_recomp.exe";
+#else
+                    constexpr const char* iop_name = "iop_recomp";
+#endif
+                    // The capture builder must come from the same selected
+                    // native host build as the EE recompiler.
+                    iop_lifter = std::filesystem::canonical(
+                        std::filesystem::canonical(argv[4]).parent_path() / iop_name);
+                    iop_lifter_hash = ps2_backend::digest_regular_file(iop_lifter).sha256;
+                }
                 if (plan.recover)
                 {
                     const auto dest = std::filesystem::absolute(argv[12]).lexically_normal();
@@ -428,6 +443,64 @@ namespace
                         std::cout << "Native backend: Quick probe expansion pass limit reached" << std::endl;
                     }
                 }
+                ps2_backend::t_json iop_bootstrap = nullptr;
+                if (!plan.iop_build_out.empty())
+                {
+                    const auto code = ps2_backend::json_unsigned(result.at("exit_code"));
+                    const auto& report = result.at("report");
+                    iop_bootstrap = ps2_backend::t_json{{"schema", "ps2-native-iop-bootstrap-v1"},
+                        {"exit_code", code}, {"build", nullptr}, {"status", "skipped"},
+                        {"error", ""}};
+                    if (!ps2_backend::json_boolean(result.at("timed_out")) &&
+                        (code == 0 || code == 3 || code == 4) && !report.is_null())
+                    {
+                        try
+                        {
+                            if (ps2_backend::digest_regular_file(iop_lifter).sha256 != iop_lifter_hash)
+                            {
+                                throw std::runtime_error("IOP recompiler changed during guest replay");
+                            }
+                            if (ps2_backend::plan_native_replay(replay, session_root) != plan)
+                            {
+                                throw std::runtime_error("IOP bootstrap plan changed during guest replay");
+                            }
+                            const auto& capture = plan.environment.at("PS2_IOP_AOT_CAPTURE");
+                            const auto capture_path = std::filesystem::path(std::u8string(
+                                reinterpret_cast<const char8_t*>(capture.data()), capture.size()));
+                            if (stream_output)
+                            {
+                                std::cout << "Native backend: Building captured IOP modules after guest exit" << std::endl;
+                            }
+                            iop_bootstrap["build"] = ps2_backend::build_native_iop(capture_path,
+                                iop_lifter, argv[7], plan.iop_build_out, stream_output);
+                            iop_bootstrap["status"] = "published";
+                        }
+                        catch (const std::exception& error)
+                        {
+                            // Match the legacy bootstrap policy: preserve the
+                            // stopped guest result; retain captures for retry.
+                            iop_bootstrap["status"] = "failed";
+                            iop_bootstrap["error"] = error.what();
+                            std::cerr << "Native backend: IOP bootstrap failed; captures retained: "
+                                << error.what() << '\n';
+                        }
+                    }
+                    const auto final = session_root / "iop-bootstrap.json";
+                    const auto pending = session_root / "iop-bootstrap.json.tmp";
+                    if (std::filesystem::exists(final) || std::filesystem::is_symlink(std::filesystem::symlink_status(final)) ||
+                        std::filesystem::exists(pending) || std::filesystem::is_symlink(std::filesystem::symlink_status(pending)))
+                    {
+                        throw std::runtime_error("IOP bootstrap evidence already exists");
+                    }
+                    std::ofstream output(pending, std::ios::binary);
+                    output << iop_bootstrap.dump(2) << '\n';
+                    output.close();
+                    if (!output)
+                    {
+                        throw std::runtime_error("IOP bootstrap evidence write failed");
+                    }
+                    std::filesystem::rename(pending, final);
+                }
                 if (stream_output)
                 {
                     // Machine-readable session receipt remains on disk.
@@ -438,6 +511,10 @@ namespace
                     return timed_out || code > 255u || !std::cout ? 1 : static_cast<int>(code);
                 }
                 auto response = ps2_backend::t_json{{"preparation", prepared}, {"session", result}};
+                if (!iop_bootstrap.is_null())
+                {
+                    response["iop_bootstrap"] = iop_bootstrap;
+                }
                 if (automatic)
                 {
                     response["automatic_selection"] = replay.session.runtime.at("session_mode");
