@@ -1846,7 +1846,7 @@ namespace ps2_backend
         std::vector<s_live_owner> read_live_owners(const std::filesystem::path& stage, const t_json& admission)
         {
             const auto inventory = stage / "inventory.txt";
-            require(digest_regular_file(inventory).sha256 == admission.at("inventory_sha256"),
+            require(digest_regular_file(inventory).sha256 == json_text(admission.at("inventory_sha256")),
                 "live group inventory differs");
             std::ifstream input(inventory, std::ios::binary);
             std::string magic, trailing;
@@ -1930,7 +1930,7 @@ namespace ps2_backend
                 owners.push_back(std::move(owner));
             }
             require(!(input >> trailing) && !input.bad() && consumed == plans.size() &&
-                digest_regular_file(inventory).sha256 == admission.at("inventory_sha256"),
+                digest_regular_file(inventory).sha256 == json_text(admission.at("inventory_sha256")),
                 "live group inventory changed");
             return owners;
         }
@@ -1943,7 +1943,7 @@ namespace ps2_backend
             const auto catalogue = inspect_catalogue(elf, selection.directory);
             require(catalogue && catalogue->patch.sha256 == selection.sha256, "live group catalogue differs");
             const auto data = read_elf_bytes(elf);
-            require(hash_bytes(data) == code.receipt.at("elf_sha256"), "live group original ELF differs");
+            require(hash_bytes(data) == json_text(code.receipt.at("elf_sha256")), "live group original ELF differs");
             std::map<std::string, std::set<std::uint32_t>> per_group;
             std::map<std::uint32_t, std::set<std::string>> word_groups;
             std::map<std::string, std::string> reasons;
