@@ -2004,10 +2004,9 @@ namespace
                     m_status = "Disc or PNACH directory changed; refresh patches.";
                     return;
                 }
-                if (!m_saved_groups.empty() && (m_patch_mode == 3 || (m_patch_mode == 2 && m_prepare_missing) ||
-                    (m_patch_mode != 0 && m_discovery != 0)))
+                if (!m_saved_groups.empty() && (m_patch_mode == 3 || (m_patch_mode != 0 && m_discovery != 0)))
                 {
-                    m_status = "Native patches require Hybrid JIT or Sparse AOT/RAM-only with zero discovery; retained pairs require legacy.";
+                    m_status = "Native patches require Hybrid JIT or Sparse AOT/Authenticated with zero discovery; retained optimized pairs require legacy.";
                     return;
                 }
                 start_session({}, runtime_enabled("window"), false, true);
@@ -2184,6 +2183,14 @@ namespace
                 ps2_backend::t_json patch{{"directory", path_utf8(absolute(m_patch))},
                     {"catalogue_key", m_catalogue.key}, {"mode", patch_modes[m_patch_mode]},
                     {"groups", m_saved_groups}, {"live", live_eligible()}};
+                if (m_patch_mode == 2 && m_prepare_missing)
+                {
+                    patch["prepare_missing"] = true;
+                }
+                if (m_patch_mode == 2)
+                {
+                    settings["discard_card_writes"] = true;
+                }
                 if (m_patch_mode == 0)
                 {
                     const auto bridge = absolute(m_bridge);

@@ -1705,6 +1705,33 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
             replay_patch(name, "hybrid-jit", groups, live=live, budget=budget, toggles=toggles, ok=False)
         replay_patch("bad-patch-key", "hybrid-jit", ["code"], overrides={"catalogue_key": "bad"}, ok=False)
         replay_patch("bad-patch-bridge", "hybrid-jit", ["code"], overrides={"bridge_sha256": "0" * 64}, ok=False)
+        replay_patch("full-pair-missing", "authenticated", ["code"], ok=False)
+        full, state = replay_patch("full-pair-cold", "authenticated", ["code", "ram"],
+                                   overrides={"prepare_missing": True})
+        assert state["gpr_lo"][16] == 3 and state["gpr_lo"][3] == 0x12345678
+        assert not full["patch_stage_cache"]["hit"] and not full["projected_link"]["sparse_lowering"]
+        assert full["projected_link"]["total_functions"] == full["projected_link"]["linked_functions"]
+        assert full["projected_link"]["admission"] is None
+        assert full["code_patch"]["plan"] == hybrid["code_patch"]["plan"]
+        assert full["data_patch"]["plan"] == hybrid["data_patch"]["plan"]
+        warm_full, state = replay_patch("full-pair-warm", "authenticated", ["code", "ram"])
+        assert state["gpr_lo"][16] == 3 and state["gpr_lo"][3] == 0x12345678
+        assert warm_full["patch_stage_cache"] == {"key": full["patch_stage_cache"]["key"], "hit": True}
+        assert warm_full["projected_link"]["library_sha256"] == full["projected_link"]["library_sha256"]
+        assert not (root / "full-pair-warm/projected/recompiler.log").exists()
+        full_stage = cache / "patch-full-stages" / full["patch_stage_cache"]["key"][:32]
+        manifest = json.loads((full_stage / "manifest.json").read_text())
+        assert manifest["schema"] == "ps2-native-full-stage-cache-v1"
+        lib = full_stage / manifest["receipt"]["library"]
+        saved_lib = lib.read_bytes()
+        try:
+            lib.write_bytes(saved_lib + b"corrupt")
+            replay_patch("full-pair-corrupt", "authenticated", ["code", "ram"],
+                         overrides={"prepare_missing": True}, ok=False)
+        finally:
+            lib.write_bytes(saved_lib)
+        replay_patch("full-pair-live", "authenticated", ["code"], live=True, ok=False)
+        replay_patch("full-pair-discovery", "authenticated", ["code"], budget=1, ok=False)
         mixed, mixed_state = replay_patch("replay-mixed", "hybrid-jit", ["mixed"])
         assert mixed_state["gpr_lo"][16] == 3 and mixed_state["gpr_lo"][3] == 0x12345678
         assert mixed["replay_plan"]["patch"]["partition_mixed"]

@@ -35,7 +35,7 @@ namespace ps2_backend
         std::filesystem::path directory, bridge;
         std::string catalogue_key, mode, bridge_sha256;
         std::vector<std::string> groups;
-        bool live{};
+        bool live{}, prepare_missing{};
     };
 
     struct s_native_patch_plan
@@ -44,7 +44,7 @@ namespace ps2_backend
         std::optional<s_data_patch_selection> ram;
         std::filesystem::path bridge;
         std::string bridge_sha256, catalogue_key, mode;
-        bool executable{}, overlay{}, live{};
+        bool executable{}, overlay{}, live{}, prepare_missing{};
         std::vector<std::uint32_t> code_toggle_fields, ram_toggle_fields;
         bool operator==(const s_native_patch_plan&) const = default;
     };

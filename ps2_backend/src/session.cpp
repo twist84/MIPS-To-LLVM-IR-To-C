@@ -374,6 +374,10 @@ namespace ps2_backend
                     {
                         patch.live = json_boolean(raw);
                     }
+                    else if (name == "prepare_missing")
+                    {
+                        patch.prepare_missing = json_boolean(raw);
+                    }
                     else
                     {
                         throw std::runtime_error("unknown native patch setting: " + name);
@@ -619,6 +623,7 @@ namespace ps2_backend
             patch.catalogue_key = wanted.catalogue_key;
             patch.mode = wanted.mode;
             patch.live = wanted.live;
+            patch.prepare_missing = wanted.prepare_missing;
             patch.executable = !code.empty();
             patch.primary = {directory, catalogue->patch.sha256, patch.executable ? code : ram, !mixed.empty()};
             if (patch.executable && !ram.empty())
@@ -642,9 +647,13 @@ namespace ps2_backend
             {
                 patch.overlay = true;
             }
-            else if (patch.mode != "authenticated" || patch.executable)
+            else if (patch.mode != "authenticated")
             {
-                throw std::runtime_error("native patch mode requires Hybrid JIT, executable-only Sparse AOT or authenticated RAM-only");
+                throw std::runtime_error("native patch mode requires Hybrid JIT, executable-only Sparse AOT or Authenticated");
+            }
+            if (patch.prepare_missing && (patch.mode != "authenticated" || !patch.executable))
+            {
+                throw std::runtime_error("prepare_missing requires an authenticated executable selection");
             }
             if ((patch.bridge.empty() && (!wanted.bridge.empty() || !wanted.bridge_sha256.empty() ||
                 (patch.live && !patch.overlay))) ||
@@ -713,7 +722,7 @@ namespace ps2_backend
                 {"groups", selected.primary.groups}, {"ram_groups", selected.ram ?
                     t_json(selected.ram->groups) : t_json::array()},
                 {"executable", selected.executable}, {"overlay", selected.overlay}, {"live", selected.live},
-                {"partition_mixed", selected.primary.partition_mixed},
+                {"partition_mixed", selected.primary.partition_mixed}, {"prepare_missing", selected.prepare_missing},
                 {"bridge", utf8_path(selected.bridge)}, {"bridge_sha256", selected.bridge_sha256},
                 {"code_toggle_fields", selected.code_toggle_fields}, {"ram_toggle_fields", selected.ram_toggle_fields}};
         }

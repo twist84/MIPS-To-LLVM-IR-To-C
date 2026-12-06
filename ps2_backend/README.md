@@ -1013,3 +1013,30 @@ required. The integration fixture compares both plan byte streams,
 projected ELF digest and architectural guest report against the same
 writes in separate groups, verifies warm reuse and refuses incompatible
 mode/control/overlap combinations. Retail qualification remains pending.
+
+
+## B8g-a: native authenticated full projected pair
+
+Authenticated native Full replay accepts executable-only or separate
+executable/RAM selections using the existing full-library VSync runner
+protocol. Timing-1 same-ownership executable changes only; boot and
+structural changes remain Hybrid JIT/Sparse AOT. A missing native full
+pair requires explicit prepare_missing=true (the launcher's existing
+Prepare missing pair option). Full projected lowering independently
+checks every original instruction/dispatch owner and emits a complete
+library using the original immutable SDK generation's object/runtime
+reuse. The authenticated original generation stays unchanged.
+A separate patch-full-stages namespace binds the exact original
+selection, code projection, runner, compiler/emitter/recompiler and
+policy hashes. It stores the full projected library, ELF and metadata,
+batch/link receipts and full SHA256 manifest, not a second original
+library or a complete reusable object generation. Warm launches restore
+only those private launch inputs and recheck all owners and identities;
+corrupt existing entries refuse even when prepare_missing is enabled.
+The RAM arm is authenticated independently on each launch. No live or
+scheduled controls or discovery for this mode. The GUI retains discard
+writes for Authenticated launches. This is the native equivalent, not
+an importer of historical Python runtime-pair-* or retained PGO pairs;
+those paths remain legacy. Regression tests exercise explicit missing
+pair refusal, cold combined execution, warm reuse without recompilation,
+and tampered-cache refusal. Retail qualification remains pending.

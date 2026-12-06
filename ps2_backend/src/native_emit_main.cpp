@@ -134,7 +134,7 @@ namespace
                     argv[12], plan.max_dispatches, plan.timeout_ms, budget, workers, false,
                     patch ? std::optional<ps2_backend::s_data_patch_selection>(patch->primary) : std::nullopt,
                     patch && patch->executable, patch ? patch->ram : std::nullopt,
-                    patch && patch->executable, patch && patch->overlay, bridge,
+                    patch && patch->executable && patch->mode != "authenticated", patch && patch->overlay, bridge,
                     patch && patch->live, {}, replay, stream_output);
                 if (stream_output)
                 {

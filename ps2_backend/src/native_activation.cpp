@@ -2334,7 +2334,7 @@ namespace ps2_backend
         // the three known library fields into a fresh private directory.
         t_json patch_stage_receipt(t_json receipt, const std::filesystem::path& folder, bool restore)
         {
-            if (json_boolean(receipt.at("overlay")))
+            if (!json_boolean(receipt.at("jit")))
             {
                 const std::string extension = patch_library_extension();
                 const auto convert = [&](t_json& value, const std::string& relative)
@@ -2354,11 +2354,14 @@ namespace ps2_backend
                     value = restore ? utf8(path) : relative;
                 };
                 convert(receipt.at("library"), "link/game" + extension);
-                auto& admission = receipt.at("admission");
-                convert(admission.at("library"), "native-overlay/projected" + extension);
-                if (admission.contains("original_library"))
+                if (json_boolean(receipt.at("overlay")))
                 {
-                    convert(admission.at("original_library"), "native-overlay/original" + extension);
+                    auto& admission = receipt.at("admission");
+                    convert(admission.at("library"), "native-overlay/projected" + extension);
+                    if (admission.contains("original_library"))
+                    {
+                        convert(admission.at("original_library"), "native-overlay/original" + extension);
+                    }
                 }
             }
             return receipt;
@@ -2373,6 +2376,52 @@ namespace ps2_backend
             require_patch_cache_directory(folder);
             const bool overlay = json_boolean(receipt.at("overlay"));
             const auto lowered = json_unsigned(receipt.at("lowered_functions"));
+            if (inputs.at("schema") == "ps2-native-full-stage-inputs-v1")
+            {
+                require(!overlay && !json_boolean(receipt.at("jit")) &&
+                    !json_boolean(receipt.at("sparse_lowering")) && receipt.at("admission").is_null() &&
+                    lowered > 0 && receipt.at("total_functions") == lowered &&
+                    receipt.at("linked_functions") == lowered, "invalid full patch receipt");
+                const auto library = std::string("link/game") + patch_library_extension();
+                require(receipt.at("library") == library, "invalid full patch library path");
+                t_json result = t_json::object();
+                const auto add = [&](const std::string& name, const t_json& expected)
+                {
+                    const auto path = folder / from_utf8(name);
+                    require_patch_cache_directory(path.parent_path());
+                    const auto digest = digest_regular_file(path);
+                    require(digest.size > 0 && expected == digest.sha256, "full patch stage file differs");
+                    result[name] = t_json{{"sha256", digest.sha256}, {"size", digest.size}};
+                };
+                add("patched.elf", inputs.at("patch").at("projected_elf_sha256"));
+                add("ir/matched-metadata.json", receipt.at("metadata_sha256"));
+                add("batch/native-batch.json", receipt.at("batch_sha256"));
+                add("link/native-link.json", receipt.at("link_sha256"));
+                add(library, receipt.at("library_sha256"));
+                const auto meta = read_manifest(folder / "ir/matched-metadata.json");
+                const auto batch = read_manifest(folder / "batch/native-batch.json");
+                const auto link = read_manifest(folder / "link/native-link.json");
+                require(json_unsigned(meta.at("function_count")) == lowered &&
+                    json_array(meta.at("functions")).size() == lowered &&
+                    batch.at("schema") == "ps2-native-batch-v1" && json_boolean(batch.at("complete")) &&
+                    !json_boolean(batch.at("runtime_launch_allowed")) &&
+                    json_array(batch.at("modules")).size() == lowered &&
+                    link.at("schema") == "ps2-experimental-data-link-v2" && json_boolean(link.at("complete")) &&
+                    !json_boolean(link.at("runtime_launch_allowed")) &&
+                    link.at("metadata_sha256") == receipt.at("metadata_sha256") &&
+                    link.at("batch_sha256") == receipt.at("batch_sha256") &&
+                    link.at("library") == std::string("game") + patch_library_extension() &&
+                    link.at("library_sha256") == receipt.at("library_sha256") &&
+                    link.at("library_size") == receipt.at("library_size") &&
+                    result.at(library).at("size") == receipt.at("library_size") &&
+                    json_unsigned(link.at("function_count")) == lowered &&
+                    link.at("compiler_sha256") == inputs.at("compiler") &&
+                    link.at("target") == batch.at("identity").at("target") &&
+                    batch.at("identity").at("emitter_sha256") == inputs.at("emitter") &&
+                    batch.at("identity").at("profile") == inputs.at("selection").at("pointer").at("profile"),
+                    "full patch stage provenance differs");
+                return result;
+            }
             require(json_boolean(receipt.at("sparse_lowering")) &&
                 json_boolean(receipt.at("jit")) != overlay &&
                 (overlay ? inputs.at("schema") == "ps2-native-aot-stage-inputs-v1" :
@@ -2501,6 +2550,17 @@ namespace ps2_backend
             }
         }
 
+        const char* patch_stage_schema(const t_json& inputs)
+        {
+            const auto& schema = inputs.at("schema");
+            if (schema == "ps2-native-full-stage-inputs-v1")
+            {
+                return "ps2-native-full-stage-cache-v1";
+            }
+            return schema == "ps2-native-aot-stage-inputs-v1" ?
+                "ps2-native-aot-stage-cache-v1" : "ps2-native-orc-stage-cache-v1";
+        }
+
         std::optional<t_json> restore_patch_stage(const std::filesystem::path& cache,
             const std::filesystem::path& target, const t_json& inputs)
         {
@@ -2513,8 +2573,7 @@ namespace ps2_backend
             const auto marker = cache / "manifest.json";
             const auto digest = digest_regular_file(marker);
             const auto manifest = read_manifest(marker);
-            const auto schema = inputs.at("schema") == "ps2-native-aot-stage-inputs-v1" ?
-                "ps2-native-aot-stage-cache-v1" : "ps2-native-orc-stage-cache-v1";
+            const auto schema = patch_stage_schema(inputs);
             require(manifest.at("schema") == schema &&
                 manifest.at("inputs") == inputs && manifest.at("key") == patch_cache_key(inputs) &&
                 utf8(cache.filename()) == patch_stage_locator(inputs), "patch stage cache identity differs");
@@ -2547,8 +2606,7 @@ namespace ps2_backend
                 require(patch_stage_files(candidate, inputs, receipt) == files &&
                     patch_stage_files(source, inputs, receipt) == files,
                     "patch stage changed during publication");
-                const auto schema = json_boolean(receipt.at("overlay")) ?
-                    "ps2-native-aot-stage-cache-v1" : "ps2-native-orc-stage-cache-v1";
+                const auto schema = patch_stage_schema(inputs);
                 const t_json manifest{{"schema", schema},
                     {"key", patch_cache_key(inputs)}, {"inputs", inputs}, {"receipt", receipt}, {"files", files}};
                 std::ofstream output(candidate / "manifest.json", std::ios::binary);
@@ -3187,7 +3245,8 @@ namespace ps2_backend
             if (selected)
             {
                 require(data_patch && *data_patch == selected->primary && combined_ram == selected->ram &&
-                    executable_patch == selected->executable && sparse_patch == selected->executable &&
+                    executable_patch == selected->executable &&
+                    sparse_patch == (selected->executable && selected->mode != "authenticated") &&
                     overlay_patch == selected->overlay && live_groups == selected->live &&
                     (orc_bridge ? (bridge == selected->bridge && orc_bridge->sha256 == selected->bridge_sha256) :
                         selected->bridge.empty()), "native replay patch plan differs");
@@ -3198,6 +3257,8 @@ namespace ps2_backend
                     !overlay_patch && !orc_bridge && !live_groups, "unexpected native replay patch");
             }
         }
+        const bool full_stage = replay_plan && replay_plan->patch &&
+            replay_plan->patch->mode == "authenticated" && executable_patch;
         require(!executable_patch || data_patch.has_value(), "missing executable patch selection");
         if (combined_ram)
         {
@@ -3374,14 +3435,15 @@ namespace ps2_backend
                         {"recompiler", digest_regular_file(recompiler).sha256},
                         {"backend", digest_regular_file(emitter).sha256}};
                 }
-                if (orc_bridge || overlay_patch)
+                if (orc_bridge || overlay_patch || full_stage)
                 {
-                    const auto stage_root = cache / (overlay_patch ? "patch-aot-stages" : "patch-orc-stages");
+                    const auto stage_root = cache / (full_stage ? "patch-full-stages" :
+                        overlay_patch ? "patch-aot-stages" : "patch-orc-stages");
                     std::filesystem::create_directory(stage_root);
                     require_patch_cache_directory(stage_root);
                     const auto policy = tools.parent_path() / "common";
-                    stage_inputs = t_json{{"schema", overlay_patch ?
-                        "ps2-native-aot-stage-inputs-v1" : "ps2-native-orc-stage-inputs-v1"},
+                    stage_inputs = t_json{{"schema", full_stage ? "ps2-native-full-stage-inputs-v1" :
+                        overlay_patch ? "ps2-native-aot-stage-inputs-v1" : "ps2-native-orc-stage-inputs-v1"},
                         {"patch", patch}, {"selection", selection}, {"recompiler", digest_regular_file(recompiler).sha256},
                         {"emitter", digest_regular_file(emitter).sha256},
                         {"compiler", digest_regular_file(std::filesystem::canonical(compiler)).sha256},
@@ -3398,6 +3460,8 @@ namespace ps2_backend
                 }
                 if (!stage_cache_hit)
                 {
+                    require(!full_stage || replay_plan->patch->prepare_missing,
+                        "no native authenticated full pair; enable Prepare missing pair");
                     projected_link = link_code_patch(*code, executable_elf, metadata, recompiler, source, compiler, emitter,
                         base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value(),
                         raw_cache.root.empty() ? nullptr : &raw_cache);
@@ -3408,6 +3472,24 @@ namespace ps2_backend
                         overlay_patch || orc_bridge.has_value(), orc_bridge.has_value(),
                         overlay_patch || orc_bridge.has_value()).receipt == patch,
                     "original or projected patch inputs changed");
+                if (full_stage)
+                {
+                    const auto original = read_manifest(metadata);
+                    const auto projected = read_manifest(dest / "projected/ir/matched-metadata.json");
+                    const auto& before = json_array(original.at("functions"));
+                    const auto& after = json_array(projected.at("functions"));
+                    require(before.size() == after.size() && original.at("entry_point") == projected.at("entry_point"),
+                        "full pair ownership count differs");
+                    for (std::size_t i = 0; i < before.size(); ++i)
+                    {
+                        for (const char* key : {"vaddr", "host_symbol", "block_pcs", "owned_instruction_pcs", "insn_count"})
+                        {
+                            require(before[i].at(key) == after[i].at(key), "full pair ownership differs");
+                        }
+                    }
+                    (void)patch_stage_files(dest / "projected", stage_inputs,
+                        patch_stage_receipt(projected_link, dest / "projected", false));
+                }
                 if (overlay_patch || orc_bridge)
                 {
                     request.arguments.push_back("--patch-vsync-jit=" + utf8(dest / "projected/admission"));
@@ -4124,7 +4206,7 @@ namespace ps2_backend
             require(digest_regular_file(marker).sha256 == object_cache_marker_hash &&
                 read_manifest(marker) == object_cache_identity, "ORC object cache namespace changed");
         }
-        if (orc_bridge || overlay_patch)
+        if (orc_bridge || overlay_patch || full_stage)
         {
             const auto policy = tools.parent_path() / "common";
             require(stage_inputs.at("recompiler") == digest_regular_file(recompiler).sha256 &&
@@ -4271,7 +4353,7 @@ namespace ps2_backend
             {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? ram_patch : patch},
             {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},
             {"orc_bridge_sha256", orc_bridge ? t_json(orc_bridge->sha256) : t_json(nullptr)},
-            {"patch_stage_cache", (orc_bridge || overlay_patch) ? t_json{{"key", patch_cache_key(stage_inputs)},
+            {"patch_stage_cache", (orc_bridge || overlay_patch || full_stage) ? t_json{{"key", patch_cache_key(stage_inputs)},
                 {"hit", stage_cache_hit}} : t_json(nullptr)},
             {"raw_lift_cache", t_json{{"hits", raw_cache.hits}, {"misses", raw_cache.misses}}},
             {"orc_object_cache", orc_bridge ? t_json(utf8(object_cache)) : t_json(nullptr)},
