@@ -1649,3 +1649,11 @@ headless execution cannot enable a WebGPU-dependent GS worker. This supports bou
 combined P40/ORC path. Streaming ORC discovery reports validation/lifting,
 plan readiness and acknowledged journal verification with elapsed time;
 these are wall-clock observations, not exclusively guest pause duration.
+
+Ordinary ORC discovery distinguishes per-block instruction occurrences from
+unique owned PCs. Overlapping CFG blocks may legitimately increase the
+former; validate bounded occurrence counts against fully supported unique
+function-scoped coverage, retaining unique mapped executable words and block
+ownership. This does not relax the paired patch or cached raw-lift checks.
+Retail regression: 0x0031bd1c has 425 occurrences, 420 unique PCs and 87
+blocks. The legacy Python discovery reference still uses strict equality.

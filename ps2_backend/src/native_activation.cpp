@@ -2214,9 +2214,30 @@ namespace ps2_backend
             return evidence;
         }
 
+        // The recompiler counts instruction occurrences per CFG block,
+        // while function-scoped coverage and owned PCs are unique addresses.
+        constexpr bool valid_ordinary_lift_counts(std::uint64_t occurrences,
+            std::uint64_t supported, std::uint64_t unique, std::uint64_t blocks,
+            std::uint64_t covered, std::uint64_t covered_supported, std::uint64_t covered_unsupported)
+        {
+            return unique != 0 && unique <= 65536u && blocks != 0 && blocks <= unique &&
+                occurrences >= unique && occurrences <= unique * blocks &&
+                supported == occurrences && covered == unique &&
+                covered_supported == unique && covered_unsupported == 0;
+        }
+
+        // Retail regression: 0x0031bd1c has overlapping CFG instruction
+        // occurrences, not missing or unsupported instruction ownership.
+        static_assert(valid_ordinary_lift_counts(425, 425, 420, 87, 420, 420, 0));
+        static_assert(valid_ordinary_lift_counts(2, 2, 2, 1, 2, 2, 0));
+        static_assert(!valid_ordinary_lift_counts(419, 419, 420, 87, 420, 420, 0));
+        static_assert(!valid_ordinary_lift_counts(425, 424, 420, 87, 420, 420, 0));
+        static_assert(!valid_ordinary_lift_counts(425, 425, 420, 87, 419, 419, 0));
+        static_assert(!valid_ordinary_lift_counts(425, 425, 420, 87, 420, 419, 1));
+
         s_pair_lift lift_pair_arm(const std::filesystem::path& recompiler,
             const std::filesystem::path& elf, const std::filesystem::path& folder, std::uint32_t entry,
-            s_raw_lift_cache* cache = nullptr)
+            s_raw_lift_cache* cache = nullptr, bool ordinary_discovery = false)
         {
             t_json inputs = nullptr;
             std::string key;
@@ -2273,11 +2294,19 @@ namespace ps2_backend
             auto fn = functions.front();
             const auto words = instruction_set(fn, "owned_instruction_pcs");
             const auto blocks = instruction_set(fn, "block_pcs");
+            const auto occurrences = json_unsigned(fn.at("insn_count"));
+            const bool complete_counts = ordinary_discovery ?
+                (cache == nullptr && metadata.at("scope") == "function" &&
+                    json_unsigned(fn.at("block_count")) == blocks.size() &&
+                    valid_ordinary_lift_counts(occurrences, json_unsigned(fn.at("supported_count")),
+                        words.size(), blocks.size(), json_unsigned(metadata.at("total_insns")),
+                        json_unsigned(metadata.at("total_supported")), json_unsigned(metadata.at("total_unsupported")))) :
+                occurrences == words.size();
             require(patch_pc(fn.at("vaddr")) == entry && fn.at("host_symbol") == "ee_fn_" + hex_word(entry) &&
                 json_unsigned(fn.at("unsupported_count")) == 0 && !words.empty() && words.size() <= 65536 &&
-                json_unsigned(fn.at("insn_count")) == words.size() && blocks.contains(entry) &&
+                complete_counts && blocks.contains(entry) &&
                 std::includes(words.begin(), words.end(), blocks.begin(), blocks.end()),
-                "invalid paired case lift");
+                ordinary_discovery ? "invalid ordinary discovery lift ownership or coverage" : "invalid paired case lift");
             const auto raw = from_utf8(json_text(fn.at("ir_path")));
             const auto module = (raw.is_absolute() ? raw : folder / raw).lexically_normal();
             require(module.parent_path() == folder && module.extension() == ".ll", "invalid paired case IR path");
@@ -4501,7 +4530,7 @@ namespace ps2_backend
                     validate_ordinary_inputs();
                     const auto folder = protocol / ("jit-" + std::to_string(sequence));
                     require(std::filesystem::create_directory(folder), "ordinary discovery folder exists");
-                    const auto lifted = lift_pair_arm(recompiler, executable_elf, folder / "lift", pc);
+                    const auto lifted = lift_pair_arm(recompiler, executable_elf, folder / "lift", pc, nullptr, true);
                     const auto words = instruction_set(lifted.function, "owned_instruction_pcs");
                     auto blocks = instruction_set(lifted.function, "block_pcs");
                     t_json evidence = t_json::array();

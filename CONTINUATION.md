@@ -178,3 +178,21 @@ embedded Full replay with unpatched ORC and positive discovery; then
 compatible Hybrid JIT patch with unpatched ORC off, zero discovery for live
 control and non-restart-only selection. Use a disposable card copy. No
 production default switch or merge until explicit approval.
+
+Embedded launcher evidence 5212.7z: authenticated renderer child connected,
+24/24 ORC admissions, 52,452,352+ dispatches before request 25 at 0x0031bd1c.
+Last snapshot 2,772/2,772 successful presentation attempts, 708,801 VU1
+native runs and zero interpreter fallbacks. Exit 1, no final session receipt;
+not a completed qualification. The lifter succeeded: 425 per-block instruction
+occurrences, 420 unique owned PCs, 420/420 unique supported, 87 blocks all
+inside owned PCs. The R5900 lifter counts occurrences by iterating CFG blocks
+and independently deduplicates ownership. The shared paired-lift gate's
+exact count equality incorrectly rejects ordinary overlap. Latest repair
+uses unique function-scoped coverage plus bounded occurrence counts for
+ordinary ORC only; retains strict patch/raw-lift gates, duplicate-address
+refusal, original executable word and block admission checks. Compile-time
+regression uses the observed counts and rejects incomplete/unsupported
+coverage; actual retail entry still needs execution validation. CI pending.
+No further local testing until verified. Changed emitter requires explicit
+profile-5 recovery from authenticated IR after rebuild. GUI used 4x+Scale2x,
+no P40 preset; do not compare speed with standalone P40.
