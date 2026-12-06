@@ -2187,6 +2187,24 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         denied = subprocess.run([str(x) for x in direct_command("direct-repeat", ["--no-recompile",
             "--report=" + str(report)])], capture_output=True)
         assert denied.returncode != 0 and not (root / "direct-repeat").exists()
+        canonical_report = root / "runtime" / game / "first-boot.json"
+        canonical_report.write_bytes(report.read_bytes())
+        prior_report = digest(canonical_report)
+        sidecar = canonical_report.with_name(canonical_report.name + ".pc-profile.csv")
+        sidecar.write_bytes(b"prior profile\n")
+        prior_sidecar = digest(sidecar)
+        repeated = json.loads(run(direct_command("direct-canonical-repeat", ["--no-recompile",
+            "--report=" + str(canonical_report)])))["session"]
+        outputs = repeated["published_outputs"]
+        assert outputs["--report"]["previous_sha256"] == prior_report
+        assert digest(root / "direct-canonical-repeat/previous-runner-report.json") == prior_report
+        assert digest(canonical_report) == repeated["report"]["sha256"]
+        assert outputs["--report.pc-profile.csv"]["previous_sha256"] == prior_sidecar
+        assert digest(root / "direct-canonical-repeat/previous-runner-report.json.pc-profile.csv") == prior_sidecar
+        if outputs["--report.pc-profile.csv"].get("retired"):
+            assert not sidecar.exists()
+        else:
+            assert digest(sidecar) == outputs["--report.pc-profile.csv"]["sha256"]
         linked = json.loads(run(direct_command("direct-link", ["--link-only", "--no-recompile"])))
         assert linked["schema"] == "ps2-native-direct-link-only-v1"
         assert linked["preparation"]["selection"] == selected

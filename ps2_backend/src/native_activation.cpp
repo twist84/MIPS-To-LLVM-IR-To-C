@@ -4776,8 +4776,8 @@ namespace ps2_backend
         {
             receipt["direct_plan"] = *direct_plan;
             receipt["published_outputs"] = direct->phase != e_direct_phase::boot_expansion &&
-                !result.timed_out && result.exit_code != 1 &&
-                result.exit_code != 2 && !stopped.is_null() ?
+                !result.timed_out && (result.exit_code == 0 || result.exit_code == 3 ||
+                    result.exit_code == 4) && !stopped.is_null() ?
                 publish_direct_preparation_outputs(*direct_plan, dest) : t_json::object();
         }
         const auto temporary = dest / "session.json.tmp";
@@ -4868,7 +4868,8 @@ namespace ps2_backend
             const auto current = plan_direct_preparation_session(phase, folder);
             for (const char* key : {"elf", "disc", "work", "build", "configuration", "profile",
                                     "workers", "timeout_ms", "outputs", "input_hashes",
-                                    "iop_catalogue", "iop_catalogue_error"})
+                                    "iop_catalogue", "iop_catalogue_error",
+                                    "diagnostic_targets", "diagnostic_previous"})
             {
                 require(current.at(key) == plan.at(key), "Direct preparation input changed between phases");
             }

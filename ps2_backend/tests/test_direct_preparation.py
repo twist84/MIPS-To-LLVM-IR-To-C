@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools_r5900"), str(ROOT / "tests_r5900/tools")]
 from test_elf_patch_projection import fixture
 from r5900_layout import game_identity
+from test_iop_disc_catalog import make_test_elf, write_irx_import_fixture
 
 
 def main():
@@ -103,6 +104,21 @@ def main():
         for invalid in (b"# no modules\n", b"missing.irx\n", b"\xff\n"):
             manifest.write_bytes(invalid)
             invoke(game, ["--iop-irx-list", manifest], False)
+
+        # Explicitly requested discovered names preserve caller order.
+        elf.write_bytes(make_test_elf([r"cdrom0:\FIRST.IRX;1", r"cdrom0:\SECOND.IRX;1"]))
+        key, _ = game_identity(elf)
+        work = root / "generated" / key / "ee"
+        first_auto = disc / "first.irx"
+        second_auto = disc / "second.irx"
+        write_irx_import_fixture(first_auto)
+        write_irx_import_fixture(second_auto)
+        auto = invoke(boot, ["--auto-expand-table=0", "--iop-auto-irx=SECOND.IRX",
+                             "--iop-auto-irx=FIRST.IRX"])
+        assert not auto["pending"] and auto["iop_catalogue"]["resolved_count"] == 2
+        for args in (auto["expansion_arguments"], auto["final_arguments"]):
+            assert [arg for arg in args if arg.startswith("--iop-irx=")] == [
+                "--iop-irx=" + str(second_auto), "--iop-irx=" + str(first_auto)]
     print("Native Direct preparation planning passed")
 
 

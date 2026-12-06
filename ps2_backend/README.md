@@ -1368,3 +1368,18 @@ file hash. `iop-loadfile CATALOGUE_JSON FINAL_LOG SHA256` provides independent
 read-only reconciliation. Repeated canonical diagnostic destinations and
 legacy sibling prefetch are still outstanding; catalogue files currently
 remain in the fresh Boot session.
+
+### Repeated canonical Direct diagnostics
+
+The reserved per-game first-boot/quick-probe reports and default GS snapshot
+names may be reused. The native plan captures all previous primary and derived
+output identities before execution; publication after a valid stopped replay
+locks the canonical game runtime, retains verified previous bytes in the fresh
+session, and stages replacement on the destination filesystem. Report performance
+and PC profile CSVs and the aspect-corrected WebGPU display snapshot follow their
+primary output. Missing new files retire only previously captured canonical
+outputs after retaining their bytes. Arbitrary existing destinations and overlaps
+with inputs, caches, derived output paths or recovery evidence still refuse.
+Publication is per-file, not a multi-file or power-loss transaction; legacy
+writers do not participate in the native output lock. Failed replays do not
+replace prior diagnostics. Existing custom output paths remain unsupported.

@@ -5,6 +5,7 @@
 #include "ps2_backend/process.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/iop_catalogue.h"
+#include "ps2_backend/file_lock.h"
 
 #include <fstream>
 #include <limits>
@@ -20,6 +21,10 @@
 #include <iterator>
 #include <stdexcept>
 #include <thread>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace ps2_backend
 {
@@ -473,6 +478,65 @@ namespace ps2_backend
                 throw std::runtime_error("empty Direct output path");
             }
             return std::filesystem::weakly_canonical(workspace / expand_current_user_path(text));
+        }
+
+        std::string_view diagnostic_leaf(std::string_view name)
+        {
+            constexpr std::pair<std::string_view, std::string_view> leaves[]{
+                {"--report", "runner-report.json"},
+                {"--trace-instructions", "instructions.log"},
+                {"--gs-snapshot", "gs-display.ppm"},
+                {"--gs-upload-snapshot", "gs-upload.ppm"},
+                {"--gs-webgpu-snapshot", "gs-webgpu.ppm"},
+                {"--report.performance.csv", "runner-report.json.performance.csv"},
+                {"--report.pc-profile.csv", "runner-report.json.pc-profile.csv"},
+                {"--gs-webgpu-snapshot.display", "gs-webgpu-display.ppm"}};
+            for (const auto& [key, leaf] : leaves)
+            {
+                if (key == name)
+                {
+                    return leaf;
+                }
+            }
+            return {};
+        }
+
+        bool reserved_diagnostic(std::string_view name, const std::filesystem::path& path,
+                                 const std::filesystem::path& runtime)
+        {
+            if (path.parent_path() != runtime)
+            {
+                return false;
+            }
+            const auto file = path_text(path.filename());
+            if (name == "--report")
+            {
+                return file == "first-boot.json" || file == "quick-probe.json";
+            }
+            if (name == "--report.performance.csv" || name == "--report.pc-profile.csv")
+            {
+                const std::string suffix(name.substr(8));
+                return file == "first-boot.json" + suffix || file == "quick-probe.json" + suffix;
+            }
+            return (name == "--gs-snapshot" && file == "gs-display.ppm") ||
+                (name == "--gs-upload-snapshot" && file == "gs-upload.ppm") ||
+                (name == "--gs-webgpu-snapshot" && file == "gs-webgpu.ppm") ||
+                (name == "--gs-webgpu-snapshot.display" && file == "gs-webgpu-display.ppm");
+        }
+
+        t_json output_identity(const std::filesystem::path& path)
+        {
+            if (std::filesystem::weakly_canonical(path) != path ||
+                std::filesystem::is_symlink(std::filesystem::symlink_status(path)))
+            {
+                throw std::runtime_error("redirected Direct diagnostic output");
+            }
+            if (!std::filesystem::exists(path))
+            {
+                return nullptr;
+            }
+            const auto digest = digest_regular_file(path);
+            return t_json{{"sha256", digest.sha256}, {"size", digest.size}};
         }
 
         std::uint32_t bounded_number(std::string_view text, std::uint32_t minimum,
@@ -1113,7 +1177,12 @@ namespace ps2_backend
         std::set<std::filesystem::path> output_files;
         const auto append_output = [&](const char* name, const std::string& raw)
         {
-            const auto path = output_path(root, raw);
+            const auto path = (root / expand_current_user_path(raw)).lexically_normal();
+            if (raw.empty() || std::filesystem::weakly_canonical(path) != path ||
+                std::filesystem::is_symlink(std::filesystem::symlink_status(path)))
+            {
+                throw std::runtime_error("redirected or empty Direct diagnostic output");
+            }
             // Preparation plans never permit diagnostic output into generated
             // guest caches. Execution must revalidate before opening anything.
             const auto relative = path.lexically_relative(root / "generated");
@@ -1241,17 +1310,41 @@ namespace ps2_backend
             const auto relative = path.lexically_relative(parent);
             return !relative.empty() && *relative.begin() != "..";
         };
-        const auto fresh = [&](const std::filesystem::path& path)
+        t_json targets = plan.at("outputs");
+        if (targets.contains("--report"))
         {
-            if (std::filesystem::exists(path) || std::filesystem::is_symlink(std::filesystem::symlink_status(path)) ||
-                inside(path, dest) || inside(path, disc) || inside(path, build) ||
-                inside(path, layout.history.parent_path()) ||
+            const auto report = json_text(targets.at("--report"));
+            targets["--report.performance.csv"] = report + ".performance.csv";
+            targets["--report.pc-profile.csv"] = report + ".pc-profile.csv";
+        }
+        if (targets.contains("--gs-webgpu-snapshot"))
+        {
+            const auto raw = from_text(json_text(targets.at("--gs-webgpu-snapshot")));
+            auto leaf = raw.stem();
+            leaf += "-display";
+            leaf += raw.extension();
+            targets["--gs-webgpu-snapshot.display"] = path_text(raw.parent_path() / leaf);
+        }
+        t_json previous = t_json::object();
+        std::set<std::filesystem::path> seen;
+        for (const auto& [name, value] : json_object(targets))
+        {
+            const auto path = from_text(json_text(value));
+            if (!seen.insert(path).second || inside(path, dest) || inside(path, disc) ||
+                inside(path, build) || inside(path, layout.history.parent_path()) ||
                 (inside(path, root) && !inside(path, layout.runtime)) ||
-                path == layout.runtime / "elf-identity.json")
+                path == layout.runtime / "elf-identity.json" ||
+                path == layout.runtime / ".native-direct-outputs.lock")
             {
-                throw std::runtime_error("Direct diagnostic destination must be fresh and outside protected inputs");
+                throw std::runtime_error("Direct diagnostic destination overlaps protected inputs");
             }
-        };
+            const auto identity = output_identity(path);
+            if (!identity.is_null() && !reserved_diagnostic(name, path, layout.runtime))
+            {
+                throw std::runtime_error("existing noncanonical Direct diagnostic destination");
+            }
+            previous[name] = identity;
+        }
         auto env = t_options{{"EE_WEBGPU_ASPECT", options.aspect}, {"PS2_SCALE", options.scale},
             {"PS2_TEXTURE_UPSCALE", options.upscale}, {"EE_WEBGPU_DEINTERLACE", options.deinterlace},
             {"PS2_LAUNCHER_LIVE_PROGRESS", "1"}, {"PS2_NATIVE_LAUNCHER_PROGRESS", "1"}};
@@ -1281,14 +1374,24 @@ namespace ps2_backend
             const auto name = arg.substr(0, equals);
             if (plan.at("outputs").contains(name))
             {
-                const auto target = from_text(json_text(plan.at("outputs").at(name)));
-                fresh(target);
-                const auto leaf = name == "--report" ? "runner-report.json" :
-                    name == "--trace-instructions" ? "instructions.log" :
-                    name == "--gs-snapshot" ? "gs-display.ppm" :
-                    name == "--gs-upload-snapshot" ? "gs-upload.ppm" : "gs-webgpu.ppm";
+                const auto leaf = diagnostic_leaf(name);
+                if (leaf.empty())
+                {
+                    throw std::runtime_error("unknown Direct diagnostic output");
+                }
                 staged[name] = leaf;
                 arguments.push_back(name + "=" + path_text(dest / leaf));
+                if (name == "--report")
+                {
+                    for (const char* sidecar : {"--report.performance.csv", "--report.pc-profile.csv"})
+                    {
+                        staged[sidecar] = diagnostic_leaf(sidecar);
+                    }
+                }
+                else if (name == "--gs-webgpu-snapshot")
+                {
+                    staged["--gs-webgpu-snapshot.display"] = diagnostic_leaf("--gs-webgpu-snapshot.display");
+                }
             }
             else
             {
@@ -1304,6 +1407,26 @@ namespace ps2_backend
         {
             arguments.push_back("--report=" + path_text(dest / "runner-report.json"));
         }
+        for (const auto& [name, value] : json_object(targets))
+        {
+            (void)name;
+            const auto& target = json_text(value);
+            if (inputs.contains(target))
+            {
+                throw std::runtime_error("Direct output overlaps a bootstrap input");
+            }
+            for (const char* key : {"PS2_MEMCARD", "EE_WEBGPU_ASPECT_FILE", "EE_WEBGPU_DEINTERLACE_FILE"})
+            {
+                const auto found = env.find(key);
+                if (found != env.end() && from_text(found->second) == from_text(target))
+                {
+                    throw std::runtime_error("Direct output overlaps a presentation or memory card input");
+                }
+            }
+        }
+        plan["diagnostic_targets"] = targets;
+        plan["diagnostic_previous"] = previous;
+        plan["diagnostic_runtime"] = path_text(layout.runtime);
         plan["session_arguments"] = arguments;
         plan["session_environment"] = env;
         plan["staged_outputs"] = staged;
@@ -1314,42 +1437,106 @@ namespace ps2_backend
     t_json publish_direct_preparation_outputs(const t_json& plan,
                                        const std::filesystem::path& session)
     {
-        // Only the internally validated plan reaches this function. It maps
-        // fixed session-local leaf names to explicit, still-fresh destinations.
+        // Prior identities were captured before execution. Only cooperating
+        // native publishers are serialized; legacy clients do not take this lock.
+        const auto runtime = from_text(json_text(plan.at("diagnostic_runtime")));
+        const c_file_lock lock(runtime / ".native-direct-outputs.lock");
         auto published = t_json::object();
         for (const auto& [name, leaf] : json_object(plan.at("staged_outputs")))
         {
             const auto& file = json_text(leaf);
-            const std::string_view expected = name == "--report" ? "runner-report.json" :
-                name == "--trace-instructions" ? "instructions.log" :
-                name == "--gs-snapshot" ? "gs-display.ppm" :
-                name == "--gs-upload-snapshot" ? "gs-upload.ppm" :
-                name == "--gs-webgpu-snapshot" ? "gs-webgpu.ppm" : "";
-            if (expected.empty() || file != expected)
+            if (diagnostic_leaf(name).empty() || file != diagnostic_leaf(name))
             {
                 throw std::runtime_error("invalid Direct staged output");
             }
             const auto from = session / from_text(file);
-            if (!std::filesystem::exists(from))
-            {
-                continue;
-            }
-            const auto digest = digest_regular_file(from);
-            const auto to = from_text(json_text(plan.at("outputs").at(name)));
-            std::filesystem::create_directories(to.parent_path());
-            if (std::filesystem::canonical(to.parent_path()) != to.parent_path() ||
-                std::filesystem::exists(to) || std::filesystem::is_symlink(std::filesystem::symlink_status(to)))
+            const auto to = from_text(json_text(plan.at("diagnostic_targets").at(name)));
+            const auto& previous = plan.at("diagnostic_previous").at(name);
+            if (output_identity(to) != previous ||
+                (!previous.is_null() && !reserved_diagnostic(name, to, runtime)))
             {
                 throw std::runtime_error("Direct output destination changed");
             }
-            // Exclusive copy: never replace a pre-existing diagnostic or input.
-            if (!std::filesystem::copy_file(from, to) ||
-                digest_regular_file(from).sha256 != digest.sha256 ||
-                digest_regular_file(to).sha256 != digest.sha256)
+            const auto incoming = output_identity(from);
+            if (incoming.is_null() && previous.is_null())
             {
-                throw std::runtime_error("Direct output publication failed");
+                continue;
             }
-            published[name] = t_json{{"path", path_text(to)}, {"sha256", digest.sha256}};
+            t_json entry{{"path", path_text(to)}, {"sha256", incoming.is_null() ?
+                t_json(nullptr) : incoming.at("sha256")}};
+            if (!previous.is_null())
+            {
+                const auto backup = session / from_text("previous-" + file);
+                if (!std::filesystem::copy_file(to, backup) ||
+                    output_identity(backup) != previous || output_identity(to) != previous)
+                {
+                    throw std::runtime_error("Direct previous output preservation failed");
+                }
+                entry["previous_sha256"] = previous.at("sha256");
+                entry["previous_file"] = path_text(backup.filename());
+            }
+            if (incoming.is_null())
+            {
+                if (output_identity(to) != previous || !std::filesystem::remove(to))
+                {
+                    throw std::runtime_error("Direct stale output retirement failed");
+                }
+                entry["retired"] = true;
+                published[name] = std::move(entry);
+                continue;
+            }
+            std::filesystem::create_directories(to.parent_path());
+            if (std::filesystem::canonical(to.parent_path()) != to.parent_path())
+            {
+                throw std::runtime_error("redirected Direct diagnostic parent");
+            }
+            // Stage on the destination filesystem, not the session filesystem.
+            const auto stage = to.parent_path() / (".native-direct-stage-" + file);
+            if (!std::filesystem::create_directory(stage))
+            {
+                throw std::runtime_error("Direct diagnostic staging exists");
+            }
+            const auto pending = stage / "output";
+            try
+            {
+                if (!std::filesystem::copy_file(from, pending) ||
+                    output_identity(pending) != incoming || output_identity(from) != incoming ||
+                    output_identity(to) != previous)
+                {
+                    throw std::runtime_error("Direct diagnostic staging differs");
+                }
+                if (previous.is_null())
+                {
+                    std::filesystem::create_hard_link(pending, to);
+                }
+                else
+                {
+#ifdef _WIN32
+                    if (!MoveFileExW(pending.c_str(), to.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                    {
+                        throw std::runtime_error("Direct diagnostic replacement failed");
+                    }
+#else
+                    std::filesystem::rename(pending, to);
+#endif
+                }
+                if (output_identity(to) != incoming)
+                {
+                    throw std::runtime_error("Direct output publication differs");
+                }
+            }
+            catch (...)
+            {
+                std::error_code ignored;
+                std::filesystem::remove(pending, ignored);
+                std::filesystem::remove(stage, ignored);
+                throw;
+            }
+            std::error_code ignored;
+            std::filesystem::remove(pending, ignored);
+            std::filesystem::remove(stage, ignored);
+            published[name] = std::move(entry);
         }
         return published;
     }
