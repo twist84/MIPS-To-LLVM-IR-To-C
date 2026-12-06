@@ -1048,7 +1048,8 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         original = {fn["ir_path"]: digest(probe_ir / fn["ir_path"]) for fn in probe_map["functions"]}
         shared_ee_ir.publish(probe_meta, run_game.ir_generation_inputs(probe_elf, source), original)
         settings = probe_root / "settings.json"
-        config = {"runtime": {"session_mode": "Quick probe", "runtime_idle_skip": "0",
+        config = {"runtime": {"session_mode": "Automatic", "runtime_idle_skip": "0",
+                              "window": "0", "snapshot": "0",
                               "numeric_max_expansion_dispatches": "16",
                               "numeric_expansion_per_pass": "1", "numeric_expansion_passes": "2",
                               "numeric_boot_timeout_seconds": "120"}}
@@ -1056,7 +1057,10 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         dest = probe_root / "probe"
         command = [cli, "run-disc-session", probe_root, probe_root, recomp, source,
                    tools, compiler, 2, 2, runner, digest(runner), dest, settings, 1]
-        receipt = json.loads(run(command))["session"]
+        auto = json.loads(run(command))
+        assert auto["automatic_selection"] == "Quick probe"
+        assert auto["preparation"]["ir_hit"] and not auto["preparation"]["generation_hit"]
+        receipt = auto["session"]
         summary = json.loads((dest / "probe-summary.json").read_text())
         assert summary["pass_limit"] == 2 and summary["miss_budget_per_pass"] == 1
         assert summary["final_directory"] == "pass-2" and not summary["budget_exhausted"]
@@ -1631,7 +1635,25 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\GAME.ELF;1\n", encoding="ascii")
         game, identity = game_identity(elf)
         args = [cli, "prepare-disc", root, disc, recomp, source, tools, compiler, 0, 2, 120000]
-        cold = json.loads(run(args))
+        auto_settings = root / "automatic-settings.json"
+        auto_config = {"discard_card_writes": True,
+                       "runtime": {"session_mode": "Automatic", "window": "0", "snapshot": "0",
+                                   "numeric_max_expansion_dispatches": "9",
+                                   "numeric_max_replay_dispatches": "16",
+                                   "numeric_boot_timeout_seconds": "120"}}
+        auto_settings.write_text(json.dumps(auto_config), encoding="utf-8")
+        auto_dest = root / "automatic-cold"
+        auto_command = [cli, "run-disc-session", root, disc, recomp, source, tools, compiler,
+                        0, 2, runner, digest(runner), auto_dest, auto_settings, 0]
+        auto = json.loads(run(auto_command))
+        assert auto["automatic_selection"] == "Full replay"
+        assert not auto["session"]["replay_plan"]["quick_probe"]
+        assert not auto["session"]["replay_plan"]["automatic_pending"]
+        assert auto["session"]["max_dispatches"] == 16
+        assert "--trace" in auto["session"]["runner_arguments"]
+        assert auto["session"]["report"] is not None and not auto["session"]["timed_out"]
+        assert not (auto_dest / "probe-summary.json").exists()
+        cold = auto["preparation"]
         assert cold["schema"] == "ps2-native-disc-preparation-v1"
         assert cold["elf_identity"] == identity and cold["game"] == game
         assert not cold["ir_hit"] and not cold["generation_hit"] and not cold["runtime_launch_allowed"]
@@ -1662,6 +1684,14 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert warm["ir_hit"] and warm["generation_hit"] and warm["selection"] == cold["selection"]
         assert before == {path.relative_to(work).as_posix(): digest(path)
                           for path in work.rglob("*") if path.is_file()}
+        auto_command[12] = root / "automatic-warm"
+        auto = json.loads(run(auto_command))
+        assert auto["automatic_selection"] == "Quick probe"
+        assert auto["preparation"]["ir_hit"] and auto["preparation"]["generation_hit"]
+        assert auto["session"]["replay_plan"]["quick_probe"]
+        assert auto["session"]["max_dispatches"] == 9
+        assert "--trace" not in auto["session"]["runner_arguments"]
+        assert (auto_command[12] / "probe-summary.json").is_file()
         session = root / "native-session"
         result = json.loads(run([cli, "run-active", elf, meta, recomp, source, tools, compiler,
                                  cache, 0, runner, digest(runner), session, 16, 120000]))

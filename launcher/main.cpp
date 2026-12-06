@@ -844,7 +844,7 @@ namespace
             }
 #ifdef MIPS_NATIVE_REPLAY_CLI
             if (button({496, 550, 220, 34}, m_native_replay ? "C++23 replay: On" : "C++23 replay: Off",
-                       idle, m_native_replay, "Opt-in native Full replay, unpatched graphical Automatic or bounded unpatched Quick probe."))
+                       idle, m_native_replay, "Opt-in native Full replay, unpatched Automatic or bounded unpatched Quick probe."))
             {
                 m_native_replay = !m_native_replay;
             }
@@ -1993,15 +1993,15 @@ namespace
             if (m_native_replay)
             {
                 const auto& mode = m_runtime_options.at("session_mode");
-                const bool graphical_automatic = mode == "Automatic" && m_saved_groups.empty() &&
-                    !runtime_enabled("unpatched_orc") && (runtime_enabled("window") || runtime_enabled("snapshot"));
+                const bool automatic = mode == "Automatic" && m_saved_groups.empty() &&
+                    !runtime_enabled("unpatched_orc");
                 const bool quick_probe = mode == "Quick probe" && m_saved_groups.empty() &&
                     !runtime_enabled("unpatched_orc");
-                if ((mode != "Full replay" && !graphical_automatic && !quick_probe) ||
+                if ((mode != "Full replay" && !automatic && !quick_probe) ||
                     !runtime_enabled("precompile_all") ||
                     !runtime_enabled("cache_miss_resume") || !runtime_enabled("fast_overlays"))
                 {
-                    m_status = "C++23 requires Full replay, unpatched graphical Automatic or bounded unpatched Quick probe with AOT and live resume.";
+                    m_status = "C++23 requires Full replay, unpatched Automatic or bounded unpatched Quick probe with AOT and live resume.";
                     return;
                 }
                 if (runtime_enabled("unpatched_orc") && (!m_saved_groups.empty() || m_discovery == 0))

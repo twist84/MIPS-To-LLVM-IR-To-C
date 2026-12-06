@@ -93,15 +93,22 @@ namespace
             if ((command == "run-disc-session" || command == "run-disc-session-stream") && argc == 15)
             {
                 const bool stream_output = command == "run-disc-session-stream";
-                const auto replay = ps2_backend::read_native_replay_request(argv[2], argv[3],
+                auto replay = ps2_backend::read_native_replay_request(argv[2], argv[3],
                     ps2_backend::read_manifest(argv[13]));
-                const auto plan = ps2_backend::plan_native_replay(replay, argv[12]);
+                auto plan = ps2_backend::plan_native_replay(replay, argv[12]);
+                const bool automatic = plan.automatic_pending;
+                std::optional<ps2_backend::s_native_replay_plan> warm_plan;
+                if (automatic)
+                {
+                    auto warm = replay;
+                    warm.session.runtime["session_mode"] = "Quick probe";
+                    warm_plan = ps2_backend::plan_native_replay(warm, argv[12]);
+                }
                 const auto profile = parse_number(argv[8], 5);
                 const auto workers = parse_number(argv[9], 64);
                 const auto requested_budget = parse_number(argv[14], 128);
-                const auto budget = plan.quick_probe ? std::min(requested_budget, plan.probe_miss_limit) : requested_budget;
                 const auto& patch = plan.patch;
-                if (!plan.orc_bridge.empty() && budget == 0)
+                if (!plan.orc_bridge.empty() && requested_budget == 0)
                 {
                     throw std::runtime_error("unpatched ORC requires a positive bounded discovery budget");
                 }
@@ -110,7 +117,7 @@ namespace
                 {
                     bridge = ps2_backend::s_orc_bridge{patch->bridge, patch->bridge_sha256};
                 }
-                if (patch && budget != 0 && (!bridge || patch->live ||
+                if (patch && requested_budget != 0 && (!bridge || patch->live ||
                     !patch->code_toggle_fields.empty() || !patch->ram_toggle_fields.empty()))
                 {
                     throw std::runtime_error("native patched discovery requires Hybrid JIT without live or scheduled group control");
@@ -136,12 +143,35 @@ namespace
                 {
                     throw std::runtime_error("native replay settings or boot changed during preparation");
                 }
+                if (automatic)
+                {
+                    const bool warm = ps2_backend::json_boolean(prepared.at("ir_hit"));
+                    replay.session.runtime["session_mode"] = warm ? "Quick probe" : "Full replay";
+                    if (warm)
+                    {
+                        plan = *warm_plan;
+                    }
+                    else
+                    {
+                        plan.automatic_pending = false;
+                    }
+                    if (ps2_backend::plan_native_replay(replay, argv[12]) != plan)
+                    {
+                        throw std::runtime_error("Automatic mode plan changed during preparation");
+                    }
+                    if (stream_output)
+                    {
+                        std::cout << "Native backend: Automatic selected " << replay.session.runtime.at("session_mode")
+                            << (warm ? " (authenticated existing IR)" : " (new IR)") << std::endl;
+                    }
+                }
+                const auto budget = plan.quick_probe ? std::min(requested_budget, plan.probe_miss_limit) : requested_budget;
                 const auto session_root = std::filesystem::absolute(argv[12]).lexically_normal();
                 const auto metadata = path("metadata");
                 const auto cache = path("cache");
                 const unsigned pass_limit = plan.quick_probe ? plan.probe_passes : 1u;
                 std::optional<ps2_backend::t_json> expected_selection;
-                if (plan.quick_probe)
+                if (plan.quick_probe || automatic)
                 {
                     expected_selection = prepared.at("selection");
                 }
@@ -229,7 +259,12 @@ namespace
                         << (timed_out ? " (timeout)" : "") << std::endl;
                     return timed_out || code > 255u || !std::cout ? 1 : static_cast<int>(code);
                 }
-                std::cout << ps2_backend::t_json{{"preparation", prepared}, {"session", result}}.dump() << '\n';
+                auto response = ps2_backend::t_json{{"preparation", prepared}, {"session", result}};
+                if (automatic)
+                {
+                    response["automatic_selection"] = replay.session.runtime.at("session_mode");
+                }
+                std::cout << response.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "prepare-disc" && argc == 11)

@@ -464,16 +464,27 @@ namespace ps2_backend
         const auto config = parse_runtime_options(settings);
         const auto enabled = [&](const char* key) { return config.at(key) == "1"; };
         const auto& mode = config.at("session_mode");
-        // Legacy Automatic selects a full traced replay when graphics are
-        // requested. Headless Automatic depends on cold/warm cache state.
-        const bool graphical_automatic = mode == "Automatic" && !request.patch &&
-            !enabled("unpatched_orc") && (enabled("window") || enabled("snapshot"));
+        // Headless Automatic cannot choose from directory existence.
+        // Preflight both candidate modes; execution resolves the choice
+        // using the authenticated preparation receipt.
+        const bool automatic = mode == "Automatic" && !request.patch && !enabled("unpatched_orc");
+        const bool graphical_automatic = automatic && (enabled("window") || enabled("snapshot"));
+        if (automatic && !graphical_automatic)
+        {
+            auto candidate = request;
+            candidate.session.runtime["session_mode"] = "Quick probe";
+            (void)plan_native_replay(candidate, session);
+            candidate.session.runtime["session_mode"] = "Full replay";
+            auto plan = plan_native_replay(candidate, session);
+            plan.automatic_pending = true;
+            return plan;
+        }
         const bool quick_probe = mode == "Quick probe" && !request.patch && !enabled("unpatched_orc");
         if ((mode != "Full replay" && !graphical_automatic && !quick_probe) || enabled("accept_ir") ||
             !enabled("precompile_all") ||
             !enabled("cache_miss_resume") || !enabled("fast_overlays"))
         {
-            throw std::runtime_error("native replay requires Full replay, unpatched graphical Automatic or unpatched Quick probe, complete AOT IR and in-process expansion");
+            throw std::runtime_error("native replay requires Full replay, unpatched Automatic or unpatched Quick probe, complete AOT IR and in-process expansion");
         }
         const auto code_toggle_fields = parse_hybrid_fields(config.at("hybrid_toggle"));
         const auto ram_toggle_fields = parse_hybrid_fields(config.at("hybrid_data_toggle"));
@@ -789,7 +800,8 @@ namespace ps2_backend
             {"arguments", plan.arguments}, {"environment", plan.environment},
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
             {"timeout_ms", plan.timeout_ms}, {"quick_probe", plan.quick_probe},
-            {"probe_miss_limit", plan.probe_miss_limit}, {"probe_passes", plan.probe_passes}};
+            {"probe_miss_limit", plan.probe_miss_limit}, {"probe_passes", plan.probe_passes},
+            {"automatic_pending", plan.automatic_pending}};
     }
 
     std::string unpatched_plan_json(const s_unpatched_plan& plan)

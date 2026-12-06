@@ -1111,3 +1111,18 @@ eligibility, final directory and exhaustion status. Each pass retains its
 own runner log/report. Streaming output reports pass progress. Native
 budgets remain capped at 128 discoveries per pass, rather than the legacy
 maximum of 1024; no claim of full retail parity is made.
+
+## B8h-e: headless Automatic
+
+Unpatched Automatic with no window or snapshot preflights both Full replay
+and Quick probe. Read-only planning returns the cold candidate with
+`automatic_pending: true`, not a claim that IR has authenticated. The child
+resolves the mode from the authenticated initial preparation's `ir_hit`:
+new IR selects Full replay, existing verified IR selects Quick probe even
+when SDK objects must be generated. Both resolved paths require the exact
+prepared generation at launch. Invalid existing cache inputs are refused;
+no implicit recovery or legacy cache import is performed. Explicit limits
+are preserved for the selected mode, and the non-streaming response records
+`automatic_selection`. Cold Full replay uses the existing native Full
+replay implementation (not the complete legacy headless expansion and
+CPU snapshot sequence). Patched and ORC Automatic remain unsupported.

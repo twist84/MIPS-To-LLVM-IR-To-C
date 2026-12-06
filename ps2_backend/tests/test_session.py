@@ -121,9 +121,9 @@ def main():
             compare([], hwnd=0, stricter=True)
             compare([], speed="123", stricter=True)
 
-            # Automatic is the full traced path when a window or snapshot
-            # is requested. Headless Automatic still needs cache-state
-            # dependent Quick probe semantics and must refuse.
+            # Graphical Automatic resolves immediately to Full replay.
+            # Headless Automatic preflights both paths, but does not infer
+            # cache authentication from a read-only planning command.
             settings = root / "native-settings.json"
             dest = root / "native-session"
             def native_plan(mode, overrides=None, outer=None, ok=True):
@@ -152,7 +152,16 @@ def main():
             explicit = native_plan("Automatic", {"numeric_max_replay_dispatches": "17",
                                                  "numeric_boot_timeout_seconds": "3"})
             assert explicit["max_dispatches"] == 17 and explicit["timeout_ms"] == 3000
-            native_plan("Automatic", {"window": "0", "snapshot": "0"}, ok=False)
+            pending = native_plan("Automatic", {"window": "0", "snapshot": "0",
+                                                "numeric_max_expansion_dispatches": ""})
+            assert pending["automatic_pending"] and not pending["quick_probe"]
+            assert pending["max_dispatches"] == 6000000 and pending["timeout_ms"] == 600000
+            assert "--trace" in pending["arguments"]
+            pending["automatic_pending"] = False
+            assert pending == native_plan("Full replay", {"window": "0", "snapshot": "0",
+                                                          "numeric_max_expansion_dispatches": ""})
+            native_plan("Automatic", {"window": "0", "snapshot": "0"},
+                        {"parent_hwnd": 12345}, ok=False)
             native_plan("Automatic", {"unpatched_orc": "1"}, ok=False)
             native_plan("Automatic", outer={"patch": {}}, ok=False)
             native_plan("Automatic", {"precompile_all": "0"}, ok=False)
