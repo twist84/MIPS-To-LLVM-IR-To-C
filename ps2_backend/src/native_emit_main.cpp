@@ -508,6 +508,14 @@ namespace
                     command == "run-active-overlay", bridge, live_groups, diagnostic_masks).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if (command == "reconstruct-known-ir" && argc == 10)
+            {
+                const auto hash = std::filesystem::path(argv[7]).u8string();
+                std::cout << ps2_backend::reconstruct_known_ir(argv[2], argv[3], argv[4], argv[5], argv[6],
+                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
+                    argv[8], parse_number(argv[9], 86400000u)).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "recover-append" && argc == 8)
             {
                 const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
@@ -570,6 +578,7 @@ namespace
                 "       ps2_backend_llvm_cli run-active-combined-jit (run-active arguments) PATCH_DIRECTORY PATCH_SHA256 BRIDGE BRIDGE_SHA256 CODE_GROUP [CODE_GROUP ...] -- RAM_GROUP [RAM_GROUP ...]\n"
                 "       ps2_backend_llvm_cli run-active-jit-discover (run-active-jit arguments with MISS_BUDGET after BRIDGE_SHA256)\n"
                 "       ps2_backend_llvm_cli run-active-combined-jit-discover (run-active-combined-jit arguments with MISS_BUDGET after BRIDGE_SHA256)\n"
+                "       ps2_backend_llvm_cli reconstruct-known-ir ELF RECOMP SOURCE TOOLS MANIFEST MANIFEST_SHA256 FRESH_DIRECTORY TIMEOUT_MS\n"
                 "       ps2_backend_llvm_cli recover-append ELF META RECOMP SOURCE TOOLS JOURNAL_SHA256\n"
                 "       ps2_backend_llvm_cli stage-miss ELF META RECOMP SOURCE TOOLS FRESH_DIRECTORY PC\n"
                 "       ps2_backend_llvm_cli link-miss ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE STAGE STAGE_SHA256 FRESH_DIRECTORY WORKERS\n";

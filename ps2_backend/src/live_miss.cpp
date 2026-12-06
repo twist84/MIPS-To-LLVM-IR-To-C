@@ -144,6 +144,249 @@ namespace ps2_backend
         return identity;
     }
 
+    t_json reconstruct_known_ir(const std::filesystem::path& elf,
+        const std::filesystem::path& recompiler, const std::filesystem::path& source,
+        const std::filesystem::path& tools, const std::filesystem::path& manifest,
+        std::string_view manifest_sha256, const std::filesystem::path& output,
+        std::uint32_t timeout_ms)
+    {
+        const auto executable = std::filesystem::canonical(elf);
+        const auto recomp = std::filesystem::canonical(recompiler);
+        const auto dest = std::filesystem::absolute(output).lexically_normal();
+        require(timeout_ms > 0 && timeout_ms <= 86400000u &&
+            valid_sha256(manifest_sha256) && digest_regular_file(manifest).sha256 == manifest_sha256,
+            "invalid reconstruction limits or manifest digest");
+        const auto saved = read_manifest(manifest);
+        const auto sources = translation_sources(executable, recomp, source, tools, false);
+        require(saved.at("schema") == "ee-translation-cache-v1" &&
+            saved.at("inputs").at("ELF") == sources.guest.current.at("ELF") &&
+            matching_sources(saved.at("ir_sources"), sources.guest),
+            "known inventory ELF or lowering source differs");
+        const auto& hashes = json_object(saved.at("ir_hashes"));
+        const auto& order = json_array(saved.at("known_entries"));
+        require(!hashes.empty() && order.size() == hashes.size(), "invalid ordered known inventory");
+        const auto mapping = load_segments(read_elf_bytes(executable));
+        std::vector<std::uint32_t> entries;
+        std::map<std::uint32_t, std::string> names;
+        std::set<std::string> unique_names;
+        for (const auto& item : order)
+        {
+            const auto& name = json_text(item);
+            const auto stem = std::string_view(name);
+            require(stem.starts_with("sub_0x") && stem.ends_with(".ll") &&
+                unique_names.insert(name).second && hashes.contains(name) &&
+                valid_sha256(json_text(hashes.at(name))), "invalid known module name or digest");
+            const auto split = stem.find("_0x", 6);
+            require(split != stem.npos && split > 6 && split - 6 <= 8 &&
+                stem.size() > split + 6 && stem.size() - split - 6 <= 8, "invalid known module entry");
+            const auto first = stem.substr(6, split - 6);
+            const auto second = stem.substr(split + 3, stem.size() - split - 6);
+            std::uint32_t pc{}, duplicate{};
+            const auto a = std::from_chars(first.data(), first.data() + first.size(), pc, 16);
+            const auto b = std::from_chars(second.data(), second.data() + second.size(), duplicate, 16);
+            require(a.ec == std::errc{} && a.ptr == first.data() + first.size() &&
+                b.ec == std::errc{} && b.ptr == second.data() + second.size() &&
+                pc == duplicate && executable_pc(mapping, pc) && names.emplace(pc, name).second,
+                "invalid or duplicate known entry");
+            entries.push_back(pc);
+        }
+        require(std::filesystem::is_directory(dest.parent_path()) &&
+            std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
+            !std::filesystem::exists(dest) && !std::filesystem::is_symlink(std::filesystem::symlink_status(dest)),
+            "known reconstruction directory must be fresh");
+        require(std::filesystem::create_directory(dest), "known reconstruction destination appeared");
+        const auto ir = dest / "ir";
+        const auto metadata = ir / "ee_functions.json";
+        const auto discovery = ir / "ee_discovery_cache.bin";
+        const auto lift = [&](const std::filesystem::path& directory, std::string argument,
+            const std::filesystem::path& log, bool seed)
+        {
+            s_process_request request;
+            request.executable = recomp;
+            request.working_directory = dest;
+            request.log = log;
+            request.arguments = {utf8(executable), utf8(directory), std::move(argument)};
+            if (!seed && std::filesystem::exists(discovery))
+            {
+                (void)digest_regular_file(discovery);
+                request.arguments.push_back("--discovery-cache=" + utf8(discovery));
+            }
+            request.timeout_ms = timeout_ms;
+            const auto result = supervise_process(request);
+            require(!result.timed_out && result.exit_code == 0, "known-entry lowering failed");
+            return read_manifest(directory / "ee_functions.json");
+        };
+        auto merged = lift(ir, "--function=" + hex_address(entries.front()), dest / "seed.log", true);
+        require(json_array(merged.at("functions")).size() == 1 &&
+            address(merged.at("functions").front().at("vaddr")) == entries.front(),
+            "known reconstruction seed differs");
+        const auto validate_module = [&](t_json& fn, const std::filesystem::path& directory)
+        {
+            const auto pc = address(fn.at("vaddr"));
+            const auto raw = from_utf8(json_text(fn.at("ir_path")));
+            const auto path = (raw.is_absolute() ? raw : directory / raw).lexically_normal();
+            const auto& name = names.at(pc);
+            require(path.parent_path() == directory && utf8(path.filename()) == name &&
+                digest_regular_file(path).sha256 == json_text(hashes.at(name)),
+                "known IR module hash or name differs");
+            fn["ir_path"] = name;
+            return path;
+        };
+        std::set<std::uint32_t> owned, admitted;
+        std::set<std::string> symbols;
+        auto& seed = merged.at("functions").front();
+        (void)validate_module(seed, ir);
+        admitted.insert(entries.front());
+        symbols.insert(json_text(seed.at("host_symbol")));
+        for (const auto& block : json_array(seed.at("block_pcs")))
+        {
+            const auto pc = address(block);
+            require(executable_pc(mapping, pc) && owned.insert(pc).second, "invalid seed block map");
+        }
+        require(owned.contains(entries.front()), "seed does not own requested entry");
+        unsigned batch = 0;
+        const auto append = [&](const std::vector<std::uint32_t>& targets,
+            const std::set<std::uint32_t>& reserved)
+        {
+            if (targets.empty())
+            {
+                return;
+            }
+            std::string argument = "--functions=";
+            for (const auto pc : targets)
+            {
+                if (argument.back() != '=')
+                {
+                    argument += ',';
+                }
+                argument += hex_address(pc);
+            }
+            const auto label = "batch-" + std::to_string(++batch);
+            const auto directory = dest / label;
+            const auto lowered = lift(directory, argument, dest / (label + ".log"), false);
+            require(address(lowered.at("entry_point")) == address(merged.at("entry_point")),
+                "known batch ELF entry differs");
+            const std::set<std::uint32_t> requested(targets.begin(), targets.end());
+            std::map<std::uint32_t, t_json> generated;
+            for (const auto& fn : json_array(lowered.at("functions")))
+            {
+                const auto pc = address(fn.at("vaddr"));
+                require(requested.contains(pc) && generated.emplace(pc, fn).second,
+                    "unexpected or duplicate known batch entry");
+            }
+            for (const auto pc : targets)
+            {
+                const auto found = generated.find(pc);
+                if (found == generated.end() || owned.contains(pc))
+                {
+                    require(pc != targets.front(), "first requested known entry unavailable");
+                    continue;
+                }
+                auto fn = found->second;
+                std::set<std::uint32_t> seen;
+                auto blocks = t_json::array();
+                for (const auto& block : json_array(fn.at("block_pcs")))
+                {
+                    const auto value = address(block);
+                    require(executable_pc(mapping, value) && seen.insert(value).second,
+                        "invalid known batch block map");
+                    if (!owned.contains(value) && (!reserved.contains(value) || value == pc))
+                    {
+                        blocks.push_back(block);
+                    }
+                }
+                require(seen.contains(pc) && !blocks.empty() && admitted.insert(pc).second &&
+                    symbols.insert(json_text(fn.at("host_symbol"))).second, "invalid known entry ownership");
+                const auto module = validate_module(fn, directory);
+                const auto target = ir / module.filename();
+                require(!std::filesystem::exists(target) &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(target)),
+                    "known reconstruction module collision");
+                std::filesystem::rename(module, target);
+                fn["block_pcs"] = blocks;
+                for (const auto& block : blocks)
+                {
+                    owned.insert(address(block));
+                }
+                merged.at("functions").push_back(std::move(fn));
+            }
+        };
+        for (std::size_t first = 1; first < entries.size(); first += 128)
+        {
+            std::vector<std::uint32_t> targets;
+            for (std::size_t i = first; i < entries.size() && i - first < 128; ++i)
+            {
+                if (!owned.contains(entries[i]))
+                {
+                    targets.push_back(entries[i]);
+                }
+            }
+            append(targets, {});
+        }
+        const auto prior = owned;
+        std::set<std::uint32_t> missing;
+        for (const auto pc : entries)
+        {
+            if (!admitted.contains(pc))
+            {
+                missing.insert(pc);
+            }
+        }
+        if (!missing.empty())
+        {
+            for (auto& fn : merged.at("functions"))
+            {
+                auto blocks = t_json::array();
+                for (const auto& block : json_array(fn.at("block_pcs")))
+                {
+                    if (!missing.contains(address(block)))
+                    {
+                        blocks.push_back(block);
+                    }
+                }
+                fn["block_pcs"] = blocks;
+            }
+            for (const auto pc : missing)
+            {
+                owned.erase(pc);
+            }
+            for (const auto pc : entries)
+            {
+                if (missing.contains(pc))
+                {
+                    append({pc}, missing);
+                }
+            }
+        }
+        require(std::includes(owned.begin(), owned.end(), prior.begin(), prior.end()) &&
+            admitted.size() == entries.size(), "known reconstruction lost coverage or entries");
+        std::map<std::uint32_t, t_json> by_entry;
+        for (const auto& fn : json_array(merged.at("functions")))
+        {
+            require(by_entry.emplace(address(fn.at("vaddr")), fn).second, "duplicate reconstructed entry");
+        }
+        auto ordered = t_json::array();
+        for (const auto pc : entries)
+        {
+            ordered.push_back(by_entry.at(pc));
+        }
+        merged["functions"] = ordered;
+        merged["function_count"] = ordered.size();
+        const auto current = translation_sources(executable, recomp, source, tools, false);
+        require(digest_regular_file(manifest).sha256 == manifest_sha256 &&
+            current.guest.current == sources.guest.current && current.host.current == sources.host.current,
+            "known reconstruction inputs changed");
+        write_json(metadata, merged);
+        const auto certified = certify_initial_shared_source(executable, metadata, sources);
+        require(certified.at("ir_hashes") == saved.at("ir_hashes"), "reconstructed inventory differs");
+        const t_json receipt{{"schema", "ps2-native-known-ir-reconstruction-v1"},
+            {"manifest_sha256", manifest_sha256}, {"known_entries", order},
+            {"inputs", certified}, {"restored_explicit_entries", missing.size()},
+            {"runtime_launch_allowed", false}};
+        write_json(dest / "reconstruction.json", receipt);
+        return receipt;
+    }
+
     t_json stage_live_miss(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,

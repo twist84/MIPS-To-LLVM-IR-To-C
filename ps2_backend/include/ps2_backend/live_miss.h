@@ -17,6 +17,13 @@ namespace ps2_backend
 
     t_json verify_live_prefix(const s_live_prefix& prefix, const t_json& baseline);
 
+    // Strict, isolated known-entry reconstruction; no guest execution or activation.
+    t_json reconstruct_known_ir(const std::filesystem::path& elf,
+        const std::filesystem::path& recompiler, const std::filesystem::path& source,
+        const std::filesystem::path& tools, const std::filesystem::path& manifest,
+        std::string_view manifest_sha256, const std::filesystem::path& output,
+        std::uint32_t timeout_ms);
+
     // Stage one guest-proven cache miss; caller holds the actual IR lock.
     // Never modifies the authoritative shared IR or publishes a response.
     t_json stage_live_miss(const std::filesystem::path& elf,

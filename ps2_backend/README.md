@@ -1159,3 +1159,18 @@ still refuses a damaged pointer. Missing or invalid guest IR, redirected
 paths, interrupted pointer staging and Accept new IR remain safe refusals.
 Historical manifest selection, ordered IR reconstruction, source-change
 migration and legacy backup/archive handling remain separate work.
+
+## B8h-g-b1: isolated exact known-IR reconstruction
+
+`ps2_backend_llvm_cli reconstruct-known-ir ELF RECOMP SOURCE TOOLS MANIFEST MANIFEST_SHA256 FRESH_DIRECTORY TIMEOUT_MS`
+requires a plain translation-cache-v1 JSON manifest with explicit ordered
+known_entries, exact guest source fingerprints and independently supplied
+manifest digest. Seed and batched (up to 128 entries) lowering retain
+prior block ownership; omitted explicit entries are reserved and restored
+in the private map. All expected module names and SHA-256 values must
+match, previous block coverage must survive, and the resulting isolated
+IR is certified with current shared-source provenance. No guest execution,
+native linking or canonical cache activation occurs. Timeouts apply per
+lowering invocation. Old unordered manifests, ZIP extraction, source-change
+acceptance, canonical promotion and recovery candidate selection are not
+implemented here. Failed evidence is retained without a completion receipt.

@@ -1005,6 +1005,39 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         with shared_ee_ir.ir_lock(multi_oracle):
             for pc in (0x00100030, 0x00100038):
                 assert len(run_game.batch_append_functions(recomp, multi, multi_oracle, multi_oracle_meta, [pc])) == 1
+        # Reconstruct the exact ordered historical inventory without
+        # executing a guest or touching the existing cache.
+        oracle_map = json.loads(multi_oracle_meta.read_text())
+        known = [fn["ir_path"] for fn in oracle_map["functions"]]
+        manifest = root / "known.json"
+        archived = {"schema": "ee-translation-cache-v1",
+                    "inputs": {"ELF": digest(multi)},
+                    "ir_sources": run_game.ir_generation_inputs(multi, source),
+                    "known_entries": known,
+                    "ir_hashes": {name: digest(multi_oracle_meta.parent / name) for name in known}}
+        manifest.write_text(json.dumps(archived), encoding="utf-8")
+        reconstructed = root / "reconstructed"
+        reconstruct = [cli, "reconstruct-known-ir", multi, recomp, source, tools,
+                       manifest, digest(manifest), reconstructed, 120000]
+        receipt = json.loads(run(reconstruct))
+        assert receipt == json.loads((reconstructed / "reconstruction.json").read_text())
+        assert receipt["known_entries"] == known and not receipt["runtime_launch_allowed"]
+        assert receipt["inputs"]["ir_hashes"] == archived["ir_hashes"]
+        reconstructed_meta = json.loads((reconstructed / "ir/ee_functions.json").read_text())
+        assert reconstructed_meta["functions"] == oracle_map["functions"]
+        assert (multi_cache / "native-active.json").read_bytes() == multi_pointer
+        assert {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()} == multi_original
+        bad = root / "reconstruct-bad"
+        reconstruct[8] = bad
+        reconstruct[7] = "0" * 64
+        denied = subprocess.run([str(x) for x in reconstruct], capture_output=True)
+        assert denied.returncode != 0 and not bad.exists()
+        archived["ir_hashes"][known[-1]] = "0" * 64
+        manifest.write_text(json.dumps(archived), encoding="utf-8")
+        reconstruct[7] = digest(manifest)
+        denied = subprocess.run([str(x) for x in reconstruct], capture_output=True)
+        assert denied.returncode != 0 and not (bad / "reconstruction.json").exists()
+        assert not (bad / "ir/.shared-ir-provenance.json").exists()
         multi_full = root / "multi-full"
         full_receipt = json.loads(run([cli, "prepare-generation", multi, multi_oracle_meta, recomp,
                                        source, tools, compiler, multi_full, 2, 2]))
