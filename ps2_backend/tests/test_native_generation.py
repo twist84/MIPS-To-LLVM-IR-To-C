@@ -335,6 +335,33 @@ def generation(cli, recomp, compiler, runner, bridge):
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert actual_overlay[key] == expected_overlay[key], key
+        assert not overlay["patch_stage_cache"]["hit"]
+        overlay_key = overlay["patch_stage_cache"]["key"]
+        overlay_cache = root / "patch-aot-stages" / overlay_key
+        assert not list(overlay_cache.rglob("accepted.txt"))
+        overlay_warm_session = root / "overlay-warm"
+        overlay_warm = json.loads(run([*overlay_args, overlay_warm_session, 16, 120000,
+                                       patches, digest(pnach), "Code"]))
+        assert overlay_warm["patch_stage_cache"] == {"key": overlay_key, "hit": True}
+        assert overlay_warm["projected_link"]["library_sha256"] == link["library_sha256"]
+        assert Path(overlay_warm["projected_link"]["library"]).parent == overlay_warm_session / "projected/link"
+        assert not (overlay_warm_session / "projected/recompiler.log").exists()
+        assert batch_hashes(overlay_warm_session) == expected_overlay_hashes
+        assert (overlay_warm_session / "projected/admission/owner-00100040/accepted.txt").read_bytes() == b"1048640\n"
+        warm_report = json.loads((overlay_warm_session / "runner-report.json").read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert warm_report[key] == actual_overlay[key], key
+        cached_overlay = overlay_cache / "native-overlay" / Path(link["admission"]["library"]).name
+        saved_overlay = cached_overlay.read_bytes()
+        try:
+            cached_overlay.write_bytes(saved_overlay + b"corrupt")
+            denied_overlay = root / "bad-overlay-cache"
+            result = subprocess.run([str(x) for x in [*overlay_args, denied_overlay, 16, 120000,
+                patches, digest(pnach), "Code"]], capture_output=True)
+            assert result.returncode != 0 and not (denied_overlay / "runner.log").exists(), result
+        finally:
+            cached_overlay.write_bytes(saved_overlay)
         # ORC consumes the same owner inventory and exact-word plans,
         # materializing only the changed IR through the native bridge.
         jit_session = root / "jit-session"
@@ -1158,6 +1185,25 @@ def paired_table(cli, recomp, compiler, runner, bridge):
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert pair_overlay_report[key] == pair_jit_report[key], key
+        pair_warm_session = table_root / "native-paired-overlay-warm"
+        pair_warm = json.loads(run([*paired_overlay_args, pair_warm_session, 128, 120000,
+            table_patches, digest(table_pnach), "switch"]))
+        assert not paired_overlay["patch_stage_cache"]["hit"]
+        assert pair_warm["patch_stage_cache"] == {"key": paired_overlay["patch_stage_cache"]["key"], "hit": True}
+        assert pair_warm["raw_lift_cache"] == {"hits": 0, "misses": 0}
+        assert not (pair_warm_session / "projected/paired").exists()
+        warm_admission = pair_warm["projected_link"]["admission"]
+        for name in ("library", "original_library"):
+            assert Path(warm_admission[name]).parent == pair_warm_session / "projected/native-overlay"
+            assert digest(Path(warm_admission[name])) == digest(Path(paired_admission[name]))
+        for record in table_records:
+            for prefix in ("owner", "original"):
+                name = f"{prefix}-{record['entry']:08x}"
+                assert (pair_warm_session / "projected/admission" / name / "accepted.txt").read_bytes() == f"{record['entry']}\n".encode()
+        pair_warm_report = json.loads((pair_warm_session / "runner-report.json").read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert pair_warm_report[key] == pair_overlay_report[key], key
         # A changed slot cannot be treated as discovery evidence; the
         # original/projected table identity must be exactly the same.
         for label, raw in (

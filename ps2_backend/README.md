@@ -754,3 +754,24 @@ Fresh plan admission remains mandatory. Fixtures check cold/warm object
 counts and raw paired-lift reuse between ORC and AOT. No new dependencies,
 ABI changes or runtime protocol changes. Sparse AOT library caching is
 still separate follow-up work.
+
+
+### Native sparse AOT launch partition cache
+
+Sparse AOT overlays now persist exact-selection launch partitions in
+patch-aot-stages, separate from ORC stage and object caches. The identity
+binds the authenticated base generation, projection, compiler, backend,
+recompiler, runner and policy digests. The cache retains the affected-owner
+libraries, admission plans, projected ELF and metadata, and batch/link
+provenance receipts; it does not constitute a reusable complete native
+object generation. Paired originals retain their independently linked
+partition and associated receipts. Library receipt paths are validated
+and stored relative to the projected directory, then rebased to private
+session copies at restore. All required hashes and partition provenance
+are validated before and after copying. Fresh runtime admission is still
+required; no acknowledgement or session log is cached. Successful
+sessions publish atomically under the existing cooperative locks.
+Tests cover single-owner and paired cold/warm parity, no raw lifting on
+an exact hit, and refusal of a corrupted cached overlay library.
+Full projected library caching and regular batch raw-lift sharing are
+not part of this bounded sparse-overlay change.
