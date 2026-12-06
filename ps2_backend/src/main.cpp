@@ -9,6 +9,7 @@
 #include "ps2_backend/link_plan.h"
 #include "ps2_backend/process.h"
 #include "ps2_backend/settings.h"
+#include "ps2_backend/direct.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -53,7 +54,8 @@ namespace
             "       ps2_backend_cli projection|normalize ELF PNACH [GROUP ...]\n"
             "       ps2_backend_cli catalogue ELF DIRECTORY | catalogue-preview ELF DIRECTORY [GROUP ...]\n"
             "       ps2_backend_cli launcher-catalogue DISC DIRECTORY\n"
-            "       ps2_backend_cli migrate-settings WORKSPACE LEGACY_JSON\n"
+            "       ps2_backend_cli migrate-settings|launcher-import-settings WORKSPACE LEGACY_JSON\n"
+            "       ps2_backend_cli direct-options TOOL | direct-defaults WORKSPACE DISC TOOL\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
@@ -81,7 +83,8 @@ namespace
               (command == "verify-translation" && argc == 11) ||
               (command == "link-plan" && argc == 8) ||
               (command == "supervise" && argc == 3) ||
-              (command == "migrate-settings" && argc == 4) ||
+              ((command == "migrate-settings" || command == "launcher-import-settings") && argc == 4) ||
+              (command == "direct-options" && argc == 3) || (command == "direct-defaults" && argc == 5) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
@@ -90,11 +93,28 @@ namespace
         }
         try
         {
-            if (command == "migrate-settings")
+            if (command == "migrate-settings" || command == "launcher-import-settings")
             {
                 const auto saved = ps2_backend::read_manifest(argv[3]);
-                std::cout << ps2_backend::options_json(
-                    ps2_backend::migrate_legacy_settings(saved, argv[2])) << '\n';
+                const auto values = ps2_backend::migrate_legacy_settings(saved, argv[2]);
+                if (command == "migrate-settings")
+                {
+                    std::cout << ps2_backend::options_json(values) << '\n';
+                }
+                else
+                {
+                    std::cout << ps2_backend::settings_transport(values);
+                }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "direct-options")
+            {
+                std::cout << ps2_backend::direct_options_transport(utf8_argument(argv[2]));
+                return std::cout ? 0 : 1;
+            }
+            if (command == "direct-defaults")
+            {
+                std::cout << ps2_backend::direct_defaults_transport(argv[2], argv[3], utf8_argument(argv[4]));
                 return std::cout ? 0 : 1;
             }
             if (command == "launcher-catalogue")

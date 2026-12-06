@@ -7,7 +7,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools_r5900"), str(ROOT / "tests_r5900/tools")]
-from native_launcher_backend import legacy_settings_lines
+from native_launcher_backend import (legacy_settings_lines, direct_option_records,
+                                     direct_defaults, direct_transport)
 from test_elf_patch_projection import fixture
 from ps2_patch_catalogue import inspect_catalogue
 from r5900_layout import game_identity
@@ -73,10 +74,43 @@ def main():
         for names in [["Data", "Code"], ["Unknown"], ["Code", "Code"]]:
             invoke({**base, "patch_preview_selections": {catalogue.key: names}})
         invoke({**base, "patch_preview_selections": {"0" * 129: ["Code"]}})
-        saved = {"arguments": "--trace"}
-        expected = reference({})
-        expected["migration_note"] = "Saved Direct arguments require the legacy importer."
-        invoke(saved, expected)
+        # Literal argv includes its own positionals; typed options preserve
+        # repeated values, explicit empty overrides and exact argument order.
+        invoke({"tool": "Native runner", "arguments": "game.elf\nlib.dll\n--trace"})
+        invoke({"tool": "Boot session", "arguments": "  game.elf  \r\n--custom=x"})
+        invoke({"tool": "Native runner", "arguments": "game.elf\u2028lib.dll\u0085--trace"})
+        invoke({"tool": "Native runner", "arguments": "game.elf\tbad"})
+        invoke({"tool_options": {"Native runner": {
+            "elf": "game.elf", "library": "game.dll", "--iop-irx": "A.IRX\nB.IRX",
+            "--gs-webgpu-window": False, "--report": "", "extra": "--custom= x"}}})
+        invoke({"tool_options": {"Boot session": {
+            "elf": "game.elf", "--work-dir": "work", "--report": "report.json",
+            "--emit-jobs": "2", "--no-recompile": True, "extra": "--custom=one"}}})
+        invoke({"arguments": "--trace"})
+
+        # Compare the frontend's actual V1 transport, not just the JSON view.
+        path.write_text(json.dumps({"tool": "Native runner", "arguments": "game.elf\nlib.dll"}),
+                        encoding="utf-8")
+        run = subprocess.run([str(cli), "launcher-import-settings", str(root), str(path)],
+                             capture_output=True, encoding="utf-8")
+        assert run.returncode == 0, run
+        assert run.stdout.splitlines()[0] == "MIPS_LAUNCHER_SETTINGS_V1"
+        assert run.stdout.splitlines()[-1] == "END"
+        actual = {key: bytes.fromhex(value).decode("utf-8") for key, value in
+                  (line.split("\t", 1) for line in run.stdout.splitlines()[1:-1])}
+        assert actual == reference(json.loads(path.read_text(encoding="utf-8")))
+
+        for tool in ("Boot session", "Game runner (Python)", "Native runner"):
+            run = subprocess.run([str(cli), "direct-options", tool],
+                                 capture_output=True, encoding="utf-8")
+            assert run.returncode == 0, run
+            assert run.stdout.splitlines() == list(direct_transport(direct_option_records(tool)))
+            # Use the actual reference workspace, since its layout paths are
+            # rooted at the repository containing r5900_layout.py.
+            run = subprocess.run([str(cli), "direct-defaults", str(ROOT), str(disc), tool],
+                                 capture_output=True, encoding="utf-8")
+            assert run.returncode == 0, run
+            assert run.stdout.splitlines() == list(direct_transport(direct_defaults(disc, tool)))
 
         for raw in [b"[]", b'{"disc":"one","disc":"two"}', b"{", b'{"disc":"\\ud800"}']:
             path.write_bytes(raw)

@@ -59,9 +59,10 @@ Latest implementation checkpoint: [PR comment 7458601520](https://github.com/twi
 | B8h-g-b1–b3: ordered reconstruction, missing/corrupt IR recovery | Passed |
 | B8h-g-c1: native known-inventory snapshots | Passed |
 | B8h-g-c2: historical manifest compatibility | Implemented, CI pending |
-| B8h-i-a: native legacy settings conversion | Implemented, CI pending |
-| B8h-i-b: Direct preferences and launcher adoption | Next |
-| B8h-j: Direct tools | Pending |
+| B8h-i-a: native legacy settings conversion | Standalone CI passed; LLVM pending |
+| B8h-i-b: Direct preferences and launcher adoption | Implemented, CI pending |
+| B8h-j-a: native Direct metadata/defaults | Implemented, CI pending |
+| B8h-j-b: Direct preview and execution | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -70,7 +71,7 @@ No local tests are currently outstanding.
 
 ## Next actions
 
-### B8h-i — Settings migration
+### B8h-i — Settings migration (implementation complete, validation pending)
 
 1. Verify B8h-g-c2 backend CI; repair failures before claiming validation.
 2. Audit Python launcher/backend settings operations and native launcher
@@ -83,7 +84,7 @@ No local tests are currently outstanding.
 4. Add focused compatibility/migration and differential tests. Commit, push
    and record the results on PR #205.
 
-### B8h-j — Direct tools
+### B8h-j — Direct tools (metadata/defaults implemented)
 
 Audit all Direct tools and ancillary Python-backed commands. Distinguish
 production functionality needing native replacement, existing native
@@ -142,3 +143,10 @@ Keep PR checkpoints accurate; prefer comments while CI runs, consolidate the
 PR description at completed milestones, and refresh this handoff as needed.
 Continue independent work while CI is active when safe; do not stop merely
 to wait. Ask the user only for genuinely necessary input or approval.
+
+Latest implementation batch: native settings conversion `55b252e` passed both
+standalone CI jobs (backend run 47659594289); LLVM jobs were still running.
+The following commit adds Direct settings conversion, native metadata/defaults
+and launcher adoption. Validate both BACKEND and GPU suites on the new revision
+before marking settings complete. Continue with native Direct preview/execution,
+then remaining production integration and consolidated retail qualification.

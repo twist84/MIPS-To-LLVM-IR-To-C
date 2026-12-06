@@ -341,8 +341,8 @@ namespace
                     if (imported)
                     {
                         apply_settings(*imported);
-                        m_status = "Imported supported Python launcher settings.";
-                        save_settings();
+                        m_status = save_settings() ? "Imported supported Python launcher settings." :
+                            "Imported settings, but could not save them.";
                         if (!m_saved_groups.empty())
                         {
                             refresh();
@@ -1249,10 +1249,18 @@ namespace
 
         void request_direct(int action)
         {
+#ifdef MIPS_NATIVE_CATALOGUE_CLI
+            const auto args = action == 3 ? std::vector<std::string>{
+                MIPS_NATIVE_CATALOGUE_CLI, "direct-options", direct_tools[m_direct_tool]} :
+                action == 1 ? std::vector<std::string>{MIPS_NATIVE_CATALOGUE_CLI,
+                    "direct-defaults", ".", m_disc, direct_tools[m_direct_tool]} :
+                direct_command_args("direct-preview");
+#else
             const auto args = action == 3 ? std::vector<std::string>{
                 m_python, "-u", "tools_r5900/native_launcher_backend.py", "direct-options",
                 "--direct-tool", direct_tools[m_direct_tool]} :
                 direct_command_args(action == 1 ? "direct-defaults" : "direct-preview");
+#endif
             if (m_process.start(args, m_direct_path, m_status))
             {
                 m_direct_pending = action;
@@ -1779,8 +1787,13 @@ namespace
 
         void import_settings()
         {
+#ifdef MIPS_NATIVE_CATALOGUE_CLI
+            m_importing = m_process.start({MIPS_NATIVE_CATALOGUE_CLI, "launcher-import-settings",
+                                          ".", "runtime/ps2-launcher-settings.json"}, m_import_path, m_status);
+#else
             m_importing = m_process.start({m_python, "-u", "tools_r5900/native_launcher_backend.py",
                                           "import-settings"}, m_import_path, m_status);
+#endif
             if (m_importing)
             {
                 m_status = "Importing existing Python settings...";

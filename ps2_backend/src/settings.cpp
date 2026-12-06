@@ -1,4 +1,5 @@
 #include "ps2_backend/settings.h"
+#include "ps2_backend/direct.h"
 #include "ps2_backend/catalogue.h"
 #include "ps2_backend/disc.h"
 
@@ -177,22 +178,28 @@ namespace ps2_backend
                 break;
             }
         }
-        constexpr const char* tools[]{"Boot session", "Game runner (Python)", "Native runner"};
-        for (std::size_t i = 0; i < std::size(tools); ++i)
-        {
-            if (lookup(saved, "tool") == tools[i])
-            {
-                values["direct_tool"] = std::to_string(i);
-            }
-        }
-        const auto direct = lookup(saved, "tool_options");
-        const auto extra = lookup(saved, "arguments");
-        if ((direct.is_object() && !direct.empty()) ||
-            (extra.is_string() && !json_text(extra).empty()))
-        {
-            // Do not silently present this partial conversion as complete.
-            values["migration_note"] = "Saved Direct arguments require the legacy importer.";
-        }
+        migrate_direct_settings(saved, values, workspace);
         return values;
+    }
+
+    std::string settings_transport(const t_options& values)
+    {
+        constexpr char hex[] = "0123456789abcdef";
+        std::string result = "MIPS_LAUNCHER_SETTINGS_V1\n";
+        for (const auto& [key, value] : values)
+        {
+            if (!safe_text(value))
+            {
+                throw std::runtime_error("invalid migrated settings field");
+            }
+            result += key + '\t';
+            for (unsigned char ch : value)
+            {
+                result.push_back(hex[ch >> 4]);
+                result.push_back(hex[ch & 15]);
+            }
+            result.push_back('\n');
+        }
+        return result + "END\n";
     }
 }

@@ -1254,3 +1254,17 @@ file-order preview; no runtime launch is authorized by the settings. Invalid
 JSON and duplicate keys refuse. Direct argument conversion is still pending;
 the command reports that limitation and the existing launcher importer remains
 unchanged until the full conversion is available.
+
+## B8h-i-b / B8h-j-a: Direct preferences and native settings import
+
+The native settings importer also converts saved structured and literal Direct
+arguments with the existing option ordering, defaults, required fields, repeat
+semantics and transport bounds. `launcher-import-settings WORKSPACE LEGACY_JSON`
+emits the existing launcher settings V1 transport. Backend-enabled launchers use
+this native command, retain the original JSON and persist the existing native
+settings file. Native `direct-options TOOL` and `direct-defaults WORKSPACE DISC TOOL`
+use the same descriptors as settings migration; the launcher now uses them for
+option metadata and defaults. Direct preview/execution still uses the existing
+legacy backend; the Python runner and Boot session execution replacements are
+separate work. Named-user home expansion is not implemented in these Direct
+commands; use explicit paths. No default execution-mode change.

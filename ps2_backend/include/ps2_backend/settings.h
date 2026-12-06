@@ -11,8 +11,9 @@ namespace ps2_backend
     // launcher continues to restore absent values from its existing defaults.
     t_options migrate_legacy_runtime_settings(const t_json& saved);
 
-    // Read-only conversion of legacy Python launcher preferences. Direct
-    // argument conversion is a separate stage; the original file is untouched.
+    // Read-only conversion of legacy Python launcher preferences, including
+    // Direct argv. The original file is untouched.
     t_options migrate_legacy_settings(const t_json& saved,
                                       const std::filesystem::path& workspace);
+    std::string settings_transport(const t_options& values);
 }
