@@ -1549,3 +1549,17 @@ This stage admits existing inventories only; native static inventory production
 and stronger concurrent build publication are still outstanding. Configure and
 build against an unchanged inventory; the identity is not a signature or a
 proof against a concurrent modification between configuration and linking.
+
+### Native static VU1 inventory preparation
+
+`ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY`
+verifies exact 16 KiB runtime captures, entry PCs and filename FNV-1a hashes;
+uses the existing native lifter's supported-subset result; densely packages the
+three existing exported functions and emits the unchanged static table ABI.
+The supplied LLVM SDK Clang driver compiles portable O3 objects (the legacy
+static default). The native backend verifies input/output SHA-256 identities
+and publishes the canonical manifest and receipt only into a fresh directory.
+Unsupported programs remain interpreter-only. Old static inventories are never
+replaced; select a fresh inventory and rebuild the host runner explicitly.
+This initial builder excludes experimental register/scalar/CFG/profile variants
+and host-tuned objects. CI validation is pending.

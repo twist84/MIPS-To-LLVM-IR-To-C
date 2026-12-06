@@ -68,6 +68,8 @@ jobs:
             build-ps2-backend-recomp/r5900/ee_recomp
             build-ps2-backend-recomp/r5900/ee_game_runner
             build-ps2-backend-recomp/r5900/iop_recomp
+            build-ps2-backend-recomp/r5900/vu1_recomp
+            build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture
             build-ps2-backend-recomp/fixture-cache.json
           key: backend-r5900-fixture-v1-${{ steps.recomp-key.outputs.key }}
       - name: Build headless R5900 fixture executables
@@ -83,8 +85,12 @@ jobs:
             build-ps2-backend-recomp/r5900/ee_recomp
             build-ps2-backend-recomp/r5900/ee_game_runner
             build-ps2-backend-recomp/r5900/iop_recomp
+            build-ps2-backend-recomp/r5900/vu1_recomp
+            build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture
             build-ps2-backend-recomp/fixture-cache.json
           key: ${{ steps.recomp-cache.outputs.cache-primary-key }}
+      - name: Compile and execute native static VU1 inventory
+        run: python3 ps2_backend/tests/test_native_vu1.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli build-ps2-backend-recomp/r5900/vu1_recomp build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture "$(command -v clang++-22)"
       - name: Pack exact-revision native fixture inputs
         run: python3 tools_r5900/ci/backend_fixture_bundle.py pack "$RUNNER_TEMP/backend-inputs.tar.gz"
       - uses: actions/upload-artifact@v7.0.2
@@ -132,6 +138,8 @@ jobs:
             build-ps2-backend-recomp/r5900/ee_recomp.exe
             build-ps2-backend-recomp/r5900/ee_game_runner.exe
             build-ps2-backend-recomp/r5900/iop_recomp.exe
+            build-ps2-backend-recomp/r5900/vu1_recomp.exe
+            build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture.exe
             build-ps2-backend-recomp/fixture-cache.json
           key: backend-r5900-fixture-v1-${{ steps.recomp-key.outputs.key }}
       - name: Build headless R5900 fixture executables
@@ -147,8 +155,12 @@ jobs:
             build-ps2-backend-recomp/r5900/ee_recomp.exe
             build-ps2-backend-recomp/r5900/ee_game_runner.exe
             build-ps2-backend-recomp/r5900/iop_recomp.exe
+            build-ps2-backend-recomp/r5900/vu1_recomp.exe
+            build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture.exe
             build-ps2-backend-recomp/fixture-cache.json
           key: ${{ steps.recomp-cache.outputs.cache-primary-key }}
+      - name: Compile and execute native static VU1 inventory
+        run: python ps2_backend/tests/test_native_vu1.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli.exe build-ps2-backend-recomp/r5900/vu1_recomp.exe build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture.exe "$env:FOUNDATION_LLVM_SDK/bin/clang++.exe"
       - name: Pack exact-revision native fixture inputs
         run: python tools_r5900/ci/backend_fixture_bundle.py pack "$env:RUNNER_TEMP/backend-inputs.tar.gz"
       - uses: actions/upload-artifact@v7.0.2

@@ -128,8 +128,8 @@ See PR #205 comments for subsequent checkpoints.
 | B9b2b: post-session bootstrap | Passed |
 | B9c: typed capture-only P40 | Passed |
 | B9d: Python-free Windows WebGPU provisioning | Passed |
-| B9e: canonical static VU1 inventory admission | Implemented, CI pending |
-| B9f: native static VU1 preparation | Pending |
+| B9e: canonical static VU1 inventory admission | Passed (planner/ordinary runner CI) |
+| B9f: native static VU1 preparation | Implemented, CI pending |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -207,3 +207,10 @@ manifest and object bytes to the runner; native P40 verifies the canonical
 receipt and manifest and passes the expected identity. Explicit off suppresses
 static autoselection. Native static preparation and stronger immutable build
 publication still need implementation. Full BACKEND/GPU validation pending.
+
+`79e4648` passed all 22 BACKEND/GPU/launcher jobs (47677693217,
+47677693205, 47677693301). Latest batch implements native static VU1 capture
+verification, dense packaging, portable Clang O3 compilation and immutable
+fresh-directory publication. Real capture/lift/compiled table execution and
+refusal fixtures run in both LLVM build jobs. Static-linked runner build
+admission, concurrent configure/link integrity and retail remain outstanding.
