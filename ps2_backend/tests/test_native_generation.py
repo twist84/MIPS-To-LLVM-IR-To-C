@@ -1013,6 +1013,10 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         table_disc.mkdir(parents=True)
         table_elf = table_disc / "GAME.ELF"
         table_image = bytearray(multi.read_bytes())
+        # make_call_elf backs only 0x40 bytes. Extend both the file and
+        # PT_LOAD range to cover the new functions and the pointer array.
+        table_image.extend(bytes(0x200 - len(table_image)))
+        struct.pack_into("<II", table_image, 52 + 16, 0x100, 0x100)
         for offset, value in ((0x140, 0x03e00008), (0x144, 0), (0x148, 0x03e00008), (0x14c, 0),
                               (0x1c0, 0x00100030), (0x1c4, 0x00100038),
                               (0x1c8, 0x00100040), (0x1cc, 0x00100048)):

@@ -66,9 +66,13 @@ Latest implementation batches (2026-12-06):
 - `b55c33d`: bounded live batched sibling append; run 47667848418 failed
   compilation on both platforms (string/JSON comparison in staged digest check).
 - `bfe8526`: typed digest comparison repair and same-depth reference clone;
-  backend run 47668347254 initiated.
-- Latest batch: Direct launcher Boot/Game native opt-in routing, shared
-  build/config selection, native preview and help; CI pending.
+  run 47668347254 passed both standalone and both LLVM build jobs, plus
+  Linux remaining fixtures. Linux live-discovery failed before native
+  invocation because the new synthetic ELF table exceeded its file size.
+- `e38c438`: Direct launcher Boot/Game native opt-in routing, shared
+  build/config selection, native preview and help; CI initiated.
+- Latest batch: extend the synthetic ELF file and PT_LOAD for the table
+  differential; CI pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
