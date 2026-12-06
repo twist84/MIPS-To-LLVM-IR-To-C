@@ -160,6 +160,7 @@ def main():
             native_plan("Automatic", {"fast_overlays": "0"}, ok=False)
             quick = native_plan("Quick probe", {"numeric_max_expansion_dispatches": ""})
             assert quick["quick_probe"] and quick["probe_miss_limit"] == 128
+            assert quick["probe_passes"] == 8
             assert quick["max_dispatches"] == 100000 and quick["timeout_ms"] == 120000
             assert "--trace" not in quick["arguments"]
             assert "--memcard-discard-writes" in quick["arguments"]
@@ -167,9 +168,10 @@ def main():
             custom = native_plan("Quick probe", {"numeric_max_expansion_dispatches": "19",
                                                  "numeric_max_replay_dispatches": "71",
                                                  "numeric_expansion_per_pass": "5",
+                                                 "numeric_expansion_passes": "2",
                                                  "numeric_boot_timeout_seconds": "3"})
             assert custom["max_dispatches"] == 19 and custom["timeout_ms"] == 3000
-            assert custom["probe_miss_limit"] == 5
+            assert custom["probe_miss_limit"] == 5 and custom["probe_passes"] == 2
             assert all(key.startswith(("PS2_", "EE_WEBGPU_")) for key in custom["environment"])
             native_plan("Quick probe", outer={"parent_hwnd": 12345}, ok=False)
             native_plan("Quick probe", outer={"patch": {}}, ok=False)

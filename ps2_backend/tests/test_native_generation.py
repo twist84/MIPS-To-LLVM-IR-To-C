@@ -1026,6 +1026,63 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         assert (limited / "hot-expand/response-2.txt").read_bytes() == b"2\nSTOP\n"
         assert (multi_cache / "native-active.json").read_bytes() == multi_pointer
         assert {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()} == multi_original
+        # Exercise the real typed multi-pass probe using a separate
+        # canonical cache. Two independent callees and a cap of one
+        # force a retry; the second pass must use the published first.
+        probe_root = root / "multi-probe"
+        probe_root.mkdir()
+        probe_elf = probe_root / "multi.elf"
+        shutil.copyfile(multi, probe_elf)
+        (probe_root / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:/multi.elf;1\n", encoding="ascii")
+        game, identity = game_identity(probe_elf)
+        generated = probe_root / "generated" / game
+        runtime = probe_root / "runtime" / game
+        for folder in (generated, runtime):
+            folder.mkdir(parents=True)
+            (folder / "elf-identity.json").write_text(json.dumps(identity), encoding="utf-8")
+        probe_ir = generated / "ee/ir"
+        run([recomp, probe_elf, probe_ir, "--function=0x00100008"])
+        probe_meta = probe_ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(probe_meta, probe_elf)
+        probe_map = json.loads(probe_meta.read_text())
+        original = {fn["ir_path"]: digest(probe_ir / fn["ir_path"]) for fn in probe_map["functions"]}
+        shared_ee_ir.publish(probe_meta, run_game.ir_generation_inputs(probe_elf, source), original)
+        settings = probe_root / "settings.json"
+        config = {"runtime": {"session_mode": "Quick probe", "runtime_idle_skip": "0",
+                              "numeric_max_expansion_dispatches": "16",
+                              "numeric_expansion_per_pass": "1", "numeric_expansion_passes": "2",
+                              "numeric_boot_timeout_seconds": "120"}}
+        settings.write_text(json.dumps(config), encoding="utf-8")
+        dest = probe_root / "probe"
+        command = [cli, "run-disc-session", probe_root, probe_root, recomp, source,
+                   tools, compiler, 2, 2, runner, digest(runner), dest, settings, 1]
+        receipt = json.loads(run(command))["session"]
+        summary = json.loads((dest / "probe-summary.json").read_text())
+        assert summary["pass_limit"] == 2 and summary["miss_budget_per_pass"] == 1
+        assert summary["final_directory"] == "pass-2" and not summary["budget_exhausted"]
+        assert len(summary["passes"]) == 2
+        first = json.loads((dest / "session.json").read_text())
+        second = json.loads((dest / "pass-2/session.json").read_text())
+        assert first["exit_code"] == 3 and first["expansion_budget_reached"]
+        assert first["publication"]["selection"] == second["selection"]
+        assert second == receipt
+        assert [p["appended_functions"] for p in summary["passes"]] == [1, 1]
+        assert [p["retry_eligible"] for p in summary["passes"]] == [True, False]
+        for row in summary["passes"]:
+            assert row["receipt_sha256"] == digest(dest / row["directory"] / "session.json")
+        for name, value in original.items():
+            assert digest(probe_ir / name) == value
+        assert len(json.loads(probe_meta.read_text())["functions"]) == 3
+        command[12] = probe_root / "warm"
+        warm = json.loads(run(command))["session"]
+        assert warm["replacement_responses"] == 0 and warm["publication"] is None
+        warm_summary = json.loads((command[12] / "probe-summary.json").read_text())
+        assert len(warm_summary["passes"]) == 1 and not warm_summary["budget_exhausted"]
+        a = json.loads((dest / "pass-2/runner-report.json").read_text())
+        b = json.loads((command[12] / "runner-report.json").read_text())
+        for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                    "guest_instruction_attempts", "gpr_lo", "history"):
+            assert a[key] == b[key], key
         # Opt-in persistence: both admitted misses become a shared append
         # and the final linked replacement becomes the next active generation.
         persisted = root / "multi-persisted"

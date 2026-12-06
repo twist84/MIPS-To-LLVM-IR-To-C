@@ -1090,7 +1090,24 @@ discarded. Acknowledged AOT discoveries use the existing recoverable append
 publication and authenticated generation activation; warm probes reuse the
 published result. No patch or ORC discovery is admitted in this mode.
 
-This is a bounded single-pass pilot: the legacy multi-pass retry policy,
-headless Automatic's cache-state-dependent mode choice and retail
-qualification are not implemented by this stage. Use the legacy path when
-those are required.
+The B8h-d extension below adds bounded multi-pass retries. Headless
+Automatic's cache-state-dependent mode choice and retail qualification
+remain outstanding.
+
+## B8h-d: native multi-pass Quick probe
+
+Quick probe honours the configured expansion-pass limit (1–64, default 8).
+A retry requires a real nonzero unresolved PC, the cache-miss stop status,
+a reached per-pass budget and authenticated publication of that many new
+functions. Other guest stops, errors, timeouts and cancellation do not
+trigger retries. Each subsequent pass must authenticate the previous
+pass's published active generation under the existing cache locks. All
+passes discard memory card writes and have independent dispatch/time limits.
+
+The first pass retains the existing session directory and receipt; further
+passes use fresh pass-N children. The final stdout receipt is the last
+pass, and probe-summary.json records the ordered receipt hashes, retry
+eligibility, final directory and exhaustion status. Each pass retains its
+own runner log/report. Streaming output reports pass progress. Native
+budgets remain capped at 128 discoveries per pass, rather than the legacy
+maximum of 1024; no claim of full retail parity is made.

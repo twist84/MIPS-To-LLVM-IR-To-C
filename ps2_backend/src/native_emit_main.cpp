@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
@@ -135,13 +136,90 @@ namespace
                 {
                     throw std::runtime_error("native replay settings or boot changed during preparation");
                 }
-                const auto result = ps2_backend::run_active_generation(plan.elf, path("metadata"), argv[4],
-                    argv[5], argv[6], argv[7], emitter, path("cache"), profile, runner, hash,
-                    argv[12], plan.max_dispatches, plan.timeout_ms, budget, workers, plan.quick_probe,
-                    patch ? std::optional<ps2_backend::s_data_patch_selection>(patch->primary) : std::nullopt,
-                    patch && patch->executable, patch ? patch->ram : std::nullopt,
-                    patch && patch->executable && patch->mode != "authenticated", patch && patch->overlay, bridge,
-                    patch && patch->live, {}, replay, stream_output);
+                const auto session_root = std::filesystem::absolute(argv[12]).lexically_normal();
+                const auto metadata = path("metadata");
+                const auto cache = path("cache");
+                const unsigned pass_limit = plan.quick_probe ? plan.probe_passes : 1u;
+                std::optional<ps2_backend::t_json> expected_selection;
+                if (plan.quick_probe)
+                {
+                    expected_selection = prepared.at("selection");
+                }
+                auto passes = ps2_backend::t_json::array();
+                ps2_backend::t_json result;
+                bool exhausted = false;
+                for (unsigned pass = 1; pass <= pass_limit; ++pass)
+                {
+                    const auto name = pass == 1 ? "." : "pass-" + std::to_string(pass);
+                    const auto destination = pass == 1 ? session_root : session_root / name;
+                    // Revalidate the same typed request, changing only the
+                    // session-local report path. Each guest pass starts afresh.
+                    if (stream_output && plan.quick_probe)
+                    {
+                        std::cout << "Native backend: Quick probe pass " << pass << '/' << pass_limit << std::endl;
+                    }
+                    result = ps2_backend::run_active_generation(plan.elf, metadata, argv[4],
+                        argv[5], argv[6], argv[7], emitter, cache, profile, runner, hash,
+                        destination, plan.max_dispatches, plan.timeout_ms, budget, workers, plan.quick_probe,
+                        patch ? std::optional<ps2_backend::s_data_patch_selection>(patch->primary) : std::nullopt,
+                        patch && patch->executable, patch ? patch->ram : std::nullopt,
+                        patch && patch->executable && patch->mode != "authenticated", patch && patch->overlay, bridge,
+                        patch && patch->live, {}, replay, stream_output, expected_selection);
+                    if (!plan.quick_probe)
+                    {
+                        break;
+                    }
+                    const auto& publication = result.at("publication");
+                    const auto& report = result.at("report");
+                    const auto added = publication.is_null() ? 0u :
+                        ps2_backend::json_unsigned(publication.at("appended_functions"));
+                    // Match the reference retry predicate: a genuine miss,
+                    // cap reached, and a nonzero unresolved PC. Do not retry
+                    // on timeout, error, cancellation or arbitrary guest stops.
+                    exhausted = budget != 0 && added >= budget &&
+                        !ps2_backend::json_boolean(result.at("timed_out")) &&
+                        ps2_backend::json_unsigned(result.at("exit_code")) == 3u &&
+                        ps2_backend::json_boolean(result.at("expansion_budget_reached")) &&
+                        !report.is_null() && ps2_backend::json_unsigned(report.at("exit_reason")) == 3u &&
+                        ps2_backend::json_unsigned(report.at("dispatch_status")) == 0u &&
+                        ps2_backend::json_unsigned(report.at("final_pc")) != 0u;
+                    passes.push_back(ps2_backend::t_json{{"directory", name},
+                        {"receipt_sha256", ps2_backend::digest_regular_file(destination / "session.json").sha256},
+                        {"appended_functions", added}, {"retry_eligible", exhausted},
+                        {"exit_code", result.at("exit_code")}});
+                    if (!exhausted || pass == pass_limit)
+                    {
+                        break;
+                    }
+                    expected_selection = publication.at("selection");
+                }
+                if (plan.quick_probe)
+                {
+                    const ps2_backend::t_json summary{{"schema", "ps2-native-quick-probe-v1"},
+                        {"pass_limit", pass_limit}, {"miss_budget_per_pass", budget},
+                        {"passes", passes}, {"budget_exhausted", exhausted},
+                        {"final_directory", passes.back().at("directory")},
+                        {"exit_code", result.at("exit_code")}, {"timed_out", result.at("timed_out")}};
+                    const auto pending = session_root / "probe-summary.json.tmp";
+                    const auto final = session_root / "probe-summary.json";
+                    if (std::filesystem::exists(final) || std::filesystem::is_symlink(std::filesystem::symlink_status(final)) ||
+                        std::filesystem::exists(pending) || std::filesystem::is_symlink(std::filesystem::symlink_status(pending)))
+                    {
+                        throw std::runtime_error("Quick probe summary already exists");
+                    }
+                    std::ofstream output(pending, std::ios::binary);
+                    output << summary.dump(2) << '\n';
+                    output.close();
+                    if (!output)
+                    {
+                        throw std::runtime_error("Quick probe summary write failed");
+                    }
+                    std::filesystem::rename(pending, final);
+                    if (stream_output && exhausted)
+                    {
+                        std::cout << "Native backend: Quick probe expansion pass limit reached" << std::endl;
+                    }
+                }
                 if (stream_output)
                 {
                     // Machine-readable session receipt remains on disk.

@@ -3188,7 +3188,8 @@ namespace ps2_backend
         const std::optional<s_data_patch_selection>& combined_ram, bool sparse_patch, bool overlay_patch,
         const std::optional<s_orc_bridge>& orc_bridge, bool live_groups,
         const std::vector<std::uint32_t>& diagnostic_masks,
-        const std::optional<s_native_replay_request>& replay, bool stream_output)
+        const std::optional<s_native_replay_request>& replay, bool stream_output,
+        const std::optional<t_json>& expected_selection)
     {
         require(!stream_output || replay.has_value(), "streaming requires typed native replay");
         require((!live_groups && diagnostic_masks.empty()) ||
@@ -3230,6 +3231,8 @@ namespace ps2_backend
         const c_file_lock pointer_lock(cache / ".native-active.lock");
         const auto selection = select_native_generation_locked(elf, metadata, recompiler,
             source, tools, compiler, emitter, cache, profile, {});
+        require(!expected_selection || selection == *expected_selection,
+            "active generation differs from previous probe publication");
         const auto library = from_utf8(json_text(selection.at("library")));
         const auto executable_elf = std::filesystem::canonical(elf);
         const auto elf_hash = digest_regular_file(executable_elf).sha256;

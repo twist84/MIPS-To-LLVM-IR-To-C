@@ -554,6 +554,7 @@ namespace ps2_backend
         if (quick_probe)
         {
             plan.probe_miss_limit = std::min(128u, consume_number("EXPANSION_PER_PASS", 128u, 1024u));
+            plan.probe_passes = consume_number("EXPANSION_PASSES", 8u, 64u);
         }
         if (plan.max_dispatches == 0 || seconds == 0)
         {
@@ -788,7 +789,7 @@ namespace ps2_backend
             {"arguments", plan.arguments}, {"environment", plan.environment},
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
             {"timeout_ms", plan.timeout_ms}, {"quick_probe", plan.quick_probe},
-            {"probe_miss_limit", plan.probe_miss_limit}};
+            {"probe_miss_limit", plan.probe_miss_limit}, {"probe_passes", plan.probe_passes}};
     }
 
     std::string unpatched_plan_json(const s_unpatched_plan& plan)
