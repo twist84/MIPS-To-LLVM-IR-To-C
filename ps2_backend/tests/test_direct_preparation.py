@@ -1,0 +1,107 @@
+"""Direct preparation argument partition and read-only IOP bootstrap inputs."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "tools_r5900"), str(ROOT / "tests_r5900/tools")]
+from test_elf_patch_projection import fixture
+from r5900_layout import game_identity
+
+
+def main():
+    cli = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(prefix="direct-prepare-") as folder:
+        root = Path(folder).resolve()
+        disc = root / "disc"
+        disc.mkdir()
+        elf = disc / "GAME.ELF"
+        elf.write_bytes(fixture())
+        (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\GAME.ELF;1\n", encoding="ascii")
+        key, _ = game_identity(elf)
+        work = root / "generated" / key / "ee"
+        base = [str(elf), "--disc-folder", str(disc), "--functions=all"]
+        boot = "Boot session"
+        game = "Game runner (Python)"
+
+        def invoke(tool, options, ok=True):
+            run = subprocess.run([str(cli), "direct-preparation-plan", str(root), tool,
+                                  *base, *map(str, options)], capture_output=True, encoding="utf-8")
+            assert run.returncode == (0 if ok else 1), run
+            assert not (root / "generated").exists() and not (root / "runtime").exists()
+            if not ok:
+                assert not run.stdout, run
+                return None
+            plan = json.loads(run.stdout)
+            assert plan["runtime_launch_allowed"] is False
+            assert Path(plan["work"]) == work
+            assert Path(plan["elf"]) == elf
+            return plan
+
+        plan = invoke(game, ["--link-only", "--emit-opt=5", "--emit-jobs", "3",
+                             "--relink-existing", "--work-dir", work])
+        assert plan["link_only"] and plan["relink_existing"] and not plan["no_recompile"]
+        assert plan["profile"] == 5 and plan["workers"] == 3 and plan["final_arguments"] == []
+        plan = invoke(game, ["--auto-expand=3", "--auto-expand-table=0",
+                             "--max-dispatches=55", "--loop-budget=10", "--loop-yield-resumes=1",
+                             "--gs-webgpu-window", "--speed-percent=50", "--trace"])
+        assert plan["miss_budget"] == plan["final_miss_budget"] == 3
+        assert "--memcard-discard-writes" in plan["final_arguments"]
+        assert "--max-dispatches=55" in plan["final_arguments"]
+        assert "--speed-percent=50" in plan["final_arguments"]
+        assert not plan["pending"]
+
+        irx = root / "IRX"
+        irx.mkdir()
+        first = irx / "provider.irx"
+        second = irx / "consumer module.irx"
+        first.write_bytes(b"provider")
+        second.write_bytes(b"consumer")
+        manifest = irx / "ordered.txt"
+        raw = b"\xef\xbb\xbf# provider first\r\nprovider.irx\r\n\nconsumer module.irx\n"
+        manifest.write_bytes(raw)
+        plan = invoke(boot, ["--iop-irx-list", manifest, "--iop-start-all", "--iop-quantum=123",
+                             "--expansion-passes=3", "--expansion-per-pass=5",
+                             "--max-expansion-dispatches=10", "--max-replay-dispatches=20",
+                             "--gs-webgpu-window", "--gs-webgpu-snapshot", root / "image.ppm",
+                             "--no-iop-catalog", "--auto-expand-table=0"])
+        assert plan["expansion_passes"] == 3 and plan["miss_budget"] == 5
+        assert plan["final_miss_budget"] == 5 and not plan["pending"]
+        for args in (plan["expansion_arguments"], plan["final_arguments"]):
+            assert [a for a in args if a.startswith("--iop-irx=")] == [
+                "--iop-irx=" + str(first), "--iop-irx=" + str(second)]
+            assert "--iop-start-all" in args and "--iop-quantum=123" in args
+        assert "--max-dispatches=10" in plan["expansion_arguments"]
+        assert "--max-dispatches=20" in plan["final_arguments"]
+        assert "--gs-webgpu-window" not in plan["expansion_arguments"]
+        assert "--gs-webgpu-window" in plan["final_arguments"]
+        assert "--trace" not in plan["expansion_arguments"] and "--trace" in plan["final_arguments"]
+        assert manifest.read_bytes() == raw
+
+        quick = invoke(boot, ["--quick-probe", "--iop-irx", first, "--iop-irx", second])
+        assert quick["quick_probe"] and quick["final_arguments"] == []
+        assert quick["pending"] == ["legacy sibling function prefetch", "IOP disc catalogue"]
+        for options in [
+            ["--no-recompile", "--relink-existing"], ["--link-only", "--auto-expand=1"],
+            ["--auto-expand=129"], ["--emit-jobs=0"], ["--timeout-seconds=3601"],
+            ["--loop-yield-resumes=1"], ["--work-dir", root / "custom"],
+            ["--report", elf], ["--report", work / "danger.json"],
+            ["--report", root / "same", "--gs-snapshot", root / "same"],
+            ["--iop-start-all"], ["--iop-irx-list", manifest, "--iop-irx", first],
+            ["--replay-after-expand"], ["--pdb"], ["--unknown"],
+            ["--trace-instructions-window=0x10:0x20"], ["--kernel-ram", first],
+            ["--max-dispatches=1", "--max-dispatches=2"],
+        ]:
+            invoke(game, options, False)
+        invoke(boot, ["--quick-probe", "--gs-webgpu-window"], False)
+        invoke(boot, ["--iop-auto-irx=provider.irx"], False)
+        for invalid in (b"# no modules\n", b"missing.irx\n", b"\xff\n"):
+            manifest.write_bytes(invalid)
+            invoke(game, ["--iop-irx-list", manifest], False)
+    print("Native Direct preparation planning passed")
+
+
+if __name__ == "__main__":
+    main()

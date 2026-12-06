@@ -36,8 +36,12 @@ Latest implementation batches (2026-12-06):
 - `89afafb`: native Direct preferences, metadata/defaults and launcher settings
   adoption. Backend run 47660044386 passed both standalone jobs; LLVM jobs
   were cancelled by the following batch. Launcher run 47660044384 passed.
-- `6e70b82`: native Direct runner preview and execution. This revision
-  adds an empty-path guard and regression case discovered during review.
+- `6e70b82` / `1cc3f34`: native Direct runner preview and execution and
+  empty-path guard. Backend 47660687595 and launcher 47660687432 failed at
+  compilation due to an out-of-scope presentation choice validator.
+- `d3a561f`: restore validator scope; backend 47661060293 and launcher
+  47661060405 initiated. Subsequent batch adds read-only Direct preparation
+  planning and ordered IRX input conversion.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -61,7 +65,8 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-i-b: Direct preferences and launcher adoption | Standalone and launcher passed; LLVM pending |
 | B8h-j-a: native Direct metadata/defaults | Standalone and launcher passed; LLVM pending |
 | B8h-j-b1: Native runner Direct preview/execution | Implemented, CI pending |
-| B8h-j-b2: Boot session and Game runner preparation/execution | Next |
+| B8h-j-b2a: preparation-backed Direct argument planning / IRX list | Implemented, CI pending |
+| B8h-j-b2b: native preparation and execution integration | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -77,9 +82,11 @@ historical manifest compatibility work. Fix failures before claiming validation.
 
 ### B8h-j — Direct tools (native runner implemented)
 
-Next: replace Boot session and Game runner preparation/execution. Audit their
-legacy argv contract, disc/IOP preparation, capture/bootstrap, cache inspection
-and maintenance. Reuse the native replay, link, recovery and supervision paths.
+Next: connect the read-only Direct preparation plan to authenticated native
+SDK selection and bounded guest execution. Preserve Boot headless expansion and
+final replay phases and Game runner compilation/reuse controls. Complete native
+IOP disc catalogue/automatic IRX resolution and classify custom/noncanonical
+preparation options. Reuse the native replay, link, recovery and supervision paths.
 Distinguish supported operations from development-only scripts and unsupported
 historical/experimental modes. Do not delegate production work to Python.
 

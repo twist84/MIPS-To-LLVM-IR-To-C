@@ -56,6 +56,7 @@ namespace
             "       ps2_backend_cli launcher-catalogue DISC DIRECTORY\n"
             "       ps2_backend_cli migrate-settings|launcher-import-settings WORKSPACE LEGACY_JSON\n"
             "       ps2_backend_cli direct-options TOOL | direct-defaults WORKSPACE DISC TOOL\n"
+            "       ps2_backend_cli direct-preparation-plan WORKSPACE TOOL ELF [OPTIONS...]\n"
             "       ps2_backend_cli direct-runner-preview WORKSPACE RUNNER [OPTIONS...]\n"
             "       ps2_backend_cli direct-runner-launch WORKSPACE RUNNER SESSION_ROOT [OPTIONS...]\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
@@ -87,6 +88,7 @@ namespace
               (command == "supervise" && argc == 3) ||
               ((command == "migrate-settings" || command == "launcher-import-settings") && argc == 4) ||
               (command == "direct-options" && argc == 3) || (command == "direct-defaults" && argc == 5) ||
+              (command == "direct-preparation-plan" && argc >= 5) ||
               (command == "direct-runner-preview" && argc >= 4) || (command == "direct-runner-launch" && argc >= 5) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
@@ -108,6 +110,16 @@ namespace
                 {
                     std::cout << ps2_backend::settings_transport(values);
                 }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "direct-preparation-plan")
+            {
+                std::vector<std::string> args;
+                for (int i = 4; i < argc; ++i)
+                {
+                    args.push_back(utf8_argument(argv[i]));
+                }
+                std::cout << ps2_backend::direct_preparation_plan(argv[2], utf8_argument(argv[3]), args).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "direct-runner-preview" || command == "direct-runner-launch")

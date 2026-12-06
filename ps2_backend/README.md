@@ -1285,3 +1285,21 @@ execution path until their preparation options are migrated. Current-user
 home expansion for Direct defaults is shared with native replay; named-user
 expansion remains refused. The Python process used by the fixture is only a
 stand-in for the caller-selected executable, not a production dependency.
+
+## B8h-j-b2a: preparation-backed Direct argument planning
+
+`ps2_backend_cli direct-preparation-plan WORKSPACE TOOL ELF [OPTIONS...]`
+partitions the existing Boot session and Game runner vocabulary into native SDK
+preparation controls, bounded expansion/final replay argv and diagnostic output
+paths. Supports both separated and equals-form values, ordered explicit IRXs or
+UTF-8 (optional BOM) lists with relative paths, and validates bootstrap limits,
+canonical BOOT2/EE ownership, compile controls, clock/loop controls and output
+collisions. The plan is read-only and does not authorize runtime execution.
+Current scope is extracted canonical BOOT2, full discovery and at most 128
+new functions per pass. Explicit custom work/entry-only lifts, PDB, restart or
+full-relink expansion, automatic IRX selection and driver overrides refuse.
+Legacy sibling prefetch and diagnostic IOP catalogue requests are explicit
+pending features, not silently dropped. Guest addresses retain native runner
+validation; execution must revalidate input/output identity and authorize the
+native generation before launching. The existing preparation-backed launcher
+choices remain on the legacy path until that integration is complete.

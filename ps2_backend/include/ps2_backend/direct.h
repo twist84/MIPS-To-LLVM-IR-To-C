@@ -9,6 +9,12 @@ namespace ps2_backend
     std::string direct_defaults_transport(const std::filesystem::path& workspace,
                                           const std::filesystem::path& disc,
                                           std::string_view tool);
+    // Read-only legacy Boot session / Game runner argument partition. Only
+    // canonical BOOT2, full discovery and bounded native expansion are admitted.
+    // Pending features are explicit; the plan is not a launch receipt.
+    t_json direct_preparation_plan(const std::filesystem::path& workspace, std::string_view tool,
+                                  std::span<const std::string> arguments);
+
     // Explicit caller-selected runner only; these commands do not authenticate
     // or admit a translation cache. No shell, Python driver or implicit compile.
     std::string direct_runner_preview(const std::filesystem::path& workspace,
