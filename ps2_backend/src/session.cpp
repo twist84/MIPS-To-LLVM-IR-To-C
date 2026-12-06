@@ -798,9 +798,11 @@ namespace ps2_backend
             env["PS2_WINDOW_PUMP_STRIDE"] = "64";
             env["PS2_EE_DIRECT_DISPATCH"] = "1";
             env["PS2_VU1_ASYNC"] = preset.sync_vu1 ? "0" : "1";
-            env["PS2_GS_ASYNC"] = preset.sync_gs ? "0" : "1";
+            // The GS worker and GPU VRAM authority require an initialized
+            // WebGPU bridge. A CPU-only headless runner has neither.
+            env["PS2_GS_ASYNC"] = preset.headless || preset.sync_gs ? "0" : "1";
             env["PS2_VU1_JOIN_AT_FIELD"] = "0";
-            env["PS2_GS_GPU_VRAM"] = "1";
+            env["PS2_GS_GPU_VRAM"] = preset.headless ? "0" : "1";
             env["PS2_GIF_IMAGE_DIGEST"] = "0";
             const auto iop = layout.generated / "iop" / "aot" / "modules";
             if (!enabled("runtime_iop_aot_enabled") && contains_iop_library(iop))

@@ -1716,9 +1716,14 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
             session = result["session"]
             assert Path(result["preparation"]["cache"]) == p40_cache
             assert result["preparation"]["generation_hit"] == (index == 1)
-            assert session["max_dispatches"] == 16 and not session["timed_out"]
-            assert session["report"] is not None and session["exit_code"] not in (1, 2)
+            assert session["max_dispatches"] == 16 and not session["timed_out"], session
+            # Preserve the real runner error in CI instead of discarding it
+            # when TemporaryDirectory unwinds on a failed admission.
+            assert session["report"] is not None and session["exit_code"] not in (1, 2), (
+                session["exit_code"], (dest / "runner.log").read_text(encoding="utf-8", errors="replace"))
             assert session["replacement_responses"] == 0 and session["publication"] is None
+            assert session["runner_environment"]["PS2_GS_ASYNC"] == "0"
+            assert session["runner_environment"]["PS2_GS_GPU_VRAM"] == "0"
             assert len(session["ordinary_discovery_admissions"]) == 1
             assert session["ordinary_discovery_admissions"][0]["record"] == discovery["ordinary_discovery_admissions"][0]["record"]
             assert (dest / "hot-expand/jit-1/accepted.txt").read_bytes() == b"1048624\n"

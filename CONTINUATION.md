@@ -118,3 +118,13 @@ still running when checked. Latest batch adds a bounded headless P40 option
 cold/warm execution and acknowledgement regression, and ORC miss timing
 messages. CI pending; wait for full integration results before requesting
 another retail run. No cache deletion or validation relaxation.
+
+`ad326a0`: both standalone/SDK builds and generation, initial-preparation,
+and live-discovery shards passed. Both remaining shards failed new P40/ORC
+fixture at the stopped-report assertion (47693042402). Runner output was
+not printed. Source inspection confirms headless P40 left PS2_GS_ASYNC=1,
+which the runner rejects without an initialized WebGPU bridge. Latest batch
+makes headless P40 CPU-only for GS (async and GPU VRAM authority off), leaves
+graphical P40 unchanged, and prints runner.log on fixture startup failure.
+CI pending. The older 528434c Windows run was partially cancelled by the
+newer commit; do not claim its aggregate passed. No local retry requested.

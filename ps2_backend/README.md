@@ -1643,8 +1643,9 @@ P40 combination needs retail qualification; planner coverage and existing
 unpatched ORC synthetic coverage are not retail proof.
 
 P40 additionally accepts an explicit boolean `headless` (default false),
-disabling window and snapshots without changing the selected SDK profile or
-ORC admission policy. This supports bounded hosted qualification of the
+disabling window, snapshots, asynchronous GS and GPU VRAM authority
+without changing the selected SDK profile or ORC admission policy. CPU-only
+headless execution cannot enable a WebGPU-dependent GS worker. This supports bounded hosted qualification of the
 combined P40/ORC path. Streaming ORC discovery reports validation/lifting,
 plan readiness and acknowledged journal verification with elapsed time;
 these are wall-clock observations, not exclusively guest pause duration.
