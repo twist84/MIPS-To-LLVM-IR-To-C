@@ -155,7 +155,8 @@ namespace ps2_backend
         s_known_entries validate_known_entries(const t_json& saved,
             const s_translation_sources& sources, const s_elf_mapping& mapping)
         {
-            require(saved.at("schema") == "ee-translation-cache-v1" &&
+            require((saved.at("schema") == "ee-translation-cache-v1" ||
+                saved.at("schema") == "ps2-native-known-ir-v1") &&
                 saved.at("inputs").at("ELF") == sources.guest.current.at("ELF") &&
                 matching_sources(saved.at("ir_sources"), sources.guest),
                 "known inventory ELF or lowering source differs");
@@ -210,12 +211,21 @@ namespace ps2_backend
                         "historical manifest content address differs");
                 }
                 const auto data = read_manifest(path);
-                const auto profile = json_unsigned(data.at("emit_opt"));
-                require(profile <= 5u, "unknown historical profile");
-                const auto pipeline = data.value("ir_pipeline", t_json(nullptr));
-                require((profile == 4u && pipeline == "llvm-default-O2-v1") ||
-                    (profile == 5u && (pipeline.is_null() || pipeline == "llvm-vu0-fmac-selective-O2-v1")) ||
-                    (profile < 4u && pipeline.is_null()), "historical IR pipeline differs");
+                if (data.at("schema") == "ee-translation-cache-v1")
+                {
+                    const auto profile = json_unsigned(data.at("emit_opt"));
+                    require(profile <= 5u, "unknown historical profile");
+                    const auto pipeline = data.value("ir_pipeline", t_json(nullptr));
+                    require((profile == 4u && pipeline == "llvm-default-O2-v1") ||
+                        (profile == 5u && (pipeline.is_null() || pipeline == "llvm-vu0-fmac-selective-O2-v1")) ||
+                        (profile < 4u && pipeline.is_null()), "historical IR pipeline differs");
+                }
+                else
+                {
+                    require(archived && data.at("schema") == "ps2-native-known-ir-v1" &&
+                        valid_sha256(json_text(data.at("map_sha256"))),
+                        "invalid native inventory snapshot");
+                }
                 const auto known = validate_known_entries(data, sources, mapping);
                 require(digest_regular_file(path).sha256 == hash, "known manifest changed");
                 // Prefer canonical on ties, then deterministic lexical
@@ -465,7 +475,10 @@ namespace ps2_backend
             "known reconstruction inputs changed");
         write_json(metadata, merged);
         const auto certified = certify_initial_shared_source(executable, metadata, sources);
-        require(certified.at("ir_hashes") == saved.at("ir_hashes"), "reconstructed inventory differs");
+        require(certified.at("ir_hashes") == saved.at("ir_hashes") &&
+            (saved.at("schema") != "ps2-native-known-ir-v1" ||
+                certified.at("map_sha256") == saved.at("map_sha256")),
+            "reconstructed inventory or native map differs");
         const t_json receipt{{"schema", "ps2-native-known-ir-reconstruction-v1"},
             {"manifest_sha256", manifest_sha256}, {"known_entries", order},
             {"inputs", certified}, {"restored_explicit_entries", missing.size()},

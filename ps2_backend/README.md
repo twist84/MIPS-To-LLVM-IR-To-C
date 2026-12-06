@@ -1208,3 +1208,21 @@ available. Metadata/provenance corruption, source changes, inconsistent journal
 states, redirects and unknown directory contents are refused. This is a
 cooperative process-interruption transaction, not power-loss durability or a
 claim that historical Python clients honor the new native promotion marker.
+
+## B8h-g-c1: native known-inventory snapshots
+
+Canonical native preparation and typed persistent append publication now
+archive the ordered guest inventory under runtime/<game>/recovery/
+ee-known-manifests using a content-addressed ps2-native-known-ir-v1 JSON
+record. The record contains only guest evidence (ELF, lowering fingerprints,
+ordered module names/hashes and normalized map hash); it does not impersonate
+a Python translation-cache receipt or authorize native library execution.
+Recovery accepts both the native and historical ordered schemas and demands
+exact native map parity for native snapshots. Existing identical snapshots
+are reused. The live-discovery fixture restores missing and corrupted IR
+from native-generated history alone. Direct isolated run-active persistence
+without a canonical typed workspace does not archive to the game history.
+A snapshot is evidence of known IR, not a guarantee that an arbitrary
+historical full-discovery inventory is reproducible with explicit entry lifts;
+nonidentical reconstruction still refuses. Interrupted snapshot staging
+requires inspection. No archived native code or source-change acceptance.

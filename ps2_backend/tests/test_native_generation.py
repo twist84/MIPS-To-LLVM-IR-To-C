@@ -1129,10 +1129,15 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
                     "ir_sources": run_game.ir_generation_inputs(probe_elf, source),
                     "known_entries": known, "ir_hashes": hashes}
         history = runtime / "recovery/ee-known-manifests"
-        history.mkdir(parents=True)
+        # Native preparation and append publication already archived the
+        # exact inventory. No Python-generated manifest is required.
+        native_manifest = second["publication"]["known_manifest"]
+        historical = Path(native_manifest["path"])
+        assert historical.parent == history and digest(historical) == native_manifest["sha256"]
+        native_snapshot = json.loads(historical.read_text())
+        assert native_snapshot["schema"] == "ps2-native-known-ir-v1"
+        assert native_snapshot["known_entries"] == known and native_snapshot["ir_hashes"] == hashes
         raw = (json.dumps(archived, sort_keys=True, indent=2) + "\n").encode("utf-8")
-        historical = history / ("known-" + hashlib.sha256(raw).hexdigest()[:16] + ".json")
-        historical.write_bytes(raw)
         (history / "altered-0000000000000000.json").write_bytes(raw)
         previous_ir = probe_root / "removed-ir"
         previous_hashes = {p.name: digest(p) for p in probe_ir.iterdir() if p.is_file()}

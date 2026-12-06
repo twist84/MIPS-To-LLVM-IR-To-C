@@ -98,6 +98,81 @@ namespace ps2_backend
                 actual.size > 0, "generation artifact differs");
         }
 
+        // Store guest-only recovery evidence, never a legacy executable
+        // cache receipt. The caller owns the canonical shared IR lock.
+        t_json archive_native_inventory(const s_game_layout& layout,
+            const std::filesystem::path& metadata, const t_json& inputs)
+        {
+            require(metadata == layout.ee / "ir/ee_functions.json" &&
+                inputs.at("elf_key") == layout.identity.key &&
+                inputs.at("elf_identity") == parse_json(identity_json(layout.identity)),
+                "native inventory layout differs");
+            const auto map = read_manifest(metadata);
+            auto order = t_json::array();
+            std::set<std::string> names;
+            const auto& hashes = json_object(inputs.at("ir_hashes"));
+            for (const auto& fn : json_array(map.at("functions")))
+            {
+                const auto& name = json_text(fn.at("ir_path"));
+                require(hashes.contains(name) && names.insert(name).second,
+                    "native inventory order differs");
+                order.push_back(name);
+            }
+            require(!order.empty() && order.size() == hashes.size() &&
+                inputs.at("metadata_sha256") == digest_regular_file(metadata).sha256,
+                "native inventory metadata differs");
+            const t_json snapshot{{"schema", "ps2-native-known-ir-v1"},
+                {"inputs", {{"ELF", layout.identity.sha256}}},
+                {"ir_sources", inputs.at("guest_sources")},
+                {"known_entries", order}, {"ir_hashes", hashes},
+                {"map_sha256", inputs.at("map_sha256")}};
+            const auto bytes = snapshot.dump(2, ' ', true) + "\n";
+            c_sha256 sha;
+            sha.update(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()));
+            const auto hash = sha.finish();
+            // Check each parent before creating its child. Do not follow
+            // redirections into a different game's history.
+            for (const auto& path : {layout.runtime, layout.history.parent_path(), layout.history})
+            {
+                require(std::filesystem::canonical(path.parent_path()) == path.parent_path(),
+                    "redirected native recovery history parent");
+                std::filesystem::create_directory(path);
+                require(std::filesystem::is_directory(path) &&
+                    std::filesystem::canonical(path) == path &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(path)),
+                    "redirected native recovery history");
+#ifdef _WIN32
+                const auto attributes = GetFileAttributesW(path.c_str());
+                require(attributes != INVALID_FILE_ATTRIBUTES &&
+                    (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0,
+                    "reparse native recovery history");
+#endif
+            }
+            const auto destination = layout.history / ("native-" + layout.identity.sha256.substr(0, 12) +
+                "-" + std::to_string(order.size()) + "-" + hash.substr(0, 16) + ".json");
+            const auto present = [](const std::filesystem::path& path)
+            {
+                return std::filesystem::exists(path) ||
+                    std::filesystem::is_symlink(std::filesystem::symlink_status(path));
+            };
+            if (!present(destination))
+            {
+                const auto temporary = layout.history / (".native-" + hash + ".tmp");
+                require(!present(temporary), "native inventory publication interrupted");
+                std::ofstream output(temporary, std::ios::binary);
+                output << bytes;
+                output.close();
+                require(static_cast<bool>(output) && digest_regular_file(temporary).sha256 == hash,
+                    "native inventory snapshot write failed");
+                std::filesystem::create_hard_link(temporary, destination);
+                std::filesystem::remove(temporary);
+            }
+            require(digest_regular_file(destination).sha256 == hash,
+                "native inventory snapshot digest collision");
+            return t_json{{"path", utf8(destination)}, {"sha256", hash}, {"entries", order.size()}};
+        }
+
         void replace_pointer(const std::filesystem::path& cache, const t_json& pointer)
         {
             const auto active = cache / "native-active.json";
@@ -710,12 +785,14 @@ namespace ps2_backend
         verify_boot();
         preflight(layout.generated);
         preflight(layout.runtime);
+        const auto known_manifest = archive_native_inventory(layout, metadata,
+            verify_shared_source(elf, metadata, translation_sources(elf, executable, source, tools, false)));
         progress("Native library ready");
         return t_json{{"schema", "ps2-native-disc-preparation-v1"}, {"elf", utf8(elf)},
             {"elf_identity", expected_identity}, {"game", layout.identity.key},
             {"metadata", utf8(metadata)}, {"cache", utf8(cache)}, {"ir_hit", ir_hit && reconstruction.is_null()},
             {"generation_hit", generation_hit && !recover_native}, {"selection", selection},
-            {"recovery", recovery}, {"runtime_launch_allowed", false}};
+            {"recovery", recovery}, {"known_manifest", known_manifest}, {"runtime_launch_allowed", false}};
     }
 
     struct s_replacement_prefix
@@ -4601,6 +4678,12 @@ namespace ps2_backend
             verify_digest(generation / from_utf8(json_text(last.receipt.at("library"))),
                 last.receipt.at("library_sha256"), last.receipt.at("library_size"));
             publication = publish_live_append(executable_elf, metadata, recompiler, source, tools, last.ir);
+            if (replay)
+            {
+                const auto layout = inspect_game_layout(replay->session.workspace, executable_elf);
+                publication["known_manifest"] = archive_native_inventory(layout,
+                    std::filesystem::absolute(metadata).lexically_normal(), publication.at("inputs"));
+            }
             const auto original_generation = cache / from_utf8(json_text(selection.at("pointer").at("generation")));
             const auto original_receipt = read_manifest(original_generation / "generation.json");
             const t_json generation_receipt{{"schema", "ps2-native-source-generation-v1"},
