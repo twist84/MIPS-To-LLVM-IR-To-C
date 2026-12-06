@@ -1544,15 +1544,94 @@ namespace ps2_backend
             return affected;
         }
 
+        std::string patch_cache_key(const t_json& inputs);
+        void require_patch_cache_directory(const std::filesystem::path& directory);
+
         struct s_pair_lift
         {
             t_json function;
             std::filesystem::path module;
         };
 
-        s_pair_lift lift_pair_arm(const std::filesystem::path& recompiler,
-            const std::filesystem::path& elf, const std::filesystem::path& folder, std::uint32_t entry)
+        struct s_raw_lift_candidate
         {
+            std::filesystem::path module, elf;
+            t_json inputs, function, words, digest;
+        };
+
+        struct s_raw_lift_cache
+        {
+            std::filesystem::path root;
+            t_json lowering;
+            std::map<std::string, s_raw_lift_candidate> pending;
+            unsigned hits{}, misses{};
+        };
+
+        t_json raw_lift_words(const t_json& fn, const std::filesystem::path& elf, std::uint32_t entry)
+        {
+            const auto image = read_elf_bytes(elf);
+            const auto mapping = load_segments(image);
+            const auto words = instruction_set(fn, "owned_instruction_pcs");
+            const auto blocks = instruction_set(fn, "block_pcs");
+            require(patch_pc(fn.at("vaddr")) == entry && fn.at("host_symbol") == "ee_fn_" + hex_word(entry) &&
+                json_unsigned(fn.at("unsupported_count")) == 0 && !words.empty() && words.size() <= 65536u &&
+                json_unsigned(fn.at("insn_count")) == words.size() && blocks.contains(entry) &&
+                std::includes(words.begin(), words.end(), blocks.begin(), blocks.end()),
+                "invalid cached raw lift ownership");
+            t_json evidence = t_json::array();
+            for (const auto pc : words)
+            {
+                const auto word = mapped_word(image, mapping, pc, true);
+                require(word.has_value(), "cached raw lift is not file-backed executable code");
+                evidence.push_back(t_json::array({pc, *word}));
+            }
+            return evidence;
+        }
+
+        s_pair_lift lift_pair_arm(const std::filesystem::path& recompiler,
+            const std::filesystem::path& elf, const std::filesystem::path& folder, std::uint32_t entry,
+            s_raw_lift_cache* cache = nullptr)
+        {
+            t_json inputs = nullptr;
+            std::string key;
+            if (cache != nullptr)
+            {
+                require_patch_cache_directory(cache->root);
+                inputs = t_json{{"schema", "ps2-native-raw-lift-v1"},
+                    {"image_sha256", digest_regular_file(elf).sha256}, {"entry", entry},
+                    {"lowering", cache->lowering}};
+                key = patch_cache_key(inputs);
+                const auto directory = cache->root / key;
+                if (std::filesystem::exists(directory) ||
+                    std::filesystem::is_symlink(std::filesystem::symlink_status(directory)))
+                {
+                    require_patch_cache_directory(directory);
+                    const auto marker = directory / "manifest.json";
+                    const auto marker_hash = digest_regular_file(marker).sha256;
+                    const auto manifest = read_manifest(marker);
+                    require(manifest.at("inputs") == inputs && manifest.at("key") == key,
+                        "raw lift cache identity differs");
+                    auto fn = manifest.at("function");
+                    const auto name = from_utf8(json_text(fn.at("ir_path")));
+                    require(name == name.filename() && name.extension() == ".ll", "invalid cached raw lift module");
+                    require(raw_lift_words(fn, elf, entry) == manifest.at("words"),
+                        "raw lift instruction evidence differs");
+                    const auto& digest = manifest.at("module");
+                    require(json_unsigned(digest.at("size")) <= 16u * 1024u * 1024u,
+                        "raw lift IR exceeds bridge limit");
+                    verify_digest(directory / "module.ll", digest.at("sha256"), digest.at("size"));
+                    require(std::filesystem::create_directory(folder), "raw lift restore directory exists");
+                    const auto module = folder / name;
+                    require(std::filesystem::copy_file(directory / "module.ll", module), "raw lift copy failed");
+                    verify_digest(module, digest.at("sha256"), digest.at("size"));
+                    require(digest_regular_file(marker).sha256 == marker_hash &&
+                        digest_regular_file(elf).sha256 == json_text(inputs.at("image_sha256")),
+                        "raw lift inputs changed during restore");
+                    ++cache->hits;
+                    return {std::move(fn), module};
+                }
+                ++cache->misses;
+            }
             s_process_request request;
             request.executable = std::filesystem::absolute(recompiler).lexically_normal();
             request.working_directory = folder.parent_path();
@@ -1576,8 +1655,65 @@ namespace ps2_backend
             const auto raw = from_utf8(json_text(fn.at("ir_path")));
             const auto module = (raw.is_absolute() ? raw : folder / raw).lexically_normal();
             require(module.parent_path() == folder && module.extension() == ".ll", "invalid paired case IR path");
-            (void)digest_regular_file(module);
+            const auto digest = digest_regular_file(module);
+            if (cache != nullptr)
+            {
+                require(digest.size > 0 && digest.size <= 16u * 1024u * 1024u &&
+                    digest_regular_file(elf).sha256 == json_text(inputs.at("image_sha256")),
+                    "raw lift image or IR differs");
+                auto normalized = fn;
+                normalized["ir_path"] = utf8(module.filename());
+                const auto words = raw_lift_words(normalized, elf, entry);
+                const s_raw_lift_candidate candidate{module, elf, inputs, normalized, words,
+                    t_json{{"sha256", digest.sha256}, {"size", digest.size}}};
+                require(cache->pending.emplace(key, candidate).second, "duplicate pending raw lift");
+            }
             return {std::move(fn), module};
+        }
+
+        void publish_raw_lifts(const s_raw_lift_cache& cache)
+        {
+            if (cache.pending.empty())
+            {
+                return;
+            }
+            require_patch_cache_directory(cache.root);
+            for (const auto& [key, candidate] : cache.pending)
+            {
+                const auto directory = cache.root / key;
+                require(key == patch_cache_key(candidate.inputs) &&
+                    !std::filesystem::exists(directory) &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(directory)),
+                    "raw lift publication identity differs");
+                require(digest_regular_file(candidate.elf).sha256 ==
+                    json_text(candidate.inputs.at("image_sha256")) &&
+                    raw_lift_words(candidate.function, candidate.elf,
+                        patch_pc(candidate.inputs.at("entry"))) == candidate.words,
+                    "raw lift image changed before publication");
+                const auto pending = cache.root / (".pending-" + key);
+                require(std::filesystem::create_directory(pending), "raw lift publication pending");
+                try
+                {
+                    const auto& digest = candidate.digest;
+                    verify_digest(candidate.module, digest.at("sha256"), digest.at("size"));
+                    require(std::filesystem::copy_file(candidate.module, pending / "module.ll"),
+                        "raw lift publication copy failed");
+                    verify_digest(pending / "module.ll", digest.at("sha256"), digest.at("size"));
+                    const t_json manifest{{"inputs", candidate.inputs}, {"key", key},
+                        {"function", candidate.function}, {"words", candidate.words}, {"module", digest}};
+                    std::ofstream output(pending / "manifest.json", std::ios::binary);
+                    output << manifest.dump(2) << '\n';
+                    output.close();
+                    require(static_cast<bool>(output), "raw lift manifest write failed");
+                    std::filesystem::rename(pending, directory);
+                }
+                catch (...)
+                {
+                    std::error_code ignored;
+                    std::filesystem::remove_all(pending, ignored);
+                    throw;
+                }
+            }
         }
 
         struct s_patch_pair
@@ -1589,7 +1725,7 @@ namespace ps2_backend
         std::map<std::uint32_t, s_patch_pair> prepare_table_pairs(const s_code_patch& patch,
             const t_json& metadata, const std::filesystem::path& original_elf,
             const std::filesystem::path& projected_elf, const std::filesystem::path& recompiler,
-            const std::filesystem::path& dest)
+            const std::filesystem::path& dest, s_raw_lift_cache* raw_cache)
         {
             std::map<std::uint32_t, s_patch_pair> result;
             if (patch.tables.empty())
@@ -1613,7 +1749,7 @@ namespace ps2_backend
                     if (!originals.contains(entry))
                     {
                         originals.emplace(entry, lift_pair_arm(recompiler, original_elf,
-                            folder / ("original-" + hex_word(entry)), entry));
+                            folder / ("original-" + hex_word(entry)), entry, raw_cache));
                     }
                     const auto words = instruction_set(originals.at(entry).function, "owned_instruction_pcs");
                     for (const auto pc : words)
@@ -1640,7 +1776,7 @@ namespace ps2_backend
             {
                 auto a = originals.at(entry);
                 auto b = lift_pair_arm(recompiler, projected_elf,
-                    folder / ("projected-" + hex_word(entry)), entry);
+                    folder / ("projected-" + hex_word(entry)), entry, raw_cache);
                 const auto words = instruction_set(a.function, "owned_instruction_pcs");
                 const auto blocks = instruction_set(a.function, "block_pcs");
                 require(words == instruction_set(b.function, "owned_instruction_pcs") &&
@@ -1840,7 +1976,7 @@ namespace ps2_backend
             const std::filesystem::path& recompiler, const std::filesystem::path& source,
             const std::filesystem::path& compiler, const std::filesystem::path& emitter,
             const std::filesystem::path& base, const std::filesystem::path& dest, unsigned profile, unsigned workers,
-            bool sparse, bool overlay, bool jit)
+            bool sparse, bool overlay, bool jit, s_raw_lift_cache* raw_cache)
         {
             const bool partition = overlay || jit;
             const auto before = read_manifest(metadata);
@@ -1856,7 +1992,7 @@ namespace ps2_backend
             require(static_cast<bool>(image) &&
                 patch.receipt.at("projected_elf_sha256") == digest_regular_file(projected).sha256,
                 "projected ELF write failed");
-            const auto pairs = prepare_table_pairs(patch, before, original_elf, projected, recompiler, dest);
+            const auto pairs = prepare_table_pairs(patch, before, original_elf, projected, recompiler, dest, raw_cache);
             require(pairs.empty() || jit || overlay, "paired case admission requires a sparse partition");
             const auto regular_count = affected.size();
             require(regular_count + pairs.size() <= 128u, "replacement owner budget exceeded");
@@ -2293,7 +2429,7 @@ namespace ps2_backend
                     "JIT patch inputs changed");
                 return t_json{{"library", nullptr}, {"metadata_sha256", digest_regular_file(normalized).sha256},
                     {"sparse_lowering", true}, {"lowered_functions", lowered}, {"total_functions", old.size()},
-                    {"overlay", false}, {"jit", true}, {"linked_functions", 0}, {"admission", admission}};
+                    {"overlay", false}, {"jit", true}, {"linked_functions", 0u}, {"admission", admission}};
             }
             const auto batch_dir = dest / "batch";
             const auto batch = emit_native_batch(manifest, batch_dir, emitter, profile, workers,
@@ -2475,6 +2611,8 @@ namespace ps2_backend
         t_json stage_inputs = nullptr;
         std::filesystem::path stage_cache;
         bool stage_cache_hit = false;
+        s_raw_lift_cache raw_cache;
+        std::filesystem::path object_cache;
         const auto ram_plan = dest / "data-vsync.txt";
         const auto validate_combined = [&]()
         {
@@ -2512,6 +2650,15 @@ namespace ps2_backend
             if (code)
             {
                 const auto base = cache / from_utf8(json_text(selection.at("pointer").at("generation")));
+                if ((orc_bridge || overlay_patch) && !code->tables.empty())
+                {
+                    raw_cache.root = cache / "patch-raw-lifts";
+                    std::filesystem::create_directory(raw_cache.root);
+                    require_patch_cache_directory(raw_cache.root);
+                    raw_cache.lowering = t_json{{"generation", selection.at("pointer").at("generation_sha256")},
+                        {"recompiler", digest_regular_file(recompiler).sha256},
+                        {"backend", digest_regular_file(emitter).sha256}};
+                }
                 if (orc_bridge)
                 {
                     const auto stage_root = cache / "patch-orc-stages";
@@ -2534,7 +2681,8 @@ namespace ps2_backend
                 if (!stage_cache_hit)
                 {
                     projected_link = link_code_patch(*code, executable_elf, metadata, recompiler, source, compiler, emitter,
-                        base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value());
+                        base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value(),
+                        raw_cache.root.empty() ? nullptr : &raw_cache);
                 }
                 require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                     compiler, emitter, cache, profile, {}) == selection &&
@@ -2574,6 +2722,18 @@ namespace ps2_backend
         if (orc_bridge)
         {
             request.environment["PS2_EE_JIT_LIBRARY"] = utf8(bridge);
+            // Selection-independent namespace; the bridge separately binds
+            // exact module IR, symbol, target, CPU features, layout and opt.
+            const t_json identity{{"schema", "ps2-native-orc-object-cache-v1"},
+                {"generation", selection.at("pointer").at("generation_sha256")},
+                {"runner", runner_sha256}, {"bridge", orc_bridge->sha256}};
+            const auto root = cache / "patch-orc-objects";
+            std::filesystem::create_directory(root);
+            require_patch_cache_directory(root);
+            object_cache = root / patch_cache_key(identity);
+            std::filesystem::create_directory(object_cache);
+            require_patch_cache_directory(object_cache);
+            request.environment["PS2_EE_ORC_OBJECT_CACHE"] = utf8(object_cache);
         }
         const auto validate_overlay = [&](bool acknowledged)
         {
@@ -2602,6 +2762,7 @@ namespace ps2_backend
                 {
                     require(digest_regular_file(bridge).sha256 == orc_bridge->sha256,
                         "ORC bridge changed");
+                    require_patch_cache_directory(object_cache);
                 }
                 for (const auto& [name, record] : json_object(admission.at("plans")))
                 {
@@ -3069,6 +3230,14 @@ namespace ps2_backend
                 publish_patch_stage(stage_cache, dest / "projected", stage_inputs, projected_link);
             }
         }
+        if (!raw_cache.pending.empty() && !result.timed_out && result.exit_code != 1 && result.exit_code != 2)
+        {
+            require(raw_cache.lowering.at("recompiler") == digest_regular_file(recompiler).sha256 &&
+                raw_cache.lowering.at("backend") == digest_regular_file(emitter).sha256 &&
+                select_native_generation_locked(elf, metadata, recompiler, source, tools,
+                    compiler, emitter, cache, profile, {}) == selection, "raw lift source identity changed");
+            publish_raw_lifts(raw_cache);
+        }
         t_json replacement_chain = t_json::array();
         if (!chain.empty())
         {
@@ -3191,6 +3360,8 @@ namespace ps2_backend
             {"orc_bridge_sha256", orc_bridge ? t_json(orc_bridge->sha256) : t_json(nullptr)},
             {"patch_stage_cache", orc_bridge ? t_json{{"key", patch_cache_key(stage_inputs)},
                 {"hit", stage_cache_hit}} : t_json(nullptr)},
+            {"raw_lift_cache", t_json{{"hits", raw_cache.hits}, {"misses", raw_cache.misses}}},
+            {"orc_object_cache", orc_bridge ? t_json(utf8(object_cache)) : t_json(nullptr)},
             {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
             {"runtime_launch_allowed", false}};
         const auto temporary = dest / "session.json.tmp";

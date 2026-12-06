@@ -733,3 +733,24 @@ refusal and warm patched-discovery reuse are covered by integration tests.
 Selection-independent raw lifts, native ORC objects and sparse AOT patch
 library caching remain separate follow-up work. Cache publication is
 cooperatively locked, not power-loss durable.
+
+
+### Native paired raw lifts and ORC object reuse
+
+The isolated paired-table lift cache is shared by ORC and sparse AOT.
+The key binds the entire input ELF, entry, authenticated base generation,
+backend and recompiler. Raw unpartitioned function coverage, original
+instruction evidence and module digest/size are authenticated on restore.
+The paired guard, exact CFG and selection-specific dispatch partition
+certificates still execute on every cache miss at the stage level. New raw
+lifts are published only after successful admission and input validation.
+Other sparse lowering continues to use the existing batch lowering path.
+
+Native ORC sessions enable the existing bridge relocatable-object cache
+in an ABI namespace bound to the authenticated base generation, runner
+and bridge hashes. The bridge validates exact IR/target identity and the
+object payload digest; malformed objects are misses, never overwritten.
+Fresh plan admission remains mandatory. Fixtures check cold/warm object
+counts and raw paired-lift reuse between ORC and AOT. No new dependencies,
+ABI changes or runtime protocol changes. Sparse AOT library caching is
+still separate follow-up work.

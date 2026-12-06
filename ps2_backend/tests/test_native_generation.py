@@ -371,6 +371,13 @@ def generation(cli, recomp, compiler, runner, bridge):
                               digest(pnach), bridge, digest(bridge), "Code"]))
         assert warm["patch_stage_cache"] == {"key": cache_key, "hit": True}
         assert warm["projected_link"] == jit["projected_link"]
+        assert warm["orc_object_cache"] == jit["orc_object_cache"]
+        object_cache = Path(warm["orc_object_cache"])
+        assert list(object_cache.glob("*.obj"))
+        cold_log = (jit_session / "runner.log").read_text(errors="replace")
+        warm_log = (warm_session / "runner.log").read_text(errors="replace")
+        assert "EE ORC object cache: hits=0 misses=1 writes=1 " in cold_log, cold_log
+        assert "EE ORC object cache: hits=1 misses=0 writes=0 " in warm_log, warm_log
         assert not (warm_session / "projected/recompiler.log").exists()
         assert (warm_session / "projected/admission" / owner / "accepted.txt").read_bytes() == b"1048640\n"
         warm_report = json.loads((warm_session / "runner-report.json").read_text())
@@ -1132,6 +1139,9 @@ def paired_table(cli, recomp, compiler, runner, bridge):
         paired_admission = paired_link["admission"]
         paired_stage = paired_overlay_session / "projected/admission"
         assert paired_link["linked_functions"] == 2
+        assert table_receipt["raw_lift_cache"] == {"hits": 0, "misses": 4}
+        assert paired_overlay["raw_lift_cache"] == {"hits": 4, "misses": 0}
+        assert not list((paired_overlay_session / "projected/paired").glob("*.log"))
         assert paired_admission["original_linked_functions"] == 2
         assert digest(Path(paired_admission["original_library"])) == paired_admission["original_library_sha256"]
         assert digest(Path(paired_admission["library"])) == paired_link["library_sha256"]
