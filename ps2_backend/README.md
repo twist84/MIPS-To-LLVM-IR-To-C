@@ -1383,3 +1383,17 @@ with inputs, caches, derived output paths or recovery evidence still refuse.
 Publication is per-file, not a multi-file or power-loss transaction; legacy
 writers do not participate in the native output lock. Failed replays do not
 replace prior diagnostics. Existing custom output paths remain unsupported.
+
+## Hosted LLVM integration matrix
+
+The opt-in BACKEND suite builds the LLVM CLI and ORC bridge once per platform,
+runs the native emit/batch/link object fixtures, and restores or builds the
+headless R5900 executables. It uploads only the four executables/libraries
+and their fixture receipt in a same-run archive. Each of four independent
+fixture shards activates the existing pinned SDK and verifies the archive
+revision, runner/toolchain identity, fixture receipt and file hashes before
+running. The shards are generation, initial-preparation, live-discovery,
+and the remaining four fixtures. The partition must cover every registered
+fixture exactly once. The original llvm-linux and llvm-windows checks now
+aggregate their platform build and all matrix results. Fail-fast is disabled;
+local all-fixture and single-fixture invocation remains available.

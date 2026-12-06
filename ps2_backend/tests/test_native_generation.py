@@ -2267,14 +2267,31 @@ FIXTURES = {
 }
 
 
+# CI shards are explicit rather than modulo-based: the longer fixtures run
+# on independent hosted runners, and a new fixture must be assigned exactly
+# once before CI can pass. Local unsharded coverage remains unchanged.
+SHARDS = {
+    "generation": ("generation",),
+    "initial-preparation": ("initial-preparation",),
+    "live-discovery": ("live-discovery",),
+    "remaining": ("paired-table", "structural-rewrite", "patched-discovery", "live-groups"),
+}
+
+
 def main():
+    assigned = [name for names in SHARDS.values() for name in names]
+    if len(assigned) != len(FIXTURES) or set(assigned) != set(FIXTURES):
+        raise ValueError("Native generation CI shards must cover every fixture exactly once")
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("cli", "recomp", "compiler", "runner", "bridge"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                         help="Run independent fixtures in separate processes")
-    parser.add_argument("--fixture", choices=tuple(FIXTURES),
-                        help="Run one fixture for diagnosis; default runs every fixture")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--fixture", choices=tuple(FIXTURES),
+                           help="Run one fixture for diagnosis; default runs every fixture")
+    selection.add_argument("--shard", choices=tuple(SHARDS),
+                           help="Run one independent CI fixture group")
     args = parser.parse_args()
     # Clang's driver mode depends on argv[0]: resolving clang++ to
     # clang silently removes automatic C++ runtime linkage on Linux.
@@ -2294,16 +2311,18 @@ def main():
         return subprocess.run([sys.executable, str(Path(__file__).resolve()),
                                *(str(path) for path in paths), "--fixture", name]).returncode
 
+    selected = SHARDS[args.shard] if args.shard else tuple(FIXTURES)
     failed = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        pending = {pool.submit(execute, name): name for name in FIXTURES}
+        pending = {pool.submit(execute, name): name for name in selected}
         for future in as_completed(pending):
             name = pending[future]
             if future.result() != 0:
                 failed.append(name)
     if failed:
         raise SystemExit("Failed native generation fixtures: " + ", ".join(sorted(failed)))
-    print(f"Native generation integration: {len(FIXTURES)}/{len(FIXTURES)} fixtures passed", flush=True)
+    print(f"Native generation integration ({args.shard or 'all'}): "
+          f"{len(selected)}/{len(selected)} fixtures passed", flush=True)
 
 
 if __name__ == "__main__":
