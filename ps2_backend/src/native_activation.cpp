@@ -145,6 +145,10 @@ namespace ps2_backend
             "native generation cache must be an ordinary existing directory");
         const auto active = cache / "native-active.json";
         const auto meta = std::filesystem::absolute(metadata).lexically_normal();
+        const auto promotion = meta.parent_path().parent_path() / ".native-recovery-promotion.json";
+        require(!std::filesystem::exists(promotion) &&
+            !std::filesystem::is_symlink(std::filesystem::symlink_status(promotion)),
+            "pending IR recovery promotion requires explicit recovery");
         const auto root = std::filesystem::canonical(source);
         std::string name, expected_hash;
         if (candidate)
@@ -378,20 +382,169 @@ namespace ps2_backend
         const auto inputs = translation_sources(elf, executable, source, tools, false);
         const bool ir_hit = present(ir);
         require(!existing_only || recover_native || ir_hit, "existing guest IR disappeared before authentication");
+        const auto journal = layout.ee / ".native-recovery-promotion.json";
+        const bool pending_promotion = present(journal);
+        require(!pending_promotion || recover_native, "pending IR recovery promotion requires explicit recovery");
+        const auto snapshot = [&](const std::filesystem::path& directory)
+        {
+            check_directory(directory);
+            auto result = t_json::object();
+            // Canonical IR is a flat directory. Reject unfamiliar trees,
+            // symlinks, junctions and nonregular files rather than move them.
+            for (const auto& item : std::filesystem::directory_iterator(directory))
+            {
+                const auto digest = digest_regular_file(item.path());
+                result[utf8(item.path().filename())] =
+                    t_json{{"sha256", digest.sha256}, {"size", digest.size}};
+            }
+            return result;
+        };
+        const auto original_identity = [&](const std::filesystem::path& directory)
+        {
+            const auto old_meta = directory / "ee_functions.json";
+            const auto provenance = directory / ".shared-ir-provenance.json";
+            const auto metadata_hash = digest_regular_file(old_meta).sha256;
+            const auto provenance_hash = digest_regular_file(provenance).sha256;
+            const auto map = read_manifest(old_meta);
+            const auto state = read_manifest(provenance);
+            const auto& functions = json_array(map.at("functions"));
+            auto order = t_json::array();
+            std::set<std::string> unique;
+            const auto& hashes = json_object(state.at("ir_hashes"));
+            for (const auto& fn : functions)
+            {
+                const auto& name = json_text(fn.at("ir_path"));
+                require(from_utf8(name).filename() == from_utf8(name) &&
+                    hashes.contains(name) && valid_sha256(json_text(hashes.at(name))) &&
+                    unique.insert(name).second, "invalid prior recovery inventory");
+                order.push_back(name);
+            }
+            const auto& saved_elf = json_text(map.at("elf"));
+            const auto map_bytes = canonical_json(map);
+            c_sha256 sha;
+            sha.update(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(map_bytes.data()), map_bytes.size()));
+            const auto map_hash = sha.finish();
+            require(map.at("path_format") == "manifest-relative-v1" &&
+                std::filesystem::canonical(directory / from_utf8(saved_elf)) == elf &&
+                !functions.empty() && functions.size() == hashes.size() &&
+                json_unsigned(map.at("function_count")) == functions.size() &&
+                state.at("schema") == "ee-shared-ir-v1" &&
+                matching_sources(state.at("ir_sources"), inputs.guest) &&
+                state.at("metadata_sha256") == metadata_hash &&
+                state.at("history").at(metadata_hash) ==
+                    t_json{{"count", functions.size()}, {"map", map_hash}} &&
+                digest_regular_file(old_meta).sha256 == metadata_hash &&
+                digest_regular_file(provenance).sha256 == provenance_hash,
+                "prior metadata or provenance cannot authenticate");
+            return t_json{{"known_entries", order}, {"ir_hashes", hashes},
+                {"map_sha256", map_hash}};
+        };
+        const auto resume_promotion = [&]()
+        {
+            const auto hash = digest_regular_file(journal).sha256;
+            const auto transaction = read_manifest(journal);
+            const auto& name = json_text(transaction.at("stage"));
+            constexpr std::string_view prefix = ".native-reconstruction-";
+            require(transaction.at("schema") == "ps2-native-ir-promotion-v1" &&
+                transaction.at("elf_sha256") == layout.identity.sha256 &&
+                name.starts_with(prefix) && name.size() > prefix.size() &&
+                name.size() <= prefix.size() + 4 &&
+                std::all_of(name.begin() + static_cast<std::ptrdiff_t>(prefix.size()), name.end(),
+                    [](char ch) { return ch >= '0' && ch <= '9'; }),
+                "invalid IR recovery promotion journal");
+            const auto stage = layout.generated / from_utf8(name);
+            check_directory(stage);
+            require(digest_regular_file(stage / "promotion.json").sha256 == hash &&
+                digest_regular_file(stage / "reconstruction.json").sha256 ==
+                    transaction.at("receipt_sha256"), "IR promotion evidence differs");
+            const auto receipt = read_manifest(stage / "reconstruction.json");
+            const auto staged_ir = stage / "ir";
+            const auto backup = stage / "previous-ir";
+            const bool staged = present(staged_ir);
+            const bool backed_up = present(backup);
+            require(staged || backed_up, "invalid IR promotion directory state");
+            const auto& expected = transaction.at("previous");
+            const auto& candidate = receipt.at("inputs");
+            const auto current = translation_sources(elf, executable, source, tools, false);
+            require(receipt.at("schema") == "ps2-native-known-ir-reconstruction-v1" &&
+                receipt.at("known_entries") == expected.at("known_entries") &&
+                candidate.at("ir_hashes") == expected.at("ir_hashes") &&
+                candidate.at("map_sha256") == expected.at("map_sha256") &&
+                verify_shared_source(elf, (staged ? staged_ir : ir) / "ee_functions.json", current) == candidate,
+                "reconstructed IR does not match prior inventory");
+            const auto old = backed_up ? backup : ir;
+            require(snapshot(old) == transaction.at("previous_files") &&
+                original_identity(old) == expected &&
+                digest_regular_file(journal).sha256 == hash,
+                "previous IR changed during promotion");
+            verify_boot();
+            if (!backed_up)
+            {
+                require(staged && present(ir), "previous IR missing before backup");
+                std::filesystem::rename(ir, backup);
+            }
+            if (staged)
+            {
+                require(!present(ir), "canonical IR appeared during promotion");
+                std::filesystem::rename(staged_ir, ir);
+            }
+            require(snapshot(backup) == transaction.at("previous_files") &&
+                verify_shared_source(elf, metadata, current) == candidate &&
+                digest_regular_file(journal).sha256 == hash,
+                "promoted IR or backup differs");
+            require(std::filesystem::remove(journal), "cannot retire IR promotion marker");
+            auto completed = receipt;
+            completed["staging"] = utf8(stage);
+            completed["previous_ir"] = utf8(backup);
+            completed["promotion_sha256"] = hash;
+            return completed;
+        };
         t_json reconstruction = nullptr;
-        if (ir_hit)
+        bool verified = false;
+        if (pending_promotion)
+        {
+            require(!present(layout.ee / ".native-ir-pending") &&
+                !present(layout.ee / ".native-append"), "conflicting interrupted IR transaction");
+            progress("Resuming authenticated IR recovery promotion");
+            reconstruction = resume_promotion();
+            verified = true;
+        }
+        else if (ir_hit)
         {
             progress("Authenticating existing guest IR");
             check_directory(ir);
-            (void)verify_shared_source(elf, metadata, inputs);
+            try
+            {
+                (void)verify_shared_source(elf, metadata, inputs);
+                verified = true;
+            }
+            catch (const std::exception&)
+            {
+                if (!recover_native)
+                {
+                    throw;
+                }
+                // Recovery below must authenticate the prior map separately.
+                // No change is made to the existing directory on this path.
+            }
         }
-        else if (recover_native)
+        if (!verified && recover_native)
         {
             require(!present(layout.ee / ".native-ir-pending") &&
                 !present(layout.ee / ".native-append"), "interrupted IR preparation or append requires inspection");
             progress("Selecting ordered known-function manifest");
+            const auto prior = ir_hit ? original_identity(ir) : t_json(nullptr);
+            const auto previous_files = ir_hit ? snapshot(ir) : t_json(nullptr);
             const auto known = select_known_ir_manifest(elf, executable, source, tools,
                 layout.ee / "translation-cache.json", layout.history);
+            if (ir_hit)
+            {
+                const auto expected = read_manifest(known.path);
+                require(expected.at("known_entries") == prior.at("known_entries") &&
+                    expected.at("ir_hashes") == prior.at("ir_hashes"),
+                    "recovery manifest would change the existing known inventory");
+            }
             // Keep the reconstruction at the same depth as canonical ee/ir.
             // This permits a single exclusive directory rename without
             // changing its authenticated relative ELF path.
@@ -417,15 +570,37 @@ namespace ps2_backend
                 reconstruction.at("inputs") && digest_regular_file(known.path).sha256 == known.sha256,
                 "reconstruction evidence changed");
             verify_boot();
-            require(!present(ir) && !present(layout.ee / "shared-ir.json"),
-                "canonical IR appeared during reconstruction");
-            std::filesystem::rename(staged_ir, ir);
-            require(verify_shared_source(elf, metadata, current) == reconstruction.at("inputs"),
-                "published reconstructed IR differs");
+            require(!present(layout.ee / "shared-ir.json"), "shared IR alias appeared during reconstruction");
+            if (ir_hit)
+            {
+                require(original_identity(ir) == prior && snapshot(ir) == previous_files &&
+                    reconstruction.at("inputs").at("map_sha256") == prior.at("map_sha256"),
+                    "reconstruction changed prior map or original directory");
+                const t_json transaction{{"schema", "ps2-native-ir-promotion-v1"},
+                    {"elf_sha256", layout.identity.sha256}, {"stage", utf8(stage.filename())},
+                    {"receipt_sha256", digest_regular_file(stage / "reconstruction.json").sha256},
+                    {"previous", prior}, {"previous_files", previous_files}};
+                const auto record = stage / "promotion.json";
+                std::ofstream output(record, std::ios::binary);
+                output << transaction.dump(2) << '\n';
+                output.close();
+                require(static_cast<bool>(output), "IR promotion journal write failed");
+                // Publish the complete journal before either directory rename.
+                // Resume accepts only the original, backed-up, or promoted state.
+                std::filesystem::create_hard_link(record, journal);
+                reconstruction = resume_promotion();
+            }
+            else
+            {
+                require(!present(ir), "canonical IR appeared during reconstruction");
+                std::filesystem::rename(staged_ir, ir);
+                require(verify_shared_source(elf, metadata, current) == reconstruction.at("inputs"),
+                    "published reconstructed IR differs");
+            }
             reconstruction["manifest"] = utf8(known.path);
             reconstruction["staging"] = utf8(stage);
         }
-        else
+        else if (!verified)
         {
             progress("Recompiling guest IR");
             const auto pending = layout.ee / ".native-ir-pending";
@@ -538,7 +713,7 @@ namespace ps2_backend
         progress("Native library ready");
         return t_json{{"schema", "ps2-native-disc-preparation-v1"}, {"elf", utf8(elf)},
             {"elf_identity", expected_identity}, {"game", layout.identity.key},
-            {"metadata", utf8(metadata)}, {"cache", utf8(cache)}, {"ir_hit", ir_hit},
+            {"metadata", utf8(metadata)}, {"cache", utf8(cache)}, {"ir_hit", ir_hit && reconstruction.is_null()},
             {"generation_hit", generation_hit && !recover_native}, {"selection", selection},
             {"recovery", recovery}, {"runtime_launch_allowed", false}};
     }

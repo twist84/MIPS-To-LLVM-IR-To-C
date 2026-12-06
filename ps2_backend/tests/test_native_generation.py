@@ -1154,6 +1154,38 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         assert {fn["ir_path"]: digest(probe_ir / fn["ir_path"])
                 for fn in json.loads(probe_meta.read_text())["functions"]} == hashes
         assert previous_hashes == {p.name: digest(p) for p in previous_ir.iterdir() if p.is_file()}
+
+        # Repair an altered module with the same authenticated map and
+        # retain the complete previous directory. Simulate interruption
+        # after the backup rename and resume the journal, without replay.
+        corrupt = probe_ir / known[-1]
+        corrupt.write_bytes(corrupt.read_bytes() + b"\n; damaged IR\n")
+        damaged = {p.name: digest(p) for p in probe_ir.iterdir() if p.is_file()}
+        command[12] = probe_root / "corrupt-ir-recovery"
+        repaired = json.loads(run(command))
+        assert not repaired["ir_hit"] and repaired["recovery"]["guest_ir_rebuilt"]
+        details = repaired["recovery"]["reconstruction"]
+        stage = Path(details["staging"])
+        backup = Path(details["previous_ir"])
+        assert backup == stage / "previous-ir"
+        assert damaged == {p.name: digest(p) for p in backup.iterdir() if p.is_file()}
+        assert {name: digest(probe_ir / name) for name in known} == hashes
+        journal = probe_ir.parent / ".native-recovery-promotion.json"
+        assert not journal.exists()
+        assert digest(stage / "promotion.json") == details["promotion_sha256"]
+        probe_ir.rename(stage / "ir")
+        shutil.copyfile(stage / "promotion.json", journal)
+        denied = subprocess.run([str(x) for x in [cli, "prepare-disc", probe_root, probe_root,
+                                 recomp, source, tools, compiler, 2, 2, 120000]], capture_output=True)
+        assert denied.returncode != 0 and journal.exists() and not probe_ir.exists()
+        command[12] = probe_root / "resumed-ir-recovery"
+        resumed = json.loads(run(command))
+        assert resumed["recovery"]["guest_ir_rebuilt"]
+        assert not journal.exists() and not (stage / "ir").exists()
+        assert {name: digest(probe_ir / name) for name in known} == hashes
+        assert damaged == {p.name: digest(p) for p in backup.iterdir() if p.is_file()}
+        assert json.loads(run([cli, "prepare-disc", probe_root, probe_root, recomp,
+                               source, tools, compiler, 2, 2, 120000]))["selection"] == resumed["selection"]
         # Opt-in persistence: both admitted misses become a shared append
         # and the final linked replacement becomes the next active generation.
         persisted = root / "multi-persisted"

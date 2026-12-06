@@ -1190,3 +1190,21 @@ artifacts are retained. If native linking fails after IR publication, the
 restored verified IR remains available for explicit SDK recovery. Existing
 invalid IR, interrupted append/staging, older unordered manifests and
 source changes still refuse. No automatic destructive replacement is done.
+
+## B8h-g-b3: transactional repair of corrupted canonical modules
+
+Explicit recovery can repair missing or corrupted module bytes in an existing
+flat canonical IR directory when the prior metadata and shared provenance
+still authenticate, the selected ordered manifest has exactly the same
+inventory, and the reconstructed normalized map matches the prior map hash.
+Before publication the original directory is hashed and an immutable promotion
+record is linked to ee/.native-recovery-promotion.json. The original IR is
+renamed to the staging directory's previous-ir; the verified candidate is
+renamed into canonical ir. Recovery verifies the retained bytes and new
+identity before retiring the marker. Explicit recovery can resume before the
+backup rename, after backup, or after promotion; ordinary native admission
+refuses an outstanding marker. The old directory and promotion record remain
+available. Metadata/provenance corruption, source changes, inconsistent journal
+states, redirects and unknown directory contents are refused. This is a
+cooperative process-interruption transaction, not power-loss durability or a
+claim that historical Python clients honor the new native promotion marker.
