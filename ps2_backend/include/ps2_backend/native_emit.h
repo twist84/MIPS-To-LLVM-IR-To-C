@@ -68,7 +68,8 @@ namespace ps2_backend
         unsigned miss_budget = 0, unsigned workers = 1, bool persist_discovery = false,
         const std::optional<s_data_patch_selection>& data_patch = {}, bool executable_patch = false,
         const std::optional<s_data_patch_selection>& combined_ram = {}, bool sparse_patch = false, bool overlay_patch = false,
-        const std::optional<s_orc_bridge>& orc_bridge = {});
+        const std::optional<s_orc_bridge>& orc_bridge = {}, bool live_groups = false,
+        const std::vector<std::uint32_t>& diagnostic_masks = {});
 
     // Link a staged, append-only miss against the authenticated active batch.
     // The result is immutable and session-local, never an active generation.

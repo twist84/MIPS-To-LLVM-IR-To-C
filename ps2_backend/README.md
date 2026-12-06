@@ -775,3 +775,26 @@ Tests cover single-owner and paired cold/warm parity, no raw lifting on
 an exact hit, and refusal of a corrupted cached overlay library.
 Full projected library caching and regular batch raw-lift sharing are
 not part of this bounded sparse-overlay change.
+
+
+### Native live group control pilot
+
+Use run-active-jit-groups or run-active-combined-jit-groups with the
+corresponding existing JIT arguments. The supervisor derives an immutable
+EE_PATCH_GROUPS_V1 plan from authenticated original/projected words and
+admitted V1/V2/V3 owner plans. It preserves Python's conservative group
+partition: shared words/owners and non-reversible or expanded ownership
+are fixed groups, with independent executable and RAM bits. File-backed
+data and structural V4/V5 inventories require restart; the existing
+runner also forbids combining live control with ordinary discovery.
+The session live/control directory accepts numbered request-N.txt files
+containing decimal masks and returns actual VBlank ack-N.txt masks.
+The native-groups.txt catalogue uses the existing launcher format.
+The session receipt reports the actual acknowledged mask, or null if no
+field has occurred. Optional leading --live-mask=N arguments after the
+bridge digest provide a bounded deterministic diagnostic schedule only.
+The new fixture uses the existing three-field code/RAM reference program
+and checks Python plan bytes, acknowledgement sequence, guest RAM store
+preservation, independent code and RAM toggling, and mask refusal.
+Production launcher wiring and interactive request lifecycle remain
+follow-up work; this is a bounded headless supervisor path.

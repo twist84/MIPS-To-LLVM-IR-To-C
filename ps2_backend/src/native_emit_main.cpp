@@ -125,7 +125,8 @@ namespace
             }
             if ((command == "run-active-data" || command == "run-active-code" || command == "run-active-combined" || command == "run-active-code-sparse" || command == "run-active-overlay" || command == "run-active-jit" ||
                  command == "run-active-combined-sparse" || command == "run-active-combined-jit" ||
-                 command == "run-active-jit-discover" || command == "run-active-combined-jit-discover") && argc >= 18)
+                 command == "run-active-jit-discover" || command == "run-active-combined-jit-discover" ||
+                 command == "run-active-jit-groups" || command == "run-active-combined-jit-groups") && argc >= 18)
             {
                 const auto text = [](const auto* arg)
                 {
@@ -137,9 +138,11 @@ namespace
                 std::optional<ps2_backend::s_orc_bridge> bridge;
                 const bool combined_command = command == "run-active-combined" ||
                     command == "run-active-combined-sparse" || command == "run-active-combined-jit" ||
-                    command == "run-active-combined-jit-discover";
+                    command == "run-active-combined-jit-discover" || command == "run-active-combined-jit-groups";
+                const bool live_groups = command == "run-active-jit-groups" || command == "run-active-combined-jit-groups";
+                std::vector<std::uint32_t> diagnostic_masks;
                 const bool discover = command == "run-active-jit-discover" || command == "run-active-combined-jit-discover";
-                const bool jit_command = command == "run-active-jit" || command == "run-active-combined-jit" || discover;
+                const bool jit_command = command == "run-active-jit" || command == "run-active-combined-jit" || discover || live_groups;
                 unsigned miss_budget = 0;
                 int first_group = 17;
                 if (jit_command)
@@ -162,6 +165,17 @@ namespace
                             throw std::runtime_error("ordinary discovery budget must be positive");
                         }
                         first_group = 20;
+                    }
+                }
+                if (live_groups)
+                {
+                    // Optional deterministic diagnostic schedule, before
+                    // group names. Normal live clients write request files.
+                    while (first_group < argc && text(argv[first_group]).starts_with("--live-mask="))
+                    {
+                        const auto mask = text(argv[first_group]).substr(12);
+                        diagnostic_masks.push_back(parse_number(mask.c_str(), 0xffffffffu));
+                        ++first_group;
                     }
                 }
                 for (int index = first_group; index < argc; ++index)
@@ -195,7 +209,7 @@ namespace
                     parse_number(argv[14], 86400000u), miss_budget, 1, false, patch, command != "run-active-data", combined,
                     command == "run-active-code-sparse" || command == "run-active-overlay" || jit_command ||
                     command == "run-active-combined-sparse",
-                    command == "run-active-overlay", bridge).dump() << '\n';
+                    command == "run-active-overlay", bridge, live_groups, diagnostic_masks).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "recover-append" && argc == 8)

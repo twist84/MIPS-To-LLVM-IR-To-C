@@ -1390,12 +1390,88 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
         assert discovery_baseline == {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
 
 
+def live_groups(cli, recomp, compiler, runner, bridge):
+    source = ROOT / "r5900"
+    tools = ROOT / "tools_r5900"
+    with tempfile.TemporaryDirectory(prefix="native-live-groups-") as temp:
+        root = Path(temp).resolve()
+        elf = root / "original.elf"
+        make_vsync_elf(elf, 1, poll=True)
+        image = bytearray(elf.read_bytes())
+        image[0x100:] = bytes(0x70)
+        struct.pack_into("<I", image, 52 + 16, 0x70)
+        # Existing VBlank reference: two callee observations and a
+        # legitimate guest RAM store between paused/resumed writes.
+        for offset, word in {
+            8: 0x0c040018, 12: 0x3c090010,
+            16: 0x8d280080, 20: 0x1100fffe, 24: 0,
+            28: 0x3c0a3456, 32: 0x354a789a, 36: 0xad2a0080,
+            40: 0x3c080040, 44: 0x2508ffff, 48: 0x1500fffe, 52: 0,
+            56: 0x0c040018, 60: 0, 64: 0x02001021,
+            68: 8, 72: 0x8d230080,
+            96: 0x26100001, 100: 0x03e00008, 104: 0,
+        }.items():
+            struct.pack_into("<I", image, 0x100 + offset, word)
+        elf.write_bytes(image)
+        ir = root / "ee/ir"
+        run([recomp, elf, ir])
+        meta = ir / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(meta, elf)
+        metadata = json.loads(meta.read_text(encoding="utf-8"))
+        hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in metadata["functions"]}
+        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source), hashes)
+        cache = root / "cache"
+        cache.mkdir()
+        generation = cache / "generation-base"
+        run([cli, "prepare-generation", elf, meta, recomp, source, tools, compiler, generation, 0, 2])
+        run([cli, "activate-generation", elf, meta, recomp, source, tools, compiler,
+             cache, 0, generation.name, digest(generation / "generation.json")])
+        patches = root / "patches"
+        patches.mkdir()
+        _, identity = game_identity(elf)
+        pnach = patches / (identity["crc"] + ".pnach")
+        raw = b"[code]\npatch=1,EE,20100060,extended,26100002\n[ram]\npatch=1,EE,20100080,extended,12345678\n"
+        pnach.write_bytes(raw)
+        receipt, projected = project.projection_report(image, parse_pnach(raw), ["code"], normalize=True, project=True)
+        reference = root / "reference"
+        records = stage_replacements(reference, projected, receipt, metadata, recomp, run)
+        plan, status = patch_jit.prepare_live_groups(image, parse_pnach(raw), ["code"], ["ram"], receipt, records)
+        assert status["allowed"] == 3
+        args = [cli, "run-active-combined-jit-groups", elf, meta, recomp, source, tools, compiler,
+                cache, 0, runner, digest(runner)]
+        pointer = (cache / "native-active.json").read_bytes()
+        before = {path.name: digest(path) for path in ir.iterdir() if path.is_file()}
+        for second_mask, expected_code, expected_ram in ((1, 3, 0x3456789a), (2, 2, 0x12345678)):
+            session = root / f"groups-{second_mask}"
+            result = json.loads(run([*args, session, 4096, 120000, patches, digest(pnach), bridge, digest(bridge),
+                                     "--live-mask=1", f"--live-mask={second_mask}", "code", "--", "ram"]))
+            assert result["exit_code"] == 3 and not result["timed_out"]
+            assert result["live_groups"]["status"] == status
+            assert result["live_groups"]["active_mask"] == second_mask
+            assert [ack["mask"] for ack in result["live_groups"]["acknowledgements"]] == [3, 1, second_mask]
+            control = session / "live/control"
+            assert (control / "group-plan.txt").read_bytes() == plan
+            for index, mask in enumerate((3, 1, second_mask)):
+                assert (control / f"ack-{index}.txt").read_bytes() == f"{mask}\n".encode()
+            report = json.loads((session / "runner-report.json").read_text())
+            assert report["gpr_lo"][16] == expected_code and report["gpr_lo"][3] == expected_ram, report
+            assert report["gs_fields_started"] >= 3
+        assert (cache / "native-active.json").read_bytes() == pointer
+        assert before == {path.name: digest(path) for path in ir.iterdir() if path.is_file()}
+        invalid = root / "invalid-mask"
+        result = subprocess.run([str(x) for x in [*args, invalid, 4096, 120000,
+            patches, digest(pnach), bridge, digest(bridge), "--live-mask=4", "code", "--", "ram"]],
+            capture_output=True)
+        assert result.returncode != 0 and not (invalid / "runner.log").exists(), result
+
+
 FIXTURES = {
     "generation": generation,
     "live-discovery": live_discovery,
     "paired-table": paired_table,
     "structural-rewrite": structural_rewrite,
     "patched-discovery": patched_discovery,
+    "live-groups": live_groups,
 }
 
 
