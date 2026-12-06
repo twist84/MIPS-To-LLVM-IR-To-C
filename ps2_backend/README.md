@@ -1070,8 +1070,8 @@ window or snapshot is enabled, matching the legacy launcher's full traced
 branch. Blank limits select 6M dispatches and 600 seconds; explicit limits
 are preserved. The typed planner is shared by the launcher and supervisor.
 Headless Automatic is described in B8h-e below. Automatic with patches or
-unpatched ORC remains unsupported. Matched replay and explicit cache recovery
-remain on the legacy path.
+unpatched ORC remains unsupported. Matched replay is described in B8h-f; explicit cache recovery
+remains on the legacy path.
 
 `ps2_backend_cli native-replay-plan WORKSPACE DISC SESSION SETTINGS_JSON`
 prints the read-only typed execution plan for preflight and regression tests;
@@ -1125,3 +1125,21 @@ are preserved for the selected mode, and the non-streaming response records
 `automatic_selection`. Cold Full replay uses the existing native Full
 replay implementation (not the complete legacy headless expansion and
 CPU snapshot sequence). Patched and ORC Automatic remain unsupported.
+
+## B8h-f: native matched neutral/Cross known-IR replay
+
+The native launcher accepts unpatched matched replay. Existing shared IR
+must authenticate; cold guest recompilation and discovery are forbidden.
+Missing native SDK objects may be prepared from verified IR before the pair.
+Both arms use the same selected SDK profile and immutable library, with
+fixed neutral then Cross (poll 200 for 8 polls), the same dispatch and
+per-arm timeout limits, reference SIF/yield limits, no graphics or trace,
+and discarded memory-card writes. The saved single-run pad profile and
+discovery budget do not control the pair. A complete comparison requires
+both arms to reach the exact dispatch limit with accepted runner status;
+otherwise the command fails and retains partial evidence without a comparison.
+The neutral arm occupies the session root; the Cross arm uses cross/.
+comparison.json contains both receipt/report hashes and generation identity.
+The legacy optional manifest reconstruction and branch-specific instruction
+tracing are not migrated. The native profile is selected by the launcher,
+not forced to the historical llvmlite O0 profile. Retail validation remains.

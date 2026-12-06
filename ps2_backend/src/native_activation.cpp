@@ -264,7 +264,7 @@ namespace ps2_backend
         const std::filesystem::path& disc, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
-        unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output)
+        unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output, bool existing_only)
     {
         const auto progress = [&](const char* stage)
         {
@@ -332,6 +332,8 @@ namespace ps2_backend
         };
         preflight(layout.generated);
         preflight(layout.runtime);
+        require(!existing_only || present(layout.ee / "ir"),
+            "matched replay requires existing authenticated guest IR");
         const auto claim = [&](const std::filesystem::path& path)
         {
             ensure_directory(path);
@@ -374,6 +376,7 @@ namespace ps2_backend
         const auto executable = std::filesystem::absolute(recompiler).lexically_normal();
         const auto inputs = translation_sources(elf, executable, source, tools, false);
         bool ir_hit = present(ir);
+        require(!existing_only || ir_hit, "existing guest IR disappeared before authentication");
         if (ir_hit)
         {
             progress("Authenticating existing guest IR");
@@ -3242,6 +3245,8 @@ namespace ps2_backend
         if (replay_plan)
         {
             require(!replay_plan->automatic_pending, "headless Automatic must resolve before execution");
+            require(!replay_plan->matched || (miss_budget == 0 && !persist_discovery && expected_selection.has_value()),
+                "matched replay requires a fixed authenticated generation and no discovery");
             require(replay_plan->elf == executable_elf && replay_plan->max_dispatches == max_dispatches &&
                 replay_plan->timeout_ms == timeout_ms, "native replay preparation differs");
             require(persist_discovery == replay_plan->quick_probe &&

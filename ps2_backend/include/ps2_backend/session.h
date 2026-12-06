@@ -67,7 +67,7 @@ namespace ps2_backend
         t_options environment;
         std::vector<std::filesystem::path> output_directories;
         std::uint32_t max_dispatches{}, timeout_ms{};
-        bool quick_probe{}, automatic_pending{};
+        bool quick_probe{}, automatic_pending{}, matched{};
         unsigned probe_miss_limit{}, probe_passes{};
         std::optional<s_native_patch_plan> patch;
         bool operator==(const s_native_replay_plan&) const = default;

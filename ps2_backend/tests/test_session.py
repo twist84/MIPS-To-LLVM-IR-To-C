@@ -185,7 +185,24 @@ def main():
             native_plan("Quick probe", outer={"parent_hwnd": 12345}, ok=False)
             native_plan("Quick probe", outer={"patch": {}}, ok=False)
             native_plan("Quick probe", {"unpatched_orc": "1"}, ok=False)
-            native_plan("Matched neutral/Cross", ok=False)
+            matched = native_plan("Matched neutral/Cross", {"pad_profile": "Neutral",
+                                  "cache_miss_resume": "0", "precompile_all": "0",
+                                  "fast_overlays": "0"})
+            assert matched["matched"] and not matched["quick_probe"]
+            assert matched["max_dispatches"] == 6000000 and matched["timeout_ms"] == 600000
+            assert "--trace" not in matched["arguments"]
+            assert "--memcard-discard-writes" in matched["arguments"]
+            assert not any(x.startswith("--gs-") for x in matched["arguments"])
+            cross = native_plan("Matched neutral/Cross", {"pad_profile": "Cross replay",
+                                "numeric_sif_poll_limit": "5", "numeric_loop_yield_resumes": "2"})
+            assert cross["environment"]["PS2_PAD0_CROSS_FIRST_POLL"] == "200"
+            assert cross["environment"]["PS2_PAD0_CROSS_POLL_COUNT"] == "8"
+            assert "--sif-poll-limit=2048" in cross["arguments"]
+            assert "--loop-yield-resumes=16" in cross["arguments"]
+            native_plan("Matched neutral/Cross", {"unpatched_orc": "1"}, ok=False)
+            native_plan("Matched neutral/Cross", {"accept_ir": "1"}, ok=False)
+            native_plan("Matched neutral/Cross", outer={"patch": {}}, ok=False)
+            native_plan("Matched neutral/Cross", outer={"parent_hwnd": 12345}, ok=False)
             native_plan("Recover translation cache", ok=False)
             assert not game.exists() and not runtime.exists() and not (root / "custom dir").exists()
             game.mkdir(parents=True)

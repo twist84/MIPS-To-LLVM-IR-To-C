@@ -1641,6 +1641,19 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
                                    "numeric_max_expansion_dispatches": "9",
                                    "numeric_max_replay_dispatches": "16",
                                    "numeric_boot_timeout_seconds": "120"}}
+        # Matched replay may never seed a fresh guest function inventory.
+        matched_settings = root / "matched-settings.json"
+        matched_config = {"runtime": {"session_mode": "Matched neutral/Cross",
+                                      "numeric_max_replay_dispatches": "1",
+                                      "numeric_boot_timeout_seconds": "120",
+                                      "pad_profile": "Scripted"}}
+        matched_settings.write_text(json.dumps(matched_config), encoding="utf-8")
+        matched_dest = root / "matched-cold"
+        matched_command = [cli, "run-disc-session", root, disc, recomp, source, tools, compiler,
+                           0, 2, runner, digest(runner), matched_dest, matched_settings, 128]
+        denied = subprocess.run([str(x) for x in matched_command], capture_output=True)
+        assert denied.returncode != 0 and not matched_dest.exists(), denied
+        assert not (root / "generated" / game / "ee/ir").exists()
         auto_settings.write_text(json.dumps(auto_config), encoding="utf-8")
         auto_dest = root / "automatic-cold"
         auto_command = [cli, "run-disc-session", root, disc, recomp, source, tools, compiler,
@@ -1713,6 +1726,32 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         command = [cli, "run-disc-session", root, disc, recomp, source, tools, compiler,
                    0, 2, runner, digest(runner), production, settings, 0]
         card_hash = digest(card)
+        matched_settings.write_text(json.dumps(dict(matched_config, memcard=str(card))), encoding="utf-8")
+        matched_dest = root / "matched"
+        matched_command[12] = matched_dest
+        matched = json.loads(run(matched_command))
+        pair = matched["comparison"]
+        assert pair == json.loads((matched_dest / "comparison.json").read_text())
+        assert pair["schema"] == "ps2-native-matched-replays-v1"
+        assert pair["max_dispatches"] == 1 and not pair["guest_cache_rebuilt_during_replays"]
+        assert pair["selection"] == cold["selection"]
+        for arm, evidence in pair["results"].items():
+            directory = matched_dest / evidence["directory"]
+            receipt = json.loads((directory / "session.json").read_text())
+            assert evidence["receipt_sha256"] == digest(directory / "session.json")
+            assert evidence["report_sha256"] == digest(directory / "runner-report.json")
+            assert receipt["selection"] == pair["selection"] and receipt["miss_budget"] == 0
+            assert receipt["publication"] is None and evidence["dispatches"] == 1
+            assert "--trace" not in receipt["runner_arguments"]
+            assert "--memcard-discard-writes" in receipt["runner_arguments"]
+            assert not any(arg.startswith("--gs-") for arg in receipt["runner_arguments"])
+            assert "PS2_PAD0_SCRIPT" not in receipt["runner_environment"]
+            assert ("PS2_PAD0_CROSS_FIRST_POLL" in receipt["runner_environment"]) == (arm == "cross")
+            assert ("PS2_PAD0_CROSS_POLL_COUNT" in receipt["runner_environment"]) == (arm == "cross")
+        assert set(pair["results"]) == {"neutral", "cross"}
+        assert digest(card) == card_hash
+        assert before == {path.relative_to(work).as_posix(): digest(path)
+                          for path in work.rglob("*") if path.is_file()}
         # The supervisor must not inherit an unrelated patch, card or GPU setting.
         dirty = dict(os.environ, PS2_MEMCARD=str(root / "missing.raw"),
                      PS2_EE_JIT_LIBRARY=str(root / "missing.dll"), EE_WEBGPU_ASPECT="invalid")

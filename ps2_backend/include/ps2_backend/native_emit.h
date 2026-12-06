@@ -58,7 +58,8 @@ namespace ps2_backend
         const std::filesystem::path& disc, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
-        unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output = false);
+        unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output = false,
+        bool existing_only = false);
 
     struct s_orc_bridge
     {

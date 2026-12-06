@@ -107,6 +107,13 @@ namespace
                 const auto profile = parse_number(argv[8], 5);
                 const auto workers = parse_number(argv[9], 64);
                 const auto requested_budget = parse_number(argv[14], 128);
+                if (plan.matched)
+                {
+                    // Both profiles are fixed by the paired experiment,
+                    // regardless of the saved single-session pad settings.
+                    replay.session.runtime["pad_profile"] = "Neutral";
+                    plan = ps2_backend::plan_native_replay(replay, argv[12]);
+                }
                 const auto& patch = plan.patch;
                 if (!plan.orc_bridge.empty() && requested_budget == 0)
                 {
@@ -132,7 +139,7 @@ namespace
                     throw std::runtime_error("native replay runner digest differs");
                 }
                 const auto prepared = ps2_backend::prepare_disc_generation(argv[2], plan.disc, argv[4],
-                    argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms, stream_output);
+                    argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms, stream_output, plan.matched);
                 const auto path = [&](const char* key)
                 {
                     const auto& value = ps2_backend::json_text(prepared.at(key));
@@ -165,10 +172,75 @@ namespace
                             << (warm ? " (authenticated existing IR)" : " (new IR)") << std::endl;
                     }
                 }
-                const auto budget = plan.quick_probe ? std::min(requested_budget, plan.probe_miss_limit) : requested_budget;
+                const auto budget = plan.matched ? 0u :
+                    plan.quick_probe ? std::min(requested_budget, plan.probe_miss_limit) : requested_budget;
                 const auto session_root = std::filesystem::absolute(argv[12]).lexically_normal();
                 const auto metadata = path("metadata");
                 const auto cache = path("cache");
+                if (plan.matched)
+                {
+                    auto results = ps2_backend::t_json::object();
+                    const auto selection = prepared.at("selection");
+                    const auto metadata_hash = ps2_backend::digest_regular_file(metadata).sha256;
+                    const auto pointer_hash = ps2_backend::digest_regular_file(cache / "native-active.json").sha256;
+                    for (const auto* arm : {"neutral", "cross"})
+                    {
+                        const bool cross = std::string_view(arm) == "cross";
+                        replay.session.runtime["pad_profile"] = cross ? "Cross replay" : "Neutral";
+                        const auto destination = cross ? session_root / "cross" : session_root;
+                        if (stream_output)
+                        {
+                            std::cout << "Native backend: Known-cache CPU-only " << arm << " replay" << std::endl;
+                        }
+                        const auto result = ps2_backend::run_active_generation(plan.elf, metadata, argv[4],
+                            argv[5], argv[6], argv[7], emitter, cache, profile, runner, hash,
+                            destination, plan.max_dispatches, plan.timeout_ms, 0, workers, false,
+                            {}, false, {}, false, false, {}, false, {}, replay, stream_output, selection);
+                        const auto code = ps2_backend::json_unsigned(result.at("exit_code"));
+                        const auto& report = result.at("report");
+                        if (ps2_backend::json_boolean(result.at("timed_out")) || (code != 0 && code != 3 && code != 4) ||
+                            report.is_null() || ps2_backend::json_unsigned(report.at("dispatches")) != plan.max_dispatches ||
+                            !result.at("publication").is_null() || result.at("selection") != selection ||
+                            ps2_backend::digest_regular_file(metadata).sha256 != metadata_hash ||
+                            ps2_backend::digest_regular_file(cache / "native-active.json").sha256 != pointer_hash)
+                        {
+                            throw std::runtime_error(std::string("incomplete or changed matched replay: ") + arm);
+                        }
+                        results[arm] = ps2_backend::t_json{{"directory", cross ? "cross" : "."},
+                            {"receipt_sha256", ps2_backend::digest_regular_file(destination / "session.json").sha256},
+                            {"exit_code", code}, {"dispatches", report.at("dispatches")},
+                            {"final_pc", report.at("final_pc")}, {"report_sha256", report.at("sha256")}};
+                    }
+                    const ps2_backend::t_json comparison{{"schema", "ps2-native-matched-replays-v1"},
+                        {"guest_cache_rebuilt_during_replays", false}, {"selection", selection},
+                        {"profile", profile}, {"max_dispatches", plan.max_dispatches},
+                        {"metadata_sha256", metadata_hash}, {"active_pointer_sha256", pointer_hash},
+                        {"results", results}};
+                    const auto pending = session_root / "comparison.json.tmp";
+                    const auto final = session_root / "comparison.json";
+                    if (std::filesystem::exists(final) || std::filesystem::is_symlink(std::filesystem::symlink_status(final)) ||
+                        std::filesystem::exists(pending) || std::filesystem::is_symlink(std::filesystem::symlink_status(pending)))
+                    {
+                        throw std::runtime_error("matched comparison already exists");
+                    }
+                    std::ofstream output(pending, std::ios::binary);
+                    output << comparison.dump(2) << '\n';
+                    output.close();
+                    if (!output)
+                    {
+                        throw std::runtime_error("matched comparison write failed");
+                    }
+                    std::filesystem::rename(pending, final);
+                    if (stream_output)
+                    {
+                        std::cout << "Native backend: Matched neutral/Cross complete" << std::endl;
+                    }
+                    else
+                    {
+                        std::cout << ps2_backend::t_json{{"preparation", prepared}, {"comparison", comparison}}.dump() << '\n';
+                    }
+                    return std::cout ? 0 : 1;
+                }
                 const unsigned pass_limit = plan.quick_probe ? plan.probe_passes : 1u;
                 std::optional<ps2_backend::t_json> expected_selection;
                 if (plan.quick_probe || automatic)
