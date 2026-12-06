@@ -41,6 +41,41 @@ namespace ps2_backend
             }
         }
 
+        std::vector<std::string> consolidated_video_groups()
+        {
+            std::vector<std::string> consolidated;
+            for (const std::string_view resolution : {"512x448", "640x480"})
+            {
+                for (const std::string_view aspect : {"4:3", "16:9", "21:9", "32:9"})
+                {
+                        const auto prefix = "Native progressive " + std::string(resolution) + " - ";
+                        consolidated.push_back(prefix + std::string(aspect));
+                        if (aspect != "4:3")
+                        {
+                            consolidated.push_back(prefix + "Widescreen " + std::string(aspect));
+                        }
+                }
+            }
+            return consolidated;
+        }
+
+        bool control_character(unsigned char ch)
+        {
+            return ch < 32u || ch == 127u;
+        }
+
+        std::string transport_field(std::string_view value)
+        {
+            constexpr char digits[] = "0123456789abcdef";
+            std::string result;
+            for (const unsigned char ch : value)
+            {
+                result.push_back(digits[ch >> 4]);
+                result.push_back(digits[ch & 15u]);
+            }
+            return result;
+        }
+
         std::string json_names(std::span<const std::string> names)
         {
             std::string result = "[";
@@ -157,19 +192,7 @@ namespace ps2_backend
         const std::vector<std::string> progressive{"Native progressive 480p",
             "Native progressive 480p - Experimental"};
         const std::string no_interlacing = "No Interlacing";
-        std::vector<std::string> consolidated;
-        for (const std::string_view resolution : {"512x448", "640x480"})
-        {
-            for (const std::string_view aspect : {"4:3", "16:9", "21:9", "32:9"})
-            {
-                const auto prefix = "Native progressive " + std::string(resolution) + " - ";
-                consolidated.push_back(prefix + std::string(aspect));
-                if (aspect != "4:3")
-                {
-                    consolidated.push_back(prefix + "Widescreen " + std::string(aspect));
-                }
-            }
-        }
+        const auto consolidated = consolidated_video_groups();
         std::vector<std::string> result;
         const auto append = [&](const std::vector<std::string>& values)
         {
@@ -267,6 +290,57 @@ namespace ps2_backend
                 ",\"kind\":" + json_string(catalogue.kinds.at(i)) + "}";
         }
         return result + "]}";
+    }
+
+    std::string catalogue_transport(const s_catalogue& catalogue)
+    {
+        if (catalogue.kinds.size() != catalogue.patch.groups.size() || catalogue.patch.groups.size() > 4096u)
+        {
+            throw std::runtime_error("invalid launcher catalogue size");
+        }
+        const auto consolidated = consolidated_video_groups();
+        std::string result = "MIPS_PATCH_CATALOGUE_V3\n" + catalogue.identity.sha256 +
+            ":" + catalogue.patch.sha256 + "\n";
+        for (std::size_t i = 0; i < catalogue.patch.groups.size(); ++i)
+        {
+            const auto& group = catalogue.patch.groups[i];
+            const auto& kind = catalogue.kinds.at(i);
+            if (group.name.empty() || std::any_of(group.name.begin(), group.name.end(), control_character))
+            {
+                throw std::runtime_error("unsupported control character or empty patch group name");
+            }
+            const auto metadata = [&](const char* key)
+            {
+                const auto found = group.metadata.find(key);
+                return found == group.metadata.end() ? std::string{} : found->second;
+            };
+            auto description = metadata("description");
+            for (auto& ch : description)
+            {
+                if (control_character(static_cast<unsigned char>(ch)))
+                {
+                    ch = ' ';
+                }
+            }
+            const bool boot = std::any_of(group.writes.begin(), group.writes.end(),
+                [](const auto& write) { return write.timing == 0; });
+            const bool restart = kind == "mixed" ||
+                std::find(consolidated.begin(), consolidated.end(), group.name) != consolidated.end();
+            std::string conflicts;
+            for (const auto& other : incompatible_video_groups(group.name))
+            {
+                conflicts += std::to_string(other.size()) + ":" + other;
+            }
+            result += transport_field(group.name) + "\t" + kind + "\t" +
+                std::to_string(group.writes.size()) + "\t" + metadata("gsaspectratio") + "\t" +
+                transport_field(description) + "\t" + (boot ? "1" : "0") + "\t" +
+                transport_field(conflicts) + "\t" + (restart ? "1" : "0") + "\n";
+            if (result.size() > 4u * 1024u * 1024u)
+            {
+                throw std::runtime_error("launcher catalogue exceeds transport limit");
+            }
+        }
+        return result + "END\n";
     }
 
     std::string preview_json(const s_selection_preview& preview)

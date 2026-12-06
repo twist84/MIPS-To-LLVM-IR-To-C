@@ -798,3 +798,23 @@ and checks Python plan bytes, acknowledgement sequence, guest RAM store
 preservation, independent code and RAM toggling, and mask refusal.
 Production launcher wiring and interactive request lifecycle remain
 follow-up work; this is a bounded headless supervisor path.
+
+
+## B8a: native launcher catalogue adoption
+
+Build the existing raylib launcher with MIPS_BUILD_PS2_BACKEND=ON in
+addition to its usual configuration. Its Refresh patches operation now
+invokes the configured native ps2_backend_cli target directly, with the
+launcher-catalogue DISC DIRECTORY command. This resolves SYSTEM.CNF,
+authenticates the CRC-matched PNACH identity and emits the existing
+MIPS_PATCH_CATALOGUE_V3 transport, including boot flags, mixed/consolidated
+restart restrictions, aspect metadata, descriptions and video conflicts.
+The UI uses the existing asynchronous process/log and strict transport
+parser. Native refusal does not fall back to Python. Without the backend
+build option, the existing Python catalogue path is unchanged.
+Differential tests compare the entire transport against the Python
+reference, with Unicode, a path containing spaces, missing PNACH and
+invalid BOOT2. The native launcher CI config enables both targets.
+This read-only adoption does not switch game preparation, launch,
+settings migration, Direct tools or live session supervision yet; those
+remain the next native integration stages.

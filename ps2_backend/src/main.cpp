@@ -50,6 +50,7 @@ namespace
             "       ps2_backend_cli find-pnach DIRECTORY CRC\n"
             "       ps2_backend_cli projection|normalize ELF PNACH [GROUP ...]\n"
             "       ps2_backend_cli catalogue ELF DIRECTORY | catalogue-preview ELF DIRECTORY [GROUP ...]\n"
+            "       ps2_backend_cli launcher-catalogue DISC DIRECTORY\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
@@ -69,7 +70,7 @@ namespace
               (command == "pnach" && argc == 3) || (command == "pnach-select" && argc >= 3) ||
               (command == "find-pnach" && argc == 4) ||
               ((command == "projection" || command == "normalize" || command == "catalogue-preview") && argc >= 4) ||
-              (command == "catalogue" && argc == 4) ||
+              ((command == "catalogue" || command == "launcher-catalogue") && argc == 4) ||
               (command == "verify-inventory" && argc == 4) ||
               (command == "verify-matched" && argc == 3) ||
               (command == "source-fingerprints" && argc == 7) ||
@@ -84,6 +85,18 @@ namespace
         }
         try
         {
+            if (command == "launcher-catalogue")
+            {
+                const auto elf = ps2_backend::resolve_boot_elf(argv[2]);
+                const auto catalogue = ps2_backend::inspect_catalogue(elf,
+                    std::filesystem::absolute(argv[3]).lexically_normal());
+                if (!catalogue)
+                {
+                    throw std::runtime_error("no matching PNACH");
+                }
+                std::cout << ps2_backend::catalogue_transport(*catalogue);
+                return std::cout ? 0 : 1;
+            }
             if (command == "supervise")
             {
                 const auto manifest = ps2_backend::read_manifest(argv[2]);

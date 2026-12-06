@@ -14,6 +14,7 @@ from common.ps2_patches import parse_pnach, select_groups
 from ps2_patch_catalogue import inspect_catalogue, preview_selection, partition_mixed_selection
 from project_ps2_patches import projection_report
 from r5900_layout import game_identity
+from native_launcher_backend import catalogue_lines
 
 
 def main():
@@ -129,6 +130,35 @@ def main():
                 else:
                     invoke("projection-report", [elf, path, mode, *names], report)
         assert elf.read_bytes() == base and path.read_bytes() == raw
+
+        # Exercise the exact existing launcher transport through BOOT2, not
+        # just the lower-level JSON catalogue. No runtime artifacts created.
+        disc = root / "Disc with spaces"
+        disc.mkdir()
+        boot = disc / "GAME.ELF"
+        boot.write_bytes(base)
+        (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\GAME.ELF;1\n", encoding="ascii")
+        missing = disc / "patches"
+        missing.mkdir()
+        command = [str(cli), "launcher-catalogue", str(disc), str(missing)]
+        denied = subprocess.run(command, capture_output=True)
+        assert denied.returncode == 1 and not denied.stdout, denied
+        count += 1
+        launcher_raw = raw + ("[Café: réglage]\ndescription=Échelle\t2x\n"
+                              "patch=1,EE,00100034,byte,00000001\n").encode("utf-8")
+        launcher_path = missing / path.name
+        launcher_path.write_bytes(launcher_raw)
+        reference = inspect_catalogue(boot, missing)
+        result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="strict")
+        assert result.returncode == 0, result
+        assert result.stdout == "\n".join(catalogue_lines(reference)) + "\n", result
+        assert launcher_path.read_bytes() == launcher_raw and boot.read_bytes() == base
+        assert sorted(item.name for item in disc.iterdir()) == ["GAME.ELF", "SYSTEM.CNF", "patches"]
+        count += 1
+        (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\MISSING.ELF;1\n", encoding="ascii")
+        denied = subprocess.run(command, capture_output=True)
+        assert denied.returncode == 1 and not denied.stdout, denied
+        count += 1
     print(f"native ELF projection/catalogue: {count} differential cases passed")
 
 

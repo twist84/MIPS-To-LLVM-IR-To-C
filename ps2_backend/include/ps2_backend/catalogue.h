@@ -36,5 +36,7 @@ namespace ps2_backend
     std::vector<std::string> incompatible_video_groups(std::string_view name);
     s_selection_preview preview_selection(const s_catalogue& catalogue, std::span<const std::string> names);
     std::string catalogue_json(const s_catalogue& catalogue);
+    // Existing raylib launcher transport, without Python or runtime admission.
+    std::string catalogue_transport(const s_catalogue& catalogue);
     std::string preview_json(const s_selection_preview& preview);
 }

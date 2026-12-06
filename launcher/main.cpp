@@ -1935,7 +1935,15 @@ namespace
             m_scroll = 0;
             m_catalogue_disc = m_disc;
             m_catalogue_patch = m_patch;
-            m_refreshing = m_process.start(command("catalogue"), m_catalogue_path, m_status);
+#ifdef MIPS_NATIVE_CATALOGUE_CLI
+            // Reuse the existing asynchronous process, log and strict
+            // catalogue parser. A native refusal never falls back to Python.
+            const std::vector<std::string> args{MIPS_NATIVE_CATALOGUE_CLI,
+                "launcher-catalogue", m_disc, m_patch};
+#else
+            const auto args = command("catalogue");
+#endif
+            m_refreshing = m_process.start(args, m_catalogue_path, m_status);
             if (m_refreshing)
             {
                 m_status = "Inspecting PNACH...";
