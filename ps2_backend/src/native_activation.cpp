@@ -2032,6 +2032,14 @@ namespace ps2_backend
                 reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()));
         }
 
+        // Directory names are locators only. Keep the full digest and
+        // complete input identity in the authenticated manifest, even
+        // when shortening paths for Windows' traditional MAX_PATH limit.
+        std::string patch_stage_locator(const t_json& inputs)
+        {
+            return patch_cache_key(inputs).substr(0, 32);
+        }
+
         void require_patch_cache_directory(const std::filesystem::path& directory)
         {
             require(std::filesystem::is_directory(directory) &&
@@ -2503,7 +2511,7 @@ namespace ps2_backend
                 "ps2-native-aot-stage-cache-v1" : "ps2-native-orc-stage-cache-v1";
             require(manifest.at("schema") == schema &&
                 manifest.at("inputs") == inputs && manifest.at("key") == patch_cache_key(inputs) &&
-                utf8(cache.filename()) == patch_cache_key(inputs), "patch stage cache identity differs");
+                utf8(cache.filename()) == patch_stage_locator(inputs), "patch stage cache identity differs");
             const auto& receipt = manifest.at("receipt");
             const auto files = patch_stage_files(cache, inputs, receipt);
             require(files == manifest.at("files"), "patch stage cache inventory differs");
@@ -2520,6 +2528,7 @@ namespace ps2_backend
             const auto receipt = patch_stage_receipt(live_receipt, source, false);
             const auto files = patch_stage_files(source, inputs, receipt);
             require_patch_cache_directory(cache.parent_path());
+            require(utf8(cache.filename()) == patch_stage_locator(inputs), "invalid patch stage locator");
             require(!std::filesystem::exists(cache) &&
                 !std::filesystem::is_symlink(std::filesystem::symlink_status(cache)),
                 "patch stage cache publication collision");
@@ -3301,7 +3310,7 @@ namespace ps2_backend
                         {"bridge", orc_bridge ? t_json(orc_bridge->sha256) : t_json(nullptr)},
                         {"runner", runner_sha256}, {"data_policy", digest_regular_file(policy / "ps2_patch_data_words.json").sha256},
                         {"structure_policy", digest_regular_file(policy / "ps2_patch_structural_rewrites.json").sha256}};
-                    stage_cache = stage_root / patch_cache_key(stage_inputs);
+                    stage_cache = stage_root / patch_stage_locator(stage_inputs);
                     const auto restored = restore_patch_stage(stage_cache, dest / "projected", stage_inputs);
                     if (restored)
                     {
@@ -3350,6 +3359,8 @@ namespace ps2_backend
         {
             request.environment["PS2_EE_DIRECT_DISPATCH"] = "1";
         }
+        t_json object_cache_identity = nullptr;
+        std::string object_cache_marker_hash;
         if (orc_bridge)
         {
             request.environment["PS2_EE_JIT_LIBRARY"] = utf8(bridge);
@@ -3358,12 +3369,29 @@ namespace ps2_backend
             const t_json identity{{"schema", "ps2-native-orc-object-cache-v1"},
                 {"generation", selection.at("pointer").at("generation_sha256")},
                 {"runner", runner_sha256}, {"bridge", orc_bridge->sha256}};
-            const auto root = cache / "patch-orc-objects";
+            // Each object already has a full 64-digit filename and a
+            // private writer directory. Leave room for both under the
+            // canonical per-game, per-profile cache.
+            const auto root = cache / "orc";
             std::filesystem::create_directory(root);
             require_patch_cache_directory(root);
-            object_cache = root / patch_cache_key(identity);
-            std::filesystem::create_directory(object_cache);
+            const auto key = patch_cache_key(identity);
+            object_cache = root / key.substr(0, 24);
+            object_cache_identity = t_json{{"key", key}, {"inputs", identity}};
+            const bool created = std::filesystem::create_directory(object_cache);
             require_patch_cache_directory(object_cache);
+            const auto marker = object_cache / "identity.json";
+            if (created)
+            {
+                std::ofstream output(marker, std::ios::binary);
+                output << object_cache_identity.dump(2) << '\n';
+                output.close();
+                require(static_cast<bool>(output), "ORC object cache identity write failed");
+            }
+            object_cache_marker_hash = digest_regular_file(marker).sha256;
+            require(read_manifest(marker) == object_cache_identity &&
+                digest_regular_file(marker).sha256 == object_cache_marker_hash,
+                "ORC object cache namespace identity differs");
             request.environment["PS2_EE_ORC_OBJECT_CACHE"] = utf8(object_cache);
         }
         const auto validate_overlay = [&](bool acknowledged)
@@ -3988,6 +4016,13 @@ namespace ps2_backend
             }
         }
         validate_overlay(!result.timed_out && result.exit_code != 1 && result.exit_code != 2);
+        if (orc_bridge)
+        {
+            require_patch_cache_directory(object_cache);
+            const auto marker = object_cache / "identity.json";
+            require(digest_regular_file(marker).sha256 == object_cache_marker_hash &&
+                read_manifest(marker) == object_cache_identity, "ORC object cache namespace changed");
+        }
         if (orc_bridge || overlay_patch)
         {
             const auto policy = tools.parent_path() / "common";

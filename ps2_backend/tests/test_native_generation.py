@@ -337,7 +337,8 @@ def generation(cli, recomp, compiler, runner, bridge):
             assert actual_overlay[key] == expected_overlay[key], key
         assert not overlay["patch_stage_cache"]["hit"]
         overlay_key = overlay["patch_stage_cache"]["key"]
-        overlay_cache = root / "patch-aot-stages" / overlay_key
+        overlay_cache = root / "patch-aot-stages" / overlay_key[:32]
+        assert json.loads((overlay_cache / "manifest.json").read_text())["key"] == overlay_key
         assert not list(overlay_cache.rglob("accepted.txt"))
         overlay_warm_session = root / "overlay-warm"
         overlay_warm = json.loads(run([*overlay_args, overlay_warm_session, 16, 120000,
@@ -390,7 +391,8 @@ def generation(cli, recomp, compiler, runner, bridge):
         # re-admits them. A corrupt cached file must fail closed.
         assert not jit["patch_stage_cache"]["hit"]
         cache_key = jit["patch_stage_cache"]["key"]
-        cached_stage = root / "patch-orc-stages" / cache_key
+        cached_stage = root / "patch-orc-stages" / cache_key[:32]
+        assert json.loads((cached_stage / "manifest.json").read_text())["key"] == cache_key
         assert not list(cached_stage.rglob("accepted.txt"))
         assert not (cached_stage / "recompiler.log").exists()
         warm_session = root / "jit-warm-session"
@@ -401,6 +403,18 @@ def generation(cli, recomp, compiler, runner, bridge):
         assert warm["orc_object_cache"] == jit["orc_object_cache"]
         object_cache = Path(warm["orc_object_cache"])
         assert list(object_cache.glob("*.obj"))
+        namespace = object_cache / "identity.json"
+        saved_namespace = namespace.read_bytes()
+        namespace_receipt = json.loads(saved_namespace)
+        assert len(namespace_receipt["key"]) == 64 and namespace_receipt["key"][:24] == object_cache.name
+        try:
+            namespace.write_text(json.dumps(dict(namespace_receipt, key="0" * 64)), encoding="utf-8")
+            denied_namespace = root / "bad-orc-namespace"
+            denied = subprocess.run([str(x) for x in [*jit_args, denied_namespace, 16, 120000,
+                patches, digest(pnach), bridge, digest(bridge), "Code"]], capture_output=True)
+            assert denied.returncode != 0 and not (denied_namespace / "runner.log").exists(), denied
+        finally:
+            namespace.write_bytes(saved_namespace)
         cold_log = (jit_session / "runner.log").read_text(errors="replace")
         warm_log = (warm_session / "runner.log").read_text(errors="replace")
         assert "EE ORC object cache: hits=0 misses=1 writes=1 " in cold_log, cold_log
@@ -1643,12 +1657,25 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert ram["data_patch"] is not None and ram["code_patch"] is None
         sparse, state = replay_patch("replay-sparse", "sparse-aot", ["code"])
         assert state["gpr_lo"][16] == 3 and sparse["projected_link"]["admission"] is not None
+        sparse_warm, state = replay_patch("replay-sparse-warm", "sparse-aot", ["code"])
+        assert state["gpr_lo"][16] == 3 and sparse_warm["patch_stage_cache"] == {
+            "key": sparse["patch_stage_cache"]["key"], "hit": True}
+        stage_key = sparse["patch_stage_cache"]["key"]
+        stage_dir = cache / "patch-aot-stages" / stage_key[:32]
+        assert json.loads((stage_dir / "manifest.json").read_text())["key"] == stage_key
         hybrid, state = replay_patch("replay-hybrid", "hybrid-jit", ["ram", "code"], live=True)
         assert state["gpr_lo"][16] == 3 and state["gpr_lo"][3] == 0x12345678
         assert hybrid["live_groups"]["active_mask"] == 3
         assert [ack["mask"] for ack in hybrid["live_groups"]["acknowledgements"]] == [3]
         assert (root / "replay-hybrid/live/native-groups.txt").is_file()
         assert hybrid["runner_environment"]["PS2_EE_JIT_LIBRARY"] == str(bridge)
+        hybrid_warm, state = replay_patch("replay-hybrid-warm", "hybrid-jit", ["ram", "code"], live=True)
+        assert state["gpr_lo"][16] == 3 and state["gpr_lo"][3] == 0x12345678
+        assert hybrid_warm["patch_stage_cache"] == {"key": hybrid["patch_stage_cache"]["key"], "hit": True}
+        assert hybrid_warm["orc_object_cache"] == hybrid["orc_object_cache"]
+        assert list(Path(hybrid_warm["orc_object_cache"]).glob("*.obj"))
+        assert "EE ORC object cache: hits=1 misses=0 writes=0 " in (
+            root / "replay-hybrid-warm/runner.log").read_text(errors="replace")
         replay_patch("bad-patch-key", "hybrid-jit", ["code"], overrides={"catalogue_key": "bad"}, ok=False)
         replay_patch("bad-patch-bridge", "hybrid-jit", ["code"], overrides={"bridge_sha256": "0" * 64}, ok=False)
         replay_patch("bad-patch-mixed", "hybrid-jit", ["mixed"], ok=False)

@@ -951,3 +951,23 @@ actual guest patch effects and source/bridge/mode/budget refusal. Existing
 B7 tests cover independent toggling. Interactive graphical control and
 retail qualification remain pending; the C++23 execution switch stays
 opt-in.
+
+
+### Compact native patch cache paths
+
+The canonical per-game/per-profile layout can be long on Windows.
+Sparse AOT and ORC stage directories now use 32 hexadecimal digits of
+the key as a locator, while manifest.json still contains and validates
+the entire SHA256 and exact input inventory. The ORC object namespace
+uses orc/<24 hexadecimal digits> with identity.json containing the full
+key and generation/runner/bridge identity; this leaves room for the
+bridge's full object key and private writer path. A locator collision,
+missing or altered namespace receipt, or changed stage inventory is a
+refusal, never authorization to reuse a different cache. The bridge's
+object-level identity and payload digest checks remain unchanged.
+Existing legacy cache directories are not removed or adopted. Cold/warm
+native disc patch tests verify the compact locations and actual cache
+hits; a tampered namespace receipt is rejected before execution. This
+reduces path length for the canonical layout without requiring global
+Windows long-path configuration; arbitrarily deep workspaces can still
+exceed the filesystem or toolchain's limits.
