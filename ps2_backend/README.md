@@ -1477,3 +1477,15 @@ module names for the next native compile/link/publication stage. Native
 alignment/size and hash checks are deliberately stronger than the legacy
 naming-only helper. Automatic captured-IOP build remains refused until the
 native builder is connected and validated.
+
+`ps2_backend_llvm_cli build-iop-aot CAPTURE IOP_RECOMP COMPILER OUTPUT`
+uses the verified capture inventory, existing pinned IOP lifter, LLVM SDK
+profile 4 (full O2 IR + O2 backend), and Clang/LLD linking. It stages a fresh
+build under OUTPUT/native-build-N and publishes the complete modules directory
+with a hash-bound receipt only when all captures, code, objects and libraries
+have been checked. Existing nonempty module directories are never replaced.
+The runtime retains its linked-text hash admission and interpreter fallback.
+The new SDK integration fixture compares actual translated execution and
+module descriptors against Clang O2 using the existing IOP recompiler.
+Automatic post-session bootstrap is the next step. Experimental split/chain
+IOP and LLVM-to-C modes remain development-only.

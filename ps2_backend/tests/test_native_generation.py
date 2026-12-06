@@ -2326,6 +2326,105 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
 
 
 
+def captured_iop(cli, recomp, compiler, runner, bridge):
+    # Exercise the actual IOP lifter, SDK object emission, runtime descriptor
+    # ABI and guest execution against the legacy Clang O2 reference.
+    import ctypes
+    from test_iop_capture import fnv
+    from build_iop_aot import prepare_captures
+    suffix = ".dll" if sys.platform == "win32" else ".so"
+    lifter = recomp.with_name("iop_recomp" + recomp.suffix)
+    with tempfile.TemporaryDirectory(prefix="native-iop-build-") as temp:
+        root = Path(temp).resolve()
+        capture = root / "capture"
+        capture.mkdir()
+        code = struct.pack("<III", 0x24020007, 0x03e00008, 0)
+        for stem, name, base in (("one", "test", 0x1000), ("two", "TEST", 0x2000)):
+            (capture / (stem + ".bin")).write_bytes(code)
+            (capture / (stem + ".json")).write_text(json.dumps({
+                "name": name, "base": base, "hash": fnv(code),
+                "text_size": len(code), "exports": []}), encoding="utf-8")
+        before = {p.name: p.read_bytes() for p in capture.iterdir()}
+        reference = root / "reference"
+        prepare_captures(capture, reference)
+        reference_ir = root / "reference-ir"
+        run([lifter, reference, reference_ir])
+        out = root / "native"
+        command = [cli, "build-iop-aot", capture, lifter, compiler, out]
+        receipt = json.loads(run(command))
+        assert receipt["complete"] and len(receipt["artifacts"]) == 2
+        assert json.loads((out / "modules/native-iop-build.json").read_text()) == receipt
+        stage = Path(receipt["evidence"])
+        assert not (stage / "modules").exists()
+        assert {p.name: digest(p) for p in (stage / "ir").iterdir()} == {
+            p.name: digest(p) for p in reference_ir.iterdir()}
+        assert before == {p.name: p.read_bytes() for p in capture.iterdir()}
+
+        class Context(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_void_p) for name in
+                        ("gpr", "hi", "lo", "ram", "cpu", "read", "write")] + [
+                        (name, ctypes.c_uint32) for name in
+                        ("budget", "executed", "pc", "next_pc", "in_delay", "branch_pc")]
+
+        entry_type = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.POINTER(Context), ctypes.c_uint32)
+
+        class Module(ctypes.Structure):
+            _fields_ = [("name", ctypes.c_char_p), ("base", ctypes.c_uint32),
+                        ("size", ctypes.c_uint32), ("hash", ctypes.c_uint64), ("entry", entry_type)]
+
+        def execute(path):
+            library = ctypes.CDLL(str(path))
+            library.iop_aot_module_count.restype = ctypes.c_uint32
+            library.iop_aot_modules.restype = ctypes.POINTER(Module)
+            assert library.iop_aot_module_count() == 1
+            module = library.iop_aot_modules()[0]
+            regs = (ctypes.c_uint32 * 32)()
+            hi, lo = ctypes.c_uint32(), ctypes.c_uint32()
+            ram = (ctypes.c_uint8 * (2 * 1024 * 1024))()
+            regs[31] = 0x3000
+            context = Context(ctypes.addressof(regs), ctypes.addressof(hi), ctypes.addressof(lo),
+                              ctypes.addressof(ram), None, None, None, 8, 0, 0, 0, 0, 0)
+            result = module.entry(ctypes.byref(context), module.base)
+            identity = (module.name, module.base, module.size, module.hash)
+            state = (result, regs[2], context.executed, context.pc, context.next_pc,
+                     context.in_delay, context.branch_pc)
+            del module
+            handle = library._handle
+            del library
+            if sys.platform == "win32":
+                import _ctypes
+                _ctypes.FreeLibrary(handle)
+            else:
+                import _ctypes
+                _ctypes.dlclose(handle)
+            return identity, state
+
+        for row in receipt["artifacts"]:
+            stem = row["stem"]
+            library = out / "modules" / row["library"]
+            assert digest(library) == row["identity"]["sha256"]
+            objects = []
+            for name in (stem, stem + ".table"):
+                obj = root / (name + ".o")
+                run([compiler, "--driver-mode=gcc", "-O2", "-c", "-Wno-override-module",
+                     reference_ir / (name + ".ll"), "-o", obj])
+                objects.append(obj)
+            ref_lib = root / (stem + suffix)
+            flags = ["-nostdlib", "-Wl,/noentry", "-Wl,/timestamp:0"] if sys.platform == "win32" else []
+            run([compiler, "--driver-mode=gcc", "-shared", "-fuse-ld=lld", "-o", ref_lib,
+                 *objects, *flags])
+            actual = execute(library)
+            assert actual == execute(ref_lib)
+            assert actual[1][1] == 7 and actual[1][2] == 3 and actual[1][3] == 0x3000
+        published = {p.name: digest(p) for p in (out / "modules").iterdir()}
+        denied = subprocess.run([str(x) for x in command], capture_output=True)
+        assert denied.returncode != 0 and published == {p.name: digest(p) for p in (out / "modules").iterdir()}
+        (capture / "one.bin").write_bytes(b"\x00" + code[1:])
+        bad = root / "bad"
+        denied = subprocess.run([str(x) for x in [*command[:-1], bad]], capture_output=True)
+        assert denied.returncode != 0 and not bad.exists()
+
+
 FIXTURES = {
     "generation": generation,
     "live-discovery": live_discovery,
@@ -2334,6 +2433,7 @@ FIXTURES = {
     "patched-discovery": patched_discovery,
     "live-groups": live_groups,
     "initial-preparation": initial_preparation,
+    "captured-iop": captured_iop,
 }
 
 
@@ -2344,7 +2444,7 @@ SHARDS = {
     "generation": ("generation",),
     "initial-preparation": ("initial-preparation",),
     "live-discovery": ("live-discovery",),
-    "remaining": ("paired-table", "structural-rewrite", "patched-discovery", "live-groups"),
+    "remaining": ("paired-table", "structural-rewrite", "patched-discovery", "live-groups", "captured-iop"),
 }
 
 

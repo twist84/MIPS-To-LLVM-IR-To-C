@@ -12,7 +12,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build-ps2-backend-recomp"
 SUFFIX = ".exe" if sys.platform == "win32" else ""
-BINARIES = tuple(BUILD / "r5900" / (name + SUFFIX) for name in ("ee_recomp", "ee_game_runner"))
+BINARIES = tuple(BUILD / "r5900" / (name + SUFFIX) for name in ("ee_recomp", "ee_game_runner", "iop_recomp"))
 RECEIPT = BUILD / "fixture-cache.json"
 CONFIG = ("-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DMIPS_BUILD_R5900=ON",
           "-DMIPS_BUILD_R3000A=OFF", "-DBUILD_TESTING=OFF",
@@ -73,7 +73,7 @@ def build():
                     f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cxx}"],
                    cwd=ROOT, check=True)
     subprocess.run(["cmake", "--build", str(BUILD), "--parallel",
-                    str(min(4, os.cpu_count() or 2)), "--target", "ee_recomp", "ee_game_runner"],
+                    str(min(4, os.cpu_count() or 2)), "--target", "ee_recomp", "ee_game_runner", "iop_recomp"],
                    cwd=ROOT, check=True)
 
 

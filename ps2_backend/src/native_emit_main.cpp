@@ -3,6 +3,7 @@
 #include "ps2_backend/live_miss.h"
 #include "ps2_backend/append_publication.h"
 #include "ps2_backend/inventory.h"
+#include "ps2_backend/native_iop.h"
 
 #include <exception>
 #include <algorithm>
@@ -44,6 +45,11 @@ namespace
         try
         {
             const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
+            if (command == "build-iop-aot" && argc == 6)
+            {
+                std::cout << ps2_backend::build_native_iop(argv[2], argv[3], argv[4], argv[5]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "native-target" && argc == 2)
             {
                 std::cout << ps2_backend::native_target_identity().dump() << '\n';
@@ -620,6 +626,7 @@ namespace
                 return std::cout ? 0 : 1;
             }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
+                "       ps2_backend_llvm_cli build-iop-aot CAPTURE IOP_RECOMP COMPILER OUTPUT\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
                 "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
                 "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"

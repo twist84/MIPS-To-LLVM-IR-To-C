@@ -24,10 +24,10 @@ checkpoint. Keep this file concise and refresh it at substantive handoffs.
 
 ## Checkpoint — 2026-12-06
 
-Last validated backend and launcher code commit: [`a33d676`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/a33d676ef01dbc2fbc5dab45fda9856c422b0138).
+Last validated backend and launcher code commit: [`dc5a183`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/dc5a1839628b684fe2cb44df9cac11f0f2609c69).
 Both standalone, both LLVM builds, all eight shards and aggregate checks passed
-([backend run 47668858349](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47668858349));
-[launcher run 47668858316](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47668858316) passed.
+([backend run 47670564564](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47670564564));
+[launcher run 47670564619](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47670564619) passed.
 The CI-only revision `92129ef` passed both LLVM builds, all eight fixture
 shards, both aggregate checks and both standalone jobs (run 47665895440).
 Baseline warm-cache LLVM jobs: Windows 12m30s; Linux 7m04s.
@@ -76,8 +76,9 @@ Latest implementation batches (2026-12-06):
 - `7353e84`: Python-independent launcher startup and opt-in typed
   command-line replay adapter/batch entry point; Linux standalone and LLVM
   build passed on run 47670142671, integration pending at the next checkpoint.
-- Latest batch: read-only IOP capture inventory and naming/identity validation;
-  compilation and post-session automatic bootstrap remain outstanding.
+- `dc5a183`: IOP capture naming and identity inventory; full BACKEND/GPU passed.
+- Latest batch: explicit native captured IOP module compilation and immutable
+  bootstrap publication, real lifter/LLVM/ABI differential fixture; CI pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -110,9 +111,10 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-b2c4a: sibling table candidate index | Passed |
 | B8h-j-b2c4b: live batched sibling append | Passed |
 | B8h-j-b2c5: Direct launcher adoption | Passed |
-| B9a: native startup and command-line replay entry point | Implemented, CI pending |
-| B9b1: verified IOP capture inventory and naming | Implemented, CI pending |
-| B9b2: native captured IOP module build/publication and post-session bootstrap | Next |
+| B9a: native startup and command-line replay entry point | Passed |
+| B9b1: verified IOP capture inventory and naming | Passed |
+| B9b2a: native captured IOP module build/publication | Implemented, CI pending |
+| B9b2b: post-session bootstrap | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 

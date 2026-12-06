@@ -67,6 +67,7 @@ jobs:
           path: |
             build-ps2-backend-recomp/r5900/ee_recomp
             build-ps2-backend-recomp/r5900/ee_game_runner
+            build-ps2-backend-recomp/r5900/iop_recomp
             build-ps2-backend-recomp/fixture-cache.json
           key: backend-r5900-fixture-v1-${{ steps.recomp-key.outputs.key }}
       - name: Build headless R5900 fixture executables
@@ -81,6 +82,7 @@ jobs:
           path: |
             build-ps2-backend-recomp/r5900/ee_recomp
             build-ps2-backend-recomp/r5900/ee_game_runner
+            build-ps2-backend-recomp/r5900/iop_recomp
             build-ps2-backend-recomp/fixture-cache.json
           key: ${{ steps.recomp-cache.outputs.cache-primary-key }}
       - name: Pack exact-revision native fixture inputs
@@ -129,6 +131,7 @@ jobs:
           path: |
             build-ps2-backend-recomp/r5900/ee_recomp.exe
             build-ps2-backend-recomp/r5900/ee_game_runner.exe
+            build-ps2-backend-recomp/r5900/iop_recomp.exe
             build-ps2-backend-recomp/fixture-cache.json
           key: backend-r5900-fixture-v1-${{ steps.recomp-key.outputs.key }}
       - name: Build headless R5900 fixture executables
@@ -143,6 +146,7 @@ jobs:
           path: |
             build-ps2-backend-recomp/r5900/ee_recomp.exe
             build-ps2-backend-recomp/r5900/ee_game_runner.exe
+            build-ps2-backend-recomp/r5900/iop_recomp.exe
             build-ps2-backend-recomp/fixture-cache.json
           key: ${{ steps.recomp-cache.outputs.cache-primary-key }}
       - name: Pack exact-revision native fixture inputs
