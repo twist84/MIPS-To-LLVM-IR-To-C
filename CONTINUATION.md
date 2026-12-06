@@ -47,6 +47,10 @@ Latest implementation batches (2026-12-06):
 - `42d8882`: canonical Direct Game runner execution pilot; backend
   47662033886 initiated. The following batch adds Boot expansion/final
   replay orchestration on the same authenticated generation supervisor.
+- `9627e89`: canonical Boot expansion/final pilot. Both standalone jobs in
+  backend 47662358616 passed; LLVM jobs were in progress at handoff.
+- Latest batch: read-only native IOP diagnostics and explicit bootstrap selection;
+  final-replay reconciliation and Boot adoption still pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -73,7 +77,8 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-b2a: preparation-backed Direct argument planning / IRX list | Implemented, CI pending |
 | B8h-j-b2b1: canonical Direct Game runner execution pilot | Implemented, CI pending |
 | B8h-j-b2b2: canonical Direct Boot expansion/final pilot | Implemented, CI pending |
-| B8h-j-b2c: IOP catalogue, repeated outputs and launcher adoption | Next |
+| B8h-j-b2c1: static IOP catalogue/imports and explicit bootstrap selection | Implemented, CI pending |
+| B8h-j-b2c2: runtime IOP evidence, Boot integration, repeated outputs and launcher adoption | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 

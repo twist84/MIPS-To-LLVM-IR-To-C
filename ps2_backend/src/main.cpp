@@ -10,6 +10,7 @@
 #include "ps2_backend/process.h"
 #include "ps2_backend/settings.h"
 #include "ps2_backend/direct.h"
+#include "ps2_backend/iop_catalogue.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -44,6 +45,8 @@ namespace
         const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
         constexpr const char* usage = "Usage: ps2_backend_cli resolve-boot [disc-directory]\n"
             "       ps2_backend_cli identity ELF\n"
+            "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
+            "       ps2_backend_cli iop-bootstrap ELF DISC NAME [NAME ...]\n"
             "       ps2_backend_cli layout ELF [workspace]\n"
             "       ps2_backend_cli runtime-options|session-core [key=value ...]\n"
             "       ps2_backend_cli toggle-fields|pad-script VALUE\n"
@@ -72,6 +75,9 @@ namespace
             return 0;
         }
         if (!((command == "resolve-boot" && argc <= 3) ||
+              (command == "iop-irx-imports" && argc == 3) ||
+              (command == "iop-disc-catalogue" && argc == 4) ||
+              (command == "iop-bootstrap" && argc >= 5) ||
               (command == "identity" && argc == 3) || (command == "layout" && (argc == 3 || argc == 4)) ||
               command == "runtime-options" || command == "session-core" ||
               (command == "session-plan" && argc >= 7) ||
@@ -110,6 +116,29 @@ namespace
                 {
                     std::cout << ps2_backend::settings_transport(values);
                 }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "iop-irx-imports" || command == "iop-disc-catalogue" || command == "iop-bootstrap")
+            {
+                ps2_backend::t_json result;
+                if (command == "iop-irx-imports")
+                {
+                    result = ps2_backend::inspect_irx_imports(argv[2]);
+                }
+                else if (command == "iop-disc-catalogue")
+                {
+                    result = ps2_backend::inspect_iop_catalogue(argv[2], argv[3]);
+                }
+                else
+                {
+                    std::vector<std::string> names;
+                    for (int i = 4; i < argc; ++i)
+                    {
+                        names.push_back(utf8_argument(argv[i]));
+                    }
+                    result = ps2_backend::select_iop_bootstrap(argv[2], argv[3], names);
+                }
+                std::cout << result.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "direct-preparation-plan")

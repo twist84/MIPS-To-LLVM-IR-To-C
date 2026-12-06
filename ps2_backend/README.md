@@ -1342,3 +1342,13 @@ Current pilot requires `--no-iop-catalog` and `--auto-expand-table=0`; no
 legacy automatic IOP discovery or sibling-prefetch semantics are silently
 dropped. Both preparation-backed Direct UI choices still use the legacy
 launcher path pending broader feature/diagnostic-output parity.
+
+### Read-only native IOP diagnostics
+
+`iop-irx-imports IRX` inventories file-backed import stubs; `iop-disc-catalogue ELF DISC`
+reports static EE path and call candidates, case-insensitive disc resolution and IRX
+imports. `iop-bootstrap ELF DISC NAME [NAME ...]` selects explicitly requested
+resolved host paths in caller order; it does not infer dependency order or execute
+modules. Ambiguity, redirected disc components and invalid IRX headers refuse.
+The catalogue contains static evidence only until final-replay LOADFILE reconciliation
+and Boot publication are wired in. Existing Boot pilot gates remain in force.

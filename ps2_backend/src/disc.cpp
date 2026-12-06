@@ -77,7 +77,7 @@ namespace ps2_backend
 #endif
         }
 
-        std::filesystem::path select_component(const std::filesystem::path& directory,
+        std::optional<std::filesystem::path> find_component(const std::filesystem::path& directory,
                                                const std::vector<std::string>& names)
         {
             std::vector<std::string> accepted;
@@ -99,13 +99,20 @@ namespace ps2_backend
                 }
                 match = entry.path();
             }
+            if (match && unsafe_link(*match))
+            {
+                throw std::runtime_error("symlinks and reparse points are not allowed in disc paths");
+            }
+            return match;
+        }
+
+        std::filesystem::path select_component(const std::filesystem::path& directory,
+                                               const std::vector<std::string>& names)
+        {
+            const auto match = find_component(directory, names);
             if (!match)
             {
                 throw std::runtime_error("BOOT2 file not found in extracted disc");
-            }
-            if (unsafe_link(*match))
-            {
-                throw std::runtime_error("symlinks and reparse points are not allowed in disc paths");
             }
             return *match;
         }
@@ -234,6 +241,88 @@ namespace ps2_backend
             }
             return names;
         }
+    }
+
+    std::optional<std::vector<std::string>> parse_disc_irx(std::string_view guest)
+    {
+        std::string path(guest);
+        std::replace(path.begin(), path.end(), '\\', '/');
+        if (!ascii_lower(path).starts_with("cdrom0:"))
+        {
+            return std::nullopt;
+        }
+        const auto start = path.find_first_not_of('/', 7);
+        if (start == path.npos)
+        {
+            return std::nullopt;
+        }
+        std::string_view remaining(path);
+        remaining.remove_prefix(start);
+        std::vector<std::string> parts;
+        for (;;)
+        {
+            const auto end = remaining.find('/');
+            const auto part = remaining.substr(0, end);
+            if (parts.size() == 16 || part.empty() || part == "." || part == ".." ||
+                part.size() > 128 || part.find(':') != part.npos ||
+                std::any_of(part.begin(), part.end(), [](unsigned char ch)
+                    { return ch < 32 || ch > 126; }))
+            {
+                return std::nullopt;
+            }
+            parts.emplace_back(part);
+            if (end == remaining.npos)
+            {
+                break;
+            }
+            remaining.remove_prefix(end + 1);
+        }
+        const auto leaf = ascii_lower(parts.back());
+        const auto version = leaf.rfind(';');
+        const auto name = leaf.substr(0, version);
+        if (name.size() <= 4 || !name.ends_with(".irx") ||
+            (version != leaf.npos && (version + 1 == leaf.size() ||
+                !std::all_of(leaf.begin() + static_cast<std::ptrdiff_t>(version + 1),
+                    leaf.end(), [](char ch) { return ch >= '0' && ch <= '9'; }))))
+        {
+            return std::nullopt;
+        }
+        return parts;
+    }
+
+    std::optional<std::filesystem::path> resolve_disc_irx(
+        const std::filesystem::path& disc_root, std::string_view guest)
+    {
+        const auto parts = parse_disc_irx(guest);
+        if (!parts)
+        {
+            return std::nullopt;
+        }
+        if (unsafe_link(disc_root) || !std::filesystem::is_directory(disc_root))
+        {
+            throw std::runtime_error("disc root is not a regular directory");
+        }
+        auto current = std::filesystem::canonical(disc_root);
+        for (std::size_t i = 0; i < parts->size(); ++i)
+        {
+            if (!std::filesystem::is_directory(current))
+            {
+                return std::nullopt;
+            }
+            const auto match = find_component(current,
+                i + 1 == parts->size() ? last_names(parts->back()) :
+                std::vector<std::string>{parts->at(i)});
+            if (!match)
+            {
+                return std::nullopt;
+            }
+            current = *match;
+        }
+        if (!std::filesystem::is_regular_file(current))
+        {
+            return std::nullopt;
+        }
+        return current;
     }
 
     std::filesystem::path resolve_boot_elf(const std::filesystem::path& disc_root)
