@@ -1031,7 +1031,7 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         table_initial = json.loads(table_meta.read_text())
         table_hashes = {fn["ir_path"]: digest(table_ir / fn["ir_path"]) for fn in table_initial["functions"]}
         shared_ee_ir.publish(table_meta, run_game.ir_generation_inputs(table_elf, source), table_hashes)
-        table_oracle = table_root / "oracle"
+        table_oracle = table_ir.parent.parent / "oracle"
         shutil.copytree(table_ir.parent, table_oracle)
         table_oracle_meta = table_oracle / "ir/ee_functions.json"
         with shared_ee_ir.ir_lock(table_oracle):

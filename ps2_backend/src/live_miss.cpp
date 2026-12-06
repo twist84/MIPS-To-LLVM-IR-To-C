@@ -758,7 +758,7 @@ namespace ps2_backend
         for (const auto& module : modules)
         {
             const auto digest = digest_regular_file(dest / from_utf8(json_text(module.at("module"))));
-            require(digest.sha256 == module.at("sha256") && digest.size == json_unsigned(module.at("size")),
+            require(digest.sha256 == json_text(module.at("sha256")) && digest.size == json_unsigned(module.at("size")),
                 "staged IR changed during lift");
         }
         // The merged map references the eventual canonical IR directory,

@@ -63,8 +63,10 @@ Latest implementation batches (2026-12-06):
 - `92129ef`: LLVM CI build-once fixture matrix (four shards per OS), all passed.
 - `32c8cc7`: native read-only sibling table candidate index with differential
   coverage; backend run 47667539109 initiated.
-- Latest batch: bounded live batched sibling append and incremental replacement
-  on Direct Game/Boot; CI pending.
+- `b55c33d`: bounded live batched sibling append; run 47667848418 failed
+  compilation on both platforms (string/JSON comparison in staged digest check).
+- Latest batch: typed digest comparison repair and same-depth reference clone
+  for the new Direct prefetch differential; CI pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
