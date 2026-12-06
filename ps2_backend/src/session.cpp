@@ -84,6 +84,11 @@ namespace ps2_backend
             return std::filesystem::weakly_canonical(path);
         }
 
+        bool in(std::string_view value, std::initializer_list<std::string_view> choices)
+        {
+            return std::find(choices.begin(), choices.end(), value) != choices.end();
+        }
+
         bool contains_iop_library(const std::filesystem::path& path)
         {
             if (std::filesystem::is_regular_file(path))
@@ -190,10 +195,7 @@ namespace ps2_backend
     void validate_presentation_options(std::string_view aspect, std::string_view scale,
                                        std::string_view texture_upscale, std::string_view deinterlace)
     {
-        const auto in = [](std::string_view value, std::initializer_list<std::string_view> choices)
-        {
-            return std::find(choices.begin(), choices.end(), value) != choices.end();
-        };
+
         if (!in(aspect, {"4:3", "16:9", "21:9", "32:9", "native", "1:1"}) ||
             !in(scale, {"1", "2", "3", "4"}) || !in(texture_upscale, {"0", "2"}) ||
             !in(deinterlace, {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}))
