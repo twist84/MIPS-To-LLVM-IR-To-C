@@ -344,8 +344,11 @@ namespace ps2_backend
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output, bool existing_only,
-        bool recover_native)
+        bool recover_native, bool force_relink, bool reuse_only)
     {
+        require((!force_relink && !reuse_only) || (existing_only && !recover_native &&
+            !(force_relink && reuse_only)), "invalid Direct preparation mode");
+        const bool rebuild_native = recover_native || force_relink;
         const auto progress = [&](const char* stage)
         {
             if (stream_output)
@@ -414,6 +417,9 @@ namespace ps2_backend
         preflight(layout.runtime);
         require(!existing_only || recover_native || present(layout.ee / "ir"),
             "existing authenticated guest IR required");
+        require(!reuse_only || present(layout.ee / "native-sdk" /
+            ("profile-" + std::to_string(profile)) / "native-active.json"),
+            "reuse-only requires an existing native generation");
         const auto claim = [&](const std::filesystem::path& path)
         {
             ensure_directory(path);
@@ -712,9 +718,10 @@ namespace ps2_backend
         const c_file_lock pointer_lock(cache / ".native-active.lock");
         const auto active = cache / "native-active.json";
         const bool generation_hit = present(active);
+        require(!reuse_only || generation_hit, "reuse-only native generation disappeared");
         t_json selection;
         t_json recovery = nullptr;
-        if (generation_hit && !recover_native)
+        if (generation_hit && !rebuild_native)
         {
             progress("Authenticating native generation");
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
@@ -736,16 +743,16 @@ namespace ps2_backend
             // Recovery never interprets a stale pointer as executable
             // authority. Keep its exact bytes and rebuild solely from the
             // already authenticated canonical guest IR.
-            const auto previous = recover_native && generation_hit ?
+            const auto previous = rebuild_native && generation_hit ?
                 std::optional<std::string>(digest_regular_file(active).sha256) : std::nullopt;
-            const auto before_ir = recover_native ?
+            const auto before_ir = rebuild_native ?
                 verify_shared_source(elf, metadata, inputs) : t_json(nullptr);
-            progress(recover_native ? "Rebuilding native generation from verified IR" :
+            progress(rebuild_native ? "Rebuilding native generation from verified IR" :
                 "Compiling and linking native generation");
             (void)prepare_native_generation(elf, metadata, executable, source, tools, compiler,
                 emitter, candidate, profile, workers);
             verify_boot();
-            if (recover_native)
+            if (rebuild_native)
             {
                 require(verify_shared_source(elf, metadata, inputs) == before_ir &&
                     present(active) == generation_hit &&
@@ -759,7 +766,8 @@ namespace ps2_backend
                         digest_regular_file(active).sha256 == *previous,
                         "previous active pointer backup differs");
                 }
-                recovery = t_json{{"schema", "ps2-native-sdk-recovery-v1"},
+                recovery = t_json{{"schema", force_relink ? "ps2-native-sdk-relink-v1" :
+                    "ps2-native-sdk-recovery-v1"},
                     {"generation", utf8(candidate.filename())},
                     {"previous_pointer_sha256", previous ? t_json(*previous) : t_json(nullptr)},
                     {"previous_pointer_backup", previous ? t_json("previous-native-active.json") : t_json(nullptr)},
@@ -784,7 +792,7 @@ namespace ps2_backend
         return t_json{{"schema", "ps2-native-disc-preparation-v1"}, {"elf", utf8(elf)},
             {"elf_identity", expected_identity}, {"game", layout.identity.key},
             {"metadata", utf8(metadata)}, {"cache", utf8(cache)}, {"ir_hit", ir_hit && reconstruction.is_null()},
-            {"generation_hit", generation_hit && !recover_native}, {"selection", selection},
+            {"generation_hit", generation_hit && !rebuild_native}, {"selection", selection},
             {"recovery", recovery}, {"known_manifest", known_manifest}, {"runtime_launch_allowed", false}};
     }
 
@@ -3515,9 +3523,14 @@ namespace ps2_backend
         const std::optional<s_orc_bridge>& orc_bridge, bool live_groups,
         const std::vector<std::uint32_t>& diagnostic_masks,
         const std::optional<s_native_replay_request>& replay, bool stream_output,
-        const std::optional<t_json>& expected_selection)
+        const std::optional<t_json>& expected_selection,
+        const std::optional<s_direct_game_request>& direct)
     {
-        require(!stream_output || replay.has_value(), "streaming requires typed native replay");
+        require(!stream_output || replay.has_value() || direct.has_value(),
+            "streaming requires typed native replay or Direct game");
+        require(!direct || (!replay && !data_patch && !combined_ram && !executable_patch &&
+            !sparse_patch && !overlay_patch && !orc_bridge && !live_groups && expected_selection),
+            "Direct game requires a fixed authenticated unpatched generation");
         require((!live_groups && diagnostic_masks.empty()) ||
             (live_groups && (orc_bridge || overlay_patch) && data_patch && executable_patch && miss_budget == 0 &&
                 !persist_discovery && diagnostic_masks.size() <= 64u), "incompatible live group session");
@@ -3539,7 +3552,7 @@ namespace ps2_backend
             (!mixed || (replay && combined_ram && orc_bridge && !overlay_patch && !live_groups)),
             "mixed partition requires restart-only combined Hybrid JIT replay");
         require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
-        require(max_dispatches > 0 && (replay || max_dispatches <= 1000000000u) &&
+        require(max_dispatches > 0 && (replay || direct || max_dispatches <= 1000000000u) &&
             timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
         const auto executable = std::filesystem::absolute(runner).lexically_normal();
         require(valid_sha256(runner_sha256) &&
@@ -3563,6 +3576,19 @@ namespace ps2_backend
         const auto executable_elf = std::filesystem::canonical(elf);
         const auto elf_hash = digest_regular_file(executable_elf).sha256;
         const auto active_hash = digest_regular_file(cache / "native-active.json").sha256;
+        const auto direct_plan = direct ? std::optional<t_json>(plan_direct_game_session(*direct, dest)) : std::nullopt;
+        if (direct_plan)
+        {
+            require(!json_boolean(direct_plan->at("link_only")) &&
+                from_utf8(json_text(direct_plan->at("elf"))) == executable_elf &&
+                json_unsigned(direct_plan->at("profile")) == profile &&
+                json_unsigned(direct_plan->at("workers")) == workers &&
+                json_unsigned(direct_plan->at("max_dispatches")) == max_dispatches &&
+                json_unsigned(direct_plan->at("timeout_ms")) == timeout_ms &&
+                json_unsigned(direct_plan->at("miss_budget")) == miss_budget &&
+                persist_discovery == (miss_budget != 0),
+                "Direct game preparation differs");
+        }
         const auto replay_plan = replay ? std::optional<s_native_replay_plan>(
             plan_native_replay(*replay, dest)) : std::nullopt;
         if (replay_plan)
@@ -3715,6 +3741,15 @@ namespace ps2_backend
             request.arguments.insert(request.arguments.end(), replay_plan->arguments.begin(),
                 replay_plan->arguments.end());
         }
+        if (direct_plan)
+        {
+            request.working_directory = std::filesystem::canonical(direct->workspace);
+            request.arguments = {utf8(executable_elf), utf8(library)};
+            for (const auto& argument : json_array(direct_plan->at("session_arguments")))
+            {
+                request.arguments.push_back(json_text(argument));
+            }
+        }
         const auto patch_plan = dest / (code ? "code-vsync.txt" : "data-vsync.txt");
         t_json projected_link = nullptr;
         t_json stage_inputs = nullptr;
@@ -3856,6 +3891,10 @@ namespace ps2_backend
             }
         }
         request.environment = replay_plan ? replay_plan->environment : t_options{{"PS2_HOST_AUDIO", "0"}};
+        if (direct_plan)
+        {
+            request.environment = direct_plan->at("session_environment").get<t_options>();
+        }
         if (overlay_patch || orc_bridge)
         {
             request.environment["PS2_EE_DIRECT_DISPATCH"] = "1";
@@ -4489,6 +4528,11 @@ namespace ps2_backend
                     "redirected native replay output directory");
             }
         }
+        if (direct_plan)
+        {
+            require(plan_direct_game_session(*direct, dest) == *direct_plan,
+                "Direct game plan changed before execution");
+        }
         if (stream_output)
         {
             std::cout << "Native backend: Executing guest" << std::endl;
@@ -4501,6 +4545,11 @@ namespace ps2_backend
         if (replay_plan)
         {
             require(resolve_boot_elf(replay_plan->disc) == executable_elf, "disc BOOT2 changed during replay");
+        }
+        if (direct_plan)
+        {
+            require(plan_direct_game_session(*direct, dest) == *direct_plan,
+                "Direct game inputs changed during execution");
         }
         collect_live_acks();
         if (live_groups && !diagnostic_masks.empty() && !result.timed_out &&
@@ -4671,9 +4720,10 @@ namespace ps2_backend
             verify_digest(generation / from_utf8(json_text(last.receipt.at("library"))),
                 last.receipt.at("library_sha256"), last.receipt.at("library_size"));
             publication = publish_live_append(executable_elf, metadata, recompiler, source, tools, last.ir);
-            if (replay)
+            if (replay || direct)
             {
-                const auto layout = inspect_game_layout(replay->session.workspace, executable_elf);
+                const auto layout = inspect_game_layout(replay ? replay->session.workspace : direct->workspace,
+                    executable_elf);
                 publication["known_manifest"] = archive_native_inventory(layout,
                     std::filesystem::absolute(metadata).lexically_normal(), publication.at("inputs"));
             }
@@ -4695,7 +4745,8 @@ namespace ps2_backend
                 source, tools, compiler, emitter, cache, profile,
                 s_previous_batch{std::filesystem::path(name), digest_regular_file(marker).sha256});
         }
-        const t_json receipt{{"schema", replay_plan ? "ps2-native-replay-session-v1" : "ps2-native-headless-session-v1"},
+        t_json receipt{{"schema", direct_plan ? "ps2-native-direct-game-session-v1" :
+            replay_plan ? "ps2-native-replay-session-v1" : "ps2-native-headless-session-v1"},
             {"replay_plan", replay_plan ? native_replay_plan_json(*replay_plan) : t_json(nullptr)},
             {"runner_arguments", request.arguments}, {"runner_environment", request.environment},
             {"selection", selection}, {"runner_sha256", runner_sha256}, {"elf_sha256", elf_hash},
@@ -4718,6 +4769,13 @@ namespace ps2_backend
             {"orc_object_cache", (orc_bridge || unpatched_orc) ? t_json(utf8(object_cache)) : t_json(nullptr)},
             {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
             {"runtime_launch_allowed", false}};
+        if (direct_plan)
+        {
+            receipt["direct_plan"] = *direct_plan;
+            receipt["published_outputs"] = !result.timed_out && result.exit_code != 1 &&
+                result.exit_code != 2 && !stopped.is_null() ?
+                publish_direct_game_outputs(*direct_plan, dest) : t_json::object();
+        }
         const auto temporary = dest / "session.json.tmp";
         std::ofstream stream(temporary, std::ios::binary);
         stream << receipt.dump(2) << '\n';
@@ -4725,6 +4783,85 @@ namespace ps2_backend
         require(static_cast<bool>(stream), "session receipt write failed");
         std::filesystem::rename(temporary, dest / "session.json");
         return receipt;
+    }
+
+    t_json run_direct_game(const s_direct_game_request& request,
+        const std::filesystem::path& recompiler, const std::filesystem::path& source,
+        const std::filesystem::path& tools, const std::filesystem::path& compiler,
+        const std::filesystem::path& emitter, const std::filesystem::path& runner,
+        std::string_view runner_sha256, const std::filesystem::path& session,
+        bool stream_output)
+    {
+        const auto dest = std::filesystem::absolute(session).lexically_normal();
+        require(std::filesystem::is_directory(dest.parent_path()) &&
+            std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
+            !std::filesystem::exists(dest) && !std::filesystem::is_symlink(std::filesystem::symlink_status(dest)),
+            "Direct game session must be fresh");
+        const auto plan = plan_direct_game_session(request, dest);
+        const auto path = [&](const char* key) { return from_utf8(json_text(plan.at(key))); };
+        const auto number = [&](const char* key) { return static_cast<unsigned>(json_unsigned(plan.at(key))); };
+        const auto root = std::filesystem::canonical(request.workspace);
+        // Match the legacy single/multi-config tool selection rather than
+        // accidentally choosing a stale executable from another build.
+        auto build = path("build");
+        const auto cache_file = build / "CMakeCache.txt";
+        if (std::filesystem::is_regular_file(cache_file))
+        {
+            require(digest_regular_file(cache_file).size <= 16u * 1024u * 1024u,
+                "CMake cache exceeds Direct selection limit");
+            std::ifstream input(cache_file);
+            for (std::string line; std::getline(input, line);)
+            {
+                if (line.starts_with("CMAKE_CONFIGURATION_TYPES:"))
+                {
+                    build /= from_utf8(json_text(plan.at("configuration")));
+                    break;
+                }
+            }
+            require(!input.bad(), "cannot read Direct build configuration");
+        }
+#ifdef _WIN32
+        constexpr const char* recomp_name = "ee_recomp.exe";
+        constexpr const char* runner_name = "ee_game_runner.exe";
+#else
+        constexpr const char* recomp_name = "ee_recomp";
+        constexpr const char* runner_name = "ee_game_runner";
+#endif
+        require(std::filesystem::canonical(recompiler) == std::filesystem::canonical(build / recomp_name) &&
+            std::filesystem::canonical(runner) == std::filesystem::canonical(build / runner_name),
+            "Direct build directory or configuration differs from supplied tools");
+        require(valid_sha256(runner_sha256) && digest_regular_file(runner).sha256 == runner_sha256,
+            "Direct game runner digest differs");
+        const auto profile = number("profile");
+        const auto workers = number("workers");
+        const auto timeout = number("timeout_ms");
+        const auto reuse = json_boolean(plan.at("no_recompile"));
+        const auto relink = json_boolean(plan.at("relink_existing"));
+        const auto prepared = prepare_disc_generation(root, path("disc"), recompiler,
+            source, tools, compiler, emitter, profile, workers, timeout, stream_output,
+            reuse || relink, false, relink, reuse);
+        require(from_utf8(json_text(prepared.at("elf"))) == path("elf") &&
+            plan_direct_game_session(request, dest) == plan,
+            "Direct game plan changed during preparation");
+        if (json_boolean(plan.at("link_only")))
+        {
+            require(std::filesystem::create_directory(dest), "Direct link-only session appeared");
+            const t_json receipt{{"schema", "ps2-native-direct-link-only-v1"},
+                {"plan", plan}, {"preparation", prepared}, {"exit_code", 0u}, {"timed_out", false}};
+            std::ofstream output(dest / "link-only.json", std::ios::binary);
+            output << receipt.dump(2) << '\n';
+            output.close();
+            require(static_cast<bool>(output), "Direct link-only receipt write failed");
+            return receipt;
+        }
+        const auto budget = number("miss_budget");
+        const auto result = run_active_generation(path("elf"), from_utf8(json_text(prepared.at("metadata"))),
+            recompiler, source, tools, compiler, emitter, from_utf8(json_text(prepared.at("cache"))),
+            profile, runner, runner_sha256, dest, number("max_dispatches"), timeout, budget, workers,
+            budget != 0, {}, false, {}, false, false, {}, false, {}, {}, stream_output,
+            prepared.at("selection"), request);
+        return t_json{{"schema", "ps2-native-direct-game-v1"}, {"preparation", prepared},
+            {"session", result}, {"exit_code", result.at("exit_code")}, {"timed_out", result.at("timed_out")}};
     }
 
     t_json link_staged_miss(const std::filesystem::path& elf,

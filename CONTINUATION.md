@@ -66,7 +66,8 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-a: native Direct metadata/defaults | Standalone and launcher passed; LLVM pending |
 | B8h-j-b1: Native runner Direct preview/execution | Implemented, CI pending |
 | B8h-j-b2a: preparation-backed Direct argument planning / IRX list | Implemented, CI pending |
-| B8h-j-b2b: native preparation and execution integration | Next |
+| B8h-j-b2b1: canonical Direct Game runner execution pilot | Implemented, CI pending |
+| B8h-j-b2b2: Boot expansion/final orchestration and launcher adoption | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -82,9 +83,10 @@ historical manifest compatibility work. Fix failures before claiming validation.
 
 ### B8h-j — Direct tools (native runner implemented)
 
-Next: connect the read-only Direct preparation plan to authenticated native
-SDK selection and bounded guest execution. Preserve Boot headless expansion and
-final replay phases and Game runner compilation/reuse controls. Complete native
+Next: validate the canonical Direct Game runner execution pilot and connect
+Boot headless expansion and final replay phases to the same authenticated
+supervisor. Broaden safe diagnostic publication and launcher adoption only
+after confirming preparation/reuse and execution parity. Complete native
 IOP disc catalogue/automatic IRX resolution and classify custom/noncanonical
 preparation options. Reuse the native replay, link, recovery and supervision paths.
 Distinguish supported operations from development-only scripts and unsupported

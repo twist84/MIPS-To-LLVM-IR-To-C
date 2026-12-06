@@ -1164,12 +1164,140 @@ namespace ps2_backend
             {"workspace", path_text(root)}, {"elf", path_text(elf)}, {"disc", path_text(disc)},
             {"work", path_text(layout.ee)}, {"build", path_text(build)}, {"configuration", configuration},
             {"profile", profile}, {"workers", workers}, {"timeout_ms", seconds * 1000u},
+            {"max_dispatches", replay_dispatches}, {"expansion_dispatches", expansion_dispatches},
             {"no_recompile", reuse}, {"relink_existing", relink}, {"link_only", link_only},
             {"quick_probe", quick}, {"expansion_passes", expansion_passes}, {"miss_budget", miss_budget},
             {"final_miss_budget", final_budget}, {"auto_expand_table", table_budget},
             {"expansion_arguments", boot ? t_json(expansion_args) : t_json::array()},
             {"final_arguments", quick || link_only ? t_json::array() : t_json(final_args)},
             {"outputs", outputs}, {"pending", pending}, {"runtime_launch_allowed", false}};
+    }
+
+    t_json plan_direct_game_session(const s_direct_game_request& request,
+                                    const std::filesystem::path& session)
+    {
+        const auto options = parse_runner_options(request.options, true);
+        if (options.help)
+        {
+            throw std::runtime_error("use native Direct game command help");
+        }
+        auto plan = direct_preparation_plan(request.workspace, tools[1], options.arguments);
+        if (!plan.at("pending").empty())
+        {
+            throw std::runtime_error("native Direct game plan has pending features");
+        }
+        const auto root = std::filesystem::canonical(request.workspace);
+        const auto dest = std::filesystem::absolute(session).lexically_normal();
+        const auto elf = from_text(json_text(plan.at("elf")));
+        const auto disc = from_text(json_text(plan.at("disc")));
+        const auto build = from_text(json_text(plan.at("build")));
+        const auto layout = inspect_game_layout(root, elf);
+        const auto inside = [](const std::filesystem::path& path, const std::filesystem::path& parent)
+        {
+            const auto relative = path.lexically_relative(parent);
+            return !relative.empty() && *relative.begin() != "..";
+        };
+        const auto fresh = [&](const std::filesystem::path& path)
+        {
+            if (std::filesystem::exists(path) || std::filesystem::is_symlink(std::filesystem::symlink_status(path)) ||
+                inside(path, dest) || inside(path, disc) || inside(path, build) ||
+                inside(path, layout.history.parent_path()) ||
+                (inside(path, root) && !inside(path, layout.runtime)) ||
+                path == layout.runtime / "elf-identity.json")
+            {
+                throw std::runtime_error("Direct diagnostic destination must be fresh and outside protected inputs");
+            }
+        };
+        auto env = t_options{{"EE_WEBGPU_ASPECT", options.aspect}, {"PS2_SCALE", options.scale},
+            {"PS2_TEXTURE_UPSCALE", options.upscale}, {"EE_WEBGPU_DEINTERLACE", options.deinterlace},
+            {"PS2_LAUNCHER_LIVE_PROGRESS", "1"}, {"PS2_NATIVE_LAUNCHER_PROGRESS", "1"}};
+        if (!options.aspect_file.empty())
+        {
+            env["EE_WEBGPU_ASPECT_FILE"] = presentation_input_path(root, options.aspect_file, false);
+        }
+        if (!options.deinterlace_file.empty())
+        {
+            env["EE_WEBGPU_DEINTERLACE_FILE"] = presentation_input_path(root, options.deinterlace_file, false);
+        }
+        if (!options.memcard.empty())
+        {
+            env["PS2_MEMCARD"] = presentation_input_path(root, options.memcard, true);
+        }
+        if (options.parent_hwnd != 0)
+        {
+            env["PS2_GS_PARENT_HWND"] = std::to_string(options.parent_hwnd);
+        }
+        t_json staged = t_json::object();
+        std::vector<std::string> arguments;
+        t_json inputs = t_json::object();
+        for (const auto& item : json_array(plan.at("final_arguments")))
+        {
+            const auto& arg = json_text(item);
+            const auto equals = arg.find('=');
+            const auto name = arg.substr(0, equals);
+            if (plan.at("outputs").contains(name))
+            {
+                const auto target = from_text(json_text(plan.at("outputs").at(name)));
+                fresh(target);
+                const auto leaf = name == "--report" ? "runner-report.json" :
+                    name == "--trace-instructions" ? "instructions.log" :
+                    name == "--gs-snapshot" ? "gs-display.ppm" :
+                    name == "--gs-upload-snapshot" ? "gs-upload.ppm" : "gs-webgpu.ppm";
+                staged[name] = leaf;
+                arguments.push_back(name + "=" + path_text(dest / leaf));
+            }
+            else
+            {
+                arguments.push_back(arg);
+                if (name == "--iop-irx" || name == "--kernel-ram")
+                {
+                    const auto path = from_text(arg.substr(equals + 1));
+                    inputs[path_text(path)] = digest_regular_file(path).sha256;
+                }
+            }
+        }
+        if (!json_boolean(plan.at("link_only")) && !staged.contains("--report"))
+        {
+            arguments.push_back("--report=" + path_text(dest / "runner-report.json"));
+        }
+        plan["session_arguments"] = arguments;
+        plan["session_environment"] = env;
+        plan["staged_outputs"] = staged;
+        plan["input_hashes"] = inputs;
+        return plan;
+    }
+
+    t_json publish_direct_game_outputs(const t_json& plan,
+                                       const std::filesystem::path& session)
+    {
+        // Only the internally validated plan reaches this function. It maps
+        // fixed session-local leaf names to explicit, still-fresh destinations.
+        auto published = t_json::object();
+        for (const auto& [name, leaf] : json_object(plan.at("staged_outputs")))
+        {
+            const auto from = session / from_text(json_text(leaf));
+            if (!std::filesystem::exists(from))
+            {
+                continue;
+            }
+            const auto digest = digest_regular_file(from);
+            const auto to = from_text(json_text(plan.at("outputs").at(name)));
+            std::filesystem::create_directories(to.parent_path());
+            if (std::filesystem::canonical(to.parent_path()) != to.parent_path() ||
+                std::filesystem::exists(to) || std::filesystem::is_symlink(std::filesystem::symlink_status(to)))
+            {
+                throw std::runtime_error("Direct output destination changed");
+            }
+            // Exclusive copy: never replace a pre-existing diagnostic or input.
+            if (!std::filesystem::copy_file(from, to) ||
+                digest_regular_file(from).sha256 != digest.sha256 ||
+                digest_regular_file(to).sha256 != digest.sha256)
+            {
+                throw std::runtime_error("Direct output publication failed");
+            }
+            published[name] = t_json{{"path", path_text(to)}, {"sha256", digest.sha256}};
+        }
+        return published;
     }
 
     std::string direct_runner_preview(const std::filesystem::path& workspace,

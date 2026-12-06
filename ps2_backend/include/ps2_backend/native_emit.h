@@ -4,6 +4,7 @@
 #include "ps2_backend/link_plan.h"
 #include "ps2_backend/data_patch.h"
 #include "ps2_backend/session.h"
+#include "ps2_backend/direct.h"
 
 #include <filesystem>
 #include <cstdint>
@@ -59,7 +60,8 @@ namespace ps2_backend
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output = false,
-        bool existing_only = false, bool recover_native = false);
+        bool existing_only = false, bool recover_native = false,
+        bool force_relink = false, bool reuse_only = false);
 
     struct s_orc_bridge
     {
@@ -81,7 +83,17 @@ namespace ps2_backend
         const std::optional<s_orc_bridge>& orc_bridge = {}, bool live_groups = false,
         const std::vector<std::uint32_t>& diagnostic_masks = {},
         const std::optional<s_native_replay_request>& replay = {}, bool stream_output = false,
-        const std::optional<t_json>& expected_selection = {});
+        const std::optional<t_json>& expected_selection = {},
+        const std::optional<s_direct_game_request>& direct = {});
+
+    // Canonical full-discovery Game runner pilot; authenticates preparation,
+    // executes under the same generation locks and retains session evidence.
+    t_json run_direct_game(const s_direct_game_request& request,
+        const std::filesystem::path& recompiler, const std::filesystem::path& source,
+        const std::filesystem::path& tools, const std::filesystem::path& compiler,
+        const std::filesystem::path& emitter, const std::filesystem::path& runner,
+        std::string_view runner_sha256, const std::filesystem::path& session,
+        bool stream_output);
 
     // Link a staged, append-only miss against the authenticated active batch.
     // The result is immutable and session-local, never an active generation.

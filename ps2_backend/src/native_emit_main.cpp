@@ -90,6 +90,31 @@ namespace
                     argv[5], argv[6], argv[7], previous).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if ((command == "run-direct-game" || command == "run-direct-game-stream") && argc >= 11)
+            {
+                const bool stream = command == "run-direct-game-stream";
+                ps2_backend::s_direct_game_request request;
+                request.workspace = argv[2];
+                for (int i = 10; i < argc; ++i)
+                {
+                    const auto value = std::filesystem::path(argv[i]).u8string();
+                    request.options.emplace_back(reinterpret_cast<const char*>(value.data()), value.size());
+                }
+                const auto hash = std::filesystem::path(argv[8]).u8string();
+                const auto result = ps2_backend::run_direct_game(request, argv[3], argv[4], argv[5], argv[6],
+                    std::filesystem::canonical(argv[0]), argv[7],
+                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()), argv[9], stream);
+                if (stream)
+                {
+                    const auto code = ps2_backend::json_unsigned(result.at("exit_code"));
+                    const auto timed_out = ps2_backend::json_boolean(result.at("timed_out"));
+                    std::cout << "Native launcher: supervisor exited " << code
+                        << (timed_out ? " (timeout)" : "") << std::endl;
+                    return timed_out || code > 255u || !std::cout ? 1 : static_cast<int>(code);
+                }
+                std::cout << result.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if ((command == "run-disc-session" || command == "run-disc-session-stream") && argc == 15)
             {
                 const bool stream_output = command == "run-disc-session-stream";

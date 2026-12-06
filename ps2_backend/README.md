@@ -1303,3 +1303,26 @@ pending features, not silently dropped. Guest addresses retain native runner
 validation; execution must revalidate input/output identity and authorize the
 native generation before launching. The existing preparation-backed launcher
 choices remain on the legacy path until that integration is complete.
+
+## B8h-j-b2b1: canonical Direct Game runner execution pilot
+
+`ps2_backend_llvm_cli run-direct-game WORKSPACE RECOMP SOURCE TOOLS COMPILER
+RUNNER SHA SESSION [--direct-arg=VALUE ...]` (or `run-direct-game-stream`)
+executes the admitted canonical Game runner plan using native SDK preparation
+and the authenticated generation supervisor. Existing-only no-recompile requires
+both verified IR and an existing native active generation; relink-existing
+rebuilds native code from verified existing IR, retains the previous pointer
+and never reconstructs or overwrites guest IR. Link-only writes a receipt and
+does not execute guest code. Live discoveries are persisted only following
+acknowledged successful execution. Explicit build/configuration selection is
+checked against the supplied tools, not inferred from a stale executable.
+
+Diagnostic files are staged in the fresh session; after a validated stopped
+report, explicitly requested **fresh** outputs are copied without replacement.
+Within the workspace they must lie under the canonical game runtime directory,
+outside recovery or protected inputs. Existing destinations, unresolved
+sibling prefetch, custom compilation modes and unsupported disc inputs refuse.
+Primary requested output files are published; auxiliary diagnostic files remain
+in session evidence. This is an opt-in CLI pilot, not yet a GUI execution switch.
+Boot session orchestration, IOP catalogue and automatic IRX selection remain
+outstanding.

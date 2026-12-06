@@ -2161,6 +2161,46 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert old_files == {p.relative_to(original_generation).as_posix(): digest(p)
                              for p in original_generation.rglob("*") if p.is_file()}
 
+        # Canonical Direct Game runner: reuse-only never compiles, link-only
+        # does not execute, and explicit relink preserves guest IR and prior
+        # native generations. The existing runner handles actual guest argv.
+        direct_base = [cli, "run-direct-game", root, recomp, source, tools, compiler,
+                       runner, digest(runner)]
+        direct_args = [str(elf), "--disc-folder=" + str(disc), "--functions=all",
+                       "--build-dir=" + str(recomp.parent), "--max-dispatches=16",
+                       "--timeout-seconds=120", "--emit-jobs=2", "--emit-opt=0",
+                       "--memcard-discard-writes"]
+        def direct_command(name, extra):
+            return [*direct_base, root / name,
+                    *("--direct-arg=" + arg for arg in direct_args + extra)]
+        report = root / "runtime" / game / "direct-report.json"
+        selected = recovered["selection"]
+        direct = json.loads(run(direct_command("direct-game", ["--no-recompile",
+                                "--trace", "--report=" + str(report)])))
+        receipt = direct["session"]
+        assert receipt["schema"] == "ps2-native-direct-game-session-v1"
+        assert receipt["selection"] == selected and receipt["report"] is not None
+        assert receipt["max_dispatches"] == 16 and not receipt["timed_out"]
+        assert "--trace" in receipt["runner_arguments"]
+        assert digest(report) == receipt["report"]["sha256"]
+        assert receipt["published_outputs"]["--report"]["sha256"] == digest(report)
+        denied = subprocess.run([str(x) for x in direct_command("direct-repeat", ["--no-recompile",
+            "--report=" + str(report)])], capture_output=True)
+        assert denied.returncode != 0 and not (root / "direct-repeat").exists()
+        linked = json.loads(run(direct_command("direct-link", ["--link-only", "--no-recompile"])))
+        assert linked["schema"] == "ps2-native-direct-link-only-v1"
+        assert linked["preparation"]["selection"] == selected
+        assert not (root / "direct-link/runner.log").exists()
+        denied = subprocess.run([str(x) for x in direct_command("direct-bad", ["--auto-expand=1"])],
+                                capture_output=True)
+        assert denied.returncode != 0 and not (root / "direct-bad").exists()
+        previous = digest(active)
+        relinked = json.loads(run(direct_command("direct-relink", ["--link-only", "--relink-existing"])))
+        assert relinked["preparation"]["recovery"]["schema"] == "ps2-native-sdk-relink-v1"
+        assert relinked["preparation"]["recovery"]["previous_pointer_sha256"] == previous
+        assert relinked["preparation"]["selection"] != selected
+        assert original_ir == {p.name: digest(p) for p in ir.iterdir() if p.is_file()}
+
 
 
 FIXTURES = {

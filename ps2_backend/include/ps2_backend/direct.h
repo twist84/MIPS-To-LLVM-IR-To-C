@@ -15,6 +15,21 @@ namespace ps2_backend
     t_json direct_preparation_plan(const std::filesystem::path& workspace, std::string_view tool,
                                   std::span<const std::string> arguments);
 
+    struct s_direct_game_request
+    {
+        std::filesystem::path workspace;
+        // Existing launcher transport: literal --direct-arg=VALUE plus
+        // validated presentation settings, never an arbitrary environment.
+        std::vector<std::string> options;
+    };
+
+    // Reparse and validate the original request. Stage all diagnostic writes
+    // in the fresh session, then publish explicitly requested fresh outputs.
+    t_json plan_direct_game_session(const s_direct_game_request& request,
+                                    const std::filesystem::path& session);
+    t_json publish_direct_game_outputs(const t_json& plan,
+                                       const std::filesystem::path& session);
+
     // Explicit caller-selected runner only; these commands do not authenticate
     // or admit a translation cache. No shell, Python driver or implicit compile.
     std::string direct_runner_preview(const std::filesystem::path& workspace,
