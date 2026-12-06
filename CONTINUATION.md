@@ -131,7 +131,8 @@ See PR #205 comments for subsequent checkpoints.
 | B9e: canonical static VU1 inventory admission | Passed (planner/ordinary runner CI) |
 | B9f: native static VU1 preparation | Passed |
 | B9g: staged static-linked host integration | Passed |
-| B9h: alternate inventory and automatic P40 profile selection | Implemented, CI pending |
+| B9h: alternate inventory and automatic P40 profile selection | Passed |
+| B9i: unified Python-free Windows host bootstrap | Implemented, CI pending |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -236,3 +237,12 @@ for the native replay adapter (P40 profile 5, otherwise 0), enabling fresh
 inventories to be selected without replacing an existing canonical inventory.
 BACKEND validation pending. Remaining: host bootstrap usability, production
 dependency audit, consolidated retail validation and approval of native default.
+
+`337725f` passed all 15 actual BACKEND jobs (47682556373); GPU/launcher
+builds were intentionally skipped. Latest batch adds explicit unified Windows
+host bootstrap using the installed LLVM 22 SDK and Python-disabled CMake,
+with EE/IOP/VU1/ORC/backend/launcher targets and optional static manifest.
+Native batch resolves the unified outputs, and fresh integrated launcher
+settings select the built runner/bridge. GPU CI now exercises the actual
+bootstrap; full BACKEND/GPU validation pending. SDK installation remains an
+explicit prerequisite. Native default is unchanged.

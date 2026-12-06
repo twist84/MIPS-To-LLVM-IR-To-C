@@ -153,3 +153,13 @@ SDK without executing Python. Configure with `-DCMAKE_DISABLE_FIND_PACKAGE_Pytho
 to explicitly exclude interpreter-dependent test registration. Existing complete
 SDK layouts are reused; incomplete nonempty installs must be repaired explicitly.
 This does not change legacy launcher execution or the production default.
+
+### Unified native host build
+
+Set `PS2_CPP23_SDK` to the installed LLVM 22 SDK root and run
+`scripts_r5900\build_ps2_cpp23.bat` from the x64 developer command prompt.
+Run `build-ps2-native\launcher\ps2_launcher.exe` from the workspace root.
+The integrated build binds the native backend CLI, runner, compiler and ORC
+bridge paths; saved settings can override runner and bridge. Native replay
+remains opt-in in the UI. For Direct tools select the `build-ps2-native/r5900`
+build directory. See the backend README for static inventory selection.

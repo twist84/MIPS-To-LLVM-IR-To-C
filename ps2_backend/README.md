@@ -1449,8 +1449,8 @@ runner digest, and dispatches the same typed `run-disc-session` handler in
 process. The Windows batch opt-in `scripts_r5900\run_ps2_game.bat --cpp23`
 (or `run_ps2_game_cpp23.bat`) supplies these paths without Python. It takes
 explicit typed settings, a fresh evidence directory with existing parent,
-and optional profile/workers/miss budget. It does not build host tools or
-fetch SDK dependencies. Use an existing configured x64 developer environment.
+and optional profile/workers/miss budget. It does not build host tools during a guest launch.
+Use the separate Python-free host bootstrap below to build them explicitly.
 
 ```bat
 set "PS2_CPP23_COMPILER=C:\Dev\llvm-sdk-22\bin\clang++.exe"
@@ -1575,3 +1575,26 @@ The static build must still use a trusted manifest and an ordinary build tree;
 these are integrity checks, not signatures or adversarial concurrent-write
 protection. CI tests matching/mismatching runner identities and native dispatch
 using the directly linked static fixture. No production default change.
+
+### Unified Windows production host bootstrap
+
+From an x64 Visual Studio developer command prompt, set `PS2_CPP23_SDK` to
+an installed LLVM 22 development SDK and run:
+
+```bat
+set "PS2_CPP23_SDK=C:\Dev\llvm-sdk-22"
+call scripts_r5900\build_ps2_cpp23.bat
+```
+
+This uses a separate Ninja Release tree (`build-ps2-native` by default),
+configures Python discovery OFF, builds the EE/IOP/VU1 host tools, LLVM backend,
+ORC bridge and raylib/WebGPU launcher in one build, and retains the existing
+pinned dependency provisioning. The replay batch discovers the unified tree
+and SDK when available, with explicit path overrides taking precedence.
+`PS2_CPP23_HOST_BUILD` and `PS2_CPP23_HOST_JOBS` override the bootstrap location
+and parallelism. Pass an explicitly selected static `vu1-objects.cmake` as
+the optional argument to build a matching static runner. Without it the
+bootstrap configures capture-only host tools. Saved launcher settings remain
+authoritative; fresh integrated launcher settings use the built runner and
+ORC bridge. The SDK must already be installed; no Git updates, Python or
+llvmlite installation, or retail execution is performed by bootstrap.

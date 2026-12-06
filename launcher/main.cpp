@@ -2695,9 +2695,17 @@ namespace
         std::string m_python = "python.exe";
         std::string m_disc = "PS2_GAME";
         std::string m_patch = "runtime/patches";
+#ifdef MIPS_NATIVE_DEFAULT_RUNNER
+        std::string m_runner = MIPS_NATIVE_DEFAULT_RUNNER;
+#else
         std::string m_runner = std::filesystem::exists("build/ee_game_runner.exe") ?
             "build/ee_game_runner.exe" : "build/Release/ee_game_runner.exe";
+#endif
+#ifdef MIPS_NATIVE_DEFAULT_BRIDGE
+        std::string m_bridge = MIPS_NATIVE_DEFAULT_BRIDGE;
+#else
         std::string m_bridge = "build-ee-orc/ee_orc/ee_orc_native.dll";
+#endif
         std::string m_card;
         std::string m_aspect = "4:3";
         std::string m_status = "Refresh patches or launch unpatched.";

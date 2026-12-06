@@ -17,9 +17,13 @@ if not defined PROFILE set "PROFILE=auto"
 if not defined WORKERS set "WORKERS=8"
 if not defined MISS_BUDGET set "MISS_BUDGET=128"
 if not defined PS2_DISC_ROOT set "PS2_DISC_ROOT=%CD%\PS2_GAME"
+if not defined PS2_CPP23_HOST_BUILD set "PS2_CPP23_HOST_BUILD=%CD%\build-ps2-native"
+if not defined PS2_CPP23_BUILD if exist "%PS2_CPP23_HOST_BUILD%\r5900\ee_game_runner.exe" set "PS2_CPP23_BUILD=%PS2_CPP23_HOST_BUILD%\r5900"
 if not defined PS2_CPP23_BUILD set "PS2_CPP23_BUILD=%CD%\build"
 if not defined PS2_CPP23_CONFIG set "PS2_CPP23_CONFIG=Release"
+if not defined PS2_CPP23_CLI if exist "%PS2_CPP23_HOST_BUILD%\ps2_backend\ps2_backend_llvm_cli.exe" set "PS2_CPP23_CLI=%PS2_CPP23_HOST_BUILD%\ps2_backend\ps2_backend_llvm_cli.exe"
 if not defined PS2_CPP23_CLI set "PS2_CPP23_CLI=%CD%\build-ps2-backend-llvm\ps2_backend\ps2_backend_llvm_cli.exe"
+if not defined PS2_CPP23_COMPILER if defined PS2_CPP23_SDK set "PS2_CPP23_COMPILER=%PS2_CPP23_SDK%\bin\clang++.exe"
 if not defined PS2_CPP23_COMPILER (
     echo ERROR: Set PS2_CPP23_COMPILER to the absolute LLVM SDK clang++.exe path.
     exit /b 2
