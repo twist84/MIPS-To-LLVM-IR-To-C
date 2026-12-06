@@ -87,6 +87,14 @@ namespace
                     argv[5], argv[6], argv[7], previous).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if (command == "prepare-disc" && argc == 11)
+            {
+                std::cout << ps2_backend::prepare_disc_generation(argv[2], argv[3], argv[4],
+                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
+                    parse_number(argv[8], 5), parse_number(argv[9], 64),
+                    parse_number(argv[10], 86400000u)).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "prepare-generation" && argc == 11)
             {
                 const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
@@ -255,6 +263,7 @@ namespace
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
                 "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
                 "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"
+                "       ps2_backend_llvm_cli prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS\n"
                 "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n"
                 "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"
                 "       ps2_backend_llvm_cli check-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE\n"

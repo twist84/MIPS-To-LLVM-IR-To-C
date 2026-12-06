@@ -818,3 +818,29 @@ invalid BOOT2. The native launcher CI config enables both targets.
 This read-only adoption does not switch game preparation, launch,
 settings migration, Direct tools or live session supervision yet; those
 remain the next native integration stages.
+
+
+## B8b: native canonical initial game preparation
+
+prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS
+TIMEOUT_MS resolves BOOT2, inspects and claims the existing generated and
+runtime game identity markers, and uses the canonical ee.ee-ir.lock
+before lowering. Unidentified nonempty directories, stale provenance,
+redirected directories and shared-ir aliases are refused. A cold full
+recompiler invocation writes to a private sibling of ee/ir; native code
+normalizes the metadata, checks the module inventory and writes the
+Python-compatible initial ee-shared-ir-v1 provenance/history. The
+verified directory is renamed into place, never overwriting canonical
+IR. Failed or interrupted private staging is retained for inspection.
+Warm IR is fully verified, not regenerated. Each profile gets a distinct
+native-sdk/profile-N directory; under both locks the existing native
+emitter/linker produces and selects a fresh immutable generation or
+validates an existing active pointer. Stale active generations are refused
+rather than silently replaced. The receipt exposes the actual paths and
+cold/warm status; runtime_launch_allowed remains false, and runner launch
+is separate. The timeout bounds the initial recompiler child only.
+Differential tests compare cold metadata/module hashes and provenance
+against the Python reference, warm reuse, bounded native execution and
+unidentified/corrupt inventory refusal. Production UI wiring, alias
+migration, automatic stale-generation rebuild, discovery-journal seeding,
+full graphical session options and retail qualification remain separate.

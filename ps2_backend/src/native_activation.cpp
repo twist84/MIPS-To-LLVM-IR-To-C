@@ -8,6 +8,7 @@
 #include "ps2_backend/live_miss.h"
 #include "ps2_backend/append_publication.h"
 #include "ps2_backend/catalogue.h"
+#include "ps2_backend/disc.h"
 #include <set>
 #include <charconv>
 
@@ -256,6 +257,194 @@ namespace ps2_backend
         const c_file_lock pointer_lock(cache / ".native-active.lock");
         return select_native_generation_locked(elf, metadata, recompiler, source, tools,
             compiler, emitter, cache, profile, candidate);
+    }
+
+    t_json prepare_disc_generation(const std::filesystem::path& workspace,
+        const std::filesystem::path& disc, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        unsigned profile, unsigned workers, std::uint32_t timeout_ms)
+    {
+        require(profile <= 5u && workers >= 1u && workers <= 64u && timeout_ms > 0,
+            "invalid initial preparation limits");
+        const auto root = std::filesystem::absolute(workspace).lexically_normal();
+        const auto check_directory = [](const std::filesystem::path& path)
+        {
+            require(std::filesystem::is_directory(path) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(path)) &&
+                std::filesystem::canonical(path) == path, "redirected preparation directory");
+#ifdef _WIN32
+            const auto attributes = GetFileAttributesW(path.c_str());
+            require(attributes != INVALID_FILE_ATTRIBUTES &&
+                (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0, "reparse preparation directory");
+#endif
+        };
+        const auto present = [](const std::filesystem::path& path)
+        {
+            return std::filesystem::exists(path) ||
+                std::filesystem::is_symlink(std::filesystem::symlink_status(path));
+        };
+        const auto ensure_directory = [&](const std::filesystem::path& path)
+        {
+            check_directory(path.parent_path());
+            std::filesystem::create_directory(path);
+            check_directory(path);
+        };
+        check_directory(root);
+        const auto elf = resolve_boot_elf(disc);
+        const auto layout = inspect_game_layout(root, elf);
+        const auto expected_identity = parse_json(identity_json(layout.identity));
+        const auto verify_boot = [&]()
+        {
+            require(resolve_boot_elf(disc) == elf &&
+                parse_json(identity_json(game_identity(elf))) == expected_identity,
+                "disc boot identity changed during preparation");
+        };
+        ensure_directory(root / "generated");
+        ensure_directory(root / "runtime");
+        const c_file_lock preparation_lock(layout.generated.parent_path() /
+            from_utf8(layout.identity.key + ".native-prepare.lock"));
+        const auto preflight = [&](const std::filesystem::path& path)
+        {
+            if (present(path))
+            {
+                check_directory(path);
+                const auto marker = path / "elf-identity.json";
+                if (present(marker))
+                {
+                    (void)digest_regular_file(marker);
+                    require(read_manifest(marker) == expected_identity, "game identity marker differs");
+                }
+                else
+                {
+                    require(std::filesystem::is_empty(path), "unidentified game directory");
+                }
+            }
+        };
+        preflight(layout.generated);
+        preflight(layout.runtime);
+        const auto claim = [&](const std::filesystem::path& path)
+        {
+            ensure_directory(path);
+            const auto marker = path / "elf-identity.json";
+            if (!present(marker))
+            {
+                require(std::filesystem::is_empty(path), "unidentified game directory");
+                const auto temporary = path / ".native-identity.tmp";
+                std::ofstream output(temporary, std::ios::binary);
+                output << identity_json(layout.identity);
+                output.close();
+                require(static_cast<bool>(output), "game identity write failed");
+                try
+                {
+                    // Exclusive publication; never replace another claimant's marker.
+                    std::filesystem::create_hard_link(temporary, marker);
+                }
+                catch (...)
+                {
+                    std::error_code ignored;
+                    std::filesystem::remove(temporary, ignored);
+                    throw;
+                }
+                std::filesystem::remove(temporary);
+            }
+            preflight(path);
+        };
+        claim(layout.generated);
+        claim(layout.runtime);
+        ensure_directory(root / "runtime/memcards");
+        ensure_directory(root / "runtime/patches");
+        // Identical pathname to shared_ee_ir.ir_lock for the canonical work
+        // directory, including before its first IR directory exists.
+        const c_file_lock ir_lock(layout.generated / "ee.ee-ir.lock");
+        ensure_directory(layout.ee);
+        require(!present(layout.ee / "shared-ir.json"),
+            "shared IR alias requires explicit authenticated migration");
+        const auto ir = layout.ee / "ir";
+        const auto metadata = ir / "ee_functions.json";
+        const auto executable = std::filesystem::absolute(recompiler).lexically_normal();
+        const auto inputs = translation_sources(elf, executable, source, tools, false);
+        bool ir_hit = present(ir);
+        if (ir_hit)
+        {
+            check_directory(ir);
+            (void)verify_shared_source(elf, metadata, inputs);
+        }
+        else
+        {
+            const auto pending = layout.ee / ".native-ir-pending";
+            require(!present(pending) && std::filesystem::create_directory(pending),
+                "initial IR staging exists; inspect interrupted preparation");
+            try
+            {
+                check_directory(pending);
+                s_process_request request;
+                request.executable = executable;
+                request.working_directory = root;
+                request.log = pending / "recompiler.log";
+                request.arguments = {utf8(elf), utf8(pending)};
+                request.timeout_ms = timeout_ms;
+                const auto result = supervise_process(request);
+                require(!result.timed_out && result.exit_code == 0, "initial EE recompilation failed");
+                verify_boot();
+                const auto current = translation_sources(elf, executable, source, tools, false);
+                require(current.host.current == inputs.host.current &&
+                    current.guest.current == inputs.guest.current, "initial lowering inputs changed");
+                const auto certified = certify_initial_shared_source(elf, pending / "ee_functions.json", inputs);
+                require(!present(ir) && !present(layout.ee / "shared-ir.json"),
+                    "initial IR destination appeared");
+                std::filesystem::rename(pending, ir);
+                require(verify_shared_source(elf, metadata, inputs) == certified,
+                    "published initial IR identity differs");
+            }
+            catch (...)
+            {
+                // Preserve private failure evidence for diagnosis. Never
+                // remove or overwrite canonical IR, even after interruption.
+                throw;
+            }
+        }
+        verify_boot();
+        const auto native_root = layout.ee / "native-sdk";
+        ensure_directory(native_root);
+        const auto cache = native_root / ("profile-" + std::to_string(profile));
+        ensure_directory(cache);
+        const c_file_lock pointer_lock(cache / ".native-active.lock");
+        const bool generation_hit = present(cache / "native-active.json");
+        t_json selection;
+        if (generation_hit)
+        {
+            selection = select_native_generation_locked(elf, metadata, executable, source, tools,
+                compiler, emitter, cache, profile, {});
+        }
+        else
+        {
+            std::filesystem::path candidate;
+            for (unsigned i = 1; i <= 4096u; ++i)
+            {
+                const auto path = cache / ("generation-" + std::to_string(i));
+                if (!present(path))
+                {
+                    candidate = path;
+                    break;
+                }
+            }
+            require(!candidate.empty(), "native generation directory limit reached");
+            (void)prepare_native_generation(elf, metadata, executable, source, tools, compiler,
+                emitter, candidate, profile, workers);
+            verify_boot();
+            selection = select_native_generation_locked(elf, metadata, executable, source, tools,
+                compiler, emitter, cache, profile, s_previous_batch{candidate.filename(),
+                    digest_regular_file(candidate / "generation.json").sha256});
+        }
+        verify_boot();
+        preflight(layout.generated);
+        preflight(layout.runtime);
+        return t_json{{"schema", "ps2-native-disc-preparation-v1"}, {"elf", utf8(elf)},
+            {"elf_identity", expected_identity}, {"game", layout.identity.key},
+            {"metadata", utf8(metadata)}, {"cache", utf8(cache)}, {"ir_hit", ir_hit},
+            {"generation_hit", generation_hit}, {"selection", selection},
+            {"runtime_launch_allowed", false}};
     }
 
     struct s_replacement_prefix

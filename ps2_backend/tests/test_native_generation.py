@@ -1465,6 +1465,77 @@ def live_groups(cli, recomp, compiler, runner, bridge):
         assert result.returncode != 0 and not (invalid / "runner.log").exists(), result
 
 
+def initial_preparation(cli, recomp, compiler, runner, bridge):
+    source = ROOT / "r5900"
+    tools = ROOT / "tools_r5900"
+    with tempfile.TemporaryDirectory(prefix="native-initial-preparation-") as temp:
+        root = Path(temp).resolve()
+        disc = root / "Disc with spaces"
+        disc.mkdir()
+        elf = disc / "GAME.ELF"
+        make_vsync_elf(elf, 1)
+        (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\GAME.ELF;1\n", encoding="ascii")
+        game, identity = game_identity(elf)
+        args = [cli, "prepare-disc", root, disc, recomp, source, tools, compiler, 0, 2, 120000]
+        cold = json.loads(run(args))
+        assert cold["schema"] == "ps2-native-disc-preparation-v1"
+        assert cold["elf_identity"] == identity and cold["game"] == game
+        assert not cold["ir_hit"] and not cold["generation_hit"] and not cold["runtime_launch_allowed"]
+        work = root / "generated" / game / "ee"
+        ir = work / "ir"
+        meta = ir / "ee_functions.json"
+        cache = work / "native-sdk/profile-0"
+        assert Path(cold["metadata"]) == meta and Path(cold["cache"]) == cache
+        for directory in (work.parent, root / "runtime" / game):
+            assert json.loads((directory / "elf-identity.json").read_text()) == identity
+        assert not (work / ".native-ir-pending").exists()
+        reference = root / "reference-ir"
+        run([recomp, elf, reference])
+        reference_meta = reference / "ee_functions.json"
+        shared_ee_ir.normalize_metadata(reference_meta, elf)
+        expected = json.loads(reference_meta.read_text(encoding="utf-8"))
+        actual = json.loads(meta.read_text(encoding="utf-8"))
+        assert actual["functions"] == expected["functions"]
+        assert shared_ee_ir.elf_path(actual, ir) == elf
+        hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in actual["functions"]}
+        assert hashes == {fn["ir_path"]: digest(reference / fn["ir_path"]) for fn in expected["functions"]}
+        sources = run_game.ir_generation_inputs(elf, source)
+        state = shared_ee_ir.current_state(meta, sources, hashes)
+        assert state["history"][digest(meta)] == {"count": len(hashes), "map": shared_ee_ir.map_digest(actual)}
+        before = {path.relative_to(work).as_posix(): digest(path)
+                  for path in work.rglob("*") if path.is_file()}
+        warm = json.loads(run(args))
+        assert warm["ir_hit"] and warm["generation_hit"] and warm["selection"] == cold["selection"]
+        assert before == {path.relative_to(work).as_posix(): digest(path)
+                          for path in work.rglob("*") if path.is_file()}
+        session = root / "native-session"
+        result = json.loads(run([cli, "run-active", elf, meta, recomp, source, tools, compiler,
+                                 cache, 0, runner, digest(runner), session, 16, 120000]))
+        assert result["report"] is not None and not result["timed_out"]
+        assert result["exit_code"] not in (1, 2)
+        # Unidentified directories and corrupt existing IR are never adopted.
+        other = root / "unidentified"
+        unknown = other / "generated" / game
+        unknown.mkdir(parents=True)
+        (unknown / "sentinel.txt").write_text("preserve", encoding="ascii")
+        denied = subprocess.run([str(x) for x in [cli, "prepare-disc", other, *args[3:]]],
+                                capture_output=True)
+        assert denied.returncode != 0 and not denied.stdout, denied
+        assert (unknown / "sentinel.txt").read_text() == "preserve"
+        assert not (unknown / "elf-identity.json").exists()
+        module = ir / next(iter(hashes))
+        saved = module.read_bytes()
+        pointer = (cache / "native-active.json").read_bytes()
+        try:
+            module.write_bytes(saved + b"\n; altered IR\n")
+            denied = subprocess.run([str(x) for x in args], capture_output=True)
+            assert denied.returncode != 0 and not denied.stdout, denied
+            assert (cache / "native-active.json").read_bytes() == pointer
+        finally:
+            module.write_bytes(saved)
+        assert json.loads(run(args))["generation_hit"]
+
+
 FIXTURES = {
     "generation": generation,
     "live-discovery": live_discovery,
@@ -1472,6 +1543,7 @@ FIXTURES = {
     "structural-rewrite": structural_rewrite,
     "patched-discovery": patched_discovery,
     "live-groups": live_groups,
+    "initial-preparation": initial_preparation,
 }
 
 

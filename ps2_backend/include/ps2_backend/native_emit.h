@@ -51,6 +51,14 @@ namespace ps2_backend
         const std::filesystem::path& directory, unsigned profile,
         const std::optional<s_previous_batch>& candidate = {});
 
+    // Prepare a cold canonical game or authenticate an existing warm one.
+    // Does not launch the runner or replace stale or unidentified IR.
+    t_json prepare_disc_generation(const std::filesystem::path& workspace,
+        const std::filesystem::path& disc, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        unsigned profile, unsigned workers, std::uint32_t timeout_ms);
+
     struct s_orc_bridge
     {
         std::filesystem::path library;

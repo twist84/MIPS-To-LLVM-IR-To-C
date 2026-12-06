@@ -304,6 +304,63 @@ namespace ps2_backend
             {"entry_point", entry}};
     }
 
+    t_json certify_initial_shared_source(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const s_translation_sources& sources)
+    {
+        const auto directory = metadata.parent_path();
+        require(std::filesystem::canonical(directory) == directory, "redirected initial IR directory");
+        const auto provenance = directory / ".shared-ir-provenance.json";
+        require(!std::filesystem::exists(provenance) &&
+            !std::filesystem::is_symlink(std::filesystem::symlink_status(provenance)),
+            "initial IR provenance already exists");
+        auto meta = read_manifest(metadata);
+        const auto hashes = hash_ir(metadata, meta);
+        auto& functions = meta.at("functions");
+        require(json_unsigned(meta.at("function_count")) == functions.size(),
+            "initial IR function count differs");
+        for (auto& fn : functions)
+        {
+            const auto& name = json_text(fn.at("ir_path"));
+            const auto path = std::filesystem::path(std::u8string(
+                reinterpret_cast<const char8_t*>(name.data()), name.size()));
+            const auto filename = utf8(path.filename());
+            require(hashes.contains(filename), "initial IR ownership differs");
+            fn["ir_path"] = filename;
+        }
+        // The private directory and final ir directory are siblings, so
+        // this relative ELF location survives atomic directory publication.
+        const auto absolute_elf = std::filesystem::canonical(elf);
+        const auto relative = absolute_elf.lexically_relative(directory);
+        meta["elf"] = utf8(relative.empty() ? absolute_elf : relative);
+        meta["path_format"] = "manifest-relative-v1";
+        const auto write = [](const std::filesystem::path& path, const t_json& data)
+        {
+            auto temporary = path;
+            temporary += ".native-initial.tmp";
+            require(!std::filesystem::exists(temporary) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(temporary)),
+                "initial IR receipt staging exists");
+            std::ofstream stream(temporary, std::ios::binary);
+            stream << data.dump(2) << '\n';
+            stream.close();
+            require(static_cast<bool>(stream), "initial IR receipt write failed");
+            // Private output: remove only the recompiler's own metadata.
+            if (std::filesystem::exists(path))
+            {
+                (void)digest_regular_file(path);
+                require(std::filesystem::remove(path), "cannot normalize private metadata");
+            }
+            std::filesystem::rename(temporary, path);
+        };
+        write(metadata, meta);
+        const auto hash = digest_regular_file(metadata).sha256;
+        const t_json history{{hash, t_json{{"count", functions.size()}, {"map", hash_text(canonical_json(meta))}}}};
+        const t_json state{{"schema", "ee-shared-ir-v1"}, {"ir_sources", sources.guest.current},
+            {"metadata_sha256", hash}, {"ir_hashes", hashes}, {"history", history}};
+        write(provenance, state);
+        return verify_shared_source(elf, metadata, sources);
+    }
+
     t_json verify_translation_cache(const std::filesystem::path& cache,
         const std::filesystem::path& metadata, const std::filesystem::path& library,
         const s_translation_sources& sources, unsigned profile)
