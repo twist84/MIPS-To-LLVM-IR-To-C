@@ -165,7 +165,7 @@ namespace ps2_backend
     std::filesystem::path expand_current_user_path(std::string_view raw)
     {
         auto path = from_utf8(raw);
-        if (raw.front() == '~')
+        if (!raw.empty() && raw.front() == '~')
         {
             if (raw.size() == 1)
             {

@@ -112,6 +112,10 @@ def main():
             assert run.returncode == 0, run
             assert run.stdout.splitlines() == list(direct_transport(direct_defaults(disc, tool)))
 
+        # Empty disc preferences must not dereference an empty string view.
+        invoke({"disc": "", "tool_options": {"Native runner": {
+            "elf": "game.elf", "library": "game.dll"}}})
+
         for raw in [b"[]", b'{"disc":"one","disc":"two"}', b"{", b'{"disc":"\\ud800"}']:
             path.write_bytes(raw)
             run = subprocess.run([str(cli), "migrate-settings", str(root), str(path)],

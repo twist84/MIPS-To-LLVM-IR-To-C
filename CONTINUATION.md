@@ -27,23 +27,21 @@ checkpoint. Keep this file concise and refresh it at substantive handoffs.
 Last validated code commit: [`b28fec4`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/b28fec4fe22df411c355c92e2a3f93226c18782b).
 All 16 reported workflows succeeded; [backend run 47656356758](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47656356758).
 
-Latest implementation commit (excluding this documentation handoff):
-[`f466d4a`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/f466d4ad8bf92058b752e0cae6031935e283e8f7).
-B8h-g-c2 adds historical profile/recovery-root discovery, legacy live
-`translation-cache.json` insertion-order fallback, and exact candidate
-filtering before ranking. Unordered history still refuses.
+Latest implementation batches (2026-12-06):
 
-[Backend run 47658062901](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47658062901)
-completed with successful Linux LLVM and both standalone jobs, but the Windows
-LLVM job was cancelled by the documentation handoff. Full validation remains
-outstanding on the next code-bearing revision.
-Check the run for the **implementation commit**, even if a subsequent
-documentation-only commit skips backend CI. If documentation superseded
-or cancelled that run, obtain actual backend validation on a code-bearing
-revision before marking B8h-g-c2 passed. Do not treat a docs gate as proof
-of implementation validation.
+- `f466d4a`: historical manifest compatibility. Backend run 47658062901
+  passed Linux LLVM and both standalone jobs; Windows LLVM was cancelled.
+- `55b252e`: native legacy settings conversion. Backend run 47659594289
+  passed both standalone jobs; LLVM jobs were superseded.
+- `89afafb`: native Direct preferences, metadata/defaults and launcher settings
+  adoption. Backend run 47660044386 passed both standalone jobs; LLVM jobs
+  were cancelled by the following batch. Launcher run 47660044384 passed.
+- `6e70b82`: native Direct runner preview and execution. This revision
+  adds an empty-path guard and regression case discovered during review.
 
-Latest implementation checkpoint: [PR comment 7458601520](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/pull/205#issuecomment-7458601520).
+Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
+Do not interpret cancelled/skipped jobs or a documentation gate as validation.
+See PR #205 comments for subsequent checkpoints.
 
 | Stage | State at handoff |
 | --- | --- |
@@ -60,8 +58,8 @@ Latest implementation checkpoint: [PR comment 7458601520](https://github.com/twi
 | B8h-g-c1: native known-inventory snapshots | Passed |
 | B8h-g-c2: historical manifest compatibility | Implemented, CI pending |
 | B8h-i-a: native legacy settings conversion | Standalone CI passed; LLVM pending |
-| B8h-i-b: Direct preferences and launcher adoption | Implemented, CI pending |
-| B8h-j-a: native Direct metadata/defaults | Implemented, CI pending |
+| B8h-i-b: Direct preferences and launcher adoption | Standalone and launcher passed; LLVM pending |
+| B8h-j-a: native Direct metadata/defaults | Standalone and launcher passed; LLVM pending |
 | B8h-j-b1: Native runner Direct preview/execution | Implemented, CI pending |
 | B8h-j-b2: Boot session and Game runner preparation/execution | Next |
 | Production integration and retail qualification | Pending |
@@ -72,29 +70,18 @@ No local tests are currently outstanding.
 
 ## Next actions
 
-### B8h-i — Settings migration (implementation complete, validation pending)
+### B8h-i — Settings migration (implemented)
 
-1. Verify B8h-g-c2 backend CI; repair failures before claiming validation.
-2. Audit Python launcher/backend settings operations and native launcher
-   settings storage. Identify remaining Python invocations, persistent formats,
-   defaults and migration behaviour.
-3. Extend existing C++23 configuration infrastructure and pinned nlohmann/json
-   to load, update and persist settings without Python. Preserve user paths,
-   values, defaults and old configurations; do not redesign the UI or
-   introduce a parallel settings system.
-4. Add focused compatibility/migration and differential tests. Commit, push
-   and record the results on PR #205.
+Verify full backend and launcher CI on the latest revision, including the
+historical manifest compatibility work. Fix failures before claiming validation.
 
-### B8h-j — Direct tools (metadata/defaults implemented)
+### B8h-j — Direct tools (native runner implemented)
 
-Audit all Direct tools and ancillary Python-backed commands. Distinguish
-production functionality needing native replacement, existing native
-functionality needing launcher integration, development-only scripts and
-explicitly unsupported historical/experimental operations.
-
-Port supported production operations in coherent batches, reusing existing
-interfaces and executables. Inspect disc/IOP preparation, capture/bootstrap,
-cache inspection and maintenance. Do not delegate production work to Python.
+Next: replace Boot session and Game runner preparation/execution. Audit their
+legacy argv contract, disc/IOP preparation, capture/bootstrap, cache inspection
+and maintenance. Reuse the native replay, link, recovery and supervision paths.
+Distinguish supported operations from development-only scripts and unsupported
+historical/experimental modes. Do not delegate production work to Python.
 
 ### Final integration and retail qualification
 
@@ -144,18 +131,3 @@ Keep PR checkpoints accurate; prefer comments while CI runs, consolidate the
 PR description at completed milestones, and refresh this handoff as needed.
 Continue independent work while CI is active when safe; do not stop merely
 to wait. Ask the user only for genuinely necessary input or approval.
-
-Latest implementation batch: native settings conversion `55b252e` passed both
-standalone CI jobs (backend run 47659594289); LLVM jobs were still running.
-The following commit adds Direct settings conversion, native metadata/defaults
-and launcher adoption. Validate both BACKEND and GPU suites on the new revision
-before marking settings complete. Continue with native Direct preview/execution,
-then remaining production integration and consolidated retail qualification.
-
-Direct settings/metadata batch: `89afafb`, backend run 47660044386,
-launcher run 47660044384. Linux standalone passed; remaining jobs were active
-when the next Direct runner batch was prepared. The Native runner Direct choice
-now uses the C++ CLI and process supervisor, including literal argv preview,
-validated presentation and memory card, fresh log and exit propagation. The
-next implementation work is native replacement of the two preparation-backed
-Direct choices, then remaining production integration and retail qualification.
