@@ -416,7 +416,11 @@ namespace ps2_backend
             {
                 result.deinterlace = json_text(value);
             }
-            else if (key == "aspect_file" || key == "deinterlace_file" || key == "memcard")
+            else if (key == "orc_bridge_sha256")
+            {
+                result.orc_bridge_sha256 = json_text(value);
+            }
+            else if (key == "aspect_file" || key == "deinterlace_file" || key == "memcard" || key == "orc_bridge")
             {
                 const auto& raw = json_text(value);
                 if (raw.find('\0') != raw.npos)
@@ -431,6 +435,10 @@ namespace ps2_backend
                 else if (key == "deinterlace_file")
                 {
                     result.deinterlace_file = std::move(path);
+                }
+                else if (key == "orc_bridge")
+                {
+                    result.orc_bridge = std::move(path);
                 }
                 else
                 {
@@ -456,7 +464,7 @@ namespace ps2_backend
         const auto config = parse_runtime_options(settings);
         const auto enabled = [&](const char* key) { return config.at(key) == "1"; };
         if (config.at("session_mode") != "Full replay" || enabled("accept_ir") ||
-            enabled("unpatched_orc") || !enabled("precompile_all") ||
+            !enabled("precompile_all") ||
             !enabled("cache_miss_resume") || !enabled("fast_overlays"))
         {
             throw std::runtime_error("native replay requires Full replay, complete AOT IR and in-process expansion");
@@ -479,7 +487,12 @@ namespace ps2_backend
         }
         const auto root = std::filesystem::canonical(request.session.workspace);
         const auto dest = std::filesystem::absolute(session).lexically_normal();
-        auto core = plan_unpatched_session(request.session);
+        // The native supervisor owns the miss protocol. Reuse the
+        // existing session planner for all non-ORC settings; unlike the
+        // legacy batch orchestration it can also run bounded headless ORC.
+        auto session_request = request.session;
+        session_request.runtime["unpatched_orc"] = "0";
+        auto core = plan_unpatched_session(session_request);
         s_native_replay_plan plan;
         plan.disc = std::filesystem::canonical(request.session.disc.is_absolute() ?
             request.session.disc : root / request.session.disc);
@@ -487,6 +500,25 @@ namespace ps2_backend
         plan.environment = std::move(core.session.environment);
         plan.output_directories = std::move(core.output_directories);
         auto& env = plan.environment;
+        if (enabled("unpatched_orc"))
+        {
+            if (request.patch || request.orc_bridge.empty() || !valid_sha256(request.orc_bridge_sha256))
+            {
+                throw std::runtime_error("unpatched ORC requires an explicit authenticated bridge and no patch selection");
+            }
+            plan.orc_bridge = resolve_path(root, utf8_path(request.orc_bridge));
+            plan.orc_bridge_sha256 = request.orc_bridge_sha256;
+            if (digest_regular_file(plan.orc_bridge).sha256 != plan.orc_bridge_sha256)
+            {
+                throw std::runtime_error("unpatched ORC bridge digest differs");
+            }
+            env["PS2_EE_DIRECT_DISPATCH"] = "1";
+            env["PS2_EE_JIT_LIBRARY"] = utf8_path(plan.orc_bridge);
+        }
+        else if (!request.orc_bridge.empty() || !request.orc_bridge_sha256.empty())
+        {
+            throw std::runtime_error("unexpected unpatched ORC bridge");
+        }
         if (env.contains("PS2_IOP_AOT_BUILD_OUT"))
         {
             throw std::runtime_error("native replay does not yet build captured IOP modules");
@@ -727,6 +759,7 @@ namespace ps2_backend
                 {"code_toggle_fields", selected.code_toggle_fields}, {"ram_toggle_fields", selected.ram_toggle_fields}};
         }
         return t_json{{"disc", utf8_path(plan.disc)}, {"elf", utf8_path(plan.elf)}, {"patch", patch},
+            {"orc_bridge", utf8_path(plan.orc_bridge)}, {"orc_bridge_sha256", plan.orc_bridge_sha256},
             {"arguments", plan.arguments}, {"environment", plan.environment},
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
             {"timeout_ms", plan.timeout_ms}};

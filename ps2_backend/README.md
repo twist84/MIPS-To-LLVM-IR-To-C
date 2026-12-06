@@ -1040,3 +1040,25 @@ an importer of historical Python runtime-pair-* or retained PGO pairs;
 those paths remain legacy. Regression tests exercise explicit missing
 pair refusal, cold combined execution, warm reuse without recompilation,
 and tampered-cache refusal. Retail qualification remains pending.
+
+
+## B8h-a: native unpatched ORC discovery
+
+The existing unpatched_orc Full replay option now selects native
+ordinary ORC cache-miss admission. Typed settings require orc_bridge
+and orc_bridge_sha256, no selected patches, and a positive bounded
+miss budget (1-128). The native supervisor permits bounded headless
+execution for validation as well as the normal graphical session.
+The original authenticated AOT library and ownership map remain
+active; new original-ELF functions are lifted, validated against
+existing dispatch ownership, admitted in process through EE_JIT_V1,
+and recorded only after the exact runner acknowledgement. The same
+original discovery journal and authenticated ORC object namespace
+are shared with patched Hybrid JIT. There is no guest replay, AOT
+replacement, baseline IR mutation or persistent generation promotion.
+The launcher forwards the existing bridge and discovery settings.
+Tests exercise cold/warm canonical native disc sessions, exact original
+journal/admission evidence, repeated guest report parity and invalid
+bridge/zero-budget refusal. Historical retained optimized execution
+remains on its exact legacy allowlist: current R5900 pin is not one of
+the accepted historical source pins. No relaxed admission is added.

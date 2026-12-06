@@ -3257,6 +3257,12 @@ namespace ps2_backend
                     !overlay_patch && !orc_bridge && !live_groups, "unexpected native replay patch");
             }
         }
+        const bool unpatched_orc = replay_plan && !replay_plan->orc_bridge.empty();
+        require(!unpatched_orc || (!data_patch && !orc_bridge && !live_groups && !persist_discovery && miss_budget > 0),
+            "unpatched ORC requires isolated bounded discovery");
+        const auto effective_bridge = unpatched_orc ? replay_plan->orc_bridge : bridge;
+        const std::string effective_bridge_hash = unpatched_orc ? replay_plan->orc_bridge_sha256 :
+            orc_bridge ? orc_bridge->sha256 : std::string{};
         const bool full_stage = replay_plan && replay_plan->patch &&
             replay_plan->patch->mode == "authenticated" && executable_patch;
         require(!executable_patch || data_patch.has_value(), "missing executable patch selection");
@@ -3521,14 +3527,15 @@ namespace ps2_backend
         }
         t_json object_cache_identity = nullptr;
         std::string object_cache_marker_hash;
-        if (orc_bridge)
+        if (orc_bridge || unpatched_orc)
         {
-            request.environment["PS2_EE_JIT_LIBRARY"] = utf8(bridge);
+            require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash, "ORC bridge changed");
+            request.environment["PS2_EE_JIT_LIBRARY"] = utf8(effective_bridge);
             // Selection-independent namespace; the bridge separately binds
             // exact module IR, symbol, target, CPU features, layout and opt.
             const t_json identity{{"schema", "ps2-native-orc-object-cache-v1"},
                 {"generation", selection.at("pointer").at("generation_sha256")},
-                {"runner", runner_sha256}, {"bridge", orc_bridge->sha256}};
+                {"runner", runner_sha256}, {"bridge", effective_bridge_hash}};
             // Each object already has a full 64-digit filename and a
             // private writer directory. Leave room for both under the
             // canonical per-game, per-profile cache.
@@ -3740,10 +3747,10 @@ namespace ps2_backend
         {
             request.on_poll = collect_live_acks;
         }
-        const bool patched_discovery = orc_bridge.has_value() && miss_budget != 0;
+        const bool ordinary_discovery = (orc_bridge.has_value() || unpatched_orc) && miss_budget != 0;
         std::set<std::uint32_t> ordinary_reserved, ordinary_blocks;
-        const auto original_image = patched_discovery ? read_elf_bytes(executable_elf) : std::vector<std::uint8_t>{};
-        const auto original_mapping = patched_discovery ? load_segments(original_image) : s_elf_mapping{};
+        const auto original_image = ordinary_discovery ? read_elf_bytes(executable_elf) : std::vector<std::uint8_t>{};
+        const auto original_mapping = ordinary_discovery ? load_segments(original_image) : s_elf_mapping{};
         const auto discovery_journal = cache / "jit-discovery.json";
         t_json journal = nullptr;
         t_json ordinary_admissions = t_json::array();
@@ -3789,7 +3796,7 @@ namespace ps2_backend
             return data;
         };
         t_json original_journal = nullptr;
-        if (patched_discovery)
+        if (ordinary_discovery)
         {
             const auto original_meta = read_manifest(metadata);
             const auto inventory = patch_inventory(original_meta);
@@ -3798,41 +3805,44 @@ namespace ps2_backend
                 (void)owners;
                 ordinary_blocks.insert(pc);
             }
-            for (const auto& [pc, row] : code->rows)
+            if (code)
             {
-                (void)row;
-                ordinary_reserved.insert(pc);
-            }
-            // Read the already authenticated admission plans, including
-            // both paired arms, not just the explicitly changed words.
-            const auto stage = dest / "projected/admission";
-            for (const auto& [name, record] : json_object(projected_link.at("admission").at("plans")))
-            {
-                const auto path = stage / from_utf8(name) / "plan.txt";
-                std::ifstream input(path, std::ios::binary);
-                std::string magic, symbol, extra;
-                std::uint32_t entry{}, word_count{}, block_count{};
-                require(static_cast<bool>(input >> magic >> entry >> word_count >> block_count >> symbol) &&
-                    magic == "EE_JIT_V1" && entry == json_unsigned(record.at("entry")) &&
-                    word_count > 0 && word_count <= 65536u && block_count > 0 && block_count <= word_count,
-                    "invalid patch plan reservation");
-                for (std::uint32_t i = 0; i < word_count; ++i)
+                for (const auto& [pc, row] : code->rows)
                 {
-                    std::uint32_t pc{}, word{};
-                    require(static_cast<bool>(input >> pc >> word), "incomplete patch word reservation");
+                    (void)row;
                     ordinary_reserved.insert(pc);
                 }
-                for (std::uint32_t i = 0; i < block_count; ++i)
+                // Read the already authenticated admission plans, including
+                // both paired arms, not just the explicitly changed words.
+                const auto stage = dest / "projected/admission";
+                for (const auto& [name, record] : json_object(projected_link.at("admission").at("plans")))
                 {
-                    std::uint32_t pc{};
-                    require(static_cast<bool>(input >> pc), "incomplete patch block reservation");
-                    ordinary_reserved.insert(pc);
+                    const auto path = stage / from_utf8(name) / "plan.txt";
+                    std::ifstream input(path, std::ios::binary);
+                    std::string magic, symbol, extra;
+                    std::uint32_t entry{}, word_count{}, block_count{};
+                    require(static_cast<bool>(input >> magic >> entry >> word_count >> block_count >> symbol) &&
+                        magic == "EE_JIT_V1" && entry == json_unsigned(record.at("entry")) &&
+                        word_count > 0 && word_count <= 65536u && block_count > 0 && block_count <= word_count,
+                        "invalid patch plan reservation");
+                    for (std::uint32_t i = 0; i < word_count; ++i)
+                    {
+                        std::uint32_t pc{}, word{};
+                        require(static_cast<bool>(input >> pc >> word), "incomplete patch word reservation");
+                        ordinary_reserved.insert(pc);
+                    }
+                    for (std::uint32_t i = 0; i < block_count; ++i)
+                    {
+                        std::uint32_t pc{};
+                        require(static_cast<bool>(input >> pc), "incomplete patch block reservation");
+                        ordinary_reserved.insert(pc);
+                    }
+                    require(!(input >> extra) && !input.bad(), "trailing patch plan reservation");
                 }
-                require(!(input >> extra) && !input.bad(), "trailing patch plan reservation");
-            }
-            if (code->structure)
-            {
-                ordinary_reserved.insert(code->structure->original_blocks.begin(), code->structure->original_blocks.end());
+                if (code->structure)
+                {
+                    ordinary_reserved.insert(code->structure->original_blocks.begin(), code->structure->original_blocks.end());
+                }
             }
             const auto sources = translation_sources(executable_elf, recompiler, source, tools, false);
             const auto lowering = canonical_json(t_json(sources.guest.current));
@@ -3859,16 +3869,21 @@ namespace ps2_backend
         }
         const auto validate_ordinary_inputs = [&]()
         {
-            require(patched_discovery && digest_regular_file(executable_elf).sha256 == elf_hash &&
+            require(ordinary_discovery && digest_regular_file(executable_elf).sha256 == elf_hash &&
                 digest_regular_file(executable).sha256 == runner_sha256 &&
                 digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")) &&
                 digest_regular_file(cache / "native-active.json").sha256 == active_hash &&
-                patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
-                prepare_code_patch(executable_elf, metadata, *data_patch, tools, true, true, true).receipt == patch &&
-                patch.at("projected_elf_sha256") == digest_regular_file(dest / "projected/patched.elf").sha256 &&
-                projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256 &&
-                journal_on_disk() == original_journal, "patched discovery inputs changed");
-            validate_overlay(true);
+                digest_regular_file(effective_bridge).sha256 == effective_bridge_hash &&
+                journal_on_disk() == original_journal, "ordinary discovery inputs changed");
+            if (code)
+            {
+                require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
+                    prepare_code_patch(executable_elf, metadata, *data_patch, tools, true, true, true).receipt == patch &&
+                    patch.at("projected_elf_sha256") == digest_regular_file(dest / "projected/patched.elf").sha256 &&
+                    projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256,
+                    "patched discovery inputs changed");
+                validate_overlay(true);
+            }
             if (combined_ram)
             {
                 validate_combined();
@@ -3962,7 +3977,7 @@ namespace ps2_backend
             request.arguments.push_back("--hot-expand-dir=" + utf8(protocol));
             request.on_poll = [&, protocol]()
             {
-                if (patched_discovery)
+                if (ordinary_discovery)
                 {
                     collect_ordinary();
                 }
@@ -4003,7 +4018,7 @@ namespace ps2_backend
                     parsed.ptr == raw.data() + raw.size() && pc != 0 && (pc & 3u) == 0,
                     "invalid cache miss request PC");
                 std::string response = "STOP";
-                if (responses < miss_budget && patched_discovery)
+                if (responses < miss_budget && ordinary_discovery)
                 {
                     collect_ordinary();
                     require(!pending_ordinary && !ordinary_reserved.contains(pc) && !ordinary_blocks.contains(pc) &&
@@ -4159,10 +4174,12 @@ namespace ps2_backend
             require(live_acks.size() == diagnostic_masks.size() + 1,
                 "diagnostic live group acknowledgements incomplete");
         }
-        if (patched_discovery)
+        if (ordinary_discovery)
         {
             collect_ordinary();
             require(!pending_ordinary, "unacknowledged ordinary discovery admission");
+            require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash &&
+                journal_on_disk() == original_journal, "ordinary discovery bridge or journal changed");
             require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                 compiler, emitter, cache, profile, {}) == selection,
                 "original discovery generation changed");
@@ -4199,8 +4216,9 @@ namespace ps2_backend
             }
         }
         validate_overlay(!result.timed_out && result.exit_code != 1 && result.exit_code != 2);
-        if (orc_bridge)
+        if (orc_bridge || unpatched_orc)
         {
+            require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash, "ORC bridge changed");
             require_patch_cache_directory(object_cache);
             const auto marker = object_cache / "identity.json";
             require(digest_regular_file(marker).sha256 == object_cache_marker_hash &&
@@ -4343,20 +4361,20 @@ namespace ps2_backend
             {"exit_code", result.exit_code}, {"timed_out", result.timed_out},
             {"report", stopped}, {"log_sha256", digest_regular_file(request.log).sha256},
             {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
-            {"miss_budget", miss_budget}, {"replacement_responses", patched_discovery ? 0u : responses},
+            {"miss_budget", miss_budget}, {"replacement_responses", ordinary_discovery ? 0u : responses},
             {"ordinary_discovery_admissions", ordinary_admissions},
-            {"ordinary_discovery_journal", patched_discovery ? original_journal : t_json(nullptr)},
+            {"ordinary_discovery_journal", ordinary_discovery ? original_journal : t_json(nullptr)},
             {"live_groups", live_groups ? t_json{{"status", live_status}, {"plan_sha256", group_plan_hash},
                 {"acknowledgements", live_acks}, {"active_mask", live_mask ? t_json(*live_mask) : t_json(nullptr)}} :
                 t_json(nullptr)},
             {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
             {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? ram_patch : patch},
             {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},
-            {"orc_bridge_sha256", orc_bridge ? t_json(orc_bridge->sha256) : t_json(nullptr)},
+            {"orc_bridge_sha256", effective_bridge.empty() ? t_json(nullptr) : t_json(effective_bridge_hash)},
             {"patch_stage_cache", (orc_bridge || overlay_patch || full_stage) ? t_json{{"key", patch_cache_key(stage_inputs)},
                 {"hit", stage_cache_hit}} : t_json(nullptr)},
             {"raw_lift_cache", t_json{{"hits", raw_cache.hits}, {"misses", raw_cache.misses}}},
-            {"orc_object_cache", orc_bridge ? t_json(utf8(object_cache)) : t_json(nullptr)},
+            {"orc_object_cache", (orc_bridge || unpatched_orc) ? t_json(utf8(object_cache)) : t_json(nullptr)},
             {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
             {"runtime_launch_allowed", false}};
         const auto temporary = dest / "session.json.tmp";

@@ -1993,10 +1993,15 @@ namespace
             if (m_native_replay)
             {
                 if (m_runtime_options.at("session_mode") != "Full replay" ||
-                    runtime_enabled("unpatched_orc") || !runtime_enabled("precompile_all") ||
+                    !runtime_enabled("precompile_all") ||
                     !runtime_enabled("cache_miss_resume") || !runtime_enabled("fast_overlays"))
                 {
                     m_status = "C++23 pilot requires Full replay with AOT and live resume.";
+                    return;
+                }
+                if (runtime_enabled("unpatched_orc") && (!m_saved_groups.empty() || m_discovery == 0))
+                {
+                    m_status = "Unpatched ORC requires no selected patches and a positive discovery budget.";
                     return;
                 }
                 if (!m_saved_groups.empty() && (m_disc != m_catalogue_disc || m_patch != m_catalogue_patch))
@@ -2177,6 +2182,12 @@ namespace
                     throw std::runtime_error("Invalid embedded viewport HWND.");
                 }
                 settings["parent_hwnd"] = value;
+            }
+            if (runtime_enabled("unpatched_orc"))
+            {
+                const auto bridge = absolute(m_bridge);
+                settings["orc_bridge"] = path_utf8(bridge);
+                settings["orc_bridge_sha256"] = ps2_backend::digest_regular_file(bridge).sha256;
             }
             if (!m_saved_groups.empty())
             {

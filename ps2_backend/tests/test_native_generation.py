@@ -1355,7 +1355,14 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
         discovery_image = bytearray(discovery_elf.read_bytes())
         struct.pack_into("<I", discovery_image, 0x10c, 0x24840001)
         discovery_elf.write_bytes(discovery_image)
-        discovery_ir = discovery_root / "ee/ir"
+        game, identity = game_identity(discovery_elf)
+        (discovery_root / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\original.elf;1\n", encoding="ascii")
+        generated = discovery_root / "generated" / game
+        runtime = discovery_root / "runtime" / game
+        for folder in (generated, runtime):
+            folder.mkdir(parents=True)
+            (folder / "elf-identity.json").write_text(json.dumps(identity), encoding="utf-8")
+        discovery_ir = generated / "ee/ir"
         run([recomp, discovery_elf, discovery_ir, "--function=0x00100008"])
         discovery_meta = discovery_ir / "ee_functions.json"
         shared_ee_ir.normalize_metadata(discovery_meta, discovery_elf)
@@ -1365,8 +1372,8 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
                             for fn in discovery_metadata["functions"]}
         shared_ee_ir.publish(discovery_meta, discovery_sources, discovery_hashes)
         discovery_baseline = {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
-        discovery_cache = discovery_root / "cache"
-        discovery_cache.mkdir()
+        discovery_cache = generated / "ee/native-sdk/profile-0"
+        discovery_cache.mkdir(parents=True)
         discovery_generation = discovery_cache / "generation-base"
         run([cli, "prepare-generation", discovery_elf, discovery_meta, recomp, source, tools, compiler,
              discovery_generation, 0, 2])
@@ -1400,6 +1407,41 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
             assert discovery["ordinary_discovery_journal"] == json.loads(reference_journal.path.read_bytes())
             assert (discovery_session / "hot-expand/jit-1/accepted.txt").read_bytes() == b"1048624\n"
             assert discovery["report"] is not None
+        # Native unpatched Full replay uses the same ordinary miss
+        # protocol, without any patch reservation or projected library.
+        settings = discovery_root / "orc-settings.json"
+        config = {"orc_bridge": str(bridge), "orc_bridge_sha256": digest(bridge),
+                  "runtime": {"unpatched_orc": "1", "window": "0", "snapshot": "0",
+                              "runtime_idle_skip": "0", "numeric_max_replay_dispatches": "16",
+                              "numeric_boot_timeout_seconds": "120"}}
+        settings.write_text(json.dumps(config), encoding="utf-8")
+        unpatched_reports = []
+        for index in range(2):
+            dest = discovery_root / f"orc-{index}"
+            command = [cli, "run-disc-session", discovery_root, discovery_root, recomp,
+                       source, tools, compiler, 0, 2, runner, digest(runner), dest, settings, 1]
+            result = json.loads(run(command))
+            assert result["preparation"]["generation_hit"]
+            session = result["session"]
+            assert session["exit_code"] not in (1, 2) and not session["timed_out"]
+            assert session["code_patch"] is None and session["projected_link"] is None
+            assert session["replacement_responses"] == 0
+            assert len(session["ordinary_discovery_admissions"]) == 1
+            assert session["ordinary_discovery_admissions"][0]["record"] == discovery["ordinary_discovery_admissions"][0]["record"]
+            assert session["orc_bridge_sha256"] == digest(bridge)
+            assert (dest / "hot-expand/jit-1/accepted.txt").read_bytes() == b"1048624\n"
+            assert (discovery_cache / "jit-discovery.json").read_bytes() == reference_journal.path.read_bytes()
+            unpatched_reports.append(json.loads((dest / "runner-report.json").read_text()))
+        for field in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                      "guest_instruction_attempts", "gpr_lo", "history"):
+            assert unpatched_reports[0][field] == unpatched_reports[1][field], field
+        command[12] = discovery_root / "orc-denied"
+        for bad, budget in ((dict(config, orc_bridge_sha256="0" * 64), 1),
+                            (dict(config, orc_bridge=""), 1), (config, 0)):
+            settings.write_text(json.dumps(bad), encoding="utf-8")
+            command[14] = budget
+            denied = subprocess.run([str(x) for x in command], capture_output=True)
+            assert denied.returncode != 0 and not (command[12] / "runner.log").exists(), denied
         assert discovery_pointer == (discovery_cache / "native-active.json").read_bytes()
         assert discovery_baseline == {p.name: digest(p) for p in discovery_ir.iterdir() if p.is_file()}
 

@@ -53,14 +53,16 @@ namespace ps2_backend
     {
         s_session_request session;
         std::string aspect = "4:3", scale = "1", texture_upscale = "0", deinterlace = "0";
-        std::filesystem::path aspect_file, deinterlace_file, memcard;
+        std::filesystem::path aspect_file, deinterlace_file, memcard, orc_bridge;
+        std::string orc_bridge_sha256;
         bool discard_card_writes = false;
         std::optional<s_native_patch_request> patch;
     };
 
     struct s_native_replay_plan
     {
-        std::filesystem::path disc, elf;
+        std::filesystem::path disc, elf, orc_bridge;
+        std::string orc_bridge_sha256;
         std::vector<std::string> arguments;
         t_options environment;
         std::vector<std::filesystem::path> output_directories;

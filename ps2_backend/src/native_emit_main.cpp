@@ -98,6 +98,10 @@ namespace
                 const auto workers = parse_number(argv[9], 64);
                 const auto budget = parse_number(argv[14], 128);
                 const auto& patch = plan.patch;
+                if (!plan.orc_bridge.empty() && budget == 0)
+                {
+                    throw std::runtime_error("unpatched ORC requires a positive bounded discovery budget");
+                }
                 std::optional<ps2_backend::s_orc_bridge> bridge;
                 if (patch && !patch->bridge.empty())
                 {
