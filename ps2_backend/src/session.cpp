@@ -468,6 +468,15 @@ namespace ps2_backend
                             throw std::runtime_error("invalid native P40 VU1 mode");
                         }
                     }
+                    else if (name == "vu1_static_manifest")
+                    {
+                        const auto& path = json_text(raw);
+                        if (trim(path).empty())
+                        {
+                            throw std::runtime_error("empty P40 static VU1 manifest path");
+                        }
+                        preset.vu1_static_manifest = expand_current_user_path(path);
+                    }
                     else if (name == "host_audio")
                     {
                         preset.host_audio = json_boolean(raw);
@@ -504,6 +513,10 @@ namespace ps2_backend
                     {
                         throw std::runtime_error("unknown native P40 setting: " + name);
                     }
+                }
+                if (preset.vu1_aot == "off" && !preset.vu1_static_manifest.empty())
+                {
+                    throw std::runtime_error("P40 capture-only mode cannot select a static manifest");
                 }
                 result.p40 = std::move(preset);
             }
@@ -738,11 +751,27 @@ namespace ps2_backend
         {
             const auto& preset = *request.p40;
             const auto layout = inspect_game_layout(root, plan.elf);
-            const auto static_folder = layout.generated / "vu1" / "static";
-            if (preset.vu1_aot == "static" || (preset.vu1_aot == "auto" &&
-                std::filesystem::exists(static_folder / "vu1-objects.cmake")))
+            auto manifest = layout.generated / "vu1" / "static" / "vu1-objects.cmake";
+            if (!preset.vu1_static_manifest.empty())
             {
-                env["PS2_VU1_STATIC_IDENTITY"] = static_vu1_identity(static_folder);
+                const auto& selected = preset.vu1_static_manifest;
+                if (preset.vu1_aot == "off" || (!selected.is_absolute() &&
+                    (selected.has_root_name() || selected.has_root_directory())))
+                {
+                    throw std::runtime_error("invalid P40 static VU1 selection");
+                }
+                manifest = std::filesystem::absolute(root / selected).lexically_normal();
+                if (manifest.filename() != "vu1-objects.cmake")
+                {
+                    throw std::runtime_error("P40 requires a canonical static VU1 manifest filename");
+                }
+            }
+            if (preset.vu1_aot == "static" || !preset.vu1_static_manifest.empty() ||
+                (preset.vu1_aot == "auto" && (std::filesystem::exists(manifest) ||
+                    std::filesystem::is_symlink(std::filesystem::symlink_status(manifest)))))
+            {
+                plan.vu1_static_manifest = manifest;
+                env["PS2_VU1_STATIC_IDENTITY"] = static_vu1_identity(manifest.parent_path());
                 env["PS2_VU1_AOT"] = "static";
             }
             else
@@ -1080,6 +1109,7 @@ namespace ps2_backend
             {"orc_bridge", utf8_path(plan.orc_bridge)}, {"orc_bridge_sha256", plan.orc_bridge_sha256},
             {"arguments", plan.arguments}, {"environment", plan.environment},
             {"iop_build_out", utf8_path(plan.iop_build_out)},
+            {"vu1_static_manifest", utf8_path(plan.vu1_static_manifest)},
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
             {"timeout_ms", plan.timeout_ms}, {"quick_probe", plan.quick_probe},
             {"probe_miss_limit", plan.probe_miss_limit}, {"probe_passes", plan.probe_passes},

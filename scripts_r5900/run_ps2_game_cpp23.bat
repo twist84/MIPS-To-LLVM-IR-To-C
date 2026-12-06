@@ -13,7 +13,7 @@ set "SESSION=%~f2"
 set "PROFILE=%~3"
 set "WORKERS=%~4"
 set "MISS_BUDGET=%~5"
-if not defined PROFILE set "PROFILE=0"
+if not defined PROFILE set "PROFILE=auto"
 if not defined WORKERS set "WORKERS=8"
 if not defined MISS_BUDGET set "MISS_BUDGET=128"
 if not defined PS2_DISC_ROOT set "PS2_DISC_ROOT=%CD%\PS2_GAME"
@@ -51,5 +51,6 @@ exit /b %ERRORLEVEL%
 :usage
 echo Usage: run_ps2_game_cpp23.bat SETTINGS_JSON FRESH_SESSION [PROFILE [WORKERS [MISS_BUDGET]]]
 echo Also: run_ps2_game.bat --cpp23 SETTINGS_JSON FRESH_SESSION [PROFILE [WORKERS [MISS_BUDGET]]]
+echo PROFILE defaults to auto: 5 for P40, otherwise 0.
 echo Configure PS2_CPP23_COMPILER and, if needed, PS2_CPP23_CLI, PS2_CPP23_BUILD, PS2_CPP23_CONFIG, PS2_DISC_ROOT.
 exit /b 2

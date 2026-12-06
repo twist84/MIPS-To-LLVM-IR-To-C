@@ -63,6 +63,7 @@ namespace ps2_backend
         bool listen{}, sync_vu1{}, sync_gs{}, runtime_profile{}, hotspots{}, boundary_timing{}, overlap_profile{};
         std::optional<bool> host_audio;
         std::string vu1_aot = "auto";
+        std::filesystem::path vu1_static_manifest;
     };
 
     struct s_native_replay_request
@@ -78,7 +79,7 @@ namespace ps2_backend
 
     struct s_native_replay_plan
     {
-        std::filesystem::path disc, elf, orc_bridge, iop_build_out;
+        std::filesystem::path disc, elf, orc_bridge, iop_build_out, vu1_static_manifest;
         std::string orc_bridge_sha256;
         std::vector<std::string> arguments;
         t_options environment;

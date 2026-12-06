@@ -1857,7 +1857,7 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         # The production command-line adapter resolves the same native tools
         # itself; all execution and receipt validation is the same path.
         config_command = [cli, "run-disc-config", root, disc, recomp.parent, "Release",
-                          source, tools, compiler, auto_dest, auto_settings, 0, 2, 0]
+                          source, tools, compiler, auto_dest, auto_settings, "auto", 2, 0]
         bad_config = list(config_command)
         bad_config[5] = "../wrong"
         denied = subprocess.run([str(x) for x in bad_config], capture_output=True)

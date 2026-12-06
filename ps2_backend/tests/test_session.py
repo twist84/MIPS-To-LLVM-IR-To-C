@@ -242,6 +242,22 @@ def main():
                 static = native_plan("Full replay", outer={"p40": {"vu1_aot": mode}})
                 assert static["environment"]["PS2_VU1_STATIC_IDENTITY"] == expected_identity
                 assert static["environment"]["PS2_VU1_AOT"] == "static"
+            alternate = root / "alternate-static"
+            manifest.parent.rename(alternate)
+            for mode in ("auto", "static"):
+                explicit = native_plan("Full replay", outer={"p40": {"vu1_aot": mode,
+                    "vu1_static_manifest": str(alternate / manifest.name)}})
+                assert explicit["environment"]["PS2_VU1_STATIC_IDENTITY"] == expected_identity
+                assert Path(explicit["vu1_static_manifest"]) == alternate / manifest.name
+            relative = native_plan("Full replay", outer={"p40": {
+                "vu1_static_manifest": "alternate-static/vu1-objects.cmake"}})
+            assert relative["environment"]["PS2_VU1_STATIC_IDENTITY"] == expected_identity
+            for bad in ({"vu1_aot": "off", "vu1_static_manifest": str(alternate / manifest.name)},
+                        {"vu1_static_manifest": "alternate-static/missing.cmake"},
+                        {"vu1_static_manifest": "missing/vu1-objects.cmake"},
+                        {"vu1_static_manifest": ""}):
+                native_plan("Full replay", outer={"p40": bad}, ok=False)
+            alternate.rename(manifest.parent)
             program.write_bytes(b"changed")
             native_plan("Full replay", outer={"p40": {}}, ok=False)
             program.unlink()

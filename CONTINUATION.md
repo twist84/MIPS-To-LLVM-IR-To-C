@@ -129,7 +129,9 @@ See PR #205 comments for subsequent checkpoints.
 | B9c: typed capture-only P40 | Passed |
 | B9d: Python-free Windows WebGPU provisioning | Passed |
 | B9e: canonical static VU1 inventory admission | Passed (planner/ordinary runner CI) |
-| B9f: native static VU1 preparation | Implemented, CI pending |
+| B9f: native static VU1 preparation | Passed |
+| B9g: staged static-linked host integration | Passed |
+| B9h: alternate inventory and automatic P40 profile selection | Implemented, CI pending |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -223,3 +225,14 @@ child logs on failure. R5900 `f1766b9` stages content-addressed static
 link inputs and verifies them before/after linking. Both backend build jobs now
 also reconfigure and exercise the real static-linked runner/fixture after packing
 the ordinary runner bundle. Full BACKEND/GPU CI pending; retail not qualified.
+
+Latest fully validated code revision: `cd6a871`, all 22 jobs passed
+([BACKEND](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47681040215),
+[GPU](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47681040198),
+[launcher](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47681040225)).
+The Linux compiler repair and real static-linked VU1 fixture passed on both OSes.
+Latest batch adds typed alternate static manifest selection and PROFILE=auto
+for the native replay adapter (P40 profile 5, otherwise 0), enabling fresh
+inventories to be selected without replacing an existing canonical inventory.
+BACKEND validation pending. Remaining: host bootstrap usability, production
+dependency audit, consolidated retail validation and approval of native default.

@@ -180,7 +180,8 @@ namespace
                     warm.session.runtime["session_mode"] = "Quick probe";
                     warm_plan = ps2_backend::plan_native_replay(warm, argv[12]);
                 }
-                const auto profile = parse_number(argv[8], 5);
+                const auto profile = std::filesystem::path(argv[8]) == "auto" ?
+                    (replay.p40 ? 5u : 0u) : parse_number(argv[8], 5);
                 if (replay.p40 && profile != 5)
                 {
                     throw std::runtime_error("native P40 requires SDK profile 5");

@@ -11,7 +11,9 @@ ctest --test-dir build -C Release -R ps2_launcher_protocol --output-on-failure
 build\launcher\ps2_launcher.exe
 ```
 
-Multi-config generators place the executable under `build\launcher\Release\`. Run from the repository root. The normal Python, LLVM and native runtime prerequisites still apply.
+Multi-config generators place the executable under `build\launcher\Release\`. Run from the repository root. LLVM and native runtime prerequisites still apply. Python is needed only for
+legacy execution and development/differential testing when the native backend
+is configured.
 
 Stage 1 provides editable disc/PNACH/runner/ORC/memory-card paths, a scrollable one-row-per-group catalogue with a responsive description column, resolution scale, Scale2x, aspect, automatic/off deinterlacing, unpatched full replay, and single-group authenticated Hybrid JIT launch. The existing Python patch catalogue and supervisors still own all authentication, projection, selection, staging and runtime admission. The frontend never parses PNACH itself. Child output goes to separate per-launcher-process logs under `runtime/raylib-launcher/<pid>/`, and the Windows job object owns the process tree. Game presentation remains in a separate window for this stage. Close the game normally before exiting; Force stop terminates the process tree.
 

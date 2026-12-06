@@ -1499,10 +1499,11 @@ status when building fails. A subsequent launch selects the published
 modules via the existing runtime path. Matched replay/recovery do not build.
 The existing runtime FNV admission and interpreter fallback remain unchanged.
 
-### Typed P40 preset (capture-only VU1 pilot)
+### Typed P40 preset
 
-Set `"p40": {}` in the typed replay settings JSON and select SDK profile 5
-explicitly (for example, pass 5 as PROFILE to the native batch entry point).
+Set `"p40": {}` in the typed replay settings JSON. PROFILE defaults to
+`auto` in the native batch entry point, selecting SDK profile 5 for P40
+and profile 0 otherwise. An explicit P40 profile must still be 5.
 This selects unpatched Full replay, 40 million dispatches, a 600-second
 session timeout, window and snapshots, unlimited speed, lean diagnostics,
 asynchronous VU1/GS, GPU VRAM, direct dispatch and sampled trace/progress.
@@ -1510,16 +1511,19 @@ The preset owns these fixed runtime settings; other supported typed settings
 including pad profile and presentation still apply. Optional P40 object keys:
 `listen`, `host_audio`, `sync_vu1`, `sync_gs`, `runtime_profile`, `hotspots`,
 `boundary_timing`, `overlap_profile` (booleans), `max_dispatches` (positive
-32-bit integer), and `vu1_aot` (`auto` or `off`). Listening selects 100% speed
+32-bit integer), `vu1_aot` (`auto`, `static` or `off`), and
+`vu1_static_manifest` (optional workspace-relative or absolute path to a
+canonical `vu1-objects.cmake`). Listening selects 100% speed
 and audio unless explicitly overridden. Existing canonical IOP modules and
 the shared raw slot-1 memory card are selected if no explicit choice is given.
 
-The default auto mode refuses if a canonical static VU1 manifest exists:
-static build selection is not yet authenticated by the native entry point.
-Explicit `off` allows capture-only operation, retaining VU1 miss captures.
-No Git pull, automatic host build, alternate static inventory, arbitrary
-inherited environment or Python fallback is performed. CI and retail
-qualification of this new pilot are pending.
+Auto selects a verified canonical static inventory when present; explicit
+manifest selection must succeed without fallback. Explicit `off` allows
+capture-only operation, retaining VU1 miss captures, and cannot be combined
+with an alternate manifest. The selected host runner must embed the matching
+inventory identity. No Git pull, automatic host build, arbitrary inherited
+environment or Python fallback is performed. Retail qualification remains
+pending.
 
 ### Python-independent graphical host configuration
 
@@ -1545,10 +1549,10 @@ Explicit capture-only mode disables automatic static-table selection even when
 using a runner built with an inventory. Existing runtime microcode matching
 is unchanged. Build the selected runner against the canonical manifest with
 `-DEE_VU1_AOT_STATIC_MANIFEST=<absolute canonical manifest path>`.
-This stage admits existing inventories only; native static inventory production
-and stronger concurrent build publication are still outstanding. Configure and
-build against an unchanged inventory; the identity is not a signature or a
-proof against a concurrent modification between configuration and linking.
+Existing legacy or native-built inventories are accepted by the same
+canonical manifest/receipt contract. Configure and build against an unchanged
+inventory; the identity is not a signature or proof against an adversarial
+concurrent modification.
 
 ### Native static VU1 inventory preparation
 
@@ -1562,7 +1566,8 @@ and publishes the canonical manifest and receipt only into a fresh directory.
 Unsupported programs remain interpreter-only. Old static inventories are never
 replaced; select a fresh inventory and rebuild the host runner explicitly.
 This initial builder excludes experimental register/scalar/CFG/profile variants
-and host-tuned objects. CI validation is pending.
+and host-tuned objects. Windows and Linux builder and static-linked fixture
+validation passed at `cd6a871`.
 
 Static host builds copy manifest/object bytes into a content-addressed private
 build-tree inventory and recheck the staged identity before and after linking.
