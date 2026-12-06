@@ -73,8 +73,11 @@ Latest implementation batches (2026-12-06):
 - `e38c438`: Direct launcher Boot/Game native opt-in routing, shared
   build/config selection, native preview and help; CI initiated.
 - `a33d676`: synthetic ELF extension, full BACKEND and GPU validation passed.
-- Latest batch: Python-independent launcher startup and opt-in typed
-  command-line replay adapter/batch entry point; CI pending.
+- `7353e84`: Python-independent launcher startup and opt-in typed
+  command-line replay adapter/batch entry point; Linux standalone and LLVM
+  build passed on run 47670142671, integration pending at the next checkpoint.
+- Latest batch: read-only IOP capture inventory and naming/identity validation;
+  compilation and post-session automatic bootstrap remain outstanding.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -108,6 +111,8 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-b2c4b: live batched sibling append | Passed |
 | B8h-j-b2c5: Direct launcher adoption | Passed |
 | B9a: native startup and command-line replay entry point | Implemented, CI pending |
+| B9b1: verified IOP capture inventory and naming | Implemented, CI pending |
+| B9b2: native captured IOP module build/publication and post-session bootstrap | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 

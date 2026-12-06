@@ -11,6 +11,7 @@
 #include "ps2_backend/settings.h"
 #include "ps2_backend/direct.h"
 #include "ps2_backend/iop_catalogue.h"
+#include "ps2_backend/iop_capture.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -50,6 +51,7 @@ namespace
             "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
             "       ps2_backend_cli iop-bootstrap ELF DISC NAME [NAME ...]\n"
             "       ps2_backend_cli iop-loadfile CATALOGUE_JSON FINAL_LOG SHA256\n"
+            "       ps2_backend_cli iop-capture-plan CAPTURE_DIRECTORY\n"
             "       ps2_backend_cli layout ELF [workspace]\n"
             "       ps2_backend_cli runtime-options|session-core [key=value ...]\n"
             "       ps2_backend_cli toggle-fields|pad-script VALUE\n"
@@ -85,6 +87,7 @@ namespace
               (command == "iop-disc-catalogue" && argc == 4) ||
               (command == "iop-bootstrap" && argc >= 5) ||
               (command == "iop-loadfile" && argc == 5) ||
+              (command == "iop-capture-plan" && argc == 3) ||
               (command == "identity" && argc == 3) || (command == "layout" && (argc == 3 || argc == 4)) ||
               command == "runtime-options" || command == "session-core" ||
               (command == "session-plan" && argc >= 7) ||
@@ -151,6 +154,11 @@ namespace
                 const ps2_backend::c_sibling_tables tables(image);
                 std::cout << ps2_backend::t_json{{"pointer", tables.pointers(pc, limit)},
                     {"guarded", tables.guarded(pc, limit)}}.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "iop-capture-plan")
+            {
+                std::cout << ps2_backend::inspect_iop_captures(argv[2]).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "iop-loadfile")

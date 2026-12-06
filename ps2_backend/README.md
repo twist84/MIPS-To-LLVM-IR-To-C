@@ -1464,3 +1464,16 @@ P40/environment-driven batch presets, ISO/ROM0 diagnostics, changed-IR
 recovery and captured IOP AOT compilation are not silently translated into
 this mode. The old scripts remain available as legacy/development references.
 Native default selection remains unchanged until retail qualification.
+
+### Captured IOP AOT bootstrap preparation
+
+`iop-capture-plan CAPTURE_DIRECTORY` is read-only and does not admit an IOP
+library. It validates paired capture files, aligned bounded linked text,
+metadata text size/base, the runtime's FNV-1a content hash and SHA-256 byte
+identities. It retains the existing logical LOADFILE/export/legacy naming
+order and case-insensitive variant collision suffixes. Original capture files
+are untouched. The plan contains the staged logical metadata and ordered
+module names for the next native compile/link/publication stage. Native
+alignment/size and hash checks are deliberately stronger than the legacy
+naming-only helper. Automatic captured-IOP build remains refused until the
+native builder is connected and validated.
