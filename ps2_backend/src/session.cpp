@@ -666,9 +666,9 @@ namespace ps2_backend
         const auto config = parse_runtime_options(settings);
         const auto enabled = [&](const char* key) { return config.at(key) == "1"; };
         const auto& mode = config.at("session_mode");
-        if (request.p40 && (mode != "Full replay" || request.patch || enabled("unpatched_orc")))
+        if (request.p40 && (mode != "Full replay" || request.patch))
         {
-            throw std::runtime_error("native P40 requires unpatched Full replay without ORC");
+            throw std::runtime_error("native P40 requires unpatched Full replay");
         }
         if (mode == "Recover translation cache")
         {

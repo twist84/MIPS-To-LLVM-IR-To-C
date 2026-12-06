@@ -29,6 +29,9 @@ target_include_directories(ps2_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inclu
 target_compile_features(ps2_backend PUBLIC cxx_std_23)
 find_package(Threads REQUIRED)
 target_link_libraries(ps2_backend PUBLIC nlohmann_json::nlohmann_json PRIVATE Threads::Threads)
+if(WIN32)
+    target_link_libraries(ps2_backend PRIVATE bcrypt)
+endif()
 
 add_executable(ps2_backend_cli src/main.cpp)
 target_link_libraries(ps2_backend_cli PRIVATE ps2_backend)

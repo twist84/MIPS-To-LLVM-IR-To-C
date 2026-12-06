@@ -216,6 +216,15 @@ def main():
                 native_plan("Full replay", outer={"p40": bad}, ok=False)
             native_plan("Quick probe", outer={"p40": {}}, ok=False)
             native_plan("Full replay", {"unpatched_orc": "1"}, {"p40": {}}, ok=False)
+            p40_bridge = root / "p40-bridge.dll"
+            p40_bridge.write_bytes(b"test bridge")
+            bridge_hash = hashlib.sha256(p40_bridge.read_bytes()).hexdigest()
+            p40_orc = native_plan("Full replay", {"unpatched_orc": "1"},
+                {"p40": {}, "orc_bridge": str(p40_bridge), "orc_bridge_sha256": bridge_hash})
+            assert p40_orc["orc_bridge_sha256"] == bridge_hash
+            assert p40_orc["environment"]["PS2_EE_DIRECT_DISPATCH"] == "1"
+            native_plan("Full replay", {"unpatched_orc": "1"},
+                {"p40": {}, "orc_bridge": str(p40_bridge), "orc_bridge_sha256": "0" * 64}, ok=False)
             manifest = game / "vu1/static/vu1-objects.cmake"
             manifest.parent.mkdir(parents=True)
             manifest.touch()

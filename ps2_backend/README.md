@@ -1620,3 +1620,24 @@ project discovers LLVM before creating the host targets so the SDK-selected
 C runtime library is inherited consistently by the native backend, launcher,
 raylib and host libraries. Standalone and legacy configurations retain their
 existing runtime selection. No linker mismatch suppression is used.
+
+### Retail live-miss response latency
+
+The first SDBZ P40 retail run reached gameplay and staged missing entry
+0x00408EA0 (156 supported instructions) against 15,926 existing functions.
+The run was interrupted before a replacement response. The AOT path verifies
+the full IR/object inventory, reuses/copies baseline objects and relinks the
+library; the precise interrupted phase/time is not established. Windows
+full-file digests now use the system BCrypt SHA-256 implementation, retaining
+ordinary-file, size, timestamp and digest checks; Linux retains the portable
+implementation. Streaming AOT miss phases report elapsed time. No verification
+or ownership checks have been removed.
+
+P40 can explicitly select the existing authenticated unpatched ORC discovery
+mode with runtime.unpatched_orc=1 and an explicit orc_bridge path and SHA-256.
+This admits the existing per-entry native JIT path rather than rebuilding a
+full AOT replacement at each miss. It remains opt-in; the ordinary P40 preset
+is unchanged. The bridge and positive discovery budget are still required,
+and existing original-word/dispatch ownership checks remain in force. The
+P40 combination needs retail qualification; planner coverage and existing
+unpatched ORC synthetic coverage are not retail proof.

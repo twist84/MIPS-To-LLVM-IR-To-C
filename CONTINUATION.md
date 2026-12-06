@@ -98,3 +98,15 @@ Keep PR checkpoints accurate; prefer comments while CI runs, consolidate the
 PR description at completed milestones, and refresh this handoff as needed.
 Continue independent work while CI is active when safe; do not stop merely
 to wait. Ask the user only for genuinely necessary input or approval.
+
+First retail evidence (user archive cpp23-retail-b10.7z): reached match,
+26.75M+ dispatches, screenshot guest speed 45.7%, present 23.8 FPS; last
+snapshot had 55 VU1 native programs and zero interpreter fallbacks. Request
+1 PC 0x00408EA0 lifted 156/156 supported instructions, 30 overlapping blocks
+removed in staging, complete staged receipt with 15,927 functions; no
+replacement directory or response or final session receipt. Interrupted
+before completion, not a confirmed deadlock. Latest batch accelerates full
+Windows file hashing through BCrypt without relaxing integrity, logs AOT
+replacement phases and admits explicitly authenticated unpatched ORC with
+P40 (still opt-in). CI pending. Retry after validation; do not delete caches
+or request repeated unrelated retail exercises.

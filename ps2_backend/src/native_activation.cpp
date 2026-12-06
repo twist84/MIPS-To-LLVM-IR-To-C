@@ -13,6 +13,7 @@
 #include "ps2_backend/iop_catalogue.h"
 #include <set>
 #include <charconv>
+#include <chrono>
 
 #include <algorithm>
 #include <cstdlib>
@@ -812,8 +813,20 @@ namespace ps2_backend
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& directory, unsigned profile, const std::filesystem::path& staged,
         std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers,
-        const s_replacement_prefix* previous = nullptr)
+        const s_replacement_prefix* previous = nullptr, bool stream_output = false)
     {
+        const auto started = std::chrono::steady_clock::now();
+        const auto progress = [&](const char* phase)
+        {
+            if (stream_output)
+            {
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started).count();
+                std::cout << "Native backend: AOT miss replacement: " << phase
+                    << " (elapsed " << elapsed << " ms)" << std::endl;
+            }
+        };
+        progress("validating active generation");
         require(workers >= 1 && workers <= 64, "invalid replacement worker count");
         const auto cache = std::filesystem::absolute(directory).lexically_normal();
         require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
@@ -850,6 +863,7 @@ namespace ps2_backend
             prior["batch_sha256"] = previous->receipt.at("batch_sha256");
             prior["link_sha256"] = previous->receipt.at("link_sha256");
         }
+        progress("validating staged miss and appended metadata");
         const auto stage = std::filesystem::absolute(staged).lexically_normal();
         const auto marker = stage / "staged-miss.json";
         require(valid_sha256(stage_sha256) &&
@@ -944,6 +958,7 @@ namespace ps2_backend
         }
         require(hashes == miss.at("ir_hashes"), "staged inventory differs");
         const auto ir = std::filesystem::absolute(metadata).lexically_normal().parent_path();
+        progress("verifying complete IR inventory");
         t_ir_paths paths;
         t_json manifest = t_json::array();
         for (const auto& fn : new_functions)
@@ -972,6 +987,7 @@ namespace ps2_backend
             stream << manifest.dump(2) << '\n';
             stream.close();
             require(static_cast<bool>(stream), "replacement input list write failed");
+            progress("reusing baseline objects and compiling appended modules");
             const auto batch_dir = dest / "batch";
             const auto batch = emit_native_batch(inputs, batch_dir, emitter, profile, workers,
                 s_previous_batch{base / "batch", json_text(prior.at("batch_sha256"))});
@@ -979,6 +995,7 @@ namespace ps2_backend
             require(json_unsigned(batch.at("reused_objects")) == old_functions.size(),
                 "replacement did not reuse the complete baseline guest inventory");
             const auto link_dir = dest / "link";
+            progress("linking replacement library");
             const auto linked = execute_data_link(merged_path, batch_dir, batch_hash, source, compiler,
                 link_dir, s_previous_batch{base / "link", json_text(prior.at("link_sha256"))}, paths);
             const auto link_hash = digest_regular_file(link_dir / "native-link.json").sha256;
@@ -988,6 +1005,7 @@ namespace ps2_backend
             const auto library_name = json_text(linked.at("library"));
             const auto library = link_dir / from_utf8(library_name);
             verify_digest(library, linked.at("library_sha256"), linked.at("library_size"));
+            progress("revalidating replacement and original generation");
             require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
                 compiler, emitter, cache, profile, {}) == selection &&
                 digest_regular_file(marker).sha256 == stage_sha256 &&
@@ -1019,6 +1037,7 @@ namespace ps2_backend
             result.close();
             require(static_cast<bool>(result), "replacement receipt write failed");
             std::filesystem::rename(temporary, dest / "replacement.json");
+            progress("replacement ready");
             return receipt;
         }
         catch (...)
@@ -4543,6 +4562,11 @@ namespace ps2_backend
                             siblings = sibling_tables->pointers(pc, available);
                         }
                     }
+                    if (stream_output)
+                    {
+                        std::cout << "Native backend: Guest paused for AOT miss " << address
+                            << ", request " << sequence << "; staging lift" << std::endl;
+                    }
                     const auto miss = stage_live_miss(executable_elf, metadata, recompiler, source,
                         tools, stage, pc, previous == nullptr ? nullptr : &previous->ir, siblings);
                     const auto added = json_array(miss.at("new_modules")).size();
@@ -4552,7 +4576,7 @@ namespace ps2_backend
                     replacement_dir = dest / ("replacement-" + std::to_string(sequence));
                     replacement = link_staged_miss_locked(executable_elf, metadata, recompiler,
                         source, tools, compiler, emitter, cache, profile, stage, stage_hash,
-                        replacement_dir, workers, previous);
+                        replacement_dir, workers, previous, stream_output);
                     replacement_hash = digest_regular_file(replacement_dir / "replacement.json").sha256;
                     const auto next_library = replacement_dir / from_utf8(json_text(replacement.at("library")));
                     verify_digest(next_library, replacement.at("library_sha256"), replacement.at("library_size"));
@@ -4608,6 +4632,10 @@ namespace ps2_backend
                 stream.close();
                 require(static_cast<bool>(stream), "cache miss response write failed");
                 std::filesystem::rename(pending, final);
+                if (stream_output)
+                {
+                    std::cout << "Native backend: Published miss response " << sequence << std::endl;
+                }
                 ++sequence;
             };
         }
