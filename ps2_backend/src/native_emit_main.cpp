@@ -103,9 +103,10 @@ namespace
                 {
                     bridge = ps2_backend::s_orc_bridge{patch->bridge, patch->bridge_sha256};
                 }
-                if (patch && ((!bridge && budget != 0) || (patch->live && budget != 0)))
+                if (patch && budget != 0 && (!bridge || patch->live ||
+                    !patch->code_toggle_fields.empty() || !patch->ram_toggle_fields.empty()))
                 {
-                    throw std::runtime_error("native patched discovery requires Hybrid JIT without live group control");
+                    throw std::runtime_error("native patched discovery requires Hybrid JIT without live or scheduled group control");
                 }
                 const auto emitter = std::filesystem::canonical(argv[0]);
                 const auto runner = std::filesystem::absolute(argv[10]).lexically_normal();

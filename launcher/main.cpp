@@ -751,12 +751,6 @@ namespace
 
         bool live_eligible() const
         {
-#ifdef MIPS_NATIVE_REPLAY_CLI
-            if (m_native_replay && m_patch_mode != 0)
-            {
-                return false;
-            }
-#endif
             if (m_saved_groups.empty() || m_patch_mode > 1 || m_discovery != 0 ||
                 !m_runtime_options.at("hybrid_toggle").empty() || !m_runtime_options.at("hybrid_data_toggle").empty())
             {

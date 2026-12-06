@@ -3129,7 +3129,7 @@ namespace ps2_backend
         require(!stream_output || replay.has_value(), "streaming requires typed native replay");
         require(!replay || !persist_discovery, "native Full replay requires session-local expansion");
         require((!live_groups && diagnostic_masks.empty()) ||
-            (live_groups && orc_bridge && data_patch && executable_patch && miss_budget == 0 &&
+            (live_groups && (orc_bridge || overlay_patch) && data_patch && executable_patch && miss_budget == 0 &&
                 !persist_discovery && diagnostic_masks.size() <= 64u), "incompatible live group session");
         require(!orc_bridge || (sparse_patch && !overlay_patch), "ORC requires isolated sparse patch preparation");
         const auto bridge = orc_bridge ? std::filesystem::absolute(orc_bridge->library).lexically_normal() : std::filesystem::path{};
@@ -3207,10 +3207,36 @@ namespace ps2_backend
             prepare_code_patch(executable_elf, metadata, *data_patch, tools,
                         overlay_patch || orc_bridge.has_value(), orc_bridge.has_value(),
                         overlay_patch || orc_bridge.has_value())) : std::nullopt;
-        if (live_groups)
+        const auto scheduled_code = replay_plan && replay_plan->patch ?
+            replay_plan->patch->code_toggle_fields : std::vector<std::uint32_t>{};
+        const auto scheduled_ram = replay_plan && replay_plan->patch ?
+            replay_plan->patch->ram_toggle_fields : std::vector<std::uint32_t>{};
+        if (!scheduled_code.empty() || !scheduled_ram.empty())
+        {
+            require(!live_groups && miss_budget == 0 && code && (orc_bridge || overlay_patch),
+                "scheduled toggles require isolated patch execution without discovery");
+        }
+        if (live_groups || !scheduled_code.empty())
         {
             require(code && code->file_data.empty() && !code->structure,
                 "file-backed or structural patch requires restart");
+        }
+        if (!scheduled_code.empty())
+        {
+            require(!combined_ram && scheduled_ram.empty(), "scheduled executable toggling requires isolated code");
+            for (const auto& [pc, row] : code->rows)
+            {
+                (void)pc;
+                const auto opcode = row.original >> 26;
+                require(row.timing == 1 && (row.original == row.projected ||
+                    ((row.original >> 16) == (row.projected >> 16) &&
+                    (opcode == 9u || opcode == 13u || opcode == 15u))),
+                    "scheduled toggle requires reversible immediate-only executable writes");
+            }
+        }
+        if (!scheduled_ram.empty())
+        {
+            require(combined_ram.has_value(), "scheduled RAM toggling requires an authenticated RAM plan");
         }
         if (sparse_patch)
         {
@@ -3445,6 +3471,29 @@ namespace ps2_backend
             }
         };
         validate_overlay(false);
+        if (!scheduled_code.empty())
+        {
+            const auto stage = dest / "projected/admission";
+            const auto& admission = projected_link.at("admission");
+            std::ifstream inventory(stage / "inventory.txt", std::ios::binary);
+            std::string magic;
+            require(static_cast<bool>(inventory >> magic) &&
+                (magic == "EE_PATCH_JIT_V1" || magic == "EE_PATCH_JIT_V3"),
+                "scheduled executable toggling requires V1 or paired V3 ownership");
+            for (const auto& owner : read_live_owners(stage, admission))
+            {
+                require(owner.paired || (owner.original_owner == owner.entry && owner.added.empty()),
+                    "scheduled executable toggling requires unchanged dispatch ownership");
+            }
+            for (const auto field : scheduled_code)
+            {
+                request.arguments.push_back("--patch-jit-toggle-field=" + std::to_string(field));
+            }
+        }
+        for (const auto field : scheduled_ram)
+        {
+            request.arguments.push_back("--patch-data-toggle-field=" + std::to_string(field));
+        }
         t_json live_status = nullptr;
         t_json live_acks = t_json::array();
         std::optional<std::uint32_t> live_mask;

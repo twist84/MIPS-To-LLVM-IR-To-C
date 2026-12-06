@@ -971,3 +971,24 @@ hits; a tampered namespace receipt is rejected before execution. This
 reduces path length for the canonical layout without requiring global
 Windows long-path configuration; arbitrarily deep workspaces can still
 exceed the filesystem or toolchain's limits.
+
+
+## B8f-a: scheduled VBlank toggles and Sparse AOT live controls
+
+Native Full replay accepts the existing runtime hybrid_toggle and
+hybrid_data_toggle comma-separated field settings (strictly increasing,
+2..UINT32_MAX, at most 64). Executable toggles require isolated Hybrid
+JIT or Sparse AOT, timing-1 reversible ADDIU/ORI/LUI immediates, and
+unchanged or paired V1/V3 dispatch ownership. The backend validates the
+actual inventory before forwarding the existing runner flags. RAM
+pause/resume uses an authenticated combined Hybrid JIT data plan with
+fixed executable selection; RAM is not rolled back when paused.
+Scheduled controls require zero discovery and cannot be combined with
+interactive live controls or one another. Sparse AOT executable-only
+live groups use the same certified group plan, numbered request and
+acknowledgement protocol as Hybrid JIT, including the launcher client.
+The fixture exercises actual two-field guest execution, toggle summary,
+initial Sparse AOT live acknowledgement and invalid combinations.
+Mixed groups, retained pairs, unpatched ORC and remaining orchestration
+modes are not changed by this stage. Retail graphical qualification
+remains pending.

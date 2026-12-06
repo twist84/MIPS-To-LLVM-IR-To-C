@@ -1625,14 +1625,17 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         key = digest(elf) + ":" + digest(pnach)
         patch_config = dict(config, runtime=dict(config["runtime"],
             numeric_max_replay_dispatches="2048", runtime_idle_skip="0", pad_profile="Neutral"))
-        def replay_patch(name, mode, groups, live=False, budget=0, overrides=None, ok=True):
+        def replay_patch(name, mode, groups, live=False, budget=0, overrides=None, ok=True, toggles=None):
             patch = {"directory": str(patches), "catalogue_key": key,
                      "mode": mode, "groups": groups, "live": live}
             if mode == "hybrid-jit":
                 patch.update(bridge=str(bridge), bridge_sha256=digest(bridge))
             if overrides:
                 patch.update(overrides)
-            settings.write_text(json.dumps(dict(patch_config, patch=patch)), encoding="utf-8")
+            runtime = dict(patch_config["runtime"])
+            if toggles:
+                runtime.update(toggles)
+            settings.write_text(json.dumps(dict(patch_config, patch=patch, runtime=runtime)), encoding="utf-8")
             dest = root / name
             args = list(command)
             args[12], args[14] = dest, budget
@@ -1676,6 +1679,30 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert list(Path(hybrid_warm["orc_object_cache"]).glob("*.obj"))
         assert "EE ORC object cache: hits=1 misses=0 writes=0 " in (
             root / "replay-hybrid-warm/runner.log").read_text(errors="replace")
+        sparse_live, state = replay_patch("sparse-live", "sparse-aot", ["code"], live=True)
+        assert state["gpr_lo"][16] == 3 and sparse_live["live_groups"]["active_mask"] == 1
+        assert [ack["mask"] for ack in sparse_live["live_groups"]["acknowledgements"]] == [1]
+        for mode in ("hybrid-jit", "sparse-aot"):
+            toggled, state = replay_patch("toggle-" + mode, mode, ["code"],
+                                          toggles={"hybrid_toggle": "2"})
+            assert state["gpr_lo"][16] == 2, state
+            assert "--patch-jit-toggle-field=2" in toggled["runner_arguments"]
+            assert "EE patch JIT toggle summary: completed=1 requested=1" in (
+                root / ("toggle-" + mode) / "runner.log").read_text(errors="replace")
+        paused, state = replay_patch("pause-ram", "hybrid-jit", ["code", "ram"],
+                                     toggles={"hybrid_data_toggle": "2"})
+        assert state["gpr_lo"][16] == 3 and state["gpr_lo"][3] == 0x12345678
+        assert "--patch-data-toggle-field=2" in paused["runner_arguments"]
+        assert "EE data patch toggle summary: completed=1 requested=1" in (
+            root / "pause-ram/runner.log").read_text(errors="replace")
+        for name, groups, live, budget, toggles in (
+            ("toggle-unordered", ["code"], False, 0, {"hybrid_toggle": "3,2"}),
+            ("toggle-combined", ["code", "ram"], False, 0, {"hybrid_toggle": "2"}),
+            ("toggle-live", ["code"], True, 0, {"hybrid_toggle": "2"}),
+            ("toggle-discovery", ["code"], False, 1, {"hybrid_toggle": "2"}),
+            ("toggle-missing-ram", ["code"], False, 0, {"hybrid_data_toggle": "2"}),
+            ("toggle-both", ["code", "ram"], False, 0, {"hybrid_toggle": "2", "hybrid_data_toggle": "2"})):
+            replay_patch(name, "hybrid-jit", groups, live=live, budget=budget, toggles=toggles, ok=False)
         replay_patch("bad-patch-key", "hybrid-jit", ["code"], overrides={"catalogue_key": "bad"}, ok=False)
         replay_patch("bad-patch-bridge", "hybrid-jit", ["code"], overrides={"bridge_sha256": "0" * 64}, ok=False)
         replay_patch("bad-patch-mixed", "hybrid-jit", ["mixed"], ok=False)

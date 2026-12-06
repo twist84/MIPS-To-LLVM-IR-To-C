@@ -453,10 +453,15 @@ namespace ps2_backend
         const auto enabled = [&](const char* key) { return config.at(key) == "1"; };
         if (config.at("session_mode") != "Full replay" || enabled("accept_ir") ||
             enabled("unpatched_orc") || !enabled("precompile_all") ||
-            !enabled("cache_miss_resume") || !enabled("fast_overlays") ||
-            !config.at("hybrid_toggle").empty() || !config.at("hybrid_data_toggle").empty())
+            !enabled("cache_miss_resume") || !enabled("fast_overlays"))
         {
             throw std::runtime_error("native replay requires Full replay, complete AOT IR and in-process expansion");
+        }
+        const auto code_toggle_fields = parse_hybrid_fields(config.at("hybrid_toggle"));
+        const auto ram_toggle_fields = parse_hybrid_fields(config.at("hybrid_data_toggle"));
+        if ((!code_toggle_fields.empty() || !ram_toggle_fields.empty()) && !request.patch)
+        {
+            throw std::runtime_error("scheduled toggles require a selected patch");
         }
         const auto in = [](std::string_view value, std::initializer_list<std::string_view> choices)
         {
@@ -620,10 +625,20 @@ namespace ps2_backend
             {
                 throw std::runtime_error("native patch mode requires Hybrid JIT, executable-only Sparse AOT or authenticated RAM-only");
             }
-            if ((patch.bridge.empty() && (!wanted.bridge.empty() || !wanted.bridge_sha256.empty() || patch.live)) ||
+            if ((patch.bridge.empty() && (!wanted.bridge.empty() || !wanted.bridge_sha256.empty() ||
+                (patch.live && !patch.overlay))) ||
                 (!patch.executable && patch.primary.groups.empty()))
             {
                 throw std::runtime_error("incompatible native patch bridge or live group request");
+            }
+            patch.code_toggle_fields = code_toggle_fields;
+            patch.ram_toggle_fields = ram_toggle_fields;
+            const bool scheduled = !code_toggle_fields.empty() || !ram_toggle_fields.empty();
+            if ((scheduled && (patch.live || (patch.mode != "hybrid-jit" && patch.mode != "sparse-aot"))) ||
+                (!code_toggle_fields.empty() && (!patch.executable || patch.ram || !ram_toggle_fields.empty())) ||
+                (!ram_toggle_fields.empty() && !patch.ram))
+            {
+                throw std::runtime_error("scheduled toggles require isolated executable or combined RAM hybrid selection, without live control");
             }
             if (aspect)
             {
@@ -677,7 +692,8 @@ namespace ps2_backend
                 {"groups", selected.primary.groups}, {"ram_groups", selected.ram ?
                     t_json(selected.ram->groups) : t_json::array()},
                 {"executable", selected.executable}, {"overlay", selected.overlay}, {"live", selected.live},
-                {"bridge", utf8_path(selected.bridge)}, {"bridge_sha256", selected.bridge_sha256}};
+                {"bridge", utf8_path(selected.bridge)}, {"bridge_sha256", selected.bridge_sha256},
+                {"code_toggle_fields", selected.code_toggle_fields}, {"ram_toggle_fields", selected.ram_toggle_fields}};
         }
         return t_json{{"disc", utf8_path(plan.disc)}, {"elf", utf8_path(plan.elf)}, {"patch", patch},
             {"arguments", plan.arguments}, {"environment", plan.environment},

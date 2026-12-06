@@ -45,6 +45,7 @@ namespace ps2_backend
         std::filesystem::path bridge;
         std::string bridge_sha256, catalogue_key, mode;
         bool executable{}, overlay{}, live{};
+        std::vector<std::uint32_t> code_toggle_fields, ram_toggle_fields;
         bool operator==(const s_native_patch_plan&) const = default;
     };
 
