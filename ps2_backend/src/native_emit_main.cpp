@@ -90,18 +90,23 @@ namespace
                     argv[5], argv[6], argv[7], previous).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if ((command == "run-direct-game" || command == "run-direct-game-stream") && argc >= 11)
+            if ((command == "run-direct-game" || command == "run-direct-game-stream" ||
+                 command == "run-direct-boot" || command == "run-direct-boot-stream") && argc >= 11)
             {
-                const bool stream = command == "run-direct-game-stream";
-                ps2_backend::s_direct_game_request request;
+                const bool stream = command == "run-direct-game-stream" || command == "run-direct-boot-stream";
+                ps2_backend::s_direct_preparation_request request;
                 request.workspace = argv[2];
+                if (command == "run-direct-boot" || command == "run-direct-boot-stream")
+                {
+                    request.phase = ps2_backend::e_direct_phase::boot_expansion;
+                }
                 for (int i = 10; i < argc; ++i)
                 {
                     const auto value = std::filesystem::path(argv[i]).u8string();
                     request.options.emplace_back(reinterpret_cast<const char*>(value.data()), value.size());
                 }
                 const auto hash = std::filesystem::path(argv[8]).u8string();
-                const auto result = ps2_backend::run_direct_game(request, argv[3], argv[4], argv[5], argv[6],
+                const auto result = ps2_backend::run_direct_preparation(request, argv[3], argv[4], argv[5], argv[6],
                     std::filesystem::canonical(argv[0]), argv[7],
                     std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()), argv[9], stream);
                 if (stream)
@@ -586,6 +591,8 @@ namespace
                 "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"
                 "       ps2_backend_llvm_cli run-disc-session WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS RUNNER SHA256 SESSION SETTINGS_JSON MISS_BUDGET\n"
                 "       ps2_backend_llvm_cli run-disc-session-stream (same arguments; live output and guest exit status)\n"
+                "       ps2_backend_llvm_cli run-direct-game|run-direct-boot WORKSPACE RECOMP SOURCE TOOLS COMPILER RUNNER SHA SESSION [OPTIONS...]\n"
+                "       ps2_backend_llvm_cli run-direct-game-stream|run-direct-boot-stream (same arguments; live output and guest exit status)\n"
                 "       ps2_backend_llvm_cli prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS\n"
                 "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n"
                 "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"

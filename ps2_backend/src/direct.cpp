@@ -1173,7 +1173,7 @@ namespace ps2_backend
             {"outputs", outputs}, {"pending", pending}, {"runtime_launch_allowed", false}};
     }
 
-    t_json plan_direct_game_session(const s_direct_game_request& request,
+    t_json plan_direct_preparation_session(const s_direct_preparation_request& request,
                                     const std::filesystem::path& session)
     {
         const auto options = parse_runner_options(request.options, true);
@@ -1181,10 +1181,25 @@ namespace ps2_backend
         {
             throw std::runtime_error("use native Direct game command help");
         }
-        auto plan = direct_preparation_plan(request.workspace, tools[1], options.arguments);
+        const bool boot = request.phase != e_direct_phase::game;
+        const bool expansion = request.phase == e_direct_phase::boot_expansion;
+        auto plan = direct_preparation_plan(request.workspace, boot ? tools[0] : tools[1], options.arguments);
+        if (request.phase == e_direct_phase::boot_final && json_boolean(plan.at("quick_probe")))
+        {
+            throw std::runtime_error("Quick probe has no final replay");
+        }
+        if (expansion)
+        {
+            plan["max_dispatches"] = plan.at("expansion_dispatches");
+        }
+        else
+        {
+            plan["miss_budget"] = plan.at("final_miss_budget");
+        }
+        plan["phase"] = expansion ? "boot-expansion" : boot ? "boot-final" : "game";
         if (!plan.at("pending").empty())
         {
-            throw std::runtime_error("native Direct game plan has pending features");
+            throw std::runtime_error("native Direct preparation plan has pending features");
         }
         const auto root = std::filesystem::canonical(request.workspace);
         const auto dest = std::filesystem::absolute(session).lexically_normal();
@@ -1211,11 +1226,11 @@ namespace ps2_backend
         auto env = t_options{{"EE_WEBGPU_ASPECT", options.aspect}, {"PS2_SCALE", options.scale},
             {"PS2_TEXTURE_UPSCALE", options.upscale}, {"EE_WEBGPU_DEINTERLACE", options.deinterlace},
             {"PS2_LAUNCHER_LIVE_PROGRESS", "1"}, {"PS2_NATIVE_LAUNCHER_PROGRESS", "1"}};
-        if (!options.aspect_file.empty())
+        if (!expansion && !options.aspect_file.empty())
         {
             env["EE_WEBGPU_ASPECT_FILE"] = presentation_input_path(root, options.aspect_file, false);
         }
-        if (!options.deinterlace_file.empty())
+        if (!expansion && !options.deinterlace_file.empty())
         {
             env["EE_WEBGPU_DEINTERLACE_FILE"] = presentation_input_path(root, options.deinterlace_file, false);
         }
@@ -1223,14 +1238,14 @@ namespace ps2_backend
         {
             env["PS2_MEMCARD"] = presentation_input_path(root, options.memcard, true);
         }
-        if (options.parent_hwnd != 0)
+        if (!expansion && options.parent_hwnd != 0)
         {
             env["PS2_GS_PARENT_HWND"] = std::to_string(options.parent_hwnd);
         }
         t_json staged = t_json::object();
         std::vector<std::string> arguments;
         t_json inputs = t_json::object();
-        for (const auto& item : json_array(plan.at("final_arguments")))
+        for (const auto& item : json_array(plan.at(expansion ? "expansion_arguments" : "final_arguments")))
         {
             const auto& arg = json_text(item);
             const auto equals = arg.find('=');
@@ -1267,7 +1282,7 @@ namespace ps2_backend
         return plan;
     }
 
-    t_json publish_direct_game_outputs(const t_json& plan,
+    t_json publish_direct_preparation_outputs(const t_json& plan,
                                        const std::filesystem::path& session)
     {
         // Only the internally validated plan reaches this function. It maps
@@ -1275,7 +1290,17 @@ namespace ps2_backend
         auto published = t_json::object();
         for (const auto& [name, leaf] : json_object(plan.at("staged_outputs")))
         {
-            const auto from = session / from_text(json_text(leaf));
+            const auto& file = json_text(leaf);
+            const std::string_view expected = name == "--report" ? "runner-report.json" :
+                name == "--trace-instructions" ? "instructions.log" :
+                name == "--gs-snapshot" ? "gs-display.ppm" :
+                name == "--gs-upload-snapshot" ? "gs-upload.ppm" :
+                name == "--gs-webgpu-snapshot" ? "gs-webgpu.ppm" : "";
+            if (expected.empty() || file != expected)
+            {
+                throw std::runtime_error("invalid Direct staged output");
+            }
+            const auto from = session / from_text(file);
             if (!std::filesystem::exists(from))
             {
                 continue;

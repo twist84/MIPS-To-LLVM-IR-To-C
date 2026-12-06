@@ -84,11 +84,11 @@ namespace ps2_backend
         const std::vector<std::uint32_t>& diagnostic_masks = {},
         const std::optional<s_native_replay_request>& replay = {}, bool stream_output = false,
         const std::optional<t_json>& expected_selection = {},
-        const std::optional<s_direct_game_request>& direct = {});
+        const std::optional<s_direct_preparation_request>& direct = {});
 
     // Canonical full-discovery Game runner pilot; authenticates preparation,
     // executes under the same generation locks and retains session evidence.
-    t_json run_direct_game(const s_direct_game_request& request,
+    t_json run_direct_preparation(const s_direct_preparation_request& request,
         const std::filesystem::path& recompiler, const std::filesystem::path& source,
         const std::filesystem::path& tools, const std::filesystem::path& compiler,
         const std::filesystem::path& emitter, const std::filesystem::path& runner,

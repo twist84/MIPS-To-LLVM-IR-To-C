@@ -1326,3 +1326,19 @@ Primary requested output files are published; auxiliary diagnostic files remain
 in session evidence. This is an opt-in CLI pilot, not yet a GUI execution switch.
 Boot session orchestration, IOP catalogue and automatic IRX selection remain
 outstanding.
+
+## B8h-j-b2b2: canonical Direct Boot execution pilot
+
+`run-direct-boot` and `run-direct-boot-stream` take the same arguments as the
+Game runner pilot. They reuse one authenticated preparation, execute bounded
+headless expansion passes with acknowledged persistent append publication,
+and retry only the existing genuine cache-miss/cap-exhaustion predicate.
+Normal Boot then performs a separate traced final replay; Quick probe stops
+at its last valid expansion pass. Graphical arguments and live presentation
+files/embedding apply only to the final pass. Each pass retains its own
+receipt and output, and only the final or last Quick probe publishes requested
+fresh primary outputs. The aggregate boot-summary.json binds pass receipts.
+Current pilot requires `--no-iop-catalog` and `--auto-expand-table=0`; no
+legacy automatic IOP discovery or sibling-prefetch semantics are silently
+dropped. Both preparation-backed Direct UI choices still use the legacy
+launcher path pending broader feature/diagnostic-output parity.

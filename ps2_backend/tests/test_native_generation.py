@@ -2201,6 +2201,34 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert relinked["preparation"]["selection"] != selected
         assert original_ir == {p.name: digest(p) for p in ir.iterdir() if p.is_file()}
 
+        # Boot phases share exactly the authenticated game preparation and
+        # append publication. Expansion is headless, and only the final
+        # traced replay (or last Quick probe pass) publishes the report.
+        direct_base[1] = "run-direct-boot"
+        boot_options = ["--no-recompile", "--no-iop-catalog", "--auto-expand-table=0",
+                        "--expansion-passes=2", "--expansion-per-pass=1",
+                        "--max-expansion-dispatches=8", "--max-replay-dispatches=16"]
+        boot_report = root / "runtime" / game / "direct-boot-report.json"
+        boot = json.loads(run(direct_command("direct-boot", boot_options + ["--report=" + str(boot_report)])))
+        assert boot["schema"] == "ps2-native-direct-boot-v1"
+        assert boot == json.loads((root / "direct-boot/boot-summary.json").read_text())
+        assert len(boot["expansion_passes"]) == 1 and boot["final_replay"]["directory"] == "final"
+        expansion = json.loads((root / "direct-boot/expansion-1/session.json").read_text())
+        final = json.loads((root / "direct-boot/final/session.json").read_text())
+        assert expansion["schema"] == final["schema"] == "ps2-native-direct-boot-pass-v1"
+        assert expansion["max_dispatches"] == 8 and final["max_dispatches"] == 16
+        assert expansion["miss_budget"] == 1 and final["miss_budget"] == 0
+        assert "--trace" not in expansion["runner_arguments"] and "--trace" in final["runner_arguments"]
+        assert expansion["published_outputs"] == {}
+        assert digest(boot_report) == final["report"]["sha256"]
+        assert boot["published_outputs"]["--report"]["sha256"] == digest(boot_report)
+        quick_report = root / "runtime" / game / "direct-quick-report.json"
+        quick = json.loads(run(direct_command("direct-quick", boot_options +
+            ["--quick-probe", "--report=" + str(quick_report)])))
+        assert quick["quick_probe"] and quick["final_replay"] is None
+        assert quick["published_outputs"]["--report"]["sha256"] == digest(quick_report)
+        assert not (root / "direct-quick/final").exists()
+
 
 
 FIXTURES = {
