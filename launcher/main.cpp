@@ -16,6 +16,11 @@
 #include "session_status.h"
 #include "direct_options.h"
 #include "ui_metrics.h"
+#ifdef MIPS_NATIVE_REPLAY_CLI
+#include "native_replay.h"
+#include <charconv>
+#include <thread>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -837,6 +842,18 @@ namespace
             {
                 m_embed = !m_embed;
             }
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            if (button({496, 550, 220, 34}, m_native_replay ? "C++23 replay: On" : "C++23 replay: Off",
+                       idle, m_native_replay, "Opt-in native unpatched Full replay. Other modes require the legacy backend."))
+            {
+                m_native_replay = !m_native_replay;
+            }
+            if (button({724, 550, 135, 34}, ("Profile " + std::to_string(m_native_profile)).c_str(),
+                       idle && m_native_replay, false, "Native LLVM optimisation profile 0-5. Each profile has its own authenticated cache."))
+            {
+                m_native_profile = (m_native_profile + 1) % 6;
+            }
+#endif
             draw_text("Import copies supported settings only; the original JSON is not modified.", 20, 594, 16, muted);
             if (!m_migration_note.empty())
             {
@@ -1666,6 +1683,10 @@ namespace
             m_discovery = launcher::bounded_setting(settings, "discovery", 128, 0, 128);
             m_idle_skip = launcher::bounded_setting(settings, "idle_skip", 1, 0, 1) != 0;
             m_embed = launcher::bounded_setting(settings, "embed", 1, 0, 1) != 0;
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            m_native_replay = launcher::bounded_setting(settings, "native_replay", 0, 0, 1) != 0;
+            m_native_profile = launcher::bounded_setting(settings, "native_profile", 0, 0, 5);
+#endif
             m_speed = launcher::bounded_setting(settings, "speed", 100, 0, 200);
             if (m_speed != 0 && m_speed != 50 && m_speed != 100 && m_speed != 150 && m_speed != 200)
             {
@@ -1723,6 +1744,10 @@ namespace
                 {"patch_key", m_saved_key}, {"patch_groups", packed},
                 {"patch_mode", patch_modes[m_patch_mode]}, {"prepare_missing", std::to_string(m_prepare_missing)},
                 {"embed", std::to_string(m_embed)}};
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            settings.emplace("native_replay", std::to_string(m_native_replay));
+            settings.emplace("native_profile", std::to_string(m_native_profile));
+#endif
             settings.insert(m_runtime_options.begin(), m_runtime_options.end());
             if (const auto placement = launcher::get_window_placement(GetWindowHandle()))
             {
@@ -1957,6 +1982,20 @@ namespace
                 m_status = error;
                 return;
             }
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            if (m_native_replay)
+            {
+                if (!m_saved_groups.empty() || m_runtime_options.at("session_mode") != "Full replay" ||
+                    runtime_enabled("unpatched_orc") || !runtime_enabled("precompile_all") ||
+                    !runtime_enabled("cache_miss_resume") || !runtime_enabled("fast_overlays"))
+                {
+                    m_status = "C++23 pilot requires unpatched Full replay with AOT and live resume; disable C++23 replay for other modes.";
+                    return;
+                }
+                start_session({}, runtime_enabled("window"), false, true);
+                return;
+            }
+#endif
             for (const auto& group : m_catalogue.groups)
             {
                 if (is_selected(group.name) && !group.aspect.empty())
@@ -2051,7 +2090,100 @@ namespace
             start_session(std::move(args), graphical, true);
         }
 
-        void start_session(std::vector<std::string> args, bool graphical, bool direct)
+#ifdef MIPS_NATIVE_REPLAY_CLI
+        std::vector<std::string> native_launch(bool graphical)
+        {
+            const auto absolute = [](std::string_view raw)
+            {
+                if (raw.empty() || raw.find('\0') != raw.npos)
+                {
+                    throw std::runtime_error("Native tool path missing; configure MIPS_NATIVE_REPLAY_CLI and MIPS_NATIVE_REPLAY_COMPILER.");
+                }
+                return std::filesystem::absolute(std::filesystem::path(std::u8string(
+                    reinterpret_cast<const char8_t*>(raw.data()), raw.size()))).lexically_normal();
+            };
+            launcher::s_native_launch launch;
+            launch.cli = absolute(MIPS_NATIVE_REPLAY_CLI);
+            launch.workspace = std::filesystem::canonical(std::filesystem::current_path());
+            launch.disc = absolute(m_disc);
+            launch.runner = absolute(m_runner);
+            launch.recompiler = launch.runner.parent_path() / "ee_recomp.exe";
+            launch.compiler = absolute(MIPS_NATIVE_REPLAY_COMPILER);
+            for (const auto* path : {&launch.cli, &launch.recompiler, &launch.compiler})
+            {
+                if (!std::filesystem::is_regular_file(*path))
+                {
+                    throw std::runtime_error("Missing native replay tool: " + path_utf8(*path));
+                }
+            }
+            launch.runner_hash = ps2_backend::digest_regular_file(launch.runner).sha256;
+            launch.profile = static_cast<unsigned>(m_native_profile);
+            launch.workers = std::clamp(std::thread::hardware_concurrency(), 1u, 64u);
+            const auto& jobs = m_runtime_options.at("numeric_emit_jobs");
+            if (!jobs.empty())
+            {
+                unsigned value{};
+                const auto parsed = std::from_chars(jobs.data(), jobs.data() + jobs.size(), value);
+                if (parsed.ec != std::errc{} || parsed.ptr != jobs.data() + jobs.size() || value == 0 || value > 64u)
+                {
+                    throw std::runtime_error("Native compile jobs must be 1-64 or blank.");
+                }
+                launch.workers = value;
+            }
+            launch.miss_budget = static_cast<unsigned>(m_discovery);
+            const auto parent = std::filesystem::canonical(m_session_dir);
+            std::filesystem::path folder;
+            for (unsigned i = 1; i <= 4096u; ++i)
+            {
+                const auto candidate = parent / ("native-" + std::to_string(i));
+                if (std::filesystem::create_directory(candidate))
+                {
+                    folder = candidate;
+                    break;
+                }
+            }
+            if (folder.empty())
+            {
+                throw std::runtime_error("Native session directory limit reached.");
+            }
+            launch.session = folder / "replay";
+            launch.settings = folder / "settings.json";
+            ps2_backend::t_json settings{{"runtime", m_runtime_options}, {"aspect", m_aspect},
+                {"scale", std::to_string(m_scale)}, {"texture_upscale", m_upscale ? "2" : "0"},
+                {"deinterlace", std::to_string(m_deinterlace)}, {"speed", std::to_string(m_speed)},
+                {"memcard", m_card}, {"discard_card_writes", false}};
+            if (graphical)
+            {
+                settings["aspect_file"] = path_utf8(std::filesystem::absolute(m_aspect_path));
+                settings["deinterlace_file"] = path_utf8(std::filesystem::absolute(m_deinterlace_path));
+            }
+            if (m_session_embedded)
+            {
+                const auto text = m_viewport.handle_string();
+                std::uint64_t value{};
+                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+                if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value == 0)
+                {
+                    throw std::runtime_error("Invalid embedded viewport HWND.");
+                }
+                settings["parent_hwnd"] = value;
+            }
+            // The child repeats all validation under its own generation locks.
+            const auto typed = ps2_backend::read_native_replay_request(launch.workspace, launch.disc, settings);
+            (void)ps2_backend::plan_native_replay(typed, launch.session);
+            std::ofstream output(launch.settings, std::ios::binary);
+            output << settings.dump(2) << '\n';
+            output.close();
+            if (!output)
+            {
+                throw std::runtime_error("Cannot publish native replay settings.");
+            }
+            trace("Native replay evidence: " + path_utf8(launch.session));
+            return launcher::native_replay_arguments(launch);
+        }
+#endif
+
+        void start_session(std::vector<std::string> args, bool graphical, bool direct, bool native = false)
         {
             if (!save_settings())
             {
@@ -2071,8 +2203,11 @@ namespace
                 }
                 m_published_aspect = m_aspect;
                 m_published_deinterlace = m_deinterlace;
-                args.insert(args.end(), {"--aspect-file", path_utf8(m_aspect_path),
-                    "--deinterlace-file", path_utf8(m_deinterlace_path)});
+                if (!native)
+                {
+                    args.insert(args.end(), {"--aspect-file", path_utf8(m_aspect_path),
+                        "--deinterlace-file", path_utf8(m_deinterlace_path)});
+                }
             }
             if (m_session_embedded)
             {
@@ -2092,12 +2227,15 @@ namespace
                     m_status = "Cannot prepare embedded viewport.";
                     return;
                 }
-                args.insert(args.end(), {"--parent-hwnd", m_viewport.handle_string()});
+                if (!native)
+                {
+                    args.insert(args.end(), {"--parent-hwnd", m_viewport.handle_string()});
+                }
                 trace("Embedded viewport prepared; HWND=" + m_viewport.handle_string());
             }
             m_live.reset();
             m_live_requested.clear();
-            if (!direct && live_eligible())
+            if (!native && !direct && live_eligible())
             {
                 if (!m_live.begin(m_session_dir, m_saved_groups))
                 {
@@ -2108,6 +2246,24 @@ namespace
                 const auto path = m_live.path().u8string();
                 args.insert(args.end(), {"--live-session", std::string(path.begin(), path.end())});
             }
+#ifdef MIPS_NATIVE_REPLAY_CLI
+            if (native)
+            {
+                try
+                {
+                    args = native_launch(graphical);
+                }
+                catch (const std::exception& error)
+                {
+                    m_viewport.reset();
+                    m_session_embedded = false;
+                    m_session_graphical = false;
+                    m_status = error.what();
+                    trace(m_status);
+                    return;
+                }
+            }
+#endif
             open_log(m_session_dir / "session.log");
             trace(m_session_embedded ? "Starting embedded session." : "Starting non-embedded session.");
             if (m_process.start(args, m_log, m_status))
@@ -2121,6 +2277,9 @@ namespace
             {
                 trace(m_status);
                 m_live.reset();
+                m_viewport.reset();
+                m_session_embedded = false;
+                m_session_graphical = false;
             }
         }
 
@@ -2393,6 +2552,10 @@ namespace
         bool m_idle_skip = true;
         bool m_importing{};
         bool m_embed = true;
+#ifdef MIPS_NATIVE_REPLAY_CLI
+        bool m_native_replay{};
+        int m_native_profile{};
+#endif
         bool m_session_embedded{};
         bool m_session_graphical{};
         bool m_session_direct{};

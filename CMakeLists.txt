@@ -80,13 +80,13 @@ if(MIPS_BUILD_EE_ORC)
     add_subdirectory(ee_orc)
 endif()
 
+if(MIPS_BUILD_PS2_BACKEND)
+    add_subdirectory(ps2_backend)
+endif()
+
 if(MIPS_BUILD_RAYLIB_LAUNCHER)
     if(NOT WIN32 OR NOT MIPS_BUILD_R5900 OR NOT TARGET raylib)
         message(FATAL_ERROR "Native launcher requires Windows, MIPS_BUILD_R5900=ON, EE_ENABLE_WEBGPU=ON and EE_ENABLE_RAYLIB_WINDOW=ON")
     endif()
     add_subdirectory(launcher)
-endif()
-
-if(MIPS_BUILD_PS2_BACKEND)
-    add_subdirectory(ps2_backend)
 endif()

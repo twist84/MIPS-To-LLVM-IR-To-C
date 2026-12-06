@@ -9,6 +9,9 @@
 #include "window_settings.h"
 #include "direct_options.h"
 #include "ui_metrics.h"
+#ifdef MIPS_TEST_NATIVE_REPLAY
+#include "native_replay.h"
+#endif
 
 #include <iostream>
 
@@ -221,6 +224,47 @@ int main()
     {
         return 1;
     }
+#ifdef MIPS_TEST_NATIVE_REPLAY
+    {
+        const auto root = std::filesystem::absolute("native launch test");
+        s_native_launch launch;
+        launch.cli = root / "backend.exe";
+        launch.workspace = root;
+        launch.disc = root / "Disc folder";
+        launch.recompiler = root / "ee_recomp.exe";
+        launch.compiler = root / "clang++.exe";
+        launch.runner = root / "ee_game_runner.exe";
+        launch.session = root / "fresh replay";
+        launch.settings = root / "settings.json";
+        launch.profile = 5;
+        launch.workers = 4;
+        launch.miss_budget = 128;
+        launch.runner_hash = std::string(64, 'a');
+        const auto args = native_replay_arguments(launch);
+        if (args.size() != 15 || args[1] != "run-disc-session-stream" ||
+            args[3] != native_path_utf8(launch.disc) || args[5] != native_path_utf8(root / "r5900") ||
+            args[6] != native_path_utf8(root / "tools_r5900") || args[8] != "5" || args[9] != "4" ||
+            args[11] != launch.runner_hash || args[12] != native_path_utf8(launch.session) ||
+            args[13] != native_path_utf8(launch.settings) || args[14] != "128")
+        {
+            return 1;
+        }
+        bool refused = false;
+        launch.workers = 65;
+        try
+        {
+            (void)native_replay_arguments(launch);
+        }
+        catch (const std::runtime_error&)
+        {
+            refused = true;
+        }
+        if (!refused)
+        {
+            return 1;
+        }
+    }
+#endif
     t_settings window_settings;
     save_window_settings(window_settings, {-1920, 40, 1440, 900, true});
     const auto placement = restore_window_settings(window_settings);

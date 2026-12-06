@@ -895,3 +895,31 @@ compare streamed bytes and on-disk receipts. This stage adds a transport
 for a future native-enabled GUI launch, not the GUI launch switch itself.
 Cancellation still uses existing process ownership; nested graphical
 job ownership and graceful window close need GUI/retail validation.
+
+
+## B8d-b: opt-in graphical native replay
+
+Backend-enabled raylib builds expose C++23 replay and native profile
+controls on the Game settings tab. C++23 replay defaults off; enabling
+it selects the native streaming supervisor for unpatched Full replay
+only. Unsupported selections are refused, not silently routed to
+Python. Other modes and Direct tools retain the legacy path.
+The launcher uses its existing runner path and the sibling ee_recomp.exe.
+Build the launcher with MIPS_BUILD_PS2_BACKEND=ON. If the LLVM backend
+is built in the same CMake tree, its target is used; otherwise configure
+MIPS_NATIVE_REPLAY_CLI to the external ps2_backend_llvm_cli.exe (default
+build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli.exe relative to
+the workspace). MIPS_NATIVE_REPLAY_COMPILER selects the clang++ driver;
+if unset CMake searches for clang++-22/clang++. Use the LLVM 22 SDK and
+configured Visual Studio developer environment, as for native CLI
+linking. Missing tools refuse visibly. No Python subprocess is needed
+for this opted-in launch. Settings and runner digest are validated and
+written to a fresh per-launch directory; native profile 0-5, compile jobs
+(1-64 or automatic), and the existing discovery limit are passed to the
+backend. Runtime arguments remain typed rather than arbitrary argv.
+The existing viewport HWND, presentation update files, job ownership,
+Output tab and graceful/forced Stop controls are reused. Session evidence
+is retained below the launcher process directory in native-N/replay.
+The protocol test checks command construction and limit refusal. Actual
+window rendering, nested job ownership and cancellation still require
+retail validation; GUI execution is not the production default.
