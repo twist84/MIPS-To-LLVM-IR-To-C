@@ -257,3 +257,11 @@ Production audit distinguishes provenance-only Python files, optional legacy
 execution (including the explicitly selected Direct Native runner wrapper),
 and native preparation-backed Direct Boot/Game. No native default change.
 Full validation and retail qualification remain pending.
+
+`cf66649`: BACKEND 15/15 and GPU 5/5 passed (47685728490, 47685727445).
+The COM compilation repair passed, but the unified launcher link failed on
+MD_DynamicRelease versus MT_StaticRelease (47685727444, job 146196751773).
+Latest repair discovers LLVM at parent directory scope only for integrated
+Windows SDK/launcher builds, before creating any host targets, so its CRT
+preference is inherited consistently. No mismatch suppression. Unified host
+and cold/warm production smoke are still unvalidated; retail not requested.

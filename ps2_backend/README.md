@@ -1614,3 +1614,9 @@ The explicitly selected legacy launcher backend and legacy Direct Native
 runner wrapper remain Python consumers; native preparation-backed Direct
 Boot/Game is the supported replacement. Retail and Windows visual tests are
 still required before switching defaults.
+
+For the integrated Windows SDK/launcher configuration, the parent CMake
+project discovers LLVM before creating the host targets so the SDK-selected
+C runtime library is inherited consistently by the native backend, launcher,
+raylib and host libraries. Standalone and legacy configurations retain their
+existing runtime selection. No linker mismatch suppression is used.
