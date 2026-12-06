@@ -1268,3 +1268,20 @@ option metadata and defaults. Direct preview/execution still uses the existing
 legacy backend; the Python runner and Boot session execution replacements are
 separate work. Named-user home expansion is not implemented in these Direct
 commands; use explicit paths. No default execution-mode change.
+
+## B8h-j-b1: native Direct runner preview and execution
+
+Backend-enabled launchers use `direct-runner-preview WORKSPACE RUNNER` and
+`direct-runner-launch WORKSPACE RUNNER SESSION_ROOT` for the existing Native
+runner Direct choice, accepting literal `--direct-arg=VALUE` and
+`--direct-help`. Preview emits the existing V1 argv transport with Windows
+CRT-compatible quoting. Execution preserves caller argv, presentation, live
+presentation paths, memory card and embedding validation; it sanitizes the
+runtime environment, owns the child, streams its output and returns the actual
+exit status. Each execution uses a fresh retained child log. This explicit
+caller-selected runner/library path is not canonical cache admission or a
+compiler supervisor. Boot session and Game runner still use the legacy
+execution path until their preparation options are migrated. Current-user
+home expansion for Direct defaults is shared with native replay; named-user
+expansion remains refused. The Python process used by the fixture is only a
+stand-in for the caller-selected executable, not a production dependency.

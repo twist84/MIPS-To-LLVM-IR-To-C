@@ -1,6 +1,14 @@
 #include "ps2_backend/direct.h"
 #include "ps2_backend/disc.h"
 #include "ps2_backend/layout.h"
+#include "ps2_backend/session.h"
+#include "ps2_backend/process.h"
+
+#include <charconv>
+#include <iomanip>
+#include <iostream>
+#include <set>
+#include <sstream>
 
 #include <algorithm>
 #include <span>
@@ -444,10 +452,158 @@ namespace ps2_backend
             return result + "END\n";
         }
 
+        struct s_runner_options
+        {
+            std::vector<std::string> arguments;
+            std::string aspect = "4:3", scale = "1", upscale = "0", deinterlace = "0";
+            std::filesystem::path aspect_file, deinterlace_file, memcard;
+            std::uint64_t parent_hwnd{};
+            bool help{};
+        };
+
+        s_runner_options parse_runner_options(std::span<const std::string> arguments, bool launch)
+        {
+            s_runner_options result;
+            std::set<std::string> seen;
+            std::size_t packed_size{};
+            for (std::size_t i = 0; i < arguments.size(); ++i)
+            {
+                const auto& arg = arguments[i];
+                if (arg.starts_with("--direct-arg="))
+                {
+                    const auto value = arg.substr(13);
+                    validate_argument(value);
+                    packed_size += packed_field(value).size();
+                    if (result.arguments.size() == 256u || packed_size > 8192u)
+                    {
+                        throw std::runtime_error("Direct arguments exceed launcher limits");
+                    }
+                    result.arguments.push_back(value);
+                    continue;
+                }
+                if (!seen.insert(arg).second)
+                {
+                    throw std::runtime_error("duplicate Direct runner option");
+                }
+                if (arg == "--direct-help")
+                {
+                    result.help = true;
+                    continue;
+                }
+                if (!launch || ++i >= arguments.size())
+                {
+                    throw std::runtime_error("invalid Direct runner option");
+                }
+                const auto& value = arguments[i];
+                validate_argument(value);
+                if (arg == "--aspect")
+                {
+                    result.aspect = value;
+                }
+                else if (arg == "--scale")
+                {
+                    result.scale = value;
+                }
+                else if (arg == "--texture-upscale")
+                {
+                    result.upscale = value;
+                }
+                else if (arg == "--deinterlace")
+                {
+                    result.deinterlace = value;
+                }
+                else if (arg == "--aspect-file")
+                {
+                    result.aspect_file = from_text(value);
+                }
+                else if (arg == "--deinterlace-file")
+                {
+                    result.deinterlace_file = from_text(value);
+                }
+                else if (arg == "--memcard")
+                {
+                    result.memcard = from_text(value);
+                }
+                else if (arg == "--parent-hwnd")
+                {
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result.parent_hwnd);
+                    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || result.parent_hwnd == 0)
+                    {
+                        throw std::runtime_error("invalid Direct parent HWND");
+                    }
+                }
+                else
+                {
+                    throw std::runtime_error("unknown Direct runner option");
+                }
+            }
+            if (result.help)
+            {
+                result.arguments = {"--help"};
+            }
+            if (result.parent_hwnd != 0 && (result.help ||
+                std::find(result.arguments.begin(), result.arguments.end(), "--gs-webgpu-window") == result.arguments.end()))
+            {
+                throw std::runtime_error("Direct embedding requires --gs-webgpu-window");
+            }
+            if (launch)
+            {
+                validate_presentation_options(result.aspect, result.scale, result.upscale, result.deinterlace);
+            }
+            return result;
+        }
+
+        std::filesystem::path resolve_runner(const std::filesystem::path& workspace,
+                                             const std::filesystem::path& runner)
+        {
+            if (runner.empty())
+            {
+                throw std::runtime_error("choose an existing native runner executable");
+            }
+            const auto expanded = expand_current_user_path(path_text(runner));
+            const auto executable = std::filesystem::canonical(workspace / expanded);
+            if (!std::filesystem::is_regular_file(executable))
+            {
+                throw std::runtime_error("choose an existing native runner executable");
+            }
+            return executable;
+        }
+
+        std::string quote_preview(std::string_view arg)
+        {
+            // subprocess.list2cmdline / Windows CRT-compatible preview. Actual
+            // process creation separately quotes the original literal argv.
+            const bool quoted = arg.empty() || arg.find_first_of(" \t") != arg.npos;
+            std::string result;
+            if (quoted)
+            {
+                result.push_back('"');
+            }
+            std::size_t slashes{};
+            for (const char ch : arg)
+            {
+                if (ch == '\\')
+                {
+                    ++slashes;
+                    continue;
+                }
+                result.append(ch == '"' ? slashes * 2 + 1 : slashes, '\\');
+                result.push_back(ch);
+                slashes = 0;
+            }
+            result.append(quoted ? slashes * 2 : slashes, '\\');
+            if (quoted)
+            {
+                result.push_back('"');
+            }
+            return result;
+        }
+
         t_json defaults_for(const std::filesystem::path& workspace,
-                            const std::filesystem::path& disc, std::string_view tool)
+                            const std::filesystem::path& raw_disc, std::string_view tool)
         {
             options_for(tool);
+            const auto disc = expand_current_user_path(path_text(raw_disc));
             auto work = std::filesystem::path("generated") / "<ELF_ID>" / "ee";
             auto session = std::filesystem::path("runtime") / "<ELF_ID>";
             std::filesystem::path elf;
@@ -551,6 +707,80 @@ namespace ps2_backend
             }
             return args;
         }
+    }
+
+    std::string direct_runner_preview(const std::filesystem::path& workspace,
+                                      const std::filesystem::path& runner,
+                                      std::span<const std::string> arguments)
+    {
+        const auto options = parse_runner_options(arguments, false);
+        std::string command = quote_preview(path_text(resolve_runner(workspace, runner)));
+        for (const auto& arg : options.arguments)
+        {
+            command += " " + quote_preview(arg);
+        }
+        return transport(std::vector<std::string>{command});
+    }
+
+    int direct_runner_launch(const std::filesystem::path& workspace,
+                             const std::filesystem::path& runner,
+                             const std::filesystem::path& session_root,
+                             std::span<const std::string> arguments)
+    {
+        const auto options = parse_runner_options(arguments, true);
+        const auto root = std::filesystem::canonical(workspace);
+        s_process_request request;
+        request.executable = resolve_runner(root, runner);
+        request.working_directory = root;
+        request.arguments = options.arguments;
+        request.environment = {{"EE_WEBGPU_ASPECT", options.aspect}, {"PS2_SCALE", options.scale},
+            {"PS2_TEXTURE_UPSCALE", options.upscale}, {"EE_WEBGPU_DEINTERLACE", options.deinterlace},
+            {"PS2_LAUNCHER_LIVE_PROGRESS", "1"}, {"PS2_NATIVE_LAUNCHER_PROGRESS", "1"}};
+        if (!options.aspect_file.empty())
+        {
+            request.environment["EE_WEBGPU_ASPECT_FILE"] = presentation_input_path(root, options.aspect_file, false);
+        }
+        if (!options.deinterlace_file.empty())
+        {
+            request.environment["EE_WEBGPU_DEINTERLACE_FILE"] = presentation_input_path(root, options.deinterlace_file, false);
+        }
+        if (!options.help && !options.memcard.empty())
+        {
+            request.environment["PS2_MEMCARD"] = presentation_input_path(root, options.memcard, true);
+        }
+        if (options.parent_hwnd != 0)
+        {
+            request.environment["PS2_GS_PARENT_HWND"] = std::to_string(options.parent_hwnd);
+        }
+        const auto parent = std::filesystem::canonical(root / session_root);
+        if (!std::filesystem::is_directory(parent))
+        {
+            throw std::runtime_error("Direct session root is not a directory");
+        }
+        for (unsigned i = 1; i <= 4096u; ++i)
+        {
+            const auto candidate = parent / ("direct-" + std::to_string(i));
+            if (std::filesystem::create_directory(candidate))
+            {
+                request.log = candidate / "runner.log";
+                break;
+            }
+        }
+        if (request.log.empty())
+        {
+            throw std::runtime_error("Direct session directory limit reached");
+        }
+        request.relay_output = true;
+        std::cout << "Native launcher: "
+                  << (options.parent_hwnd != 0 ? "embedded parent HWND=" + std::to_string(options.parent_hwnd) :
+                      "separate game window") << '\n'
+                  << "Native backend: Executing guest\n" << std::flush;
+        const auto result = supervise_process(request);
+        std::ostringstream status;
+        status << "Native launcher: supervisor exited " << result.exit_code << " (0x"
+               << std::uppercase << std::hex << std::setw(8) << std::setfill('0') << result.exit_code << ")\n";
+        std::cout << status.str() << std::flush;
+        return static_cast<int>(result.exit_code);
     }
 
     std::string direct_options_transport(std::string_view tool)

@@ -56,6 +56,8 @@ namespace
             "       ps2_backend_cli launcher-catalogue DISC DIRECTORY\n"
             "       ps2_backend_cli migrate-settings|launcher-import-settings WORKSPACE LEGACY_JSON\n"
             "       ps2_backend_cli direct-options TOOL | direct-defaults WORKSPACE DISC TOOL\n"
+            "       ps2_backend_cli direct-runner-preview WORKSPACE RUNNER [OPTIONS...]\n"
+            "       ps2_backend_cli direct-runner-launch WORKSPACE RUNNER SESSION_ROOT [OPTIONS...]\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
@@ -85,6 +87,7 @@ namespace
               (command == "supervise" && argc == 3) ||
               ((command == "migrate-settings" || command == "launcher-import-settings") && argc == 4) ||
               (command == "direct-options" && argc == 3) || (command == "direct-defaults" && argc == 5) ||
+              (command == "direct-runner-preview" && argc >= 4) || (command == "direct-runner-launch" && argc >= 5) ||
               (command == "projection-report" && argc >= 5) || (command == "partition" && argc >= 5) ||
               ((command == "toggle-fields" || command == "pad-script") && argc == 3)))
         {
@@ -105,6 +108,21 @@ namespace
                 {
                     std::cout << ps2_backend::settings_transport(values);
                 }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "direct-runner-preview" || command == "direct-runner-launch")
+            {
+                const bool launch = command == "direct-runner-launch";
+                std::vector<std::string> args;
+                for (int i = launch ? 5 : 4; i < argc; ++i)
+                {
+                    args.push_back(utf8_argument(argv[i]));
+                }
+                if (launch)
+                {
+                    return ps2_backend::direct_runner_launch(argv[2], argv[3], argv[4], args);
+                }
+                std::cout << ps2_backend::direct_runner_preview(argv[2], argv[3], args);
                 return std::cout ? 0 : 1;
             }
             if (command == "direct-options")

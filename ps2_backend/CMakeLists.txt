@@ -56,6 +56,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_layout_differential
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_layout.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_direct_runner
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_direct_runner.py" "$<TARGET_FILE:ps2_backend_cli>")
     add_test(NAME ps2_backend_settings_differential
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings.py" "$<TARGET_FILE:ps2_backend_cli>")

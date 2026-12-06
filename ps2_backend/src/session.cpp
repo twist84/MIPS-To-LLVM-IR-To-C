@@ -72,26 +72,7 @@ namespace ps2_backend
             {
                 throw std::runtime_error("required path is empty");
             }
-            auto path = from_utf8(raw);
-            if (raw.front() == '~')
-            {
-                if (raw.size() == 1)
-                {
-                    path = home_directory();
-                }
-                else if (raw[1] == '/'
-#ifdef _WIN32
-                    || raw[1] == '\\'
-#endif
-                )
-                {
-                    path = home_directory() / from_utf8(raw.substr(2));
-                }
-                else
-                {
-                    throw std::runtime_error("named-user home expansion is not supported");
-                }
-            }
+            auto path = expand_current_user_path(raw);
             if (!path.is_absolute())
             {
                 if (path.has_root_name() || path.has_root_directory())
@@ -179,6 +160,58 @@ namespace ps2_backend
                 plan.output_directories.push_back(path);
             }
         }
+    }
+
+    std::filesystem::path expand_current_user_path(std::string_view raw)
+    {
+        auto path = from_utf8(raw);
+        if (raw.front() == '~')
+        {
+            if (raw.size() == 1)
+            {
+                path = home_directory();
+            }
+            else if (raw[1] == '/'
+#ifdef _WIN32
+                || raw[1] == '\\'
+#endif
+            )
+            {
+                path = home_directory() / from_utf8(raw.substr(2));
+            }
+            else
+            {
+                throw std::runtime_error("named-user home expansion is not supported");
+            }
+        }
+        return path;
+    }
+
+    void validate_presentation_options(std::string_view aspect, std::string_view scale,
+                                       std::string_view texture_upscale, std::string_view deinterlace)
+    {
+        const auto in = [](std::string_view value, std::initializer_list<std::string_view> choices)
+        {
+            return std::find(choices.begin(), choices.end(), value) != choices.end();
+        };
+        if (!in(aspect, {"4:3", "16:9", "21:9", "32:9", "native", "1:1"}) ||
+            !in(scale, {"1", "2", "3", "4"}) || !in(texture_upscale, {"0", "2"}) ||
+            !in(deinterlace, {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}))
+        {
+            throw std::runtime_error("invalid native presentation settings");
+        }
+    }
+
+    std::string presentation_input_path(const std::filesystem::path& root,
+                                        const std::filesystem::path& path, bool card)
+    {
+        const auto resolved = resolve_path(root, utf8_path(path));
+        const auto digest = digest_regular_file(resolved);
+        if (card && digest.size != 8650752u)
+        {
+            throw std::runtime_error("memory card must be an 8650752-byte raw image");
+        }
+        return utf8_path(resolved);
     }
 
     s_unpatched_plan plan_unpatched_session(const s_session_request& request)
@@ -523,16 +556,7 @@ namespace ps2_backend
         {
             throw std::runtime_error("scheduled toggles require a selected patch");
         }
-        const auto in = [](std::string_view value, std::initializer_list<std::string_view> choices)
-        {
-            return std::find(choices.begin(), choices.end(), value) != choices.end();
-        };
-        if (!in(request.aspect, {"4:3", "16:9", "21:9", "32:9", "native", "1:1"}) ||
-            !in(request.scale, {"1", "2", "3", "4"}) || !in(request.texture_upscale, {"0", "2"}) ||
-            !in(request.deinterlace, {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}))
-        {
-            throw std::runtime_error("invalid native replay presentation settings");
-        }
+        validate_presentation_options(request.aspect, request.scale, request.texture_upscale, request.deinterlace);
         const auto root = std::filesystem::canonical(request.session.workspace);
         const auto dest = std::filesystem::absolute(session).lexically_normal();
         // The native supervisor owns the miss protocol. Reuse the
@@ -782,13 +806,7 @@ namespace ps2_backend
         {
             if (!path.empty())
             {
-                const auto resolved = resolve_path(root, utf8_path(path));
-                const auto digest = digest_regular_file(resolved);
-                if (card && digest.size != 8650752u)
-                {
-                    throw std::runtime_error("memory card must be an 8650752-byte raw image");
-                }
-                env[key] = utf8_path(resolved);
+                env[key] = presentation_input_path(root, path, card);
             }
         };
         if (!quick_probe && !matched)

@@ -9,6 +9,14 @@
 
 namespace ps2_backend
 {
+    // Shared current-user expansion and presentation validation for replay and
+    // caller-selected Direct runner sessions.
+    std::filesystem::path expand_current_user_path(std::string_view raw);
+    void validate_presentation_options(std::string_view aspect, std::string_view scale,
+                                       std::string_view texture_upscale, std::string_view deinterlace);
+    std::string presentation_input_path(const std::filesystem::path& root,
+                                        const std::filesystem::path& path, bool card);
+
     struct s_session_request
     {
         std::filesystem::path workspace, disc, bridge;

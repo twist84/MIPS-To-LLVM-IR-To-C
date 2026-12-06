@@ -9,6 +9,15 @@ namespace ps2_backend
     std::string direct_defaults_transport(const std::filesystem::path& workspace,
                                           const std::filesystem::path& disc,
                                           std::string_view tool);
+    // Explicit caller-selected runner only; these commands do not authenticate
+    // or admit a translation cache. No shell, Python driver or implicit compile.
+    std::string direct_runner_preview(const std::filesystem::path& workspace,
+                                      const std::filesystem::path& runner,
+                                      std::span<const std::string> arguments);
+    int direct_runner_launch(const std::filesystem::path& workspace,
+                             const std::filesystem::path& runner,
+                             const std::filesystem::path& session_root,
+                             std::span<const std::string> arguments);
     void migrate_direct_settings(const t_json& saved, t_options& values,
                                  const std::filesystem::path& workspace);
 }

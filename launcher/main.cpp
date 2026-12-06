@@ -1228,8 +1228,24 @@ namespace
 
         std::vector<std::string> direct_command_args(const char* action, bool help = false) const
         {
-            auto args = command(action);
-            args.insert(args.end(), {"--direct-tool", direct_tools[m_direct_tool], "--runner", m_runner});
+            std::vector<std::string> args;
+#ifdef MIPS_NATIVE_CATALOGUE_CLI
+            if (m_direct_tool == 2)
+            {
+                const bool launch = std::string_view(action) == "direct-launch";
+                args = {MIPS_NATIVE_CATALOGUE_CLI,
+                    launch ? "direct-runner-launch" : "direct-runner-preview", ".", m_runner};
+                if (launch)
+                {
+                    args.push_back(path_utf8(m_session_dir));
+                }
+            }
+            else
+#endif
+            {
+                args = command(action);
+                args.insert(args.end(), {"--direct-tool", direct_tools[m_direct_tool], "--runner", m_runner});
+            }
             if (help)
             {
                 args.push_back("--direct-help");

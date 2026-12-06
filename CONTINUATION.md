@@ -62,7 +62,8 @@ Latest implementation checkpoint: [PR comment 7458601520](https://github.com/twi
 | B8h-i-a: native legacy settings conversion | Standalone CI passed; LLVM pending |
 | B8h-i-b: Direct preferences and launcher adoption | Implemented, CI pending |
 | B8h-j-a: native Direct metadata/defaults | Implemented, CI pending |
-| B8h-j-b: Direct preview and execution | Next |
+| B8h-j-b1: Native runner Direct preview/execution | Implemented, CI pending |
+| B8h-j-b2: Boot session and Game runner preparation/execution | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 
@@ -150,3 +151,11 @@ The following commit adds Direct settings conversion, native metadata/defaults
 and launcher adoption. Validate both BACKEND and GPU suites on the new revision
 before marking settings complete. Continue with native Direct preview/execution,
 then remaining production integration and consolidated retail qualification.
+
+Direct settings/metadata batch: `89afafb`, backend run 47660044386,
+launcher run 47660044384. Linux standalone passed; remaining jobs were active
+when the next Direct runner batch was prepared. The Native runner Direct choice
+now uses the C++ CLI and process supervisor, including literal argv preview,
+validated presentation and memory card, fresh log and exit propagation. The
+next implementation work is native replacement of the two preparation-backed
+Direct choices, then remaining production integration and retail qualification.
