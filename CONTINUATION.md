@@ -27,8 +27,8 @@ checkpoint. Keep this file concise and refresh it at substantive handoffs.
 Last validated backend code commit: [`80209b5`](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/commit/80209b51909f66e4a70273f2c2725e6296439dda).
 Both standalone and both LLVM SDK jobs passed (7/7 generation fixtures per
 platform); [backend run 47664014884](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47664014884).
-The next CI-only change shards the LLVM integration; validate actual build
-and all four fixture jobs per platform, not just aggregate check names.
+The CI-only revision `92129ef` passed both LLVM builds, all eight fixture
+shards, both aggregate checks and both standalone jobs (run 47665895440).
 Baseline warm-cache LLVM jobs: Windows 12m30s; Linux 7m04s.
 
 Latest implementation batches (2026-12-06):
@@ -60,8 +60,9 @@ Latest implementation batches (2026-12-06):
   47663591480 initiated. Prior `e9ac67d` Linux LLVM passed, Windows superseded.
 - `80209b5`: repeated canonical diagnostic destinations, retained prior
   bytes and derived sidecar output publication; all four backend jobs passed.
-- Latest batch: LLVM CI build-once fixture matrix (four shards per OS);
-  new artifact transport and matrix timings pending.
+- `92129ef`: LLVM CI build-once fixture matrix (four shards per OS), all passed.
+- Latest batch: native read-only sibling table candidate index with
+  differential coverage; live batched append remains pending.
 
 Validate the latest code-bearing revision with actual BACKEND and GPU jobs.
 Do not interpret cancelled/skipped jobs or a documentation gate as validation.
@@ -91,7 +92,8 @@ See PR #205 comments for subsequent checkpoints.
 | B8h-j-b2c1: static IOP catalogue/imports and explicit bootstrap selection | Passed |
 | B8h-j-b2c2: runtime IOP evidence and Boot catalogue integration | Passed |
 | B8h-j-b2c3: repeated canonical diagnostic outputs and sidecars | Passed |
-| B8h-j-b2c4: sibling prefetch and launcher adoption | Next |
+| B8h-j-b2c4a: sibling table candidate index | Implemented, CI pending |
+| B8h-j-b2c4b: live batched append and launcher adoption | Next |
 | Production integration and retail qualification | Pending |
 | Native default and production Python removal | Pending |
 

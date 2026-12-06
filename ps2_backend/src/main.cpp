@@ -11,6 +11,7 @@
 #include "ps2_backend/settings.h"
 #include "ps2_backend/direct.h"
 #include "ps2_backend/iop_catalogue.h"
+#include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
 #include <stdexcept>
@@ -45,6 +46,7 @@ namespace
         const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
         constexpr const char* usage = "Usage: ps2_backend_cli resolve-boot [disc-directory]\n"
             "       ps2_backend_cli identity ELF\n"
+            "       ps2_backend_cli table-siblings ELF PC LIMIT\n"
             "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
             "       ps2_backend_cli iop-bootstrap ELF DISC NAME [NAME ...]\n"
             "       ps2_backend_cli iop-loadfile CATALOGUE_JSON FINAL_LOG SHA256\n"
@@ -76,6 +78,7 @@ namespace
             return 0;
         }
         if (!((command == "resolve-boot" && argc <= 3) ||
+              (command == "table-siblings" && argc == 5) ||
               (command == "iop-irx-imports" && argc == 3) ||
               (command == "iop-disc-catalogue" && argc == 4) ||
               (command == "iop-bootstrap" && argc >= 5) ||
@@ -118,6 +121,32 @@ namespace
                 {
                     std::cout << ps2_backend::settings_transport(values);
                 }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "table-siblings")
+            {
+                const auto parse = [](std::string_view text)
+                {
+                    std::uint32_t value{};
+                    int base = 10;
+                    if (text.starts_with("0x") || text.starts_with("0X"))
+                    {
+                        text.remove_prefix(2);
+                        base = 16;
+                    }
+                    const auto result = std::from_chars(text.data(), text.data() + text.size(), value, base);
+                    if (text.empty() || result.ec != std::errc{} || result.ptr != text.data() + text.size())
+                    {
+                        throw std::runtime_error("invalid table-sibling PC or limit");
+                    }
+                    return value;
+                };
+                const auto pc = parse(utf8_argument(argv[3]));
+                const auto limit = parse(utf8_argument(argv[4]));
+                const auto image = ps2_backend::read_elf_bytes(argv[2]);
+                const ps2_backend::c_sibling_tables tables(image);
+                std::cout << ps2_backend::t_json{{"pointer", tables.pointers(pc, limit)},
+                    {"guarded", tables.guarded(pc, limit)}}.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "iop-loadfile")

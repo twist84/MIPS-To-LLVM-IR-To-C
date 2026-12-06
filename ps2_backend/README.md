@@ -1397,3 +1397,13 @@ and the remaining four fixtures. The partition must cover every registered
 fixture exactly once. The original llvm-linux and llvm-windows checks now
 aggregate their platform build and all matrix results. Fail-fast is disabled;
 local all-fixture and single-fixture invocation remains available.
+
+### Guest-anchored sibling table candidates
+
+`table-siblings ELF PC LIMIT` exposes the native read-only candidate index
+for differential testing. It retains the legacy contiguous pointer-run
+ranking, neighbor order and guarded indexed JR sequence recognition. Native
+candidates additionally require an unambiguous, file-backed executable
+instruction, and guarded tables must have a single file-backed mapping.
+Candidates alone authorize neither translation nor execution. The live
+batched append and acknowledged replacement path remains the next step.
