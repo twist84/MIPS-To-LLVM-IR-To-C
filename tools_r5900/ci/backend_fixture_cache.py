@@ -51,7 +51,7 @@ def identity():
     # Source trees include all parent common headers and CMake helpers.
     # Pinned R5900 includes the headless audio dependency revision.
     sources = {name: git("rev-parse", "HEAD:" + name) for name in
-               ("CMakeLists.txt", "common", ".github/actions/setup-msvc",
+               ("CMakeLists.txt", "common", "tests_r5900", ".github/actions/setup-msvc",
                 ".github/actions/setup-cmake", ".github/workflows/native-ps2-backend.yml",
                 "tools_r5900/ci/backend_fixture_cache.py")}
     environment = {name: os.environ.get(name, "") for name in

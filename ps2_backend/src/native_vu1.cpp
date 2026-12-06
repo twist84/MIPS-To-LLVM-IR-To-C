@@ -2,6 +2,7 @@
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/file_lock.h"
 #include "ps2_backend/process.h"
+#include "ps2_backend/sha256.h"
 
 #include <algorithm>
 #include <fstream>
@@ -38,6 +39,14 @@ namespace ps2_backend
             return !relative.empty() && *relative.begin() != "..";
         }
 
+        std::string hash_bytes(std::string_view bytes)
+        {
+            c_sha256 hash;
+            hash.update(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()));
+            return hash.finish();
+        }
+
         std::string read_bytes(const std::filesystem::path& path, std::uint64_t maximum)
         {
             const auto digest = digest_regular_file(path);
@@ -46,6 +55,7 @@ namespace ps2_backend
             std::string bytes(static_cast<std::size_t>(digest.size), '\0');
             input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
             require(input && input.peek() == std::char_traits<char>::eof() &&
+                hash_bytes(bytes) == digest.sha256 &&
                 digest_regular_file(path).sha256 == digest.sha256, "VU1 input changed during read");
             return bytes;
         }
@@ -92,7 +102,7 @@ namespace ps2_backend
                     hash *= 1099511628211ull;
                 }
                 require(hash == std::stoull(match[2].str(), nullptr, 16), "VU1 capture filename hash differs");
-                rows.push_back({name, digest_regular_file(file.path()).sha256, pc});
+                rows.push_back({name, hash_bytes(bytes), pc});
                 require(rows.size() <= 65536u, "too many VU1 captures");
             }
             std::sort(rows.begin(), rows.end(), [](const auto& left, const auto& right)
@@ -202,9 +212,9 @@ namespace ps2_backend
         const auto staged = stage / "captures";
         const auto publish = stage / "static";
         const auto ir_dir = publish / "ir";
-        std::filesystem::create_directory(staged);
-        std::filesystem::create_directory(publish);
-        std::filesystem::create_directory(ir_dir);
+        require(std::filesystem::create_directory(staged) &&
+            std::filesystem::create_directory(publish) &&
+            std::filesystem::create_directory(ir_dir), "VU1 stage directory appeared");
         const auto version = run_tool(driver, stage, stage / "compiler-version.log", {"--version"});
         require(!version.timed_out && version.exit_code == 0, "VU1 compiler version failed");
         const auto compiler_version = read_bytes(stage / "compiler-version.log", 65536u);
@@ -276,7 +286,8 @@ namespace ps2_backend
             {"interpreter_only", interpreter_only}, {"table_sha256", digest_regular_file(table_object).sha256},
             {"table_ir_sha256", digest_regular_file(table).sha256},
             {"manifest_sha256", digest_regular_file(publish / "vu1-objects.cmake").sha256}};
-        write_bytes(publish / "vu1-static-receipt.json", receipt.dump(2) + "\n");
+        const auto receipt_bytes = receipt.dump(2) + "\n";
+        write_bytes(publish / "vu1-static-receipt.json", receipt_bytes);
         require(inspect(input) == inputs && inspect(staged) == inputs &&
             digest_regular_file(lifter).sha256 == lifter_hash &&
             std::filesystem::canonical(driver) == driver_file &&
@@ -293,6 +304,8 @@ namespace ps2_backend
                 digest_regular_file(ir_dir / ("program_" + std::to_string(i) + ".ll")).sha256 ==
                 json_text(row.at("ir_sha256")), "VU1 program artifacts changed");
         }
+        require(digest_regular_file(publish / "vu1-static-receipt.json").sha256 ==
+            hash_bytes(receipt_bytes), "VU1 static receipt changed");
         require(absent(dest), "VU1 static destination appeared during compilation");
         std::filesystem::rename(publish, dest);
         return receipt;
