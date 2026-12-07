@@ -2138,3 +2138,17 @@ about raw pixel equivalence or report dimensions. Hash every supplied file
 and recheck the complete set before returning. The timing reader now also
 reports historical aspect transitions, including 21:9 and 32:9. This is a
 runtime-format reader, not a general PPM decoder or archive validator.
+
+`ps2_backend_archive_cli runtime-archive ARCHIVE SHA256 FRESH_SCRATCH [FIRST_DISPATCH LAST_DISPATCH]`
+reads historical runtime ZIP observations through the optional libarchive
+executable. Supply the expected archive SHA-256 and an absent scratch
+path under an ordinary existing parent in a trusted, quiescent workspace.
+Requires the central directory; reads all regular payloads to completion
+including unselected entries, with existing portable path, duplicate,
+link, encryption, sparse-entry and expansion limits. Only the five fixed
+runtime evidence names are staged; scratch is removed on success and
+cleanup is attempted on failure. Required report/provenance/log and
+optional raw/display images use the shared timing/capture readers. No
+runtime execution, replay admission, arbitrary archive extraction or
+recovery policy changes. Historical ZIP only; 7z runtime observations
+are not supported. Decoder resource use is not a hard sandbox.

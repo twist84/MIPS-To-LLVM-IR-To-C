@@ -90,6 +90,9 @@ if(MIPS_BUILD_PS2_BACKEND_ARCHIVE)
         add_test(NAME ps2_backend_archive
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_archive.py" "$<TARGET_FILE:ps2_backend_archive_cli>")
+        add_test(NAME ps2_backend_runtime_archive
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_archive.py" "$<TARGET_FILE:ps2_backend_archive_cli>")
     endif()
 endif()
 

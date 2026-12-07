@@ -108,3 +108,9 @@ raw report consistency, optional independent display capture and aspect
 markers (including ultrawide). Python differential/refusal fixtures.
 CI pending. Next R4.3 archive-based runtime observation via the existing
 optional libarchive target, without weakening recovery archive rules.
+
+R4.2 accepted at 861a8f2 (47897525848), all 15 BACKEND jobs passed.
+R4.3 runtime-archive uses optional libarchive ZIP central-directory
+reader, full entry reads, fixed evidence staging and shared capture
+analysis with expected archive digest. Independent ZIP differential and
+refusal fixtures. CI pending. Next R4.4 EE PC profile/owner attribution.

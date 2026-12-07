@@ -511,3 +511,26 @@ missing captures, binary whitespace pixels, malformed/overflowing headers,
 report mismatches, and unchanged files. No general PPM decoding, archive
 integrity, matched execution or presentation equivalence claim. CI pending.
 Next R4.3 runtime archive reader; retain existing recovery archive scope.
+
+## R4.3 — historical runtime archive observations
+
+R4.2 accepted at 861a8f2 ([47897525848](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47897525848)), all 15 BACKEND jobs passed.
+
+`ps2_backend_archive_cli runtime-archive ARCHIVE SHA256 FRESH_SCRATCH [FIRST_DISPATCH LAST_DISPATCH]`
+uses the existing optional libarchive target and ZIP seekable reader.
+Require expected full archive digest and central directory; read all
+entries to completion (including ignored members) for decoder/CRC checks.
+Reuse portable path/collision validation and existing 256 MiB per-file,
+16 GiB total expansion and 262144-entry bounds. Reject linked, encrypted,
+sparse or unsupported entries. Only the exact five root-level evidence
+members are staged into a fresh caller-selected scratch directory; no
+arbitrary extraction. Require first-boot.json, replay-provenance.json and
+boot.log; raw and display PPMs are optional. Bind staged evidence hashes
+to the archive bytes read, reuse shared runtime-capture analysis, recheck
+archive digest, remove scratch on success and attempt cleanup on failure.
+Trusted quiescent workspace only; decoder limits are not a time/memory
+sandbox. No changes to recovery reader/writer, admission or launcher.
+Independent Python ZIP fixtures cover optional members, corrupt ignored
+payload, duplicates, links, traversal, missing evidence, digest and
+scratch refusals. Historical ZIP only; 7z runtime archive support is not
+introduced. CI pending. Next R4.4 EE PC profile/owner attribution.
