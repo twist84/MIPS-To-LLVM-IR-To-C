@@ -9,6 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools_r5900"))
 import patch_cache_store as reference
+from audit_c23_inventory import discover
 
 
 def main():
@@ -28,6 +29,54 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="native-inventory-") as temp:
         root = Path(temp).resolve()
+        artifacts = root / "artifacts"
+        artifacts.mkdir()
+        (artifacts / "nested").mkdir()
+        (artifacts / "nested" / "module.ll").write_bytes(b"fixture")
+        (artifacts / "a.bc").write_bytes(b"bitcode")
+        (artifacts / "metadata.json").write_bytes(b"{}")
+        (artifacts / "empty").touch()
+        before = {p.relative_to(artifacts).as_posix(): p.read_bytes()
+                  for p in artifacts.rglob("*") if p.is_file()}
+
+        def artifact_inventory(mode, folder=artifacts, ok=True):
+            run = subprocess.run([str(cli), "artifact-inventory", str(folder), mode],
+                                 capture_output=True, encoding="utf-8", errors="replace")
+            assert run.returncode == (0 if ok else 1), run
+            if not ok:
+                assert not run.stdout, run
+                return None
+            result = json.loads(run.stdout)
+            assert result["schema"] == "ps2-artifact-inventory-v1"
+            assert result["mode"] == mode and not result["runtime_launch_allowed"]
+            assert result["file_count"] == len(result["files"])
+            assert result["total_bytes"] == sum(row["size_bytes"] for row in result["files"].values())
+            return result["files"]
+
+        expected_all = {name: {"sha256": hashlib.sha256(data).hexdigest(),
+                               "size_bytes": len(data)} for name, data in before.items()}
+        assert artifact_inventory("all") == expected_all
+        # Compare recursive IR discovery with the independent Python audit.
+        expected_ir = {relative: {"sha256": sha, "size_bytes": size}
+                       for (_, relative), (_, sha, size) in discover({"fixture": artifacts}).items()}
+        assert artifact_inventory("ir") == expected_ir
+        artifact_inventory("invalid", ok=False)
+        empty = root / "empty-artifacts"
+        empty.mkdir()
+        artifact_inventory("all", empty, ok=False)
+        artifact_inventory("ir", empty, ok=False)
+        artifact_inventory("all", artifacts / "a.bc", ok=False)
+        link = artifacts / "ignored-link"
+        try:
+            link.symlink_to(artifacts / "a.bc")
+        except OSError:
+            pass
+        else:
+            artifact_inventory("all", ok=False)
+            artifact_inventory("ir", ok=False)
+            link.unlink()
+        assert {p.relative_to(artifacts).as_posix(): p.read_bytes()
+                for p in artifacts.rglob("*") if p.is_file()} == before
         game = root / "generated" / "patches" / "TEST"
         expected = root / "expected.json"
         for kind, suffix, manifest in (("ir", ".ll", "ee_functions.json"),

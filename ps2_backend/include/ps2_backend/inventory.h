@@ -136,6 +136,11 @@ namespace ps2_backend
         std::unique_ptr<s_impl> m_impl;
     };
 
+    // Read-only artifact inventory for an explicit ordinary directory.
+    // IR mode selects .ll and .bc files; all mode includes every regular file.
+    // This observes bytes only and never grants cache or execution admission.
+    t_json inspect_artifact_inventory(const std::filesystem::path& directory, bool ir_only);
+
     t_json read_manifest(const std::filesystem::path& path);
     bool valid_sha256(std::string_view value);
 

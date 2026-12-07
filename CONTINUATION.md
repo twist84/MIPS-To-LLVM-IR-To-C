@@ -171,3 +171,13 @@ ordinary-path digests and existing native emitter fixture. No object
 emission, retargeting, cache changes or runtime admission. Keep historical
 verify_ir.py unchanged for independent emission, C23 and provenance.
 R4 VU0 acceptance still requires corrected CI. R5.1 CI pending.
+
+R4 accepted: corrected VU0 comparison at adccef9 (47924055329), all 15
+BACKEND jobs passed. R4 includes timing, PPM/capture, archive, individual
+and paired EE PC, worker, M2 dispatch, EE instruction and VU0 trace tools.
+Retain historical experiment authentication, independent trace oracles,
+provenance, and cycle/retail qualification responsibilities. Diagnostic
+migrations do not establish runtime speedups. R5.1 at 5935054 now in CI.
+R5.2 independent artifact-inventory all|ir uses existing ordinary-path and
+parallel digest checks, recursive inventory and exact closing rechecks.
+Keep C23 audit/build orchestration independent. CI pending.

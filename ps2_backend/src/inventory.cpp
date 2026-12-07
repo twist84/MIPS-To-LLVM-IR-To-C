@@ -8,6 +8,8 @@
 #include <array>
 #include <fstream>
 #include <limits>
+#include <iterator>
+#include <utility>
 #include <set>
 #include <stdexcept>
 #ifdef _WIN32
@@ -200,6 +202,77 @@ namespace ps2_backend
             ordinary_directory(game);
             return game;
         }
+    }
+
+    t_json inspect_artifact_inventory(const std::filesystem::path& directory, bool ir_only)
+    {
+        constexpr std::size_t max_entries = 100000;
+        constexpr std::uint64_t max_total_bytes = 64ull * 1024u * 1024u * 1024u;
+        const auto root = std::filesystem::absolute(directory).lexically_normal();
+        const auto enumerate = [&]()
+        {
+            ordinary_directory(root);
+            std::map<std::string, std::filesystem::path> files;
+            std::size_t entries{};
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
+            {
+                require(++entries <= max_entries, "artifact inventory entry limit exceeded");
+                const auto& path = entry.path();
+                const auto relative = path.lexically_relative(root);
+                const auto utf8 = relative.generic_u8string();
+                require(!utf8.empty() && utf8.size() <= 4096 &&
+                    std::distance(relative.begin(), relative.end()) <= 32,
+                    "artifact inventory path limit exceeded");
+                require(!redirected(path), "redirected artifact inventory entry");
+                if (entry.is_directory())
+                {
+                    ordinary_directory(path);
+                    continue;
+                }
+                ordinary_file(path);
+                if (ir_only && path.extension() != ".ll" && path.extension() != ".bc")
+                {
+                    continue;
+                }
+                const std::string name(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+                require(files.emplace(name, path).second, "duplicate artifact inventory path");
+            }
+            require(!files.empty(), "empty artifact inventory");
+            return files;
+        };
+        const auto files = enumerate();
+        std::vector<std::filesystem::path> paths;
+        paths.reserve(files.size());
+        std::uint64_t planned{};
+        for (const auto& [name, path] : files)
+        {
+            (void)name;
+            const auto size = std::filesystem::file_size(path);
+            require(size <= max_total_bytes - planned, "artifact inventory byte limit exceeded");
+            planned += size;
+            paths.push_back(path);
+        }
+        const auto digests = digest_regular_files(paths);
+        require(enumerate() == files, "artifact inventory changed");
+        const auto closing = digest_regular_files(paths);
+        t_json rows = t_json::object();
+        std::uint64_t total{};
+        std::size_t index{};
+        for (const auto& [name, path] : files)
+        {
+            (void)path;
+            const auto& digest = digests[index];
+            require(digest.size == closing[index].size && digest.sha256 == closing[index].sha256,
+                "artifact inventory bytes changed");
+            require(digest.size <= max_total_bytes - total, "artifact inventory byte limit exceeded");
+            total += digest.size;
+            rows[name] = {{"sha256", digest.sha256}, {"size_bytes", digest.size}};
+            ++index;
+        }
+        require(enumerate() == files, "artifact inventory changed");
+        return {{"schema", "ps2-artifact-inventory-v1"}, {"mode", ir_only ? "ir" : "all"},
+            {"file_count", files.size()}, {"total_bytes", total}, {"files", std::move(rows)},
+            {"runtime_launch_allowed", false}};
     }
 
     bool valid_sha256(std::string_view value)

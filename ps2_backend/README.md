@@ -2226,3 +2226,11 @@ internal globbing. Maximum 100,000 modules, 64 MiB each, 16 GiB total.
 Reports SDK version, exact module sizes and SHA-256, and aggregate counts
 only after all modules and closing checks pass. No cache or admission
 changes; the legacy Python verifier remains an independent reference.
+
+`ps2_backend_cli artifact-inventory DIRECTORY all|ir` reports recursive
+regular-file SHA-256/size inventories for explicit developer inputs. IR
+mode selects .ll/.bc; all mode includes empty files. Reject redirected or
+special entries even when not selected. Limit 100,000 entries, 32 path
+components, 4096 UTF-8 path bytes, and 64 GiB of selected input. Recheck
+inventory and exact digests. No writes, compiler provenance or runtime
+admission; use a quiescent ordinary tree, redirect stdout outside it.

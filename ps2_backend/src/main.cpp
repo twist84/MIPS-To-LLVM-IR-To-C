@@ -103,6 +103,7 @@ namespace
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
             "       ps2_backend_cli plan-ir-backup|verify-ir-backup DIRECTORY\n"
             "       ps2_backend_cli create-ir-backup|stage-ir-backup SOURCE FRESH_DIRECTORY\n"
+            "       ps2_backend_cli artifact-inventory DIRECTORY all|ir\n"
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
             "       ps2_backend_cli verify-matched GENERATION\n"
             "       ps2_backend_cli source-fingerprints ELF RECOMP SOURCE TOOLS CERTIFICATES\n"
@@ -163,6 +164,7 @@ namespace
               ((command == "catalogue" || command == "launcher-catalogue") && argc == 4) ||
               ((command == "plan-ir-backup" || command == "verify-ir-backup") && argc == 3) ||
               ((command == "create-ir-backup" || command == "stage-ir-backup") && argc == 4) ||
+              (command == "artifact-inventory" && argc == 4) ||
               (command == "verify-inventory" && argc == 4) ||
               (command == "verify-matched" && argc == 3) ||
               (command == "source-fingerprints" && argc == 7) ||
@@ -666,6 +668,16 @@ namespace
             {
                 std::cout << ps2_backend::matched_inventory_json(
                     ps2_backend::verify_matched_generation(argv[2])) << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "artifact-inventory")
+            {
+                const auto mode = utf8_argument(argv[3]);
+                if (mode != "all" && mode != "ir")
+                {
+                    throw std::runtime_error("expected artifact inventory mode all or ir");
+                }
+                std::cout << ps2_backend::inspect_artifact_inventory(argv[2], mode == "ir").dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "verify-inventory")

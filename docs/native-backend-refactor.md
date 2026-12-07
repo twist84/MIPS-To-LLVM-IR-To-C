@@ -684,3 +684,30 @@ bitcode, recursive inventory, admission, object receipt or production
 cache changes. Require an ordinary quiescent input path. Extend the existing
 native emit CI fixture with valid modules, exact hashes, empty inventory,
 parse/verification failures and input immutability. CI pending.
+
+## R4 acceptance
+
+Corrected VU0 at adccef9 ([47924055329](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47924055329)) passed all 15 BACKEND jobs. R4.1–R4.6 accepted within
+the implemented diagnostic scope. Timing and sampled throughput are not
+hardware cycle estimates; PPM and archive observations are not rendering
+parity or recovery authority; PC/worker/dispatch accounting is not matched
+experiment authentication; EE trace alignment is cycle-neutral and VU0
+comparison is evidence-only, not independent program or hardware proof.
+Retain Python differential references, PCSX2 validation, experiment
+provenance and matched replay checks. No runtime performance improvement
+claimed from diagnostic migration.
+
+## R5.2 — Native artifact inventory
+
+`artifact-inventory DIRECTORY all|ir` reuses ordinary directory/file
+checks and parallel exact-byte digests for explicit recursive developer
+inventories. All mode includes every regular file; ir mode selects .ll
+and .bc, as in audit_c23_inventory.discover. Refuse links/reparse points,
+special entries, empty selections and excessive inventory sizes (100,000
+entries, 32 components, 4096 UTF-8 path bytes, 64 GiB selected bytes).
+Hash and re-enumerate with closing digest checks. Output relative generic
+paths, SHA-256, sizes and totals; does not authorize admission or verify
+compiler or source provenance. Require trusted quiescent input; do not
+write output inside the inventory. Compare IR selection and hashes against
+unchanged independent Python audit. No conversion, compiler invocation,
+cleanup, or legacy wrapper removal. R5.2 CI pending.
