@@ -140,3 +140,38 @@ intentionally refused. Directory staging from R1.3 remains available.
 Combined CI pending. Next: verify ZIP and independent solid LZMA2 fixture
 coverage on Windows/Linux, then native archive writing and round-trip
 verification. Retain old archive tools until full parity is qualified.
+
+## R1.5 — native archive creation and compression
+
+R1.1–R1.4 passed all 15 BACKEND jobs at 4faf9c1
+([47860488343](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47860488343)).
+The Windows/Linux standalone tests required independent solid 7-Zip/LZMA2
+fixtures. Native writing uses the same optional libarchive dependency.
+
+```
+ps2_backend_archive_cli create-ir-archive BACKUP zip 3 FRESH_DIRECTORY
+ps2_backend_archive_cli create-ir-archive BACKUP 7z 1 FRESH_DIRECTORY
+```
+
+The input is an already verified unpacked IR-only backup. ZIP uses
+deflate; 7z uses LZMA2; explicit compression level 1–9. Apply the same
+portable filename/collision and expanded-size rules as the reader.
+Require an existing ordinary parent outside the source and an absent
+output directory. Write a private pending archive, extract it using the
+bounded native reader into a fresh verification subdirectory, compare
+the complete inventory and original receipt bytes by SHA-256, reverify
+the source, remove verification files, then rename and hash the final
+backup.zip or backup.7z. Emit ps2-ir-archive-v1 JSON with archive digest,
+size, compression level, receipt digest and expanded file count/bytes
+on stdout. The count includes the receipt. The caller can retain that
+report separately. No source deletion, replacement or active-cache
+publication. Requires temporary disk space for round-trip verification;
+compression ratio/performance and byte-for-byte equivalence with 7-Zip
+are not promised. No power-loss durability claim.
+
+Tests independently read native ZIP output with Python zipfile and native
+7z output with 7-Zip, check exact contents, native round-trip, output
+refusals, invalid format/level and corrupted source. The archive package
+is optional; no extra runtime dependency for the launcher. Combined CI
+pending. Next: integrate verified backup inputs with existing known-IR
+recovery, preserving all source and generation admission checks.

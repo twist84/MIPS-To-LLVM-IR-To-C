@@ -76,6 +76,57 @@ def main():
         assert not refused.exists()
         assert not (root / "escaped.ll").exists()
 
+        # Create archives from an unpacked verified tree. Independent readers
+        # check native writer output, not just our own staging implementation.
+        source = root / "input"
+        source.mkdir()
+        for name, value in files.items():
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value)
+
+        def create(fmt, level, dest, ok=True):
+            result = subprocess.run([str(CLI), "create-ir-archive", str(source),
+                                     fmt, str(level), str(dest)],
+                                    capture_output=True, encoding="utf-8", timeout=120)
+            assert (result.returncode == 0) == ok, result
+            if not ok:
+                assert not result.stdout, result
+                return None
+            report = json.loads(result.stdout)
+            archive = dest / ("backup." + fmt)
+            assert report["schema"] == "ps2-ir-archive-v1"
+            assert report["round_trip_verified"] is True
+            assert report["archive"] == archive.name
+            assert report["format"] == fmt and report["compression_level"] == level
+            assert report["sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
+            assert report["size"] == archive.stat().st_size
+            assert report["inventory_sha256"] == hashlib.sha256(receipt).hexdigest()
+            assert report["files"] == len(files)
+            assert report["expanded_bytes"] == sum(map(len, files.values()))
+            assert list(dest.iterdir()) == [archive]
+            assert {p.relative_to(source).as_posix(): p.read_bytes()
+                    for p in source.rglob("*") if p.is_file()} == files
+            invoke(archive, root / ("native-" + fmt + "-out"), sha=report["sha256"])
+            return archive
+
+        native_zip = create("zip", 3, root / "native-zip")
+        with zipfile.ZipFile(native_zip) as archive:
+            assert archive.testzip() is None
+            assert set(archive.namelist()) == set(files)
+            assert {name: archive.read(name) for name in files} == files
+        native_7z = create("7z", 1, root / "native-7z")
+        create("zip", 3, root / "native-zip", False)
+        create("zip", 3, source / "nested", False)
+        assert not (source / "nested").exists()
+        create("zip", 0, refused, False)
+        create("zip", 10, refused, False)
+        create("tar", 3, refused, False)
+        (source / "ir/00001000.ll").write_bytes(b"corrupt")
+        create("7z", 1, refused, False)
+        (source / "ir/00001000.ll").write_bytes(data["ir/00001000.ll"])
+        assert not refused.exists()
+
         # An independent solid LZMA2 archive is required in CI.
         seven_zip = next((shutil.which(name) for name in ("7z", "7zz", "7za")
                           if shutil.which(name)), None)
@@ -84,12 +135,14 @@ def main():
             if candidate.is_file():
                 seven_zip = str(candidate)
         if seven_zip:
-            source = root / "input"
-            source.mkdir()
-            for name, value in files.items():
-                path = source / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(value)
+            subprocess.run([seven_zip, "t", str(native_7z)], check=True,
+                           capture_output=True, timeout=120)
+            external = root / "external-7z"
+            external.mkdir()
+            subprocess.run([seven_zip, "x", "-y", "-o" + str(external), str(native_7z)],
+                           check=True, capture_output=True, timeout=120)
+            assert {p.relative_to(external).as_posix(): p.read_bytes()
+                    for p in external.rglob("*") if p.is_file()} == files
             archive = root / "legacy.7z"
             subprocess.run([seven_zip, "a", "-t7z", "-m0=LZMA2", "-ms=on", "-y",
                             str(archive), "*"], cwd=source, check=True, capture_output=True, timeout=120)
@@ -97,7 +150,7 @@ def main():
         else:
             assert os.environ.get("PS2_REQUIRE_7ZIP_FIXTURE") != "1", "7-Zip fixture producer missing"
             print("7-Zip fixture skipped; ZIP fixtures passed")
-        print("Native archive staging fixtures passed")
+        print("Native archive creation and staging fixtures passed")
 
 
 if __name__ == "__main__":

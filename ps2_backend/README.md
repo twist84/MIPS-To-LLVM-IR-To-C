@@ -2018,3 +2018,11 @@ only bounded portable recovery paths, and does not admit or restore a
 cache. See the [refactor roadmap](../docs/native-backend-refactor.md) for
 limits and build instructions. The default launcher/emitter builds are
 unchanged.
+
+`ps2_backend_archive_cli create-ir-archive BACKUP zip|7z LEVEL FRESH_DIRECTORY`
+writes a ZIP/deflate or 7z/LZMA2 archive from a verified unpacked recovery
+backup (level 1–9). It verifies the resulting archive by extraction and
+complete inventory comparison before publishing it inside a fresh external
+directory. Source files are retained. The stdout report contains the archive
+SHA-256 and size; preserve it separately for later staging. No cache restore
+or automatic source cleanup is performed.

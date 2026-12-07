@@ -228,27 +228,183 @@ namespace
         }
     }
 
+    struct s_writer_deleter
+    {
+        void operator()(struct archive* writer) const
+        {
+            (void)archive_write_free(writer);
+        }
+    };
+
+    struct s_entry_deleter
+    {
+        void operator()(struct archive_entry* entry) const
+        {
+            archive_entry_free(entry);
+        }
+    };
+
+    void write_archive(const std::filesystem::path& output, const std::filesystem::path& source,
+        const std::map<std::string, ps2_backend::s_file_digest>& files,
+        std::string_view format, const std::string& level)
+    {
+        std::unique_ptr<struct archive, s_writer_deleter> writer(archive_write_new());
+        require(static_cast<bool>(writer), "cannot allocate archive writer");
+        const bool seven_zip = format == "7z";
+        check_archive(seven_zip ? archive_write_set_format_7zip(writer.get()) :
+            archive_write_set_format_zip(writer.get()), writer.get());
+        check_archive(archive_write_set_format_option(writer.get(), nullptr,
+            "compression", seven_zip ? "lzma2" : "deflate"), writer.get());
+        check_archive(archive_write_set_format_option(writer.get(), nullptr,
+            "compression-level", level.c_str()), writer.get());
+        check_archive(archive_write_set_bytes_per_block(writer.get(), 0), writer.get());
+#ifdef _WIN32
+        check_archive(archive_write_open_filename_w(writer.get(), output.c_str()), writer.get());
+#else
+        check_archive(archive_write_open_filename(writer.get(), output.c_str()), writer.get());
+#endif
+        std::array<char, 65536> buffer{};
+        for (const auto& [name, digest] : files)
+        {
+            std::unique_ptr<struct archive_entry, s_entry_deleter> entry(archive_entry_new());
+            require(static_cast<bool>(entry), "cannot allocate archive entry");
+            archive_entry_set_pathname(entry.get(), name.c_str());
+            archive_entry_set_filetype(entry.get(), AE_IFREG);
+            archive_entry_set_perm(entry.get(), 0644);
+            archive_entry_set_size(entry.get(), static_cast<la_int64_t>(digest.size));
+            archive_entry_set_mtime(entry.get(), 315532800, 0);
+            check_archive(archive_write_header(writer.get(), entry.get()), writer.get());
+
+            const auto path = source / std::filesystem::path(name);
+            const auto before = ps2_backend::digest_regular_file(path);
+            require(before.sha256 == digest.sha256 && before.size == digest.size,
+                "archive source file changed");
+            std::ifstream stream(path, std::ios::binary);
+            require(static_cast<bool>(stream), "cannot read archive source");
+            std::uint64_t remaining = digest.size;
+            for (; remaining != 0;)
+            {
+                const auto count = static_cast<std::size_t>(
+                    remaining < buffer.size() ? remaining : buffer.size());
+                stream.read(buffer.data(), static_cast<std::streamsize>(count));
+                require(static_cast<bool>(stream), "archive source read failed");
+                const auto written = archive_write_data(writer.get(), buffer.data(), count);
+                require(written >= 0 && static_cast<std::uint64_t>(written) == count,
+                    "archive payload write failed");
+                remaining -= count;
+            }
+            require(stream.peek() == std::char_traits<char>::eof() && !stream.bad(),
+                "archive source size changed");
+            check_archive(archive_write_finish_entry(writer.get()), writer.get());
+        }
+        check_archive(archive_write_close(writer.get()), writer.get());
+    }
+
+    ps2_backend::t_json create_archive(const std::filesystem::path& raw_source,
+        std::string_view format, const std::string& level,
+        const std::filesystem::path& raw_destination)
+    {
+        require(format == "7z" || format == "zip", "unsupported archive format");
+        require(level.size() == 1 && level[0] >= '1' && level[0] <= '9',
+            "archive compression level must be 1-9");
+        const auto source = std::filesystem::absolute(raw_source).lexically_normal();
+        const auto destination = std::filesystem::absolute(raw_destination).lexically_normal();
+        ps2_backend::require_fresh_ir_backup_directory(destination);
+        const auto relative = destination.parent_path().lexically_relative(source);
+        require(relative.empty() || *relative.begin() == "..",
+            "archive destination must be outside the source");
+
+        const auto receipt = source / "backup-inventory.json";
+        const auto receipt_digest = ps2_backend::digest_regular_file(receipt);
+        const auto inventory = ps2_backend::verify_ir_backup(source);
+        std::map<std::string, s_path_record> seen;
+        std::map<std::string, ps2_backend::s_file_digest> files;
+        std::uint64_t total = 0;
+        const auto add = [&](const std::string& name, const ps2_backend::s_file_digest& digest)
+        {
+            (void)register_path(name, false, seen);
+            require(digest.size <= max_file && digest.size <= max_total - total,
+                "archive expansion limit");
+            total += digest.size;
+            require(files.emplace(name, digest).second && files.size() <= max_entries,
+                "duplicate or excessive archive files");
+        };
+        add("backup-inventory.json", receipt_digest);
+        for (const auto& [name, record] : ps2_backend::json_object(inventory.at("files")))
+        {
+            add(name, {ps2_backend::json_text(record.at("sha256")),
+                ps2_backend::json_unsigned(record.at("size"))});
+        }
+        require(std::filesystem::create_directory(destination), "archive destination appeared");
+        try
+        {
+            const auto pending = destination / "backup.pending";
+            const auto verification = destination / "verification";
+            const auto name = format == "7z" ? "backup.7z" : "backup.zip";
+            const auto output = destination / name;
+            write_archive(pending, source, files, format, level);
+            const auto digest = ps2_backend::digest_regular_file(pending);
+            require(stage_archive(pending, digest.sha256, verification) == inventory &&
+                ps2_backend::digest_regular_file(verification / "backup-inventory.json").sha256 ==
+                    receipt_digest.sha256, "archive round-trip inventory differs");
+            require(ps2_backend::verify_ir_backup(source) == inventory &&
+                ps2_backend::digest_regular_file(receipt).sha256 == receipt_digest.sha256,
+                "archive source changed during creation");
+            std::filesystem::remove_all(verification);
+            require(!std::filesystem::exists(verification), "archive verification cleanup failed");
+            require(!std::filesystem::exists(output) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(output)),
+                "archive output appeared");
+            std::filesystem::rename(pending, output);
+            const auto final_digest = ps2_backend::digest_regular_file(output);
+            require(final_digest.sha256 == digest.sha256 && final_digest.size == digest.size,
+                "published archive differs");
+            return {{"schema", "ps2-ir-archive-v1"}, {"archive", name},
+                {"format", format}, {"compression_level", level[0] - '0'},
+                {"sha256", final_digest.sha256}, {"size", final_digest.size},
+                {"inventory_sha256", receipt_digest.sha256},
+                {"files", files.size()}, {"expanded_bytes", total},
+                {"round_trip_verified", true}};
+        }
+        catch (...)
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(destination, ignored);
+            throw;
+        }
+    }
+
     template<typename Char>
     int run(int argc, Char** argv)
     {
         try
         {
             const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
+            constexpr auto usage =
+                "Usage: ps2_backend_archive_cli stage-ir-archive ARCHIVE SHA256 FRESH_DIRECTORY\n"
+                "       ps2_backend_archive_cli create-ir-archive BACKUP zip|7z LEVEL FRESH_DIRECTORY\n";
+            const auto ascii = [](const Char* arg)
+            {
+                const auto text = std::filesystem::path(arg).generic_u8string();
+                return std::string(text.begin(), text.end());
+            };
             if (command == "--help")
             {
-                std::cout << "Usage: ps2_backend_archive_cli stage-ir-archive ARCHIVE SHA256 FRESH_DIRECTORY\n"
-                    << archive_version_string() << '\n';
+                std::cout << usage << archive_version_string() << '\n';
                 return 0;
             }
-            if (argc != 5 || command != "stage-ir-archive")
+            if (argc == 5 && command == "stage-ir-archive")
             {
-                std::cerr << "Usage: ps2_backend_archive_cli stage-ir-archive ARCHIVE SHA256 FRESH_DIRECTORY\n";
-                return 2;
+                std::cout << stage_archive(argv[2], ascii(argv[3]), argv[4]).dump() << '\n';
+                return std::cout ? 0 : 1;
             }
-            const auto sha = std::filesystem::path(argv[3]).generic_u8string();
-            const std::string expected(sha.begin(), sha.end());
-            std::cout << stage_archive(argv[2], expected, argv[4]).dump() << '\n';
-            return std::cout ? 0 : 1;
+            if (argc == 6 && command == "create-ir-archive")
+            {
+                std::cout << create_archive(argv[2], ascii(argv[3]), ascii(argv[4]), argv[5]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            std::cerr << usage;
+            return 2;
         }
         catch (const std::exception& error)
         {

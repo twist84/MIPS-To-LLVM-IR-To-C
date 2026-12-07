@@ -7,17 +7,15 @@ Read [AGENTS.md](AGENTS.md), [refactor roadmap](docs/native-backend-refactor.md)
 Previous migration PR #205 was squash-merged; see its validation record and
 [historical handoff](docs/native-backend-migration-history.md).
 
-R1.1/R1.2 accepted: all 15 BACKEND jobs passed at d060242 (47857407636).
-R1.3 adds non-destructive creation from displaced legacy trees and staging
-of unpacked verified backups into fresh sibling/external directories. All
-source bytes and native payloads stay in place; only recovery files are copied.
-The existing legacy inventory schema, full content digests, final source and
-destination verification and ordinary-path guards remain mandatory. R1.3 CI
-pending at the start of the next increment. Maintainer explicitly approved
-an archive library. R1.4 adds an optional isolated libarchive CLI for ZIP
-and 7z/LZMA2 verified recovery staging. Standalone BACKEND CI enables the
-feature and uses independent ZIP/7-Zip fixtures. Production launcher and
-LLVM emitter builds remain unchanged. Next validate CI, then implement
-native archive creation and inspect known-IR recovery admission.
-No user cache modifications, submodule changes, or merge without approval.
-Retain Python provenance inputs and independent references.
+R1.1–R1.4 accepted: all 15 BACKEND jobs passed at 4faf9c1
+(47860488343), including standalone Windows/Linux archive builds and
+independent ZIP and solid 7-Zip/LZMA2 fixtures. R1.5 implements native
+ZIP/deflate and 7z/LZMA2 writing from a verified unpacked backup. A fresh
+external output directory owns temporary archive and round-trip staging;
+only the checked archive is published, source data is never removed.
+Combined CI pending. The optional libarchive development package remains
+separate from the default launcher/emitter builds. Next verify combined
+CI, then inspect native known-IR recovery admission and integrate verified
+backup inputs without bypassing source/ELF/ownership checks. No user cache
+modifications, submodule changes, or merge without approval. Retain Python
+provenance inputs and independent references.
