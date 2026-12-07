@@ -28,10 +28,23 @@ jobs:
           submodules: recursive
       - uses: ./.github/actions/setup-msvc
       - uses: ./.github/actions/setup-cmake
-      - name: Configure native launcher
-        run: cmake -S . -B build-launcher -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_RAYLIB_LAUNCHER=ON -DEE_ENABLE_WEBGPU=ON -DEE_ENABLE_RAYLIB_WINDOW=ON
-      - name: Build native launcher and protocol tests
-        run: cmake --build build-launcher --target ps2_launcher ps2_launcher_protocol_test --parallel 2
+      - uses: ./.github/actions/setup-backend-llvm
+      - name: Build unified Python-free production host
+        shell: cmd
+        run: |
+          set "PS2_CPP23_SDK=%FOUNDATION_LLVM_SDK%"
+          set "PS2_CPP23_HOST_BUILD=%CD%\build-launcher"
+          set "PS2_CPP23_HOST_JOBS=4"
+          call scripts_r5900\build_ps2_cpp23.bat
+          if errorlevel 1 exit /b 1
+          build-launcher\ps2_backend\ps2_backend_llvm_cli.exe native-target
+          if errorlevel 1 exit /b 1
+          build-launcher\r5900\ee_game_runner.exe --help
+          if errorlevel 1 exit /b 1
+      - name: Verify cold and warm native replay without executable Python references
+        run: python ps2_backend/tests/test_native_production.py build-launcher/ps2_backend/ps2_backend_llvm_cli.exe build-launcher/r5900 "$env:FOUNDATION_LLVM_SDK/bin/clang++.exe"
+      - name: Build native launcher protocol tests
+        run: cmake --build build-launcher --target ps2_launcher_protocol_test --parallel 2
       - name: Test native launcher transport
         run: |
           ctest --test-dir build-launcher -R '^ps2_launcher_protocol$' --output-on-failure

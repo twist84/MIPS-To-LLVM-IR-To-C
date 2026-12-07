@@ -6,6 +6,24 @@ option(MIPS_BUILD_R3000A "Build the PlayStation R3000A prototype lifter" ON)
 option(MIPS_BUILD_RAYLIB_LAUNCHER "Build the experimental native PS2 launcher (Windows)" OFF)
 option(MIPS_BUILD_EE_ORC "Build optional native EE LLVM ORC bridge" OFF)
 option(MIPS_BUILD_LLVM_TO_C "Build the experimental LLVM IR-to-C backend" OFF)
+option(MIPS_BUILD_PS2_BACKEND "Build the native C++23 PS2 tooling backend" OFF)
+option(MIPS_BUILD_PS2_BACKEND_LLVM "Build optional native LLVM 22 object emitter" OFF)
+
+if(MIPS_BUILD_RAYLIB_LAUNCHER AND (NOT MIPS_BUILD_PS2_BACKEND OR NOT MIPS_BUILD_PS2_BACKEND_LLVM))
+    message(FATAL_ERROR "Native launcher requires MIPS_BUILD_PS2_BACKEND=ON and MIPS_BUILD_PS2_BACKEND_LLVM=ON; use scripts_r5900/build_ps2_cpp23.bat")
+endif()
+
+# LLVMConfig.cmake selects the SDK's Windows CRT in its directory scope.
+# The integrated launcher links ps2_backend and raylib directly, so discover
+# LLVM before creating ANY host targets in the unified configuration. This
+# makes their inherited CRT agree with the SDK, including C dependencies.
+# Ordinary standalone and legacy builds retain their existing CRT selection.
+if(WIN32 AND MIPS_BUILD_RAYLIB_LAUNCHER AND MIPS_BUILD_PS2_BACKEND AND MIPS_BUILD_PS2_BACKEND_LLVM)
+    find_package(LLVM REQUIRED CONFIG)
+    if(NOT LLVM_VERSION_MAJOR EQUAL 22)
+        message(FATAL_ERROR "Unified native launcher requires LLVM 22.x")
+    endif()
+endif()
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 enable_testing()
@@ -76,6 +94,10 @@ endif()
 
 if(MIPS_BUILD_EE_ORC)
     add_subdirectory(ee_orc)
+endif()
+
+if(MIPS_BUILD_PS2_BACKEND)
+    add_subdirectory(ps2_backend)
 endif()
 
 if(MIPS_BUILD_RAYLIB_LAUNCHER)

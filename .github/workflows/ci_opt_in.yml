@@ -4,13 +4,16 @@ on:
   workflow_call:
     inputs:
       suite:
-        description: Suite tag without brackets
+        description: Suite tag without brackets, or BASELINE for an unconditional build
         required: true
         type: string
     outputs:
       enabled:
-        description: Whether the optional suite was explicitly requested
+        description: Whether the suite may run
         value: ${{ jobs.select.outputs.enabled }}
+      baseline:
+        description: Whether baseline CI may run
+        value: ${{ jobs.select.outputs.baseline }}
 
 permissions:
   contents: read
@@ -18,9 +21,13 @@ permissions:
 jobs:
   select:
     name: Select optional suite
+    # GitHub exposes these subjects before assigning a runner. A PR head
+    # commit subject is not in the pull_request payload; check it below.
+    if: ${{ !startsWith(github.event.pull_request.title || '', '[DOCS]') && !startsWith(github.event.head_commit.message || '', '[DOCS]') }}
     runs-on: ubuntu-24.04
     outputs:
       enabled: ${{ steps.prefix.outputs.enabled }}
+      baseline: ${{ steps.prefix.outputs.baseline }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -52,15 +59,37 @@ jobs:
           assert tags("[c23] Fix") == set()
           assert tags("[JIT] Fix [ALL]") == {"JIT"}
 
+          def selection(title, subject, suite, event_name):
+              selected = tags(title) | tags(subject)
+              # startsWith in Actions is case-insensitive; mirror the
+              # early skip for a leading DOCS tag.
+              docs = ("DOCS" in selected or title.upper().startswith("[DOCS]") or
+                      subject.upper().startswith("[DOCS]"))
+              baseline = not docs
+              enabled = baseline and (suite == "BASELINE" or suite in selected or
+                                      "ALL" in selected or event_name == "workflow_dispatch")
+              return baseline, enabled
+
+          assert selection("[BACKEND] Work", "[DOCS] Notes", "BACKEND", "pull_request") == (False, False)
+          assert selection("[DOCS] Notes", "[ALL] Work", "BASELINE", "pull_request") == (False, False)
+          assert selection("[ALL][DOCS] Notes", "", "JIT", "pull_request") == (False, False)
+          assert selection("", "[docs] Notes", "GAME", "push") == (False, False)
+          assert selection("", "[DOCS] Notes", "GAME", "workflow_dispatch") == (False, False)
+          assert selection("Work", "Fix [DOCS] mention", "BASELINE", "pull_request") == (True, True)
+          assert selection("Work", "Fix", "GAME", "pull_request") == (True, False)
+          assert selection("[BACKEND] Work", "Fix", "BACKEND", "pull_request") == (True, True)
+          assert selection("", "Fix", "GAME", "workflow_dispatch") == (True, True)
+          assert selection("[ALL] Work", "Fix", "JIT", "pull_request") == (True, True)
+
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
           title = event.get("pull_request", {}).get("title", "")
           subject = subprocess.check_output(["git", "log", "-1", "--format=%s"],
                                             text=True, encoding="utf-8").rstrip("\n")
           suite = os.environ["SUITE"]
-          selected = tags(title) | tags(subject)
-          enabled = (suite in selected or "ALL" in selected or
-                     os.environ["EVENT_NAME"] == "workflow_dispatch")
+          baseline, enabled = selection(title, subject, suite, os.environ["EVENT_NAME"])
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"baseline={str(baseline).lower()}", file=output)
               print(f"enabled={str(enabled).lower()}", file=output)
-          print(f"{suite}: {'enabled' if enabled else 'skipped (opt-in required)'}")
+          reason = "enabled" if enabled else "skipped (opt-in required)" if baseline else "skipped (DOCS)"
+          print(f"{suite}: {reason}")
           PY

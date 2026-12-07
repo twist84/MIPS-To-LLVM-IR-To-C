@@ -16,6 +16,10 @@
 #include "session_status.h"
 #include "direct_options.h"
 #include "ui_metrics.h"
+#include "native_replay.h"
+#include "ps2_backend/direct.h"
+#include <charconv>
+#include <thread>
 
 #include <algorithm>
 #include <array>
@@ -34,9 +38,11 @@ namespace
     constexpr Color muted{160, 173, 189, 255};
     constexpr Color accent{65, 132, 224, 255};
 
+    // Stable historical transport identifiers; native display labels are separate.
     constexpr const char* direct_tools[] = {"Boot session", "Game runner (Python)", "Native runner"};
+    constexpr const char* direct_tool_labels[] = {"Boot session", "Game runner", "Native runner"};
     constexpr const char* patch_modes[] = {"hybrid-jit", "sparse-aot", "authenticated", "optimized"};
-    constexpr const char* patch_mode_labels[] = {"Hybrid JIT", "Sparse AOT", "Authenticated", "Optimized (retained)"};
+    constexpr const char* patch_mode_labels[] = {"Hybrid JIT", "Sparse AOT", "Authenticated", "Retained (legacy only)"};
 
     Font ui_font{};
     Font log_font{};
@@ -336,8 +342,8 @@ namespace
                     if (imported)
                     {
                         apply_settings(*imported);
-                        m_status = "Imported supported Python launcher settings.";
-                        save_settings();
+                        m_status = save_settings() ? "Imported supported Python launcher settings." :
+                            "Imported settings, but could not save them.";
                         if (!m_saved_groups.empty())
                         {
                             refresh();
@@ -737,9 +743,9 @@ namespace
             {
                 return "Sparse AOT requires executable-only selection.";
             }
-            if (m_patch_mode == 3 && (!executable || !ram || m_card.empty()))
+            if (m_patch_mode == 3)
             {
-                return "Retained optimized mode requires executable and RAM groups and a memory card.";
+                return "Retained optimized mode is legacy-only; select a supported native mode.";
             }
             return {};
         }
@@ -793,54 +799,58 @@ namespace
         {
             draw_text("Game and runtime paths", 20, 125, 22, ink);
             const int input_width = width - 330;
-            path_edit("Python", m_python, 0, 163, input_width, idle, false);
-            path_edit("Disc directory", m_disc, 1, 203, input_width, idle, true);
-            path_edit("PNACH directory", m_patch, 2, 243, input_width, idle, true);
-            path_edit("Native runner", m_runner, 3, 283, input_width, idle, false);
-            path_edit("ORC bridge", m_bridge, 4, 323, input_width, idle, false);
-            path_edit("Memory card", m_card, 5, 363, input_width, idle, false);
-            draw_text("Presentation", 20, 416, 22, ink);
+            path_edit("Disc directory", m_disc, 0, 163, input_width, idle, true);
+            path_edit("PNACH directory", m_patch, 1, 203, input_width, idle, true);
+            path_edit("Native runner", m_runner, 2, 243, input_width, idle, false);
+            path_edit("ORC bridge", m_bridge, 3, 283, input_width, idle, false);
+            path_edit("Memory card", m_card, 4, 323, input_width, idle, false);
+            draw_text("Presentation", 20, 376, 22, ink);
             const bool live_presentation = idle || (m_running && m_session_graphical);
             const char* aspects[] = {"4:3", "16:9", "21:9", "32:9", "native", "1:1"};
             for (int i = 0; i < 6; ++i)
             {
-                if (button({20.0f + static_cast<float>(i * 93), 453, 85, 33},
+                if (button({20.0f + static_cast<float>(i * 93), 413, 85, 33},
                            aspects[i], live_presentation, m_aspect == aspects[i],
                            "Choose the display aspect ratio. This changes presentation, not the guest camera."))
                 {
                     m_aspect = aspects[i];
                 }
             }
-            if (button({20, 496, 140, 34}, ("Scale " + std::to_string(m_scale) + "x").c_str(), idle, false,
+            if (button({20, 456, 140, 34}, ("Scale " + std::to_string(m_scale) + "x").c_str(), idle, false,
                        "Cycle the internal rendering scale from 1x to 4x. Higher scales increase GPU work."))
             {
                 m_scale = m_scale % 4 + 1;
             }
-            if (button({168, 496, 170, 34}, m_upscale ? "Scale2x: On" : "Scale2x: Off", idle, false,
+            if (button({168, 456, 170, 34}, m_upscale ? "Scale2x: On" : "Scale2x: Off", idle, false,
                        "Enable or disable Scale2x texture upscaling on the next launch."))
             {
                 m_upscale = !m_upscale;
             }
             constexpr const char* modes[] = {"Auto", "Off", "Weave TFF", "Weave BFF", "Bob TFF",
                 "Bob BFF", "Blend TFF", "Blend BFF", "Adaptive TFF", "Adaptive BFF"};
-            if (button({346, 496, 230, 34}, (std::string("Deinterlace: ") + modes[m_deinterlace]).c_str(), live_presentation, false,
+            if (button({346, 456, 230, 34}, (std::string("Deinterlace: ") + modes[m_deinterlace]).c_str(), live_presentation, false,
                        "Cycle the deinterlacing method. TFF and BFF select field order. Can change during graphical sessions."))
             {
                 m_deinterlace = (m_deinterlace + 1) % 10;
             }
-            if (button({20, 550, 220, 34}, "Import Python settings", idle, false, "Copy supported settings from the Python launcher. Its JSON is not modified."))
+            if (button({20, 510, 220, 34}, "Import Python settings", idle, false, "Copy supported settings from the Python launcher. Its JSON is not modified."))
             {
                 import_settings();
             }
-            if (button({248, 550, 240, 34}, m_embed ? "Embedded game: On" : "Embedded game: Off", idle, false,
+            if (button({248, 510, 240, 34}, m_embed ? "Embedded game: On" : "Embedded game: Off", idle, false,
                        "Host the game in the Game view tab rather than in a separate window."))
             {
                 m_embed = !m_embed;
             }
-            draw_text("Import copies supported settings only; the original JSON is not modified.", 20, 594, 16, muted);
+            if (button({496, 510, 135, 34}, ("Profile " + std::to_string(m_native_profile)).c_str(),
+                       idle, false, "Native LLVM optimisation profile 0-5. Each profile has its own authenticated cache."))
+            {
+                m_native_profile = (m_native_profile + 1) % 6;
+            }
+            draw_text("Import copies supported settings only; the original JSON is not modified.", 20, 554, 16, muted);
             if (!m_migration_note.empty())
             {
-                clipped_text(m_migration_note, 20, 620, width - 40, 25, 16, muted);
+                clipped_text(m_migration_note, 20, 580, width - 40, 25, 16, muted);
             }
         }
 
@@ -848,7 +858,6 @@ namespace
                        bool idle, bool directory)
         {
             constexpr const char* path_help[] = {
-                "Python executable used by the launcher backend.",
                 "Extracted PS2 disc directory containing SYSTEM.CNF and the boot ELF.",
                 "Directory containing PNACH patch files.",
                 "Native EE game runner executable.",
@@ -899,10 +908,10 @@ namespace
                 "Hybrid JIT: executable and mixed patches, with native ORC dispatch.",
                 "Sparse AOT: executable-only patch overlay over original AOT.",
                 "Authenticated: verified runtime pair or RAM-only selection.",
-                "Optimized (retained): existing optimized executable and RAM selection; requires a memory card."};
+                "Previously saved retained pair; select a native mode before launching."};
             if (button({348, 125, 220, 33}, patch_mode_labels[m_patch_mode], idle, false, mode_help[m_patch_mode]))
             {
-                m_patch_mode = (m_patch_mode + 1) % 4;
+                m_patch_mode = m_patch_mode >= 2 ? 0 : m_patch_mode + 1;
             }
             if (button({576, 125, 280, 33},
                        m_prepare_missing ? "Prepare missing pair: On" : "Prepare missing pair: Off",
@@ -1203,16 +1212,83 @@ namespace
             }
         }
 
-        std::string direct_key() const
+        bool direct_preparation_selected() const
         {
-            return m_python + "\n" + m_runner + "\n" + std::to_string(m_direct_tool) + "\n" +
-                launcher::pack_names(m_direct_args[static_cast<std::size_t>(m_direct_tool)]);
+            return m_direct_tool != 2;
         }
 
-        std::vector<std::string> direct_command_args(const char* action, bool help = false) const
+        std::vector<std::string> direct_wrapper_options() const
         {
-            auto args = command(action);
-            args.insert(args.end(), {"--direct-tool", direct_tools[m_direct_tool], "--runner", m_runner});
+            std::vector<std::string> args;
+            for (const auto& value : m_direct_args[static_cast<std::size_t>(m_direct_tool)])
+            {
+                if (!value.empty())
+                {
+                    args.push_back("--direct-arg=" + value);
+                }
+            }
+            args.insert(args.end(), {"--aspect", m_aspect, "--deinterlace", std::to_string(m_deinterlace),
+                "--scale", std::to_string(m_scale), "--texture-upscale", m_upscale ? "2" : "0"});
+            if (!m_card.empty())
+            {
+                args.insert(args.end(), {"--memcard", m_card});
+            }
+            return args;
+        }
+
+        std::filesystem::path native_folder(bool reserve) const
+        {
+            const auto parent = std::filesystem::canonical(m_session_dir);
+            for (unsigned i = 1; i <= 4096u; ++i)
+            {
+                const auto candidate = parent / ("native-" + std::to_string(i));
+                if (reserve ? std::filesystem::create_directory(candidate) :
+                    (!std::filesystem::exists(candidate) &&
+                     !std::filesystem::is_symlink(std::filesystem::symlink_status(candidate))))
+                {
+                    return candidate;
+                }
+            }
+            throw std::runtime_error("Native session directory limit reached.");
+        }
+
+        std::vector<std::string> native_direct_preview_args() const
+        {
+            auto options = direct_wrapper_options();
+            const bool graphical = launcher::contains_name(
+                m_direct_args[static_cast<std::size_t>(m_direct_tool)], "--gs-webgpu-window");
+            if (graphical)
+            {
+                options.insert(options.end(), {"--aspect-file", path_utf8(m_aspect_path),
+                    "--deinterlace-file", path_utf8(m_deinterlace_path)});
+                if (m_embed && m_viewport.ready())
+                {
+                    options.insert(options.end(), {"--parent-hwnd", m_viewport.handle_string()});
+                }
+            }
+            std::vector<std::string> args{MIPS_NATIVE_CATALOGUE_CLI, "direct-preparation-preview",
+                ".", direct_tools[m_direct_tool], MIPS_NATIVE_REPLAY_CLI, MIPS_NATIVE_REPLAY_COMPILER,
+                path_utf8(native_folder(false) / "replay")};
+            args.insert(args.end(), options.begin(), options.end());
+            return args;
+        }
+
+
+        std::string direct_key() const
+        {
+            return m_runner + "\n" + std::to_string(m_direct_tool) + "\n" +
+                std::to_string(m_embed) + "\n" +
+                launcher::pack_names(direct_wrapper_options());
+        }
+
+        std::vector<std::string> direct_runner_args(bool launch, bool help = false) const
+        {
+            std::vector<std::string> args{MIPS_NATIVE_CATALOGUE_CLI,
+                launch ? "direct-runner-launch" : "direct-runner-preview", ".", m_runner};
+            if (launch)
+            {
+                args.push_back(path_utf8(m_session_dir));
+            }
             if (help)
             {
                 args.push_back("--direct-help");
@@ -1232,10 +1308,27 @@ namespace
 
         void request_direct(int action)
         {
+            if (action == 2 && direct_preparation_selected())
+            {
+                try
+                {
+                    if (m_process.start(native_direct_preview_args(), m_direct_path, m_status))
+                    {
+                        m_direct_pending = action;
+                        m_status = "Building native Direct invocation...";
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    m_status = error.what();
+                }
+                return;
+            }
             const auto args = action == 3 ? std::vector<std::string>{
-                m_python, "-u", "tools_r5900/native_launcher_backend.py", "direct-options",
-                "--direct-tool", direct_tools[m_direct_tool]} :
-                direct_command_args(action == 1 ? "direct-defaults" : "direct-preview");
+                MIPS_NATIVE_CATALOGUE_CLI, "direct-options", direct_tools[m_direct_tool]} :
+                action == 1 ? std::vector<std::string>{MIPS_NATIVE_CATALOGUE_CLI,
+                    "direct-defaults", ".", m_disc, direct_tools[m_direct_tool]} :
+                direct_runner_args(false);
             if (m_process.start(args, m_direct_path, m_status))
             {
                 m_direct_pending = action;
@@ -1432,7 +1525,8 @@ namespace
         void draw_direct(int width, int footer, bool idle)
         {
             draw_text("Direct command", 20, 125, 22, ink);
-            if (button({240, 125, 220, 32}, direct_tools[m_direct_tool], idle, false, "Cycle between Boot session, Python game runner and native runner."))
+            const char* tool_label = direct_tool_labels[m_direct_tool];
+            if (button({240, 125, 220, 32}, tool_label, idle, false, "Cycle native Direct Boot, Game preparation and raw runner tools."))
             {
                 m_direct_tool = (m_direct_tool + 1) % 3;
                 m_direct_group = 0;
@@ -1648,7 +1742,6 @@ namespace
             }
             m_direct_preview.clear();
             m_direct_scroll = 0;
-            read("python", m_python);
             read("disc", m_disc);
             read("patch", m_patch);
             read("runner", m_runner);
@@ -1666,6 +1759,8 @@ namespace
             m_discovery = launcher::bounded_setting(settings, "discovery", 128, 0, 128);
             m_idle_skip = launcher::bounded_setting(settings, "idle_skip", 1, 0, 1) != 0;
             m_embed = launcher::bounded_setting(settings, "embed", 1, 0, 1) != 0;
+            // Old Python paths and native_replay=0 no longer affect execution.
+            m_native_profile = launcher::bounded_setting(settings, "native_profile", 0, 0, 5);
             m_speed = launcher::bounded_setting(settings, "speed", 100, 0, 200);
             if (m_speed != 0 && m_speed != 50 && m_speed != 100 && m_speed != 150 && m_speed != 200)
             {
@@ -1715,7 +1810,7 @@ namespace
                 return false;
             }
             launcher::t_settings settings{
-                {"python", m_python}, {"disc", m_disc}, {"patch", m_patch}, {"runner", m_runner},
+                {"disc", m_disc}, {"patch", m_patch}, {"runner", m_runner},
                 {"bridge", m_bridge}, {"card", m_card}, {"aspect", m_aspect},
                 {"scale", std::to_string(m_scale)}, {"upscale", std::to_string(m_upscale)},
                 {"deinterlace", std::to_string(m_deinterlace)}, {"speed", std::to_string(m_speed)},
@@ -1723,6 +1818,7 @@ namespace
                 {"patch_key", m_saved_key}, {"patch_groups", packed},
                 {"patch_mode", patch_modes[m_patch_mode]}, {"prepare_missing", std::to_string(m_prepare_missing)},
                 {"embed", std::to_string(m_embed)}};
+            settings.emplace("native_profile", std::to_string(m_native_profile));
             settings.insert(m_runtime_options.begin(), m_runtime_options.end());
             if (const auto placement = launcher::get_window_placement(GetWindowHandle()))
             {
@@ -1754,8 +1850,8 @@ namespace
 
         void import_settings()
         {
-            m_importing = m_process.start({m_python, "-u", "tools_r5900/native_launcher_backend.py",
-                                          "import-settings"}, m_import_path, m_status);
+            m_importing = m_process.start({MIPS_NATIVE_CATALOGUE_CLI, "launcher-import-settings",
+                                          ".", "runtime/ps2-launcher-settings.json"}, m_import_path, m_status);
             if (m_importing)
             {
                 m_status = "Importing existing Python settings...";
@@ -1922,12 +2018,6 @@ namespace
             }
         }
 
-        std::vector<std::string> command(const char* action) const
-        {
-            return {m_python, "-u", "tools_r5900/native_launcher_backend.py", action,
-                    "--disc-folder", m_disc, "--patch-dir", m_patch};
-        }
-
         void refresh()
         {
             m_catalogue = {};
@@ -1935,7 +2025,9 @@ namespace
             m_scroll = 0;
             m_catalogue_disc = m_disc;
             m_catalogue_patch = m_patch;
-            m_refreshing = m_process.start(command("catalogue"), m_catalogue_path, m_status);
+            const std::vector<std::string> args{MIPS_NATIVE_CATALOGUE_CLI,
+                "launcher-catalogue", m_disc, m_patch};
+            m_refreshing = m_process.start(args, m_catalogue_path, m_status);
             if (m_refreshing)
             {
                 m_status = "Inspecting PNACH...";
@@ -1956,62 +2048,38 @@ namespace
                     m_aspect = group.aspect;
                 }
             }
-            auto args = command("launch");
-            args.insert(args.end(), {"--aspect", m_aspect, "--scale", std::to_string(m_scale),
-                                     "--texture-upscale", m_upscale ? "2" : "0",
-                                     "--deinterlace", std::to_string(m_deinterlace),
-                                     "--speed", std::to_string(m_speed),
-                                     "--discover-misses", std::to_string(m_discovery),
-                                     "--idle-skip", m_idle_skip ? "1" : "0"});
-            if (!m_card.empty())
-            {
-                args.insert(args.end(), {"--memcard", m_card});
-            }
-            if (!m_saved_groups.empty())
-            {
-                if (m_disc != m_catalogue_disc || m_patch != m_catalogue_patch)
-                {
-                    m_status = "Disc or PNACH directory changed; refresh patches.";
-                    return;
-                }
-                args.insert(args.end(), {"--catalogue-key", m_catalogue.key,
-                    "--patch-mode", patch_modes[m_patch_mode], "--runner", m_runner});
-                if (m_patch_mode == 0)
-                {
-                    args.insert(args.end(), {"--bridge", m_bridge});
-                }
-                if (m_patch_mode == 2 && m_prepare_missing)
-                {
-                    args.push_back("--prepare-missing");
-                }
-                for (const auto& group : m_catalogue.groups)
-                {
-                    if (is_selected(group.name))
-                    {
-                        args.push_back("--group=" + group.name);
-                    }
-                }
-                if (m_patch_mode <= 1)
-                {
-                    args.insert(args.end(), {"--toggle-fields", m_runtime_options.at("hybrid_toggle"),
-                        "--data-toggle-fields", m_runtime_options.at("hybrid_data_toggle")});
-                }
-            }
-            else
-            {
-                for (const auto& [key, value] : m_runtime_options)
-                {
-                    args.push_back("--runtime-option=" + key + "=" + value);
-                }
-                if (runtime_enabled("unpatched_orc"))
-                {
-                    args.insert(args.end(), {"--bridge", m_bridge});
-                }
-            }
             const auto& mode = m_runtime_options.at("session_mode");
-            const bool graphical = !m_saved_groups.empty() ||
-                (runtime_enabled("window") && (mode == "Full replay" || mode == "Automatic"));
-            start_session(std::move(args), graphical, false);
+            const bool automatic = mode == "Automatic" && m_saved_groups.empty() &&
+                !runtime_enabled("unpatched_orc");
+            const bool quick_probe = mode == "Quick probe" && m_saved_groups.empty() &&
+                !runtime_enabled("unpatched_orc");
+            const bool matched = mode == "Matched neutral/Cross" && m_saved_groups.empty() &&
+                !runtime_enabled("unpatched_orc");
+            const bool recover = mode == "Recover translation cache" && m_saved_groups.empty() &&
+                !runtime_enabled("unpatched_orc") && !runtime_enabled("accept_ir");
+            if ((mode != "Full replay" && !automatic && !quick_probe && !matched && !recover) ||
+                (!matched && !recover && (!runtime_enabled("precompile_all") ||
+                !runtime_enabled("cache_miss_resume") || !runtime_enabled("fast_overlays"))))
+            {
+                m_status = "C++23 requires Full replay, unpatched Automatic, Quick probe, matched replay or verified-IR recovery.";
+                return;
+            }
+            if (runtime_enabled("unpatched_orc") && (!m_saved_groups.empty() || m_discovery == 0))
+            {
+                m_status = "Unpatched ORC requires no selected patches and a positive discovery budget.";
+                return;
+            }
+            if (!m_saved_groups.empty() && (m_disc != m_catalogue_disc || m_patch != m_catalogue_patch))
+            {
+                m_status = "Disc or PNACH directory changed; refresh patches.";
+                return;
+            }
+            if (!m_saved_groups.empty() && (m_patch_mode == 3 || (m_patch_mode != 0 && m_discovery != 0)))
+            {
+                m_status = "Native patches require Hybrid JIT or Sparse AOT/Authenticated with zero discovery; retained optimized pairs require legacy.";
+                return;
+            }
+            start_session({}, !quick_probe && !matched && !recover && runtime_enabled("window"), false, true);
         }
 
         void launch_direct(bool help)
@@ -2031,9 +2099,22 @@ namespace
                     return;
                 }
             }
-            auto args = direct_command_args("direct-launch", help);
             const auto& values = m_direct_args[static_cast<std::size_t>(m_direct_tool)];
             const bool graphical = !help && launcher::contains_name(values, "--gs-webgpu-window");
+            if (direct_preparation_selected())
+            {
+                if (help)
+                {
+                    start_session({MIPS_NATIVE_CATALOGUE_CLI, "direct-preparation-help",
+                        direct_tools[m_direct_tool]}, false, true);
+                }
+                else
+                {
+                    start_session(direct_wrapper_options(), graphical, true, true);
+                }
+                return;
+            }
+            auto args = direct_runner_args(true, help);
             args.insert(args.end(), {"--aspect", m_aspect, "--deinterlace", std::to_string(m_deinterlace),
                 "--scale", std::to_string(m_scale), "--texture-upscale", m_upscale ? "2" : "0"});
             if (!help && !m_card.empty())
@@ -2043,7 +2124,118 @@ namespace
             start_session(std::move(args), graphical, true);
         }
 
-        void start_session(std::vector<std::string> args, bool graphical, bool direct)
+        std::vector<std::string> native_launch(bool graphical)
+        {
+            const auto absolute = [](std::string_view raw)
+            {
+                if (raw.empty() || raw.find('\0') != raw.npos)
+                {
+                    throw std::runtime_error("Native tool path missing; configure MIPS_NATIVE_REPLAY_CLI and MIPS_NATIVE_REPLAY_COMPILER.");
+                }
+                return std::filesystem::absolute(std::filesystem::path(std::u8string(
+                    reinterpret_cast<const char8_t*>(raw.data()), raw.size()))).lexically_normal();
+            };
+            launcher::s_native_launch launch;
+            launch.cli = absolute(MIPS_NATIVE_REPLAY_CLI);
+            launch.workspace = std::filesystem::canonical(std::filesystem::current_path());
+            launch.disc = absolute(m_disc);
+            launch.runner = absolute(m_runner);
+            launch.recompiler = launch.runner.parent_path() / "ee_recomp.exe";
+            launch.compiler = absolute(MIPS_NATIVE_REPLAY_COMPILER);
+            for (const auto* path : {&launch.cli, &launch.recompiler, &launch.compiler})
+            {
+                if (!std::filesystem::is_regular_file(*path))
+                {
+                    throw std::runtime_error("Missing native replay tool: " + path_utf8(*path));
+                }
+            }
+            launch.runner_hash = ps2_backend::digest_regular_file(launch.runner).sha256;
+            launch.profile = static_cast<unsigned>(m_native_profile);
+            launch.workers = std::clamp(std::thread::hardware_concurrency(), 1u, 64u);
+            const auto& jobs = m_runtime_options.at("numeric_emit_jobs");
+            if (!jobs.empty())
+            {
+                unsigned value{};
+                const auto parsed = std::from_chars(jobs.data(), jobs.data() + jobs.size(), value);
+                if (parsed.ec != std::errc{} || parsed.ptr != jobs.data() + jobs.size() || value == 0 || value > 64u)
+                {
+                    throw std::runtime_error("Native compile jobs must be 1-64 or blank.");
+                }
+                launch.workers = value;
+            }
+            launch.miss_budget = static_cast<unsigned>(m_discovery);
+            const auto folder = native_folder(true);
+            launch.session = folder / "replay";
+            launch.settings = folder / "settings.json";
+            ps2_backend::t_json settings{{"runtime", m_runtime_options}, {"aspect", m_aspect},
+                {"scale", std::to_string(m_scale)}, {"texture_upscale", m_upscale ? "2" : "0"},
+                {"deinterlace", std::to_string(m_deinterlace)}, {"speed", std::to_string(m_speed)},
+                {"memcard", m_card}, {"discard_card_writes", false}};
+            if (graphical)
+            {
+                settings["aspect_file"] = path_utf8(std::filesystem::absolute(m_aspect_path));
+                settings["deinterlace_file"] = path_utf8(std::filesystem::absolute(m_deinterlace_path));
+            }
+            if (m_session_embedded)
+            {
+                const auto text = m_viewport.handle_string();
+                std::uint64_t value{};
+                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+                if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value == 0)
+                {
+                    throw std::runtime_error("Invalid embedded viewport HWND.");
+                }
+                settings["parent_hwnd"] = value;
+            }
+            if (runtime_enabled("unpatched_orc"))
+            {
+                const auto bridge = absolute(m_bridge);
+                settings["orc_bridge"] = path_utf8(bridge);
+                settings["orc_bridge_sha256"] = ps2_backend::digest_regular_file(bridge).sha256;
+            }
+            if (!m_saved_groups.empty())
+            {
+                ps2_backend::t_json patch{{"directory", path_utf8(absolute(m_patch))},
+                    {"catalogue_key", m_catalogue.key}, {"mode", patch_modes[m_patch_mode]},
+                    {"groups", m_saved_groups}, {"live", live_eligible()}};
+                if (m_patch_mode == 2 && m_prepare_missing)
+                {
+                    patch["prepare_missing"] = true;
+                }
+                if (m_patch_mode == 2)
+                {
+                    settings["discard_card_writes"] = true;
+                }
+                if (m_patch_mode == 0)
+                {
+                    const auto bridge = absolute(m_bridge);
+                    patch["bridge"] = path_utf8(bridge);
+                    patch["bridge_sha256"] = ps2_backend::digest_regular_file(bridge).sha256;
+                }
+                settings["patch"] = std::move(patch);
+                settings["runtime"]["runtime_idle_skip"] = m_idle_skip ? "1" : "0";
+            }
+            // The child repeats all validation under its own generation locks.
+            const auto typed = ps2_backend::read_native_replay_request(launch.workspace, launch.disc, settings);
+            const auto plan = ps2_backend::plan_native_replay(typed, launch.session);
+            std::ofstream output(launch.settings, std::ios::binary);
+            output << settings.dump(2) << '\n';
+            output.close();
+            if (!output)
+            {
+                throw std::runtime_error("Cannot publish native replay settings.");
+            }
+            if (plan.patch && plan.patch->live &&
+                !m_live.await_native(launch.session / "live", m_saved_groups))
+            {
+                throw std::runtime_error("Cannot attach native live group controller.");
+            }
+            trace("Native replay evidence: " + path_utf8(launch.session));
+            return launcher::native_replay_arguments(launch);
+        }
+
+
+        void start_session(std::vector<std::string> args, bool graphical, bool direct, bool prepare = false)
         {
             if (!save_settings())
             {
@@ -2063,8 +2255,11 @@ namespace
                 }
                 m_published_aspect = m_aspect;
                 m_published_deinterlace = m_deinterlace;
-                args.insert(args.end(), {"--aspect-file", path_utf8(m_aspect_path),
-                    "--deinterlace-file", path_utf8(m_deinterlace_path)});
+                if (direct)
+                {
+                    args.insert(args.end(), {"--aspect-file", path_utf8(m_aspect_path),
+                        "--deinterlace-file", path_utf8(m_deinterlace_path)});
+                }
             }
             if (m_session_embedded)
             {
@@ -2084,21 +2279,41 @@ namespace
                     m_status = "Cannot prepare embedded viewport.";
                     return;
                 }
-                args.insert(args.end(), {"--parent-hwnd", m_viewport.handle_string()});
+                if (direct)
+                {
+                    args.insert(args.end(), {"--parent-hwnd", m_viewport.handle_string()});
+                }
                 trace("Embedded viewport prepared; HWND=" + m_viewport.handle_string());
             }
             m_live.reset();
             m_live_requested.clear();
-            if (!direct && live_eligible())
+            if (prepare)
             {
-                if (!m_live.begin(m_session_dir, m_saved_groups))
+                try
+                {
+                    if (direct)
+                    {
+                        const auto dest = native_folder(true) / "replay";
+                        args = ps2_backend::direct_preparation_invocation(std::filesystem::current_path(),
+                            direct_tools[m_direct_tool], MIPS_NATIVE_REPLAY_CLI, MIPS_NATIVE_REPLAY_COMPILER,
+                            dest, args);
+                        trace("Native Direct evidence: " + path_utf8(dest));
+                    }
+                    else
+                    {
+                        args = native_launch(graphical);
+                    }
+                }
+                catch (const std::exception& error)
                 {
                     m_viewport.reset();
-                    m_status = "Could not prepare a fresh live patch session.";
+                    m_session_embedded = false;
+                    m_session_graphical = false;
+                    m_live.reset();
+                    m_status = error.what();
+                    trace(m_status);
                     return;
                 }
-                const auto path = m_live.path().u8string();
-                args.insert(args.end(), {"--live-session", std::string(path.begin(), path.end())});
             }
             open_log(m_session_dir / "session.log");
             trace(m_session_embedded ? "Starting embedded session." : "Starting non-embedded session.");
@@ -2113,6 +2328,9 @@ namespace
             {
                 trace(m_status);
                 m_live.reset();
+                m_viewport.reset();
+                m_session_embedded = false;
+                m_session_graphical = false;
             }
         }
 
@@ -2337,12 +2555,14 @@ namespace
         launcher::c_live_patch_control m_live;
         std::string m_live_requested;
         launcher::s_catalogue m_catalogue;
-        std::string m_python = "python.exe";
         std::string m_disc = "PS2_GAME";
         std::string m_patch = "runtime/patches";
-        std::string m_runner = std::filesystem::exists("build/ee_game_runner.exe") ?
-            "build/ee_game_runner.exe" : "build/Release/ee_game_runner.exe";
+        std::string m_runner = MIPS_NATIVE_DEFAULT_RUNNER;
+#ifdef MIPS_NATIVE_DEFAULT_BRIDGE
+        std::string m_bridge = MIPS_NATIVE_DEFAULT_BRIDGE;
+#else
         std::string m_bridge = "build-ee-orc/ee_orc/ee_orc_native.dll";
+#endif
         std::string m_card;
         std::string m_aspect = "4:3";
         std::string m_status = "Refresh patches or launch unpatched.";
@@ -2385,6 +2605,7 @@ namespace
         bool m_idle_skip = true;
         bool m_importing{};
         bool m_embed = true;
+        int m_native_profile{};
         bool m_session_embedded{};
         bool m_session_graphical{};
         bool m_session_direct{};
@@ -2412,7 +2633,10 @@ namespace
 
 int main()
 {
-    if (!std::filesystem::is_regular_file("tools_r5900/native_launcher_backend.py"))
+    // Require the native workspace, not the legacy launcher script.
+    if (!std::filesystem::is_regular_file("CMakeLists.txt") ||
+        !std::filesystem::is_directory("r5900") ||
+        !std::filesystem::is_directory("tools_r5900"))
     {
         return 1; // Start from the repository root.
     }

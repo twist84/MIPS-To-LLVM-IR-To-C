@@ -18,7 +18,21 @@ namespace launcher
 
         void observe(std::string_view line, double now)
         {
-            if (line.starts_with("=== Expansion pass "))
+            if (line.starts_with("Native backend: "))
+            {
+                const auto stage = line.substr(16);
+                if (stage == "Inspecting disc and shared IR" || stage == "Authenticating existing guest IR" ||
+                    stage == "Recompiling guest IR" || stage == "Authenticating native generation" ||
+                    stage == "Compiling and linking native generation" || stage == "Native library ready" ||
+                    stage == "Preparing authenticated patch selection" ||
+                    stage == "Executing guest" || stage == "Finishing session")
+                {
+                    m_stage = stage;
+                    m_detail.clear();
+                    m_speed.clear();
+                }
+            }
+            else if (line.starts_with("=== Expansion pass "))
             {
                 const auto end = line.find(" (");
                 m_stage = std::string(line.substr(4, end == line.npos ? line.size() - 4 : end - 4));

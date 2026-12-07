@@ -22,6 +22,8 @@ jobs:
       suite: GAME
 
   build:
+    needs: opt-in
+    if: needs.opt-in.outputs.baseline == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1

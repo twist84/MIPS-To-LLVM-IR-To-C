@@ -8,6 +8,8 @@ and PlayStation 2 recompilers.
 | [r5900](https://github.com/twist84/R5900-LLVM-IR) | R5900 Git submodule with the PS2 recompiler and runtime |
 | [r3000a](https://github.com/twist84/R3000A-LLVM-IR) | R3000A Git submodule with the PlayStation prototype and CLI |
 | [llvm_to_c/](llvm_to_c/) | Optional architecture-independent LLVM IR-to-C foundation |
+| [ps2_backend/](ps2_backend/) | Native C++23 PS2 preparation, compilation, patching, recovery and supervision |
+| [launcher/](launcher/) | Windows raylib frontend for the native backend |
 | [common/](common/) | Shared LLVM IR lifter, host PCM output, and Win32 window backend |
 | [scripts_r5900/](scripts_r5900/) | PS2 build and launch entry points |
 | [tests_r5900/](tests_r5900/) | PS2 regression and hardware tests |
@@ -26,15 +28,39 @@ working directory. Put `PS2_GAME` at the parent root, or set
 `PS2_DISC_ROOT` to an existing extracted disc directory containing
 `SYSTEM.CNF`. The launcher reads its `BOOT2` entry to choose the ELF.
 
-On Windows:
+## Windows native launcher
+
+Install the LLVM 22 development SDK, CMake and Ninja, and use an x64
+Visual Studio developer command prompt. From the workspace root:
+
+```bat
+set "PS2_CPP23_SDK=C:\Dev\llvm-sdk-22"
+call scripts_r5900\build_ps2_cpp23.bat
+build-ps2-native\launcher\ps2_launcher.exe
+```
+
+The launcher requires the C++23 backend and SDK emitter; there is no Python
+interpreter field or backend switch. The integrated build provisions the
+pinned WebGPU/raylib dependencies and builds the host tools without Python.
+If a verified static VU1 inventory already exists, pass its
+`vu1-objects.cmake` as the optional bootstrap argument. Use the same compiler
+environment for subsequent cache admission. See the
+[launcher guide](docs/native-raylib-launcher.md) and
+[backend commands](ps2_backend/README.md).
+
+The separate Python-based batch entry point is retained for legacy and
+development workflows:
 
 ```bat
 scripts_r5900\build.bat --test
 scripts_r5900\run_ps2_game.bat --p40
 ```
 
-The `--p40` preset fast-forwards the current branch and updates its
-pinned submodules before building and launching.
+The legacy `--p40` preset fast-forwards the current branch and updates its
+pinned submodules before building and launching. For native typed replay,
+use `scripts_r5900\run_ps2_game_cpp23.bat SETTINGS_JSON FRESH_SESSION`
+(with an existing parent directory); this does not implicitly build or update
+the checkout.
 
 On POSIX, run `./scripts_r5900/build.sh`. These scripts configure the
 R5900 source submodule in the parent's `build/` directory and use the
@@ -61,16 +87,23 @@ The parent owns full R5900 validation: seven CTest shards, SIF DMA, native WebGP
 
 ## Local generated and runtime output
 
-The parent workspace uses a single active generated inventory:
+The parent workspace shares one canonical guest IR inventory per ELF identity,
+with separately authenticated native generations and retained legacy artifacts:
 
 ```text
-build/                         Host CMake/Ninja tools and dependencies
+build/                         Legacy host build
+build-ps2-native/              Unified native host build (default)
 generated/<ELF_NAME>_<CRC>/
     elf-identity.json          Full SHA-256 collision guard
     ee/
-        ir/                    One guest LLVM IR inventory
-        objects/               One native optimisation/target inventory
-        game-translated.dll    Active native guest library (platform-specific suffix)
+        ir/                    Canonical guest LLVM IR and provenance
+        native-sdk/
+            profile-0/         Separate immutable generations for SDK profiles 0–5
+                native-active.json
+                generation-N/  Authenticated batch and linked guest library
+            ...
+        objects/               Retained legacy native objects (if present)
+        game-translated.dll    Retained legacy guest library (if present)
         translation-cache.json
     vu1/
         capture/               Captured microprograms, including new misses
@@ -80,24 +113,35 @@ generated/<ELF_NAME>_<CRC>/
         aot/                   IOP native modules and build receipts
 runtime/                       Persistent user data and session diagnostics
     memcards/                  Shared raw PS2 memory card images
-    patches/                   Shared patch definitions (inspection only)
+    patches/                   Shared user PNACH definitions
     <ELF_NAME>_<CRC>/
         elf-identity.json      Independent full SHA-256 collision guard
         recovery/              Known-entry receipts and recovery backups
+    raylib-launcher/           Native launcher logs and per-session evidence
 ```
 
-The normal launcher uses `generated/<ELF_NAME>_<CRC>/ee` for all optimisation levels. The full uppercase ELF filename (including the extension) is followed by eight uppercase hexadecimal digits using PCSX2's ELF checksum: XOR all complete little-endian 32-bit words, ignoring trailing bytes. SHA-256 in `elf-identity.json` prevents collisions from sharing an inventory. Generated code and game-specific session output are isolated by the same identity; memory cards and patch definitions are shared. Switching `PS2_EE_OPT` validates the existing guest IR and replaces incompatible objects in place; it never creates O0/O1/O2/O3/IR-O2/O2-native copies. A cold `--full --overwrite-ir --p40` creates the selected cache directly. Existing legacy `build/ps2-game-hle` or VU1 versioned directories are neither imported automatically nor deleted. Explicit experiment tools may still use separate output directories. Preserve old directories until a fresh run succeeds; do not move old cache metadata by hand because its paths and hashes must agree.
+The full uppercase ELF filename (including its extension) and eight uppercase
+hexadecimal digits form the game key using PCSX2's checksum: XOR all complete
+little-endian 32-bit words, ignoring trailing bytes. Full SHA-256 identity
+markers prevent checksum collisions from sharing a cache. All six native SDK
+profiles share the canonical IR; each profile owns its own active pointer and
+immutable generations. Legacy `PS2_EE_OPT` behaviour remains confined to the
+legacy workflow. Do not delete or manually relocate caches to resolve a
+provenance refusal; use explicit native recovery with verified inputs.
 
-The launcher creates shared `runtime/memcards/` and `runtime/patches/` directories on the first real launch. Place an existing 8,650,752-byte raw PS2 memory card at `runtime/memcards/slot1.ps2` to mount it automatically in slot 1; an explicit `PS2_MEMCARD` path takes precedence. No blank card is created and the existing discard-write policy during expansion/replays is unchanged. `runtime/patches/` is reserved for user-authored patch files, which can be named by PCSX2 checksum (for example `12345678.pnach`); [P1 patch inspection](docs/ps2-patches.md) can parse and select supported PNACH groups without changing the ELF or cache; the launcher does not apply patches yet. Any future compiled patch artifacts belong under `generated/`, not in this user data directory. Preserve `runtime/` when cleaning generated files or rebuilding host tools.
+Memory cards and PNACH definitions remain shared user data. Native Full replay
+uses the configured card (typed P40 can select the existing slot-1 card);
+do not assume card writes are discarded during ordinary GUI play. The Patches
+tab inspects the current CRC-matched PNACH and supports authenticated Hybrid JIT,
+Sparse AOT and Authenticated modes within their admission restrictions.
+See [patch support](docs/ps2-patches.md). Existing legacy optimized pairs are
+not automatically imported. Preserve `runtime/` and existing generations
+when rebuilding tools.
 
-To build the default static VU1 inventory from the canonical captures:
-
-```bat
-cmake --build build --target vu1_recomp --config Release
-python tools_r5900\build_vu1_aot.py --march native --jobs 8
-```
-
-The next launcher configuration links the static manifest automatically. An empty capture inventory uses the interpreter until native VU1 code is built. Explicit `--package-set --match-inventory --out ...` remains available for controlled packaging experiments. Use `python tools_r5900\build_iop_aot.py --bootstrap` to publish IOP AOT from the canonical IOP capture directory. Capture IOP modules by enabling the GUI capture option or setting `PS2_IOP_AOT_CAPTURE` to `generated\<ELF_NAME>_<CRC>\iop\capture`.
+The native SDK CLI also provides `build-vu1-static` and `build-iop-aot`
+from authenticated captures. See the [backend README](ps2_backend/README.md)
+for arguments, fresh output paths and runner configuration. Python AOT
+builder scripts remain separate development/legacy alternatives.
 
 ## Game-independent runtime configuration
 

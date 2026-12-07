@@ -158,9 +158,12 @@ jobs:
         uses: ./.github/actions/setup-cmake
       # CMake configures the pinned SDK into build/_deps/wgpu-native.
       # Deliberately exercise the same automatic provisioning as users.
-      - name: Configure native MSVC WebGPU and raylib surface
+      - name: Exercise offline native SDK reuse and refusal
         shell: pwsh
-        run: cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_MSVC_WARNINGS_AS_ERRORS=ON -DEE_ENABLE_WEBGPU=ON -DEE_ENABLE_RAYLIB_WINDOW=ON
+        run: cmake "-DTEST_ROOT=${{ runner.temp }}/wgpu-native-offline" -P r5900/cmake/test_wgpu_native.cmake
+      - name: Configure native MSVC WebGPU and raylib surface without Python discovery
+        shell: pwsh
+        run: cmake -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_MSVC_WARNINGS_AS_ERRORS=ON -DEE_ENABLE_WEBGPU=ON -DEE_ENABLE_RAYLIB_WINDOW=ON
       - name: Assert native SDK lives under build/_deps
         shell: pwsh
         run: |
@@ -257,6 +260,7 @@ jobs:
             "-DCMAKE_C_COMPILER=$clang" `
             "-DCMAKE_CXX_COMPILER=$clangxx" `
             -DEE_CLANG_WARNINGS_AS_ERRORS=ON `
+            -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE `
             -DEE_ENABLE_WEBGPU=ON `
             -DEE_ENABLE_RAYLIB_WINDOW=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -9,6 +9,9 @@
 #include "window_settings.h"
 #include "direct_options.h"
 #include "ui_metrics.h"
+#ifdef MIPS_TEST_NATIVE_REPLAY
+#include "native_replay.h"
+#endif
 
 #include <iostream>
 
@@ -205,6 +208,124 @@ int main()
     if (!session.speed(12.0).empty())
     {
         return 1;
+    }
+    for (const std::string_view stage : {"Inspecting disc and shared IR", "Authenticating existing guest IR",
+            "Recompiling guest IR", "Authenticating native generation", "Compiling and linking native generation",
+            "Native library ready", "Preparing authenticated patch selection", "Executing guest", "Finishing session"})
+    {
+        session.observe("Native backend: " + std::string(stage), 13.0);
+        if (session.stage() != stage || !session.speed(13.0).empty())
+        {
+            return 1;
+        }
+    }
+    session.observe("Native backend: unrecognized", 13.0);
+    if (session.stage() != "Finishing session")
+    {
+        return 1;
+    }
+#ifdef MIPS_TEST_NATIVE_REPLAY
+    {
+        const auto root = std::filesystem::absolute("native launch test");
+        s_native_launch launch;
+        launch.cli = root / "backend.exe";
+        launch.workspace = root;
+        launch.disc = root / "Disc folder";
+        launch.recompiler = root / "ee_recomp.exe";
+        launch.compiler = root / "clang++.exe";
+        launch.runner = root / "ee_game_runner.exe";
+        launch.session = root / "fresh replay";
+        launch.settings = root / "settings.json";
+        launch.profile = 5;
+        launch.workers = 4;
+        launch.miss_budget = 128;
+        launch.runner_hash = std::string(64, 'a');
+        const auto args = native_replay_arguments(launch);
+        if (args.size() != 15 || args[1] != "run-disc-session-stream" ||
+            args[3] != native_path_utf8(launch.disc) || args[5] != native_path_utf8(root / "r5900") ||
+            args[6] != native_path_utf8(root / "tools_r5900") || args[8] != "5" || args[9] != "4" ||
+            args[11] != launch.runner_hash || args[12] != native_path_utf8(launch.session) ||
+            args[13] != native_path_utf8(launch.settings) || args[14] != "128")
+        {
+            return 1;
+        }
+        bool refused = false;
+        launch.workers = 65;
+        try
+        {
+            (void)native_replay_arguments(launch);
+        }
+        catch (const std::runtime_error&)
+        {
+            refused = true;
+        }
+        if (!refused)
+        {
+            return 1;
+        }
+    }
+#endif
+    // Native path is initially absent; the backend, not the GUI, owns
+    // creation. No toggle until the actual initial acknowledgement.
+    {
+        const auto parent = std::filesystem::absolute("native-live-protocol-test");
+        if (!std::filesystem::create_directory(parent))
+        {
+            return 1;
+        }
+        struct s_cleanup
+        {
+            std::filesystem::path path;
+            ~s_cleanup()
+            {
+                std::error_code error;
+                std::filesystem::remove_all(path, error);
+            }
+        } cleanup{parent};
+        c_live_patch_control control;
+        const auto path = parent / "replay/live";
+        if (!control.await_native(path, {"A", "B", "C"}) || std::filesystem::exists(path) ||
+            control.can_toggle("A"))
+        {
+            return 1;
+        }
+        control.poll();
+        std::filesystem::create_directories(path / "control");
+        {
+            std::ofstream output(path / "native-groups.txt", std::ios::binary);
+            output << live_header << live_rows << "END\n";
+        }
+        control.poll();
+        if (control.can_toggle("A"))
+        {
+            return 1;
+        }
+        {
+            std::ofstream output(path / "control/ack-0.txt", std::ios::binary);
+            output << "3\n";
+        }
+        control.poll();
+        if (!control.can_toggle("A") || !control.checked("A") || control.can_toggle("C"))
+        {
+            return 1;
+        }
+        control.request("A");
+        std::ifstream request(path / "control/request-1.txt", std::ios::binary);
+        if (read_live_ack(request) != 2 || control.can_toggle("A") || !control.checked("A"))
+        {
+            return 1;
+        }
+        request.close();
+        {
+            std::ofstream output(path / "control/ack-1.txt", std::ios::binary);
+            output << "2\n";
+        }
+        control.poll();
+        if (control.checked("A") || !control.checked("B") || !control.can_toggle("A") ||
+            control.await_native(path, {"A", "B", "C"}))
+        {
+            return 1;
+        }
     }
     t_settings window_settings;
     save_window_settings(window_settings, {-1920, 40, 1440, 900, true});

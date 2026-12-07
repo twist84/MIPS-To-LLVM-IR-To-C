@@ -1,0 +1,164 @@
+include(FetchContent)
+# Pin the upstream single-header version; all fetched files stay in _deps.
+set(JSON_MultipleHeaders OFF CACHE BOOL "Use the amalgamated JSON header" FORCE)
+set(JSON_BuildTests OFF CACHE BOOL "Disable upstream JSON tests" FORCE)
+set(JSON_Install OFF CACHE BOOL "Disable upstream JSON install" FORCE)
+set(JSON_SystemInclude ON CACHE BOOL "Treat upstream JSON headers as system headers" FORCE)
+FetchContent_Declare(nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG 55f93686c01528224f448c19128836e7df245f72 # v3.12.0
+    SYSTEM
+)
+FetchContent_MakeAvailable(nlohmann_json)
+
+# Discover LLVM before creating any target that will link against it.
+# LLVMConfig.cmake sets the SDK's directory-local CRT preference.
+if(MIPS_BUILD_PS2_BACKEND_LLVM)
+    find_package(LLVM REQUIRED CONFIG)
+    if(NOT LLVM_VERSION_MAJOR EQUAL 22)
+        message(FATAL_ERROR "Native PS2 object emission requires LLVM 22.x")
+    endif()
+    if(WIN32)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/../ee_orc/relocate_llvm_dia.cmake")
+        ee_orc_relocate_dia()
+    endif()
+endif()
+
+add_library(ps2_backend STATIC src/disc.cpp src/sha256.cpp src/layout.cpp src/options.cpp src/session.cpp src/pnach.cpp src/projection.cpp src/catalogue.cpp src/json.cpp src/inventory.cpp src/provenance.cpp src/link_plan.cpp src/file_lock.cpp src/process.cpp src/live_miss.cpp src/append_publication.cpp src/data_patch.cpp src/settings.cpp src/direct.cpp src/iop_catalogue.cpp src/sibling_tables.cpp src/iop_capture.cpp)
+target_include_directories(ps2_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(ps2_backend PUBLIC cxx_std_23)
+find_package(Threads REQUIRED)
+target_link_libraries(ps2_backend PUBLIC nlohmann_json::nlohmann_json PRIVATE Threads::Threads)
+if(WIN32)
+    target_link_libraries(ps2_backend PRIVATE bcrypt crypt32)
+endif()
+
+add_executable(ps2_backend_cli src/main.cpp)
+target_link_libraries(ps2_backend_cli PRIVATE ps2_backend)
+
+foreach(target IN ITEMS ps2_backend ps2_backend_cli)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
+    if(WIN32)
+        target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endforeach()
+if(MINGW)
+    target_link_options(ps2_backend_cli PRIVATE -municode)
+endif()
+
+if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
+    add_executable(ps2_backend_artifact_guard_test tests/artifact_guard.cpp)
+    target_link_libraries(ps2_backend_artifact_guard_test PRIVATE ps2_backend)
+    set_target_properties(ps2_backend_artifact_guard_test PROPERTIES
+        CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
+    if(WIN32)
+        target_compile_definitions(ps2_backend_artifact_guard_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    if(MSVC)
+        target_compile_options(ps2_backend_artifact_guard_test PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(ps2_backend_artifact_guard_test PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ps2_backend_artifact_guard
+        COMMAND ps2_backend_artifact_guard_test "${CMAKE_CURRENT_BINARY_DIR}/artifact-guard-fixture")
+endif()
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ps2_backend_boot_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_boot.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_layout_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_layout.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_sibling_tables
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sibling_tables.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_iop_capture
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_iop_capture.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_iop_catalogue
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_iop_catalogue.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_direct_preparation
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_direct_preparation.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_direct_runner
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_direct_runner.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_settings_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_options_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_options.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_session_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_session.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_pnach_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pnach.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_projection_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_projection.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_inventory_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_inventory.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_matched_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_matched.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_provenance_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_provenance.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_process
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_process.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_link_plan_differential
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_link_plan.py" "$<TARGET_FILE:ps2_backend_cli>")
+endif()
+
+if(MIPS_BUILD_PS2_BACKEND_LLVM)
+    llvm_map_components_to_libnames(ps2_backend_llvm_libs core asmparser support native passes)
+    separate_arguments(ps2_backend_llvm_definitions NATIVE_COMMAND "${LLVM_DEFINITIONS}")
+    find_package(Threads REQUIRED)
+    add_library(ps2_backend_llvm STATIC src/native_emit.cpp src/native_batch.cpp src/native_link.cpp src/native_generation.cpp src/native_activation.cpp src/native_iop.cpp src/native_vu1.cpp)
+    target_link_libraries(ps2_backend_llvm PUBLIC ps2_backend PRIVATE ${ps2_backend_llvm_libs} Threads::Threads)
+    target_include_directories(ps2_backend_llvm SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+    target_compile_options(ps2_backend_llvm PRIVATE ${ps2_backend_llvm_definitions})
+    add_executable(ps2_backend_llvm_cli src/native_emit_main.cpp)
+    target_link_libraries(ps2_backend_llvm_cli PRIVATE ps2_backend_llvm)
+    foreach(target IN ITEMS ps2_backend_llvm ps2_backend_llvm_cli)
+        set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
+        if(WIN32)
+            target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+        endif()
+        if(MSVC)
+            target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+        else()
+            target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+    endforeach()
+    if(MINGW)
+        target_link_options(ps2_backend_llvm_cli PRIVATE -municode)
+    endif()
+    if(Python3_Interpreter_FOUND)
+        find_program(PS2_BACKEND_CLANG NAMES clang-22 clang HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
+        add_test(NAME ps2_backend_native_emit
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_emit.py"
+                "$<TARGET_FILE:ps2_backend_llvm_cli>" "${PS2_BACKEND_CLANG}")
+        add_test(NAME ps2_backend_native_batch
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_batch.py"
+                "$<TARGET_FILE:ps2_backend_llvm_cli>" "${PS2_BACKEND_CLANG}")
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../r5900/src/runtime/ee_dispatch_data_glue.cpp")
+            find_program(PS2_BACKEND_CLANGXX NAMES clang++-22 clang++ HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
+            add_test(NAME ps2_backend_native_link
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_link.py"
+                    "$<TARGET_FILE:ps2_backend_llvm_cli>" "${PS2_BACKEND_CLANGXX}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../r5900")
+        endif()
+    endif()
+endif()

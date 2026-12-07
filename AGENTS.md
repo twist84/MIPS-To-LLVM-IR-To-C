@@ -1,0 +1,131 @@
+# AGENTS.md
+
+Repository-wide guidance for coding agents working on MIPS-To-LLVM-IR-To-C.
+Read this file before making changes, together with any applicable nested
+AGENTS.md files, component documentation and current task instructions.
+Keep transient PR numbers, commit hashes, CI links and implementation
+checkpoints in the active PR or continuation prompt, not in this file.
+
+## Working on the repository
+
+- Verify the active branch, PR, HEAD, submodule revisions and relevant CI
+  results before continuing existing work. Do not assume an old checkpoint
+  still represents HEAD.
+- Work on the assigned branch and within the agreed PR scope. Do not create
+  unrelated PRs, switch targets or merge without explicit approval. Use a
+  squash merge when approved unless instructed otherwise.
+- Implement the next actionable stage rather than stopping at a plan.
+  Commit and push coherent changes, and keep the active PR description and
+  checkpoint comments accurate.
+- Prefer PR comments while CI is running; editing the PR description can
+  retrigger workflows and cancel the active run. Update the description at
+  completed milestones.
+- Continue with independent, useful work while CI runs where possible.
+  Request user intervention only when genuinely necessary.
+- Reuse existing implementations, interfaces, runtime protocols and
+  dependencies before introducing new ones. Avoid unrelated research,
+  speculative capabilities and unnecessary scope expansion.
+- Check the actual workflow definitions and opt-in requirements. Do not
+  enable unrelated CI suites merely to increase coverage.
+- Prefix documentation-only commits or PR titles with [DOCS] to suppress
+  baseline and optional CI, including [ALL] and other opt-in tags. Put
+  [DOCS] first in the PR title (or push commit subject) to skip even the
+  selector runner. A PR head commit tag alone requires the lightweight
+  selector because GitHub does not expose that commit subject in the PR
+  event payload. Remove [DOCS] from both title and latest commit before
+  requesting normal validation. Never use this gate for code changes
+  requiring validation.
+
+## C/C++ conventions
+
+- Use C++23 for native C++ work; respect existing language requirements for
+  C sources and other component-specific targets.
+- Use Allman braces, snake_case identifiers, c_ class prefixes, s_ structure
+  prefixes and m_ class-member prefixes.
+- Always use braces around conditional bodies. Prefer single-return
+  functions where practical.
+- Treat warnings as errors. Fix the underlying issue rather than disabling
+  warnings or weakening build settings.
+- Avoid unnecessary third-party tooling and dependencies. Use the existing
+  pinned single-header nlohmann/json dependency through FetchContent in
+  the build's _deps directory where JSON is needed by the native backend.
+
+## Correctness and compatibility
+
+- Preserve existing ABI, guest execution semantics, instruction and
+  dispatch ownership, runtime ordering and provenance guarantees.
+- Use existing reference implementations and differential tests to establish
+  parity. Do not change an expected result merely to make a test pass;
+  correct invalid test assumptions using authenticated evidence.
+- Preserve working production behaviour until its replacement has achieved
+  the required feature parity and validation.
+- Never bypass authentication, cache identity, ownership, runtime admission
+  or supported-operation checks. Fail safely for unsupported cases.
+- Preserve existing baseline IR. Do not overwrite native libraries that may
+  be loaded by a running process.
+- Keep native SDK object identities distinct from historical llvmlite
+  caches. Authenticate source, ELF, metadata, IR/object/library hashes and
+  applicable toolchain identities before reuse.
+- Preserve immutable generations, atomic activation, cooperative locking,
+  and ownership/provenance history during persistent discovery publication.
+  Do not claim power-loss durability without evidence.
+
+## PS2 backend and patch work
+
+- See ps2_backend/README.md and existing component sources for current
+  commands, architecture, supported features and limitations.
+- Reuse the existing Python PS2 tooling as the development and differential
+  reference for native migration. The completed production preparation and
+  supervision backend and native launcher must not execute Python or require
+  llvmlite. Retain standalone legacy scripts and differential references;
+  do not restore a Python fallback inside the native launcher. Preserve
+  existing reference-source provenance checks.
+- Reuse the existing LLVM SDK, ORC bridge, runner formats and admission
+  semantics. Do not invent an incompatible protocol just to migrate an
+  implementation. Keep the LLVM-to-C converter separate.
+- Use full projected recompilation as the patch differential reference.
+  Reference unchanged IR directly where possible; sparse AOT overlays
+  should link only affected owners, and supported ORC replacements should
+  not require an additional native library.
+- Preserve supported patch timing, dispatch and instruction ownership,
+  certification rules, admission acknowledgements and safe refusal gates.
+  Do not relax these gates merely to broaden a pilot.
+- Live discovery and live patch controls must preserve guest execution
+  continuity and existing restart-only restrictions. Do not substitute
+  process restarts or replay for supported live operations.
+- Preserve compatible group selection, independent executable/RAM
+  membership, VBlank activation, numbered requests, acknowledgements and
+  actual active masks.
+- Maintain the existing launcher UI, graphical/embedded execution,
+  controller input, memory cards, cancellation, process ownership,
+  progress/output and presentation behaviour during backend integration.
+
+## Validation and CI
+
+- Keep tests focused on the current change and acceptance requirements.
+  Fix regressions and stop expanding validation when those requirements
+  have been satisfied.
+- For the native PS2 backend, use the opt-in [BACKEND] suite defined in
+  .github/workflows/native-ps2-backend.yml. Validate the Windows/Linux
+  standalone and LLVM SDK integration jobs as applicable; do not treat
+  skipped jobs or suite selection alone as proof of validation.
+- Distinguish implemented, tested, and retail-qualified functionality.
+  Synthetic fixtures may terminate before VBlank: admission and bounded
+  report parity do not by themselves establish active-patch gameplay
+  parity or retail qualification.
+- Record the tested commit, relevant CI run, actual outcomes, limitations
+  and outstanding work in the PR. Never report unverified tests as passed.
+- Prefer available remote CI to requesting local testing. When retail or
+  hardware-dependent validation genuinely requires the user, provide
+  complete copy-pasteable Windows CMD commands, including checkout,
+  pull, recursive submodule updates, configuration, build and execution.
+
+## Reference development environment
+
+- Windows repository: C:\Dev\MIPS-To-LLVM-IR-To-C
+- Visual Studio 2026 Developer Command Prompt, CMake, Ninja, C++23
+- LLVM 22 SDK: C:\Dev\llvm-sdk-22
+- Primary retail validation target: Super Dragon Ball Z (USA),
+  SLUS_214.42, CRC DE2DF62D, disc directory PS2_GAME.
+- Treat local paths as reference environment details, not hard-coded
+  production defaults. Keep supported Linux builds functional.

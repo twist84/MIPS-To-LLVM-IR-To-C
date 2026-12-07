@@ -1,0 +1,256 @@
+name: Native PS2 backend
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: BACKEND
+  build:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup-msvc
+        if: runner.os == 'Windows'
+      - uses: ./.github/actions/setup-cmake
+      - name: Configure standalone C++23 backend
+        run: cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON
+      - name: Build
+        run: cmake --build build-ps2-backend --parallel 2
+      - name: Differential tests
+        run: ctest --test-dir build-ps2-backend --verbose --output-on-failure --no-tests=error
+
+  llvm-linux-build:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Checkout runtime source for ABI fixture
+        run: git submodule update --init r5900
+      - uses: ./.github/actions/setup-cmake
+      - uses: ./.github/actions/setup-backend-llvm
+      - name: Configure and build native LLVM emitter
+        run: |
+          cmake -S . -B build-ps2-backend-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF \
+            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON \
+            -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
+          cmake --build build-ps2-backend-llvm --parallel 4
+      - name: Link and execute native object fixtures
+        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_(emit|batch|link)$'
+      - name: Resolve headless R5900 fixture cache key
+        id: recomp-key
+        run: python3 tools_r5900/ci/backend_fixture_cache.py key
+      - name: Restore headless R5900 fixture executables
+        id: recomp-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            build-ps2-backend-recomp/r5900/ee_recomp
+            build-ps2-backend-recomp/r5900/ee_game_runner
+            build-ps2-backend-recomp/r5900/iop_recomp
+            build-ps2-backend-recomp/r5900/vu1_recomp
+            build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture
+            build-ps2-backend-recomp/fixture-cache.json
+          key: backend-r5900-fixture-v1-${{ steps.recomp-key.outputs.key }}
+      - name: Build headless R5900 fixture executables
+        if: steps.recomp-cache.outputs.cache-hit != 'true'
+        run: python3 tools_r5900/ci/backend_fixture_cache.py build
+      - name: Verify headless R5900 fixture executables
+        run: python3 tools_r5900/ci/backend_fixture_cache.py verify
+      - name: Save headless R5900 fixture executables
+        if: steps.recomp-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            build-ps2-backend-recomp/r5900/ee_recomp
+            build-ps2-backend-recomp/r5900/ee_game_runner
+            build-ps2-backend-recomp/r5900/iop_recomp
+            build-ps2-backend-recomp/r5900/vu1_recomp
+            build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture
+            build-ps2-backend-recomp/fixture-cache.json
+          key: ${{ steps.recomp-cache.outputs.cache-primary-key }}
+      - name: Pack exact-revision native fixture inputs
+        run: python3 tools_r5900/ci/backend_fixture_bundle.py pack "$RUNNER_TEMP/backend-inputs.tar.gz"
+      - name: Compile and execute native static VU1 inventory
+        run: python3 ps2_backend/tests/test_native_vu1.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli build-ps2-backend-recomp/r5900/vu1_recomp build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture "$(command -v clang++-22)"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: backend-inputs-linux
+          path: ${{ runner.temp }}/backend-inputs.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 30
+
+  llvm-windows-build:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Checkout runtime source for ABI fixture
+        run: git submodule update --init r5900
+      - uses: ./.github/actions/setup-msvc
+      - uses: ./.github/actions/setup-cmake
+      - uses: ./.github/actions/setup-backend-llvm
+      - name: Configure and build native LLVM emitter
+        shell: pwsh
+        run: |
+          cmake -S . -B build-ps2-backend-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_C_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang.exe" `
+            "-DCMAKE_CXX_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" `
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF `
+            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON `
+            "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-ps2-backend-llvm --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Link and execute native object fixtures
+        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_(emit|batch|link)$'
+      - name: Resolve headless R5900 fixture cache key
+        id: recomp-key
+        run: python tools_r5900/ci/backend_fixture_cache.py key
+      - name: Restore headless R5900 fixture executables
+        id: recomp-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            build-ps2-backend-recomp/r5900/ee_recomp.exe
+            build-ps2-backend-recomp/r5900/ee_game_runner.exe
+            build-ps2-backend-recomp/r5900/iop_recomp.exe
+            build-ps2-backend-recomp/r5900/vu1_recomp.exe
+            build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture.exe
+            build-ps2-backend-recomp/fixture-cache.json
+          key: backend-r5900-fixture-v1-${{ steps.recomp-key.outputs.key }}
+      - name: Build headless R5900 fixture executables
+        if: steps.recomp-cache.outputs.cache-hit != 'true'
+        run: python tools_r5900/ci/backend_fixture_cache.py build
+      - name: Verify headless R5900 fixture executables
+        run: python tools_r5900/ci/backend_fixture_cache.py verify
+      - name: Save headless R5900 fixture executables
+        if: steps.recomp-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            build-ps2-backend-recomp/r5900/ee_recomp.exe
+            build-ps2-backend-recomp/r5900/ee_game_runner.exe
+            build-ps2-backend-recomp/r5900/iop_recomp.exe
+            build-ps2-backend-recomp/r5900/vu1_recomp.exe
+            build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture.exe
+            build-ps2-backend-recomp/fixture-cache.json
+          key: ${{ steps.recomp-cache.outputs.cache-primary-key }}
+      - name: Pack exact-revision native fixture inputs
+        run: python tools_r5900/ci/backend_fixture_bundle.py pack "$env:RUNNER_TEMP/backend-inputs.tar.gz"
+      - name: Compile and execute native static VU1 inventory
+        run: python ps2_backend/tests/test_native_vu1.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli.exe build-ps2-backend-recomp/r5900/vu1_recomp.exe build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture.exe "$env:FOUNDATION_LLVM_SDK/bin/clang++.exe"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: backend-inputs-windows
+          path: ${{ runner.temp }}/backend-inputs.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 30
+
+  llvm-linux-fixtures:
+    needs: llvm-linux-build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [generation, initial-preparation, live-discovery, remaining]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Checkout runtime source for ABI fixture
+        run: git submodule update --init r5900
+      - uses: ./.github/actions/setup-cmake
+      - uses: ./.github/actions/setup-backend-llvm
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: backend-inputs-linux
+          path: ${{ runner.temp }}
+      - name: Restore and verify exact-revision native fixture inputs
+        run: python3 tools_r5900/ci/backend_fixture_bundle.py unpack "$RUNNER_TEMP/backend-inputs.tar.gz"
+      - name: Validate source-bound EE dispatch shard
+        env:
+          BACKEND_FIXTURE_SHARD: ${{ matrix.shard }}
+        run: |
+          python3 ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli build-ps2-backend-recomp/r5900/ee_recomp "$(command -v clang++-22)" build-ps2-backend-recomp/r5900/ee_game_runner build-ps2-backend-llvm/ee_orc/libee_orc_native.so --shard "$BACKEND_FIXTURE_SHARD" --jobs 2
+
+  # Keep the original platform check name and fail it if any shard or build
+  # fails or is skipped unexpectedly. The opt-in gate still skips both.
+  llvm-linux:
+    needs: [opt-in, llvm-linux-build, llvm-linux-fixtures]
+    if: always() && needs.opt-in.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require complete LLVM backend validation
+        env:
+          BUILD_RESULT: ${{ needs.llvm-linux-build.result }}
+          FIXTURE_RESULT: ${{ needs.llvm-linux-fixtures.result }}
+        shell: bash
+        run: |
+          echo "Build: $BUILD_RESULT; fixture matrix: $FIXTURE_RESULT"
+          test "$BUILD_RESULT" = success && test "$FIXTURE_RESULT" = success
+
+  llvm-windows-fixtures:
+    needs: llvm-windows-build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [generation, initial-preparation, live-discovery, remaining]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Checkout runtime source for ABI fixture
+        run: git submodule update --init r5900
+      - uses: ./.github/actions/setup-msvc
+      - uses: ./.github/actions/setup-cmake
+      - uses: ./.github/actions/setup-backend-llvm
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: backend-inputs-windows
+          path: ${{ runner.temp }}
+      - name: Restore and verify exact-revision native fixture inputs
+        run: python tools_r5900/ci/backend_fixture_bundle.py unpack "$env:RUNNER_TEMP/backend-inputs.tar.gz"
+      - name: Validate source-bound EE dispatch shard
+        env:
+          BACKEND_FIXTURE_SHARD: ${{ matrix.shard }}
+        run: |
+          python ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli.exe build-ps2-backend-recomp/r5900/ee_recomp.exe "$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" build-ps2-backend-recomp/r5900/ee_game_runner.exe build-ps2-backend-llvm/ee_orc/ee_orc_native.dll --shard $env:BACKEND_FIXTURE_SHARD --jobs 2
+
+  # Keep the original platform check name and fail it if any shard or build
+  # fails or is skipped unexpectedly. The opt-in gate still skips both.
+  llvm-windows:
+    needs: [opt-in, llvm-windows-build, llvm-windows-fixtures]
+    if: always() && needs.opt-in.outputs.enabled == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Require complete LLVM backend validation
+        env:
+          BUILD_RESULT: ${{ needs.llvm-windows-build.result }}
+          FIXTURE_RESULT: ${{ needs.llvm-windows-fixtures.result }}
+        shell: bash
+        run: |
+          echo "Build: $BUILD_RESULT; fixture matrix: $FIXTURE_RESULT"
+          test "$BUILD_RESULT" = success && test "$FIXTURE_RESULT" = success
