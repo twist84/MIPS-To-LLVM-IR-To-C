@@ -399,6 +399,142 @@ namespace ps2_backend
                 "retained ordinary lift differs");
         }
 
+        struct s_ordinary_artifact_guards
+        {
+            std::vector<std::unique_ptr<c_authenticated_file>> artifacts;
+            std::size_t guarded = 0;
+        };
+
+        s_ordinary_artifact_guards guard_ordinary_discovery(bool ordinary_discovery,
+            const std::filesystem::path& executable_elf, std::string_view elf_hash,
+            const std::filesystem::path& executable, std::string_view runner_sha256,
+            const std::filesystem::path& library, const t_json& selection,
+            const std::filesystem::path& effective_bridge, std::string_view effective_bridge_hash,
+            const std::filesystem::path& recompiler, const t_json& session_inputs, bool stream_output)
+        {
+            s_ordinary_artifact_guards guards;
+            if (ordinary_discovery)
+            {
+                const auto protect = [&](const std::filesystem::path& path, std::string_view expected)
+                {
+                    auto artifact = std::make_unique<c_authenticated_file>(path, expected);
+                    guards.guarded += artifact->guarded() ? 1u : 0u;
+                    guards.artifacts.push_back(std::move(artifact));
+                };
+                protect(executable_elf, elf_hash);
+                protect(executable, runner_sha256);
+                protect(library, json_text(selection.at("library_sha256")));
+                protect(effective_bridge, effective_bridge_hash);
+                protect(std::filesystem::absolute(recompiler).lexically_normal(),
+                    json_text(session_inputs.at("host_sources").at("ee_recomp")));
+                if (stream_output)
+                {
+                    std::cout << "Native backend: ORC immutable artifacts guarded " << guards.guarded
+                        << "/" << guards.artifacts.size() << "; remaining use full hashes" << std::endl;
+                }
+            }
+            return guards;
+        }
+
+        struct s_ordinary_ownership
+        {
+            std::set<std::uint32_t> reserved, blocks;
+        };
+
+        s_ordinary_ownership read_ordinary_ownership(const std::filesystem::path& metadata,
+            const std::optional<s_code_patch>& code, const std::filesystem::path& dest,
+            const t_json& projected_link)
+        {
+            s_ordinary_ownership ownership;
+            const auto original_meta = read_manifest(metadata);
+            const auto inventory = patch_inventory(original_meta);
+            for (const auto& [pc, owners] : inventory.blocks)
+            {
+                (void)owners;
+                ownership.blocks.insert(pc);
+            }
+            if (code)
+            {
+                for (const auto& [pc, row] : code->rows)
+                {
+                    (void)row;
+                    ownership.reserved.insert(pc);
+                }
+                // Read the already authenticated admission plans, including
+                // both paired arms, not just the explicitly changed words.
+                const auto stage = dest / "projected/admission";
+                for (const auto& [name, record] : json_object(projected_link.at("admission").at("plans")))
+                {
+                    const auto path = stage / from_utf8(name) / "plan.txt";
+                    std::ifstream input(path, std::ios::binary);
+                    std::string magic, symbol, extra;
+                    std::uint32_t entry{}, word_count{}, block_count{};
+                    require(static_cast<bool>(input >> magic >> entry >> word_count >> block_count >> symbol) &&
+                        magic == "EE_JIT_V1" && entry == json_unsigned(record.at("entry")) &&
+                        word_count > 0 && word_count <= 65536u && block_count > 0 && block_count <= word_count,
+                        "invalid patch plan reservation");
+                    for (std::uint32_t i = 0; i < word_count; ++i)
+                    {
+                        std::uint32_t pc{}, word{};
+                        require(static_cast<bool>(input >> pc >> word), "incomplete patch word reservation");
+                        ownership.reserved.insert(pc);
+                    }
+                    for (std::uint32_t i = 0; i < block_count; ++i)
+                    {
+                        std::uint32_t pc{};
+                        require(static_cast<bool>(input >> pc), "incomplete patch block reservation");
+                        ownership.reserved.insert(pc);
+                    }
+                    require(!(input >> extra) && !input.bad(), "trailing patch plan reservation");
+                }
+                if (code->structure)
+                {
+                    ownership.reserved.insert(code->structure->original_blocks.begin(), code->structure->original_blocks.end());
+                }
+            }
+            return ownership;
+        }
+
+        struct s_ordinary_journal
+        {
+            t_json current = nullptr;
+            t_json original = nullptr;
+            std::map<std::uint32_t, t_json> entries;
+        };
+
+        s_ordinary_journal initialise_ordinary_journal(const std::filesystem::path& ordinary_lift_root,
+            const std::filesystem::path& discovery_journal, const t_json& session_inputs,
+            const std::string& elf_hash, const std::vector<std::uint8_t>& original_image,
+            const s_elf_mapping& original_mapping)
+        {
+            s_ordinary_journal state;
+            // Use the source inventory just authenticated by session admission.
+            const auto lowering = canonical_json(session_inputs.at("guest_sources"));
+            std::filesystem::create_directory(ordinary_lift_root);
+            require_patch_cache_directory(ordinary_lift_root);
+            const auto lowering_hash = hash_bytes(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(lowering.data()), lowering.size()));
+            state.current = t_json{{"schema", "ee-jit-discovery-v1"},
+                {"identity", {{"elf_sha256", elf_hash}, {"lowering_sha256", lowering_hash}, {"patch", "none"}}},
+                {"entries", t_json::array()}};
+            state.original = read_discovery_journal(discovery_journal);
+            if (!state.original.is_null())
+            {
+                require(json_object(state.original).size() == 3 &&
+                    state.original.at("schema") == state.current.at("schema") &&
+                    state.original.at("identity") == state.current.at("identity") &&
+                    json_array(state.original.at("entries")).size() <= 4096u,
+                    "original discovery journal identity differs");
+                for (const auto& record : json_array(state.original.at("entries")))
+                {
+                    require(state.entries.emplace(validate_session_discovery_record(record, original_image, original_mapping), record).second,
+                        "duplicate original discovery entry");
+                }
+                state.current = state.original;
+            }
+            return state;
+        }
+
         struct s_ordinary_miss_progress
         {
             unsigned lift_hits = 0;
@@ -1451,129 +1587,34 @@ namespace ps2_backend
             request.on_poll = collect_live_acks;
         }
         const bool ordinary_discovery = (orc_bridge.has_value() || unpatched_orc) && miss_budget != 0;
-        std::vector<std::unique_ptr<c_authenticated_file>> ordinary_artifacts;
-        std::size_t guarded_artifacts = 0;
-        if (ordinary_discovery)
-        {
-            const auto protect = [&](const std::filesystem::path& path, std::string_view expected)
-            {
-                auto artifact = std::make_unique<c_authenticated_file>(path, expected);
-                guarded_artifacts += artifact->guarded() ? 1u : 0u;
-                ordinary_artifacts.push_back(std::move(artifact));
-            };
-            protect(executable_elf, elf_hash);
-            protect(executable, runner_sha256);
-            protect(library, json_text(selection.at("library_sha256")));
-            protect(effective_bridge, effective_bridge_hash);
-            protect(std::filesystem::absolute(recompiler).lexically_normal(),
-                json_text(session_inputs.at("host_sources").at("ee_recomp")));
-            if (stream_output)
-            {
-                std::cout << "Native backend: ORC immutable artifacts guarded " << guarded_artifacts
-                    << "/" << ordinary_artifacts.size() << "; remaining use full hashes" << std::endl;
-            }
-        }
-        std::set<std::uint32_t> ordinary_reserved, ordinary_blocks;
+        const auto ordinary_guards = guard_ordinary_discovery(ordinary_discovery, executable_elf, elf_hash,
+            executable, runner_sha256, library, selection, effective_bridge, effective_bridge_hash,
+            recompiler, session_inputs, stream_output);
         const auto original_image = ordinary_discovery ? read_elf_bytes(executable_elf) : std::vector<std::uint8_t>{};
         const auto original_mapping = ordinary_discovery ? load_segments(original_image) : s_elf_mapping{};
         const auto discovery_journal = cache / "jit-discovery.json";
         const auto ordinary_lift_root = cache / "jit-lifts";
         s_ordinary_miss_progress ordinary_progress;
-        t_json journal = nullptr;
         t_json ordinary_admissions = t_json::array();
-        std::map<std::uint32_t, t_json> journal_entries;
-        const auto validate_discovery_record = [&](const t_json& record)
-        {
-            return validate_session_discovery_record(record, original_image, original_mapping);
-        };
         const auto journal_on_disk = [&]()
         {
             return read_discovery_journal(discovery_journal);
         };
-        t_json original_journal = nullptr;
-        if (ordinary_discovery)
-        {
-            const auto original_meta = read_manifest(metadata);
-            const auto inventory = patch_inventory(original_meta);
-            for (const auto& [pc, owners] : inventory.blocks)
-            {
-                (void)owners;
-                ordinary_blocks.insert(pc);
-            }
-            if (code)
-            {
-                for (const auto& [pc, row] : code->rows)
-                {
-                    (void)row;
-                    ordinary_reserved.insert(pc);
-                }
-                // Read the already authenticated admission plans, including
-                // both paired arms, not just the explicitly changed words.
-                const auto stage = dest / "projected/admission";
-                for (const auto& [name, record] : json_object(projected_link.at("admission").at("plans")))
-                {
-                    const auto path = stage / from_utf8(name) / "plan.txt";
-                    std::ifstream input(path, std::ios::binary);
-                    std::string magic, symbol, extra;
-                    std::uint32_t entry{}, word_count{}, block_count{};
-                    require(static_cast<bool>(input >> magic >> entry >> word_count >> block_count >> symbol) &&
-                        magic == "EE_JIT_V1" && entry == json_unsigned(record.at("entry")) &&
-                        word_count > 0 && word_count <= 65536u && block_count > 0 && block_count <= word_count,
-                        "invalid patch plan reservation");
-                    for (std::uint32_t i = 0; i < word_count; ++i)
-                    {
-                        std::uint32_t pc{}, word{};
-                        require(static_cast<bool>(input >> pc >> word), "incomplete patch word reservation");
-                        ordinary_reserved.insert(pc);
-                    }
-                    for (std::uint32_t i = 0; i < block_count; ++i)
-                    {
-                        std::uint32_t pc{};
-                        require(static_cast<bool>(input >> pc), "incomplete patch block reservation");
-                        ordinary_reserved.insert(pc);
-                    }
-                    require(!(input >> extra) && !input.bad(), "trailing patch plan reservation");
-                }
-                if (code->structure)
-                {
-                    ordinary_reserved.insert(code->structure->original_blocks.begin(), code->structure->original_blocks.end());
-                }
-            }
-            // Use the source inventory just authenticated by session admission.
-            const auto lowering = canonical_json(session_inputs.at("guest_sources"));
-            std::filesystem::create_directory(ordinary_lift_root);
-            require_patch_cache_directory(ordinary_lift_root);
-            const auto lowering_hash = hash_bytes(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(lowering.data()), lowering.size()));
-            journal = t_json{{"schema", "ee-jit-discovery-v1"},
-                {"identity", {{"elf_sha256", elf_hash}, {"lowering_sha256", lowering_hash}, {"patch", "none"}}},
-                {"entries", t_json::array()}};
-            original_journal = journal_on_disk();
-            if (!original_journal.is_null())
-            {
-                require(json_object(original_journal).size() == 3 &&
-                    original_journal.at("schema") == journal.at("schema") &&
-                    original_journal.at("identity") == journal.at("identity") &&
-                    json_array(original_journal.at("entries")).size() <= 4096u,
-                    "original discovery journal identity differs");
-                for (const auto& record : json_array(original_journal.at("entries")))
-                {
-                    require(journal_entries.emplace(validate_discovery_record(record), record).second,
-                        "duplicate original discovery entry");
-                }
-                journal = original_journal;
-            }
-        }
+        auto ordinary_ownership = ordinary_discovery ?
+            read_ordinary_ownership(metadata, code, dest, projected_link) : s_ordinary_ownership{};
+        auto ordinary_journal = ordinary_discovery ?
+            initialise_ordinary_journal(ordinary_lift_root, discovery_journal, session_inputs,
+                elf_hash, original_image, original_mapping) : s_ordinary_journal{};
         const auto validate_ordinary_inputs = [&]()
         {
-            require(ordinary_discovery && ordinary_artifacts.size() == 5u,
+            require(ordinary_discovery && ordinary_guards.artifacts.size() == 5u,
                 "ordinary discovery artifact authentication missing");
-            for (const auto& artifact : ordinary_artifacts)
+            for (const auto& artifact : ordinary_guards.artifacts)
             {
                 artifact->verify();
             }
             require(digest_regular_file(cache / "native-active.json").sha256 == active_hash &&
-                journal_on_disk() == original_journal, "ordinary discovery inputs changed");
+                journal_on_disk() == ordinary_journal.original, "ordinary discovery inputs changed");
             if (code)
             {
                 require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
@@ -1593,8 +1634,8 @@ namespace ps2_backend
         const auto collect_ordinary = [&]()
         {
             collect_session_ordinary_ack(cache, discovery_journal, ordinary_lift_root, session_inputs,
-                original_image, original_mapping, ordinary_progress, journal_entries, journal,
-                original_journal, ordinary_blocks, ordinary_admissions, stream_output, validate_ordinary_inputs);
+                original_image, original_mapping, ordinary_progress, ordinary_journal.entries, ordinary_journal.current,
+                ordinary_journal.original, ordinary_ownership.blocks, ordinary_admissions, stream_output, validate_ordinary_inputs);
         };
         request.timeout_ms = timeout_ms;
         // Both locks are already held; never reacquire the same OS lock.
@@ -1633,8 +1674,8 @@ namespace ps2_backend
                     collect_ordinary();
                     response = stage_session_ordinary_miss(protocol, sequence, *miss_request,
                         recompiler, executable_elf, original_image, original_mapping,
-                        ordinary_reserved, ordinary_blocks, journal_entries, ordinary_lift_root,
-                        journal, session_inputs, ordinary_progress, stream_output, validate_ordinary_inputs);
+                        ordinary_ownership.reserved, ordinary_ownership.blocks, ordinary_journal.entries, ordinary_lift_root,
+                        ordinary_journal.current, session_inputs, ordinary_progress, stream_output, validate_ordinary_inputs);
                     ++responses;
                     ++expanded_functions;
                 }
@@ -1703,7 +1744,7 @@ namespace ps2_backend
             collect_ordinary();
             require(!ordinary_progress.pending, "unacknowledged ordinary discovery admission");
             require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash &&
-                journal_on_disk() == original_journal, "ordinary discovery bridge or journal changed");
+                journal_on_disk() == ordinary_journal.original, "ordinary discovery bridge or journal changed");
             // The common closing generation check below also covers discovery.
             // Do not rescan the same immutable baseline for each consumer.
         }
@@ -1828,9 +1869,9 @@ namespace ps2_backend
             {"ordinary_lift_cache", ordinary_discovery ?
                 t_json{{"hits", ordinary_progress.lift_hits}, {"misses", ordinary_progress.lift_misses}} : t_json(nullptr)},
             {"ordinary_discovery_artifact_guards", ordinary_discovery ?
-                t_json{{"guarded", guarded_artifacts}, {"full_hash", ordinary_artifacts.size() - guarded_artifacts}} :
+                t_json{{"guarded", ordinary_guards.guarded}, {"full_hash", ordinary_guards.artifacts.size() - ordinary_guards.guarded}} :
                 t_json(nullptr)},
-            {"ordinary_discovery_journal", ordinary_discovery ? original_journal : t_json(nullptr)},
+            {"ordinary_discovery_journal", ordinary_discovery ? ordinary_journal.original : t_json(nullptr)},
             {"live_groups", live_groups ? t_json{{"status", live_status}, {"plan_sha256", group_plan_hash},
                 {"acknowledgements", live_acks}, {"active_mask", live_mask ? t_json(*live_mask) : t_json(nullptr)}} :
                 t_json(nullptr)},

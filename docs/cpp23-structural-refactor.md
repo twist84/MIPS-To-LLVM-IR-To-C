@@ -168,3 +168,13 @@ function. Keep the synchronous validator and collection call sites in the
 supervisor, maintaining runner, guard and lock lifetimes. No protocol,
 receipt, source identity or refusal policy changes. Validate C1.9a–d as a
 combined BACKEND batch; no intermediate validation claim.
+
+## C1.9e — Separate ordinary discovery initialisation
+
+Separate the immutable artifact guard acquisition, original/patch ownership
+reservation and authenticated journal initialisation into private helpers.
+Use typed aggregates for guard ownership, block reservations and journal
+state; keep the ELF image and mapping in the caller and hold the guards
+through final receipt publication under the existing locks. Preserve all
+checks, initialisation order, cache keys, counters and receipt fields.
+BACKEND validation required.

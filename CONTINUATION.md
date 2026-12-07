@@ -27,8 +27,8 @@ C1.9c 23885d7: ordinary ORC miss staging, retained lift and typed progress.
 C1.9d: ordinary ORC acknowledgement collection. Combined C1.9a–d requires
 BACKEND validation; no candidate tests claimed yet.
 
-Next: initial ordinary discovery configuration and session finalisation,
-then remaining C1 translation-unit responsibilities. Preserve public APIs,
+C1.9e separates ordinary discovery guards, ownership and journal setup.
+Next: session finalisation and remaining C1 translation-unit responsibilities. Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.
 No squash merge without explicit authorisation.
