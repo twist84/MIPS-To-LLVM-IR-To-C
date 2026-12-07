@@ -208,3 +208,13 @@ helpers that use the caller's synchronous validator remain in activation;
 no type erasure or new callback lifetime is introduced. Keep both lock
 ownership and all poll call sites in the supervisor. Add the new TU to
 ps2_backend_llvm. No public header or schema changes. BACKEND required.
+
+## C1.9i — Separate native session finalisation translation unit
+
+Move closing generation/cache verification, final receipt writing, replacement
+chain validation and persistent append publication to source-private
+native_session_finalisation.h/.cpp. Keep the stopped-session patch validator
+in activation because it uses the existing synchronous caller closure.
+Explicitly declare the discovery record validator used across the discovery
+boundary. Preserve all bodies, lock ownership, publication sequence and
+existing output. BACKEND validation required.

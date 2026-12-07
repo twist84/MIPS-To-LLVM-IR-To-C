@@ -31,7 +31,9 @@ C1.9e separates ordinary discovery guards, ownership and journal setup.
 C1.9f separates closing patch/cache validation and session receipt publication.
 C1.9g moves typed admission into native_session_admission.cpp.
 C1.9h separates discovery protocol and authenticated state into native_session_discovery.cpp.
-Next: separate finalisation and remaining C1 responsibilities. Preserve public APIs,
+C1.9i separates finalisation into native_session_finalisation.cpp and completes
+its private discovery record validator declaration.
+Next: finish C1 activation and review duplicate private interfaces. Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.
 No squash merge without explicit authorisation.

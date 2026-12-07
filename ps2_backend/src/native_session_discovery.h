@@ -41,6 +41,9 @@ namespace ps2_backend::native_session_discovery
     };
 
     // Callers retain both generation locks and the session-owned artifact guards.
+    std::uint32_t validate_session_discovery_record(const t_json& record,
+        const std::vector<std::uint8_t>& original_image, const s_elf_mapping& original_mapping);
+
     t_json read_discovery_journal(const std::filesystem::path& discovery_journal);
 
     std::optional<s_cache_miss_request> read_cache_miss_request(
