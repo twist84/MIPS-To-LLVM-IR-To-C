@@ -16,18 +16,19 @@ C1.1–C1.4 individually accepted (15/15 BACKEND jobs each):
 - a105f81: 47936426459
 - 0860c50: 47938520222
 
-C1.5 beb478c: BACKEND 47940011781 was active, no failures reported
-at last inspection. C1.6 47ece16, C1.7 715f0f5, C1.8 8b221da
-and the follow-up aggregate move cleanup are included together on the
-branch at maintainer request. Validate the combined HEAD with BACKEND
-before accepting C1.5–C1.8. An earlier run may be superseded; do not
-report individual acceptance for queued revisions.
+C1.5–C1.8 collectively accepted at 04574e76ce96b07a7681081da4adc21af1bc5335:
+[BACKEND 47941109657](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47941109657)
+passed 15/15 actual jobs, including all Windows/Linux fixture shards.
+No separate intermediate acceptance is claimed.
 
-C1.9a extracts cache-miss request/response and acknowledged journal publication.
-Validate combined C1.5–C1.8 before advancing this candidate. C1.9b additionally extracts staged AOT miss handling and uses the ordered
-replacement chain for final receipt fields. Validate C1.9a–c with BACKEND. C1.9c extracts ordinary ORC miss preparation,
-retained lift publication and typed progress; next decompose acknowledgement
-collection and initial discovery configuration. Preserve public APIs, guest semantics,
-authentication, lock order, cache formats and existing dependencies.
+C1.9a e7c6f11: cache-miss request/response and journal publication.
+C1.9b 64bac88: staged AOT miss and ordered replacement receipt source.
+C1.9c 23885d7: ordinary ORC miss staging, retained lift and typed progress.
+C1.9d: ordinary ORC acknowledgement collection. Combined C1.9a–d requires
+BACKEND validation; no candidate tests claimed yet.
+
+Next: initial ordinary discovery configuration and session finalisation,
+then remaining C1 translation-unit responsibilities. Preserve public APIs,
+guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.
 No squash merge without explicit authorisation.

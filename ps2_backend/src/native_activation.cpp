@@ -551,6 +551,57 @@ namespace ps2_backend
             return response;
         }
 
+        // The supervisor holds both generation locks and retains the artifact guards.
+        void collect_session_ordinary_ack(
+            const std::filesystem::path& cache, const std::filesystem::path& discovery_journal,
+            const std::filesystem::path& ordinary_lift_root, const t_json& session_inputs,
+            const std::vector<std::uint8_t>& original_image, const s_elf_mapping& original_mapping,
+            s_ordinary_miss_progress& ordinary_progress, std::map<std::uint32_t, t_json>& journal_entries,
+            t_json& journal, t_json& original_journal, std::set<std::uint32_t>& ordinary_blocks,
+            t_json& ordinary_admissions, bool stream_output, const auto& validate_ordinary_inputs)
+        {
+            if (!ordinary_progress.pending)
+            {
+                return;
+            }
+            const auto accepted = ordinary_progress.pending_folder / "accepted.txt";
+            if (!std::filesystem::exists(accepted) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(accepted)))
+            {
+                return;
+            }
+            validate_ordinary_inputs();
+            const auto& pending = *ordinary_progress.pending;
+            const auto expected = std::to_string(json_unsigned(pending.at("record").at("entry"))) + "\n";
+            require(digest_regular_file(accepted).sha256 == hash_bytes(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size())) &&
+                pending.at("plan_sha256") == digest_regular_file(ordinary_progress.pending_folder / "plan.txt").sha256 &&
+                pending.at("record").at("ir_sha256") == digest_regular_file(ordinary_progress.pending_folder / "module.ll").sha256,
+                "ordinary discovery acknowledgement or staged identity differs");
+            const auto entry = validate_session_discovery_record(pending.at("record"), original_image, original_mapping);
+            const auto [it, inserted] = journal_entries.emplace(entry, pending.at("record"));
+            require(inserted || it->second == pending.at("record"), "conflicting original discovery evidence");
+            require(journal_entries.size() <= 4096u, "original discovery entry budget exceeded");
+            if (inserted)
+            {
+                publish_discovery_journal(cache, discovery_journal, journal_entries, journal, original_journal);
+            }
+            publish_retained_ordinary_lift(ordinary_lift_root, journal, session_inputs, ordinary_progress.pending_folder, pending);
+            for (const auto& value : json_array(pending.at("blocks")))
+            {
+                ordinary_blocks.insert(patch_pc(value));
+            }
+            ordinary_admissions.push_back(pending);
+            if (stream_output)
+            {
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - ordinary_progress.started).count();
+                std::cout << "Native backend: ORC miss " << hex_word(entry)
+                    << " acknowledged and journal verified (" << elapsed << " ms)" << std::endl;
+            }
+            ordinary_progress.pending.reset();
+        }
+
         struct s_aot_miss_response
         {
             std::string response;
@@ -1541,46 +1592,9 @@ namespace ps2_backend
         };
         const auto collect_ordinary = [&]()
         {
-            if (!ordinary_progress.pending)
-            {
-                return;
-            }
-            const auto accepted = ordinary_progress.pending_folder / "accepted.txt";
-            if (!std::filesystem::exists(accepted) &&
-                !std::filesystem::is_symlink(std::filesystem::symlink_status(accepted)))
-            {
-                return;
-            }
-            validate_ordinary_inputs();
-            const auto& pending = *ordinary_progress.pending;
-            const auto expected = std::to_string(json_unsigned(pending.at("record").at("entry"))) + "\n";
-            require(digest_regular_file(accepted).sha256 == hash_bytes(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size())) &&
-                pending.at("plan_sha256") == digest_regular_file(ordinary_progress.pending_folder / "plan.txt").sha256 &&
-                pending.at("record").at("ir_sha256") == digest_regular_file(ordinary_progress.pending_folder / "module.ll").sha256,
-                "ordinary discovery acknowledgement or staged identity differs");
-            const auto entry = validate_discovery_record(pending.at("record"));
-            const auto [it, inserted] = journal_entries.emplace(entry, pending.at("record"));
-            require(inserted || it->second == pending.at("record"), "conflicting original discovery evidence");
-            require(journal_entries.size() <= 4096u, "original discovery entry budget exceeded");
-            if (inserted)
-            {
-                publish_discovery_journal(cache, discovery_journal, journal_entries, journal, original_journal);
-            }
-            publish_retained_ordinary_lift(ordinary_lift_root, journal, session_inputs, ordinary_progress.pending_folder, pending);
-            for (const auto& value : json_array(pending.at("blocks")))
-            {
-                ordinary_blocks.insert(patch_pc(value));
-            }
-            ordinary_admissions.push_back(pending);
-            if (stream_output)
-            {
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() - ordinary_progress.started).count();
-                std::cout << "Native backend: ORC miss " << hex_word(entry)
-                    << " acknowledged and journal verified (" << elapsed << " ms)" << std::endl;
-            }
-            ordinary_progress.pending.reset();
+            collect_session_ordinary_ack(cache, discovery_journal, ordinary_lift_root, session_inputs,
+                original_image, original_mapping, ordinary_progress, journal_entries, journal,
+                original_journal, ordinary_blocks, ordinary_admissions, stream_output, validate_ordinary_inputs);
         };
         request.timeout_ms = timeout_ms;
         // Both locks are already held; never reacquire the same OS lock.

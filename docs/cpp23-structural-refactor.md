@@ -121,6 +121,12 @@ before acceptance. Avoid copies of the patch image, JSON plans and paths
 by moving the local values into the returned result aggregates. Callers
 retain const structured bindings. C1.1–C1.4 acceptance is unchanged.
 
+C1.5–C1.8 and the aggregate move cleanup collectively accepted at
+`04574e76ce96b07a7681081da4adc21af1bc5335`:
+[BACKEND 47941109657](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47941109657),
+15/15 actual jobs passed, including all Windows and Linux fixture shards.
+This is combined acceptance, not separate intermediate acceptance.
+
 ## C1.9a — Separate cache-miss protocol and discovery journal publication
 
 Extract request parsing, response publication and acknowledged journal
@@ -153,3 +159,12 @@ in the caller and runs at the same two points; no type-erased callback or
 new ownership is introduced. Preserve evidence, dispatch filtering,
 plan bytes, acknowledgement gating, counters and all artifact guards.
 BACKEND validation required.
+
+## C1.9d — Separate ordinary ORC acknowledgement collection
+
+Extract acknowledgement authentication, journal update, retained lift
+publication, admitted block tracking and pending reset into one private
+function. Keep the synchronous validator and collection call sites in the
+supervisor, maintaining runner, guard and lock lifetimes. No protocol,
+receipt, source identity or refusal policy changes. Validate C1.9a–d as a
+combined BACKEND batch; no intermediate validation claim.
