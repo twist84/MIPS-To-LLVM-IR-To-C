@@ -30,7 +30,7 @@ target_compile_features(ps2_backend PUBLIC cxx_std_23)
 find_package(Threads REQUIRED)
 target_link_libraries(ps2_backend PUBLIC nlohmann_json::nlohmann_json PRIVATE Threads::Threads)
 if(WIN32)
-    target_link_libraries(ps2_backend PRIVATE bcrypt)
+    target_link_libraries(ps2_backend PRIVATE bcrypt crypt32)
 endif()
 
 add_executable(ps2_backend_cli src/main.cpp)

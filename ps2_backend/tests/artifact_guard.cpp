@@ -93,6 +93,42 @@ int main(int argc, char** argv)
         const auto restored = ps2_backend::verify_incremental_file(path, expected, cold.stamp);
         require(!restored.reused, "changed file reused after restore");
         refused([&]() { ps2_backend::c_authenticated_file invalid(path, std::string(64, '0')); });
+        // The sealed store accepts only independently verified file
+        // results. A modified or foreign-scope store cannot supply proof.
+        const auto proof = root / "proof.bin";
+        const std::string scope(64, 'a');
+        const std::vector<ps2_backend::s_expected_file> files{{path, expected}};
+        bool persisted = false;
+        {
+            ps2_backend::c_incremental_inventory inventory(proof, scope);
+            const auto result = inventory.verify(files);
+            require(result.hashed == 1 && result.reused == 0, "cold inventory unexpectedly reused");
+            persisted = inventory.publish();
+        }
+        if (persisted)
+        {
+            {
+                ps2_backend::c_incremental_inventory warm_inventory(proof, scope);
+                const auto result = warm_inventory.verify(files);
+                require(result.reused == 1 && result.hashed == 0, "sealed proof was not reused");
+            }
+            {
+                ps2_backend::c_incremental_inventory foreign(proof, std::string(64, 'b'));
+                require(foreign.verify(files).hashed == 1, "foreign proof scope reused");
+            }
+            // A new process/object must not accept edited proof bytes.
+            write(proof, "invalid");
+            ps2_backend::c_incremental_inventory corrupt(proof, scope);
+            require(corrupt.verify(files).hashed == 1, "corrupt proof reused");
+            require(corrupt.publish(), "cannot replace invalid proof");
+        }
+        {
+            ps2_backend::c_incremental_inventory failed(proof, scope);
+            write(path, "modified");
+            refused([&]() { (void)failed.verify(files); });
+            require(!failed.publish(), "failed inventory published");
+            write(path, "original");
+        }
         const auto alias = root / "alias.bin";
 #ifdef _WIN32
         wchar_t filesystem[32]{};

@@ -1730,3 +1730,15 @@ range. An unavailable journal, unsupported record, missing prior proof or
 changed checkpoint uses full SHA-256. No volume/journal changes or privilege
 elevation. This primitive is not yet connected to generation selection or a
 persistent proof store; the default validation path remains unchanged.
+
+V3 proof inventory pilot uses user-scoped Windows DPAPI to seal verified
+checkpoints, bound to the absolute store path and independently supplied
+SHA-256 generation scope. DPAPI protects integrity of stored bytes; it is
+not a security boundary against arbitrary code running as the same user.
+The caller supplies expected artifact digests independently of the store.
+Invalid, missing or foreign proof falls back to content verification.
+Bounded ordered four-worker batches record only verified stamps, and a
+failed batch cannot publish. Explicit atomic replacement occurs under the
+caller's enclosing locks after validation. Non-Windows uses full hashes
+and never publishes a proof. Production integration remains opt-in and is
+not wired in yet; recovery must continue to use full authentication.

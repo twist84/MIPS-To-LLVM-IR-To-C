@@ -351,3 +351,17 @@ same-size restored-mtime mutation with fallback reporting. No automatic
 journal creation/elevation. Primitive only, not yet wired into generation
 validation; persistent proof storage/trust and inventory-wide integration
 remain next. CI pending. No measured improvement or default switch.
+
+V3.1/2 ddcf501 CI 47811192236: both SDK builds/Linux standalone passed;
+Windows MSVC standalone failed C4244 wchar_t-to-char volume GUID conversion.
+Fix validates ASCII and converts explicitly. V3.3/4 add user-scoped DPAPI
+sealed inventory, absolute path and independent generation SHA scope,
+ordered bounded parallel verification of independently supplied expected
+hashes, explicit atomic publication only after successful batches. Missing,
+corrupt or foreign proof falls back to full content. DPAPI is not protection
+against malicious same-user code; production integration must be opt-in,
+recovery remains full. Tests cover cold/warm seal (when journal available),
+foreign scope, corrupt proof and no publication after failed verification.
+CI pending; no production call sites or measured speedup yet. Next V3.5:
+wire expected IR/object hashes into locked selection with explicit opt-in,
+retain full metadata/source/toolchain checks and test bypass/refusal paths.

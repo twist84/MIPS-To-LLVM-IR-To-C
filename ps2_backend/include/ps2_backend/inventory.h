@@ -77,6 +77,38 @@ namespace ps2_backend
     s_incremental_digest verify_incremental_file(const std::filesystem::path& path,
         std::string_view expected_sha256, const std::optional<s_ntfs_file_stamp>& previous = {});
 
+    struct s_expected_file
+    {
+        std::filesystem::path path;
+        std::string sha256;
+    };
+
+    struct s_inventory_verification
+    {
+        std::vector<s_file_digest> digests;
+        std::size_t reused{}, hashed{}, checkpointed{};
+    };
+
+    // Optional Windows user-scoped DPAPI proof inventory. Scope is an
+    // independently authenticated generation identity. Only verified
+    // batches can enter a new inventory; publish explicitly after all
+    // enclosing validation succeeds, with the caller's locks held.
+    // Not a security boundary against code running as the same OS user.
+    class c_incremental_inventory
+    {
+    public:
+        c_incremental_inventory(const std::filesystem::path& store, std::string_view scope);
+        ~c_incremental_inventory();
+        c_incremental_inventory(const c_incremental_inventory&) = delete;
+        c_incremental_inventory& operator=(const c_incremental_inventory&) = delete;
+        s_inventory_verification verify(const std::vector<s_expected_file>& files);
+        bool publish();
+
+    private:
+        struct s_impl;
+        std::unique_ptr<s_impl> m_impl;
+    };
+
     t_json read_manifest(const std::filesystem::path& path);
     bool valid_sha256(std::string_view value);
 
