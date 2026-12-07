@@ -1669,6 +1669,8 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
             discovery = json.loads(run([*discovery_args, discovery_session, 16, 120000,
                 discovery_patches, digest(discovery_pnach), bridge, digest(bridge), 1, "Code"]))
             assert discovery["patch_stage_cache"]["hit"] == (index == 1)
+            assert discovery["ordinary_lift_cache"] == {"hits": index, "misses": 1 - index}
+            assert (discovery_session / "hot-expand/jit-1/lift").is_dir() == (index == 0)
             assert discovery["replacement_responses"] == 0 and not discovery["timed_out"]
             assert discovery["exit_code"] not in (1, 2)
             assert len(discovery["ordinary_discovery_admissions"]) == 1
@@ -1698,12 +1700,14 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
             session = result["session"]
             assert session["exit_code"] not in (1, 2) and not session["timed_out"]
             assert session["code_patch"] is None and session["projected_link"] is None
+            assert session["ordinary_lift_cache"] == {"hits": 1, "misses": 0}
+            assert not (dest / "hot-expand/jit-1/lift").exists()
             assert session["replacement_responses"] == 0
             assert len(session["ordinary_discovery_admissions"]) == 1
             assert session["ordinary_discovery_admissions"][0]["record"] == discovery["ordinary_discovery_admissions"][0]["record"]
             assert session["orc_bridge_sha256"] == digest(bridge)
             guards = session["ordinary_discovery_artifact_guards"]
-            assert guards["guarded"] + guards["full_hash"] == 4
+            assert guards["guarded"] + guards["full_hash"] == 5
             if sys.platform != "win32":
                 assert guards["guarded"] == 0
             assert (dest / "hot-expand/jit-1/accepted.txt").read_bytes() == b"1048624\n"
@@ -1712,6 +1716,20 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
         for field in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                       "guest_instruction_attempts", "gpr_lo", "history"):
             assert unpatched_reports[0][field] == unpatched_reports[1][field], field
+        # A retained lift is subordinate to the acknowledged journal digest.
+        # Even same-length corruption with restored mtime must be refused.
+        retained, = (discovery_cache / "jit-lifts").glob("*/module.ll")
+        raw = retained.read_bytes()
+        stamp = retained.stat()
+        retained.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+        os.utime(retained, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        command[12] = discovery_root / "orc-corrupt-lift"
+        denied = subprocess.run([str(x) for x in command], capture_output=True)
+        assert denied.returncode != 0, denied
+        assert not (command[12] / "hot-expand/jit-1/accepted.txt").exists()
+        assert not (command[12] / "session.json").exists()
+        assert (discovery_cache / "jit-discovery.json").read_bytes() == reference_journal.path.read_bytes()
+        retained.write_bytes(raw)
         command[12] = discovery_root / "orc-denied"
         for bad, budget in ((dict(config, orc_bridge_sha256="0" * 64), 1),
                             (dict(config, orc_bridge=""), 1), (config, 0)):
@@ -1737,6 +1755,7 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
             assert Path(result["preparation"]["cache"]) == p40_cache
             assert result["preparation"]["generation_hit"] == (index == 1)
             assert session["max_dispatches"] == 16 and not session["timed_out"], session
+            assert session["ordinary_lift_cache"] == {"hits": index, "misses": 1 - index}
             # Preserve the real runner error in CI instead of discarding it
             # when TemporaryDirectory unwinds on a failed admission.
             assert session["report"] is not None and session["exit_code"] not in (1, 2), (

@@ -263,3 +263,16 @@ V3 persistent digest reuse deferred pending reliable authenticated change
 tracking (mtime/size, even saved file IDs alone, are insufficient). Continue
 with safe warm preparation and acknowledged ORC evidence reuse; no retail
 speedup claim until measured. No default switch or merge.
+
+V4 ordinary acknowledged lift reuse: cache exact IR only after runner ack
+and journal persistence, profile-local jit-lifts, key bound to existing
+journal identity/record and verified recompiler digest. Warm restore checks
+journal IR hash, parses the LLVM entry switch, reconstructs current plan,
+rechecks executable words and reserved/owned dispatch, requires fresh ack.
+Missing retained IR relifts; corrupt retained IR fails closed. Recompiler
+added as fifth guarded immutable artifact; authenticated source inventory
+reused for journal lowering identity. Real patched/unpatched/P40 cold/warm
+fixtures assert lift hit/miss counts and no relift folder on hit; corrupt
+same-size/restored-mtime retained IR refusal before admission. CI pending.
+No measured retail gain yet. Persistent cross-process digest cache remains
+deferred; V5 finalization reduction next after validation. No default/merge.

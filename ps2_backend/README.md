@@ -1699,3 +1699,16 @@ before reuse, and closing source verification and native-object hashing
 remain mandatory. Standalone selection, cold generation and explicit
 recovery retain their existing authentication paths. Each new process
 still authenticates content; no persistent timestamp-based cache is used.
+
+Ordinary ORC retains acknowledged raw IR in a separate profile-local
+`jit-lifts` inventory. The existing discovery journal remains the authority
+for exact IR SHA-256 and original executable words. Cache location includes
+the journal identity, record and authenticated recompiler digest; no saved
+metadata or object substitutes for current ownership checks. On a hit,
+parse the verified LLVM entry switch, rebuild the plan from current reserved
+and owned blocks, and require the normal runner acknowledgement. A missing
+cache entry relifts; an existing conflicting entry refuses. Publish only
+after verified acknowledgement and journal update. Older journals are
+supported without cache bytes. The recompiler is now a fifth immutable
+artifact guard candidate. Receipts report lift hits/misses separately from
+ORC native object cache counts. Full generation validation is unchanged.

@@ -9,11 +9,17 @@
 #include <filesystem>
 #include <cstdint>
 #include <optional>
+#include <set>
 
 namespace ps2_backend
 {
     // Exact LLVM SDK identity, separate from the historical llvmlite emitter.
     t_json native_target_identity();
+
+    // Extract the complete nonzero entry-switch cases from exact,
+    // digest-bound ordinary EE IR. Does not authorize guest admission.
+    std::set<std::uint32_t> ordinary_ir_dispatch_cases(const std::filesystem::path& module,
+        std::string_view expected_sha256, std::string_view symbol, std::uint32_t entry);
     // Compile a verified module into a fresh isolated directory. Never
     // publish objects.json or overwrite an existing native cache.
     struct s_previous_batch

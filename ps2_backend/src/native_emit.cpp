@@ -6,6 +6,7 @@
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
@@ -17,6 +18,7 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
+#include <charconv>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -115,6 +117,61 @@ namespace ps2_backend
                 throw std::runtime_error("native emission write failed");
             }
         }
+    }
+
+    std::set<std::uint32_t> ordinary_ir_dispatch_cases(const std::filesystem::path& input,
+        std::string_view expected_sha256, std::string_view symbol, std::uint32_t entry)
+    {
+        const auto require = [](bool condition, const char* message)
+        {
+            if (!condition)
+            {
+                throw std::runtime_error(message);
+            }
+        };
+        const auto digest = digest_regular_file(input);
+        require(digest.sha256 == expected_sha256 && digest.size > 0 &&
+            digest.size <= 16u * 1024u * 1024u, "ordinary cached IR identity differs");
+        std::ifstream stream(input, std::ios::binary);
+        std::string raw(static_cast<std::size_t>(digest.size), '\0');
+        stream.read(raw.data(), static_cast<std::streamsize>(raw.size()));
+        require(static_cast<bool>(stream) && stream.peek() == std::char_traits<char>::eof() &&
+            !stream.bad() && hash_bytes(raw) == expected_sha256, "ordinary cached IR changed during read");
+        llvm::LLVMContext context;
+        llvm::SMDiagnostic diagnostic;
+        auto module = llvm::parseAssemblyString(raw, diagnostic, context);
+        require(static_cast<bool>(module), "ordinary cached IR parse failed");
+        verify_module(*module);
+        const auto* function = module->getFunction(llvm::StringRef(symbol.data(), symbol.size()));
+        require(function && !function->isDeclaration() && function->arg_size() == 2 &&
+            function->getReturnType()->isIntegerTy(32), "ordinary cached IR function differs");
+        const auto* selector = llvm::dyn_cast<llvm::SwitchInst>(function->getEntryBlock().getTerminator());
+        require(selector && selector->getCondition()->getType()->isIntegerTy(32) &&
+            selector->getDefaultDest()->getName() == "dispatch_unknown" &&
+            selector->getNumCases() <= 65537u, "ordinary cached IR dispatch selector differs");
+        std::set<std::uint32_t> cases;
+        bool zero = false;
+        for (const auto& item : selector->cases())
+        {
+            const auto pc = static_cast<std::uint32_t>(item.getCaseValue()->getZExtValue());
+            auto label = item.getCaseSuccessor()->getName();
+            require(label.consume_front("bb_0x"), "ordinary cached IR dispatch label differs");
+            std::uint32_t target{};
+            const auto parsed = std::from_chars(label.data(), label.data() + label.size(), target, 16);
+            require(!label.empty() && parsed.ec == std::errc{} && parsed.ptr == label.data() + label.size() &&
+                target == (pc == 0 ? entry : pc), "ordinary cached IR dispatch target differs");
+            if (pc == 0)
+            {
+                require(!zero, "duplicate ordinary cached IR sentinel");
+                zero = true;
+            }
+            else
+            {
+                require(cases.insert(pc).second, "duplicate ordinary cached IR dispatch case");
+            }
+        }
+        require(zero && cases.contains(entry), "ordinary cached IR entry missing");
+        return cases;
     }
 
     t_json native_target_identity()
