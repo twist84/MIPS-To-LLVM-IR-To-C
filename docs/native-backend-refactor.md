@@ -423,3 +423,23 @@ source verification claim. Independent compacted fixture compares logical
 flat/compacted reports and rejects corrupt blobs, local copies and indexes.
 Still subject to diagnostic file-size bound and quiescent workspace; no
 large-cache performance claim. CI pending.
+
+## R3.8 — ranked diagnostics
+
+R3.7 accepted at 74bf3b6 ([47888214039](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47888214039)), all 15 BACKEND jobs passed.
+
+Both overlap and object audit support an explicit leading --top=N (1–1000).
+Retain at most N candidate rows per ranking while counting all pairs and
+terminal candidates. Sort by descending shared PC count, owner count or
+native byte count, with deterministic logical module/PC tie breaks and
+ordered terminal-member ties. Rank multi-block tails by guest PC count
+and module pair; retain traversal order on ties. Numeric PCs match native
+report conventions. In ranked mode replace the unrestricted tail list
+with largest_shared_tail_regions; default unranked behavior is unchanged.
+Full module details, inventory hashes, object totals and discovery evidence
+remain available. Native module rankings follow the Python guest-module
+scope; annotation-free objects remain in the complete inventory and totals.
+Independent differential fixtures cover limits, ties, aggregate preservation,
+object joins and flat/compacted parity. Ranked-row count is bounded, not
+analysis graph memory or individual candidate size. No performance claim,
+no execution equivalence or admission changes. CI pending.

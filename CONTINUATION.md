@@ -80,3 +80,10 @@ R3.6 flat object receipt audit accepted at 973920a (47885930718), all 15
 BACKEND jobs passed. R3.7 reuses the existing matched-inventory verifier
 for content-addressed paths, preserves logical names, and permits combined
 discovery and object reporting. No new admission policy. CI pending.
+
+R3.7 accepted at 74bf3b6 (47888214039), all 15 BACKEND jobs passed.
+R3.8 adds explicit bounded --top=N rankings to overlap and object audit,
+with unchanged aggregate counts and default report compatibility. Python
+oracle comparisons, combined attribution and compacted parity fixtures.
+CI pending. Next R3.9 runtime report/receipt reader inventory audit; retain
+legacy callers and independent references until qualified.

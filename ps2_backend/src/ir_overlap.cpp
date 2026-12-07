@@ -15,6 +15,31 @@ namespace ps2_backend
     namespace
     {
         using t_pcs = std::set<std::uint32_t>;
+        using t_rank = std::vector<t_json>;
+
+        // Retain only the best N candidates. Equal keys retain traversal order.
+        template <typename Less>
+        void rank_row(t_rank& rows, t_json row, std::size_t top, Less less)
+        {
+            if (rows.size() < top || less(row, rows.back()))
+            {
+                rows.insert(std::upper_bound(rows.begin(), rows.end(), row, less), std::move(row));
+                if (rows.size() > top)
+                {
+                    rows.pop_back();
+                }
+            }
+        }
+
+        auto rank_by(const char* count, const char* tie)
+        {
+            return [=](const t_json& left, const t_json& right)
+            {
+                const auto a = left.at(count).get<std::uint64_t>();
+                const auto b = right.at(count).get<std::uint64_t>();
+                return a != b ? a > b : left.at(tie) < right.at(tie);
+            };
+        }
 
         struct s_block
         {
@@ -172,8 +197,39 @@ namespace ps2_backend
         }
     }
 
-    t_json inspect_ir_paths(const t_module_paths& paths, const s_discovery_inputs* discovery)
+    void rank_ir_modules(t_json& report, std::size_t top)
     {
+        require(top > 0 && top <= max_ir_rank, "invalid IR ranking limit");
+        t_rank overlaps, objects, executable;
+        for (const auto& source : json_array(report.at("module_details")))
+        {
+            auto row = source;
+            const auto shared = row.at("shared_guest_pcs").get<std::uint64_t>();
+            row["shared_guest_percent"] = 100.0 * static_cast<double>(shared) /
+                static_cast<double>(row.at("guest_pcs").get<std::uint64_t>());
+            if (row.contains("object_file_bytes"))
+            {
+                rank_row(objects, row, top, rank_by("object_file_bytes", "module"));
+                rank_row(executable, row, top, rank_by("native_executable_bytes", "module"));
+            }
+            else
+            {
+                row["object_file_bytes"] = nullptr;
+                row["native_executable_bytes"] = nullptr;
+            }
+            if (shared != 0)
+            {
+                rank_row(overlaps, std::move(row), top, rank_by("shared_guest_pcs", "module"));
+            }
+        }
+        report["largest_overlaps"] = std::move(overlaps);
+        report["largest_native_modules"] = std::move(objects);
+        report["largest_native_executable_modules"] = std::move(executable);
+    }
+
+    t_json inspect_ir_paths(const t_module_paths& paths, const s_discovery_inputs* discovery, std::size_t top)
+    {
+        require(top <= max_ir_rank, "invalid IR ranking limit");
         require(!paths.empty() && paths.size() <= 65536, "invalid IR module count");
         std::vector<s_module> modules;
         std::map<std::uint32_t, std::vector<std::size_t>> owners;
@@ -226,6 +282,7 @@ namespace ps2_backend
         std::set<std::size_t> contained, partial;
         std::uint64_t equal_pairs{}, contained_pairs{}, partial_pairs{}, pc_only_pairs{}, tail_count{};
         t_json tails = t_json::array();
+        t_rank ranked_tails;
         for (std::size_t i = 0; i < modules.size(); ++i)
         {
             const auto& left = modules[i];
@@ -255,9 +312,17 @@ namespace ps2_backend
                             const auto& block = left.graph.at(pc);
                             members.insert(block.members.begin(), block.members.end());
                         }
-                        tails.push_back(t_json{{"modules", {left.name, right.name}},
+                        t_json row{{"modules", {left.name, right.name}},
                             {"guest_blocks", region.size()}, {"guest_pcs", members.size()},
-                            {"block_starts", region}});
+                            {"block_starts", region}};
+                        if (top != 0)
+                        {
+                            rank_row(ranked_tails, std::move(row), top, rank_by("guest_pcs", "modules"));
+                        }
+                        else
+                        {
+                            tails.push_back(std::move(row));
+                        }
                     }
                 }
                 if (left.pcs == right.pcs && left.blocks == right.blocks)
@@ -334,16 +399,68 @@ namespace ps2_backend
         {
             result["discovery"] = attribution;
         }
+        if (top != 0)
+        {
+            t_rank duplicated, ranked_terminals;
+            for (const auto& [pc, group] : owners)
+            {
+                if (group.size() > 1)
+                {
+                    rank_row(duplicated, t_json{{"pc", pc}, {"module_count", group.size()}},
+                        top, rank_by("module_count", "pc"));
+                }
+            }
+            // The ordered terminal map supplies the member-set tie break for
+            // equal counts and PCs; rank_row preserves equal-key order.
+            for (const auto& [key, count] : terminals)
+            {
+                if (count > 1)
+                {
+                    rank_row(ranked_terminals, t_json{{"pc", key.first},
+                        {"guest_pcs", key.second.size()}, {"module_count", count},
+                        {"members", key.second}}, top, rank_by("module_count", "pc"));
+                }
+            }
+            for (auto& row : ranked_terminals)
+            {
+                const auto pc = row.at("pc").get<std::uint32_t>();
+                const auto members = row.at("members").get<t_pcs>();
+                t_json names = t_json::array();
+                for (const auto& module : modules)
+                {
+                    const auto block = module.graph.find(pc);
+                    if (block != module.graph.end() && block->second.internal.empty() &&
+                        block->second.members == members)
+                    {
+                        names.push_back(module.name);
+                        if (names.size() == top)
+                        {
+                            break;
+                        }
+                    }
+                }
+                row.erase("members");
+                row["modules"] = std::move(names);
+            }
+            result.erase("shared_tail_regions");
+            result["rank_limit"] = top;
+            result["largest_shared_tail_regions"] = std::move(ranked_tails);
+            result["largest_shared_terminal_blocks"] = std::move(ranked_terminals);
+            result["most_duplicated_pcs"] = std::move(duplicated);
+            result["cross_module_excess_pc_percent"] = 100.0 *
+                static_cast<double>(total_pcs - owners.size()) / static_cast<double>(total_pcs);
+            rank_ir_modules(result, top);
+        }
         return result;
     }
 
-    t_json inspect_ir_overlap(const std::filesystem::path& directory, const s_discovery_inputs* discovery)
+    t_json inspect_ir_overlap(const std::filesystem::path& directory, const s_discovery_inputs* discovery, std::size_t top)
     {
         const auto root = std::filesystem::absolute(directory).lexically_normal();
         require(std::filesystem::is_directory(root) && std::filesystem::canonical(root) == root,
             "IR directory must be ordinary");
         const auto paths = list_modules(root);
-        const auto result = inspect_ir_paths(paths, discovery);
+        const auto result = inspect_ir_paths(paths, discovery, top);
         require(list_modules(root) == paths, "IR directory inventory changed");
         return result;
     }

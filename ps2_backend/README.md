@@ -2072,7 +2072,7 @@ metadata SHA-256 is evidence, not source provenance or runtime admission.
 observed guest PC/block coverage and closed shared-tail candidates.
 Includes per-file SHA-256 and per-module counts. Diagnostic only; not
 native code equivalence, proof of removable duplication or runtime
-admission. Historical discovery and object-size joins remain in Python.
+admission. Historical attribution and object-size joins are available below.
 
 Optional historical attribution: `ir-overlap DIRECTORY METADATA SNAPSHOT|- ELF|- LEDGER|- [LOG ...]`.
 Metadata inventory must match; optional ledger is bound to the supplied
@@ -2083,10 +2083,21 @@ emitted coverage and dispatch ownership. No ledger writes.
 `ps2_backend_cli ir-object-audit DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]`
 joins flat IR and complete object receipt inventories by basename and
 SHA-256, reports executable bytes and optional descriptive binary sizes.
-No shared-module indexes, no runtime admission; 256 MiB per-file bound.
+No runtime admission; 256 MiB per-file bound.
 
 Object audit also supports existing matched-arm shared-module indexes via
 the shared verifier, and combined attribution with extra arguments
 `METADATA SNAPSHOT|- LEDGER|- [LOG ...]` after ELF and library. A ledger
 requires the supplied ELF. Logical names are preserved, no materialization
 or cache publication occurs.
+
+Both overlap and object audit accept `--top=N` immediately after the command
+(1–1000). Ranked mode retains at most N entries in each ranking, omits the
+unrestricted shared_tail_regions array, and reports exact aggregate counts,
+full module details and input identities. Rankings cover overlapping guest
+modules, duplicated PCs, terminal blocks, multi-block tails and guest
+modules by object/executable bytes. PCs remain numeric; terminal owner names
+are limited to N. Object rankings exclude modules without guest annotations
+(the complete object inventory and totals still include them). The default
+without --top retains the existing unranked report. No runtime admission or
+claim of bounded total analysis memory.

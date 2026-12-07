@@ -63,6 +63,27 @@ def main():
             assert row == {k: reference[k] for k in row}
         for key, value in actual.items():
             assert value == expected[key], (key, value, expected[key])
+        for top in (1, 2, 3, 20, 1000):
+            ranked = json.loads(subprocess.run([*cmd[:2], f"--top={top}", *cmd[2:]],
+                                               check=True, capture_output=True).stdout)
+            oracle = audit(paths, top=top)
+            assert ranked["rank_limit"] == top and "shared_tail_regions" not in ranked
+            for key in ("largest_overlaps", "largest_native_modules",
+                        "largest_native_executable_modules", "largest_shared_tail_regions",
+                        "largest_shared_terminal_blocks", "most_duplicated_pcs"):
+                rows = ranked[key]
+                for row in rows:
+                    if "pc" in row:
+                        row["pc"] = hex(row["pc"])
+                    if "block_starts" in row:
+                        row["block_starts"] = list(map(hex, row["block_starts"]))
+                assert rows == oracle[key], (top, key, rows, oracle[key])
+            for key, value in actual.items():
+                assert ranked[key] == value, (top, key)
+            assert ranked["cross_module_excess_pc_percent"] == oracle["cross_module_excess_pc_percent"]
+        for value in ("", "0", "-1", "1001", "2x", "999999999999999999999999"):
+            invalid = subprocess.run([*cmd[:2], f"--top={value}", *cmd[2:]], capture_output=True)
+            assert invalid.returncode != 0 and not invalid.stdout
         assert {p.name: p.read_bytes() for p in root.iterdir()} == fixtures
         (root / "bad.ll").mkdir()
         assert subprocess.run(cmd, capture_output=True).returncode != 0

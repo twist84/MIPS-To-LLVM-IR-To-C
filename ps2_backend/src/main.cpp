@@ -55,10 +55,10 @@ namespace
             "       ps2_backend_cli identity ELF\n"
             "       ps2_backend_cli binary-accounting guest|native|coff-payload FILE\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
-            "       ps2_backend_cli ir-diagnostics FILE | ir-overlap DIRECTORY\n"
-            "       ps2_backend_cli ir-object-audit DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
-            "       ps2_backend_cli ir-object-audit DIRECTORY OBJECTS_JSON ELF|- LIBRARY|- METADATA SNAPSHOT|- LEDGER|- [LOG ...]\n"
-            "       ps2_backend_cli ir-overlap DIRECTORY METADATA SNAPSHOT|- ELF|- LEDGER|- [LOG ...]\n"
+            "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
+            "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
+            "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON ELF|- LIBRARY|- METADATA SNAPSHOT|- LEDGER|- [LOG ...]\n"
+            "       ps2_backend_cli ir-overlap [--top=N] DIRECTORY METADATA SNAPSHOT|- ELF|- LEDGER|- [LOG ...]\n"
             "       ps2_backend_cli table-siblings ELF PC LIMIT\n"
             "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
             "       ps2_backend_cli iop-bootstrap ELF DISC NAME [NAME ...]\n"
@@ -94,6 +94,25 @@ namespace
         {
             std::cout << usage;
             return 0;
+        }
+        std::size_t rank_limit{};
+        if ((command == "ir-overlap" || command == "ir-object-audit") && argc > 2)
+        {
+            const auto option = utf8_argument(argv[2]);
+            if (option.starts_with("--top="))
+            {
+                const std::string_view value = std::string_view(option).substr(6);
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), rank_limit);
+                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+                    rank_limit == 0 || rank_limit > ps2_backend::max_ir_rank)
+                {
+                    std::cerr << "invalid --top limit (1..1000)\n";
+                    return 2;
+                }
+                // Existing positional parsers retain their argument indices.
+                ++argv;
+                --argc;
+            }
         }
         if (!((command == "resolve-boot" && argc <= 3) ||
               (command == "table-siblings" && argc == 5) ||
@@ -225,7 +244,7 @@ namespace
                     }
                 }
                 std::cout << ps2_backend::inspect_ir_objects(argv[2], argv[3], elf, library,
-                    argc >= 9 ? &inputs : nullptr).dump() << '\n';
+                    argc >= 9 ? &inputs : nullptr, rank_limit).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "ir-overlap")
@@ -251,7 +270,7 @@ namespace
                         inputs.logs.emplace_back(argv[i]);
                     }
                 }
-                std::cout << ps2_backend::inspect_ir_overlap(argv[2], argc >= 7 ? &inputs : nullptr).dump() << '\n';
+                std::cout << ps2_backend::inspect_ir_overlap(argv[2], argc >= 7 ? &inputs : nullptr, rank_limit).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "ir-diagnostics")

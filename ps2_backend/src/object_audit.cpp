@@ -87,7 +87,7 @@ namespace ps2_backend
 
     t_json inspect_ir_objects(const std::filesystem::path& ir,
         const std::filesystem::path& manifest, const std::filesystem::path& elf,
-        const std::filesystem::path& library, const s_discovery_inputs* discovery)
+        const std::filesystem::path& library, const s_discovery_inputs* discovery, std::size_t top)
     {
         const auto ir_root = std::filesystem::absolute(ir).lexically_normal();
         const auto manifest_path = std::filesystem::absolute(manifest).lexically_normal();
@@ -153,7 +153,7 @@ namespace ps2_backend
                 object_paths.emplace(name, object_root / name);
             }
         }
-        auto overlap = inspect_ir_paths(ir_paths, discovery);
+        auto overlap = inspect_ir_paths(ir_paths, discovery, top);
         const auto& ir_hashes = overlap.at("ir_hashes");
         require(ir_hashes == t_json(expected_ir), "IR inventory differs");
         std::map<std::string, t_json> by_input;
@@ -193,6 +193,10 @@ namespace ps2_backend
             const auto& object = by_input.at(json_text(row.at("module")));
             row["object_file_bytes"] = object.at("object_file_bytes");
             row["native_executable_bytes"] = object.at("native_executable_bytes");
+        }
+        if (top != 0)
+        {
+            rank_ir_modules(overlap, top);
         }
         overlap["object_manifest_sha256"] = digest.sha256;
         overlap["object_inventory"] = by_input;

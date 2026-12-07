@@ -62,6 +62,15 @@ def main():
         for row in actual["module_details"]:
             expected = next(r for r in reference["module_details"] if r["module"] == row["module"])
             assert row == {k: expected[k] for k in row}
+        for top in (1, 2, 20):
+            ranked = json.loads(subprocess.run([*cmd[:2], f"--top={top}", *cmd[2:]],
+                                               capture_output=True, check=True).stdout)
+            expected = audit(sorted(ir.glob("*.ll")), sizes, top=top, native_sizes=native)
+            for key in ("largest_overlaps", "largest_native_modules", "largest_native_executable_modules"):
+                assert ranked[key] == expected[key], (top, key)
+            for key in ("aggregate_native_object_bytes", "native_object_executable_bytes",
+                        "unique_guest_pcs", "object_inventory"):
+                assert ranked[key] == actual[key]
         assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
         assert "linked_library_bytes" not in json.loads(subprocess.run(cmd[:4], check=True, capture_output=True).stdout)
 
@@ -107,6 +116,9 @@ def main():
         flat = json.loads(subprocess.run(scmd, capture_output=True, check=True).stdout)
         assert not flat["shared_inventory"]
         assert flat["discovery"]["entries"]["0x1004"]["earlier_inventory_modules_covering_pc"] == 1
+        ranked_cmd = [*scmd[:2], "--top=1", *scmd[2:]]
+        ranked_flat = json.loads(subprocess.run(ranked_cmd, capture_output=True, check=True).stdout)
+        assert ranked_flat["largest_overlaps"][0]["discovery_sources"]
         ih = {p.name: sha(p.read_bytes()) for p in si.glob("*.ll")}
         oh = {p.name: sha(p.read_bytes()) for p in so.glob("*.o")}
         store.compact(si, ih, apply=True)
@@ -117,6 +129,10 @@ def main():
         assert compact.pop("shared_inventory")
         flat.pop("shared_inventory")
         assert compact == flat
+        ranked_compact = json.loads(subprocess.run(ranked_cmd, capture_output=True, check=True).stdout)
+        assert ranked_compact.pop("shared_inventory")
+        assert not ranked_flat.pop("shared_inventory")
+        assert ranked_compact == ranked_flat
         assert {p: p.read_bytes() for p in arm.parent.parent.rglob("*") if p.is_file()} == shared_before
         blob = store.View(si).resolve("a.ll", ih["a.ll"])
         old = blob.read_bytes()
