@@ -202,3 +202,37 @@ claim warm lift reuse if no repeated PCs were encountered. The subsequent
 Hybrid JIT/live-control exercise uses the same recovered build, 1x/no
 Scale2x, compatible non-restart-only groups and zero discovery budget.
 Use graceful Close game. No default change or merge without approval.
+
+### V6 outcome
+
+V6 retail evidence cpp23-retail-v6.7z: PASS. Recovery authenticated prior
+guest IR and selected profile-5 generation-4. Both first/warm sessions
+used identical selection, ELF, runner and bridge identities, completed
+40M dispatches (exit code 4, dispatch status 1, no timeout), with 11/13
+ordinary admissions respectively, no AOT replacement/publication. Both
+log and report digests match session receipts; all 24 staged module
+digests and accepted entries match. Five of five immutable artifact guards
+active in both runs, no fallback hashing for those artifacts. Journal
+52 -> 53 entries, all earlier records unchanged. First/warm retained lifts
+0/11 and 10/13; native object cache 0/11 and 10/13 hits (11/3 writes).
+First mean plan/ack 2427.64/2487.36 ms; warm all 599.92/647.38 ms.
+Ten matched PCs: mean plan 2425 -> 43.9 ms, lift 2386.5 -> 5.5 ms,
+verified ack 2477.9 -> 84.9 ms (96.57% reduction, 29.19x). Cached ack
+range 76-115 ms. Fresh warm lifts 2411.67 ms mean, verified ack 2522.33
+ms. Guarded precheck/recheck about 13 ms each. Total verified ack wall
+latencies 27.361 -> 8.416 s across differing counts (not exclusive pause).
+ORC materialization 0.192313/0.097840 s. Performance CSV ends 58.387/39.299
+s; instruction attempts 13.965/12.424B, GS fields 2908/2572; not a controlled
+throughput comparison. VU1 native runs 362690/384492, zero fallbacks,
+captures or capture errors. Both final receipts published normally.
+Finalization 28.139/28.164 s, closing generation 27.780/27.801 s; log hash
+50/45 ms. Closing object inventory/link plan 14.802/14.856 s, closing
+source/library 11.821/11.833 s. Warm preparation selection phases sum
+27.524/26.871 s (excludes initial IR authentication); independent runtime
+admission phases 38.904/39.073 s. Startup/closing scans remain costly;
+no measured historical shutdown baseline, no further optimization
+authorized by upload alone. V1/V2/V4/V5/V6 validated; persistent V3 deferred.
+Remaining retail qualification: Hybrid JIT/live group, zero discovery,
+compatible non-restart-only group, 1x/no Scale2x, disposable card, Close
+game. Use existing recovered build; no further ORC replay or rebuild.
+No default switch/merge without explicit approval.
