@@ -1205,6 +1205,18 @@ namespace ps2_backend
         }
     }
 
+    bool is_ir_backup_file(const std::filesystem::path& relative)
+    {
+        return recovery_backup_file(relative);
+    }
+
+    void require_fresh_ir_backup_directory(const std::filesystem::path& raw)
+    {
+        const auto destination = std::filesystem::absolute(raw).lexically_normal();
+        ordinary_directory(destination.parent_path());
+        require(!present(destination), "IR backup destination must be fresh");
+    }
+
     t_json plan_ir_backup(const std::filesystem::path& raw)
     {
         const auto root = std::filesystem::absolute(raw).lexically_normal();

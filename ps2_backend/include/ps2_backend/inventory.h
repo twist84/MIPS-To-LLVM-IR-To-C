@@ -160,6 +160,11 @@ namespace ps2_backend
     t_json stage_ir_backup(const std::filesystem::path& source,
         const std::filesystem::path& destination);
 
+    // Shared recovery filename allowlist and fresh-directory guard for
+    // isolated archive staging. Callers must validate archive path syntax.
+    bool is_ir_backup_file(const std::filesystem::path& relative);
+    void require_fresh_ir_backup_directory(const std::filesystem::path& destination);
+
     // Verify a matched patch inventory against an independently supplied
     // hash map. Both ordinary and content-addressed shared modules are supported.
     // This does not authenticate the generation receipt or authorize linking.

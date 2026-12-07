@@ -69,6 +69,30 @@ if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
 endif()
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
+
+if(MIPS_BUILD_PS2_BACKEND_ARCHIVE)
+    find_package(LibArchive 3.7 REQUIRED)
+    add_executable(ps2_backend_archive_cli src/archive_main.cpp)
+    target_link_libraries(ps2_backend_archive_cli PRIVATE ps2_backend LibArchive::LibArchive)
+    set_target_properties(ps2_backend_archive_cli PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
+    if(WIN32)
+        target_compile_definitions(ps2_backend_archive_cli PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    if(MSVC)
+        target_compile_options(ps2_backend_archive_cli PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(ps2_backend_archive_cli PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(MINGW)
+        target_link_options(ps2_backend_archive_cli PRIVATE -municode)
+    endif()
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME ps2_backend_archive
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_archive.py" "$<TARGET_FILE:ps2_backend_archive_cli>")
+    endif()
+endif()
+
 if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_boot_differential
         COMMAND "${Python3_EXECUTABLE}"

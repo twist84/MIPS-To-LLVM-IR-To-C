@@ -1,0 +1,271 @@
+#include "ps2_backend/inventory.h"
+
+#include <archive.h>
+#include <archive_entry.h>
+
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+
+namespace
+{
+    constexpr std::uint64_t max_total = 16ull * 1024ull * 1024ull * 1024ull;
+    constexpr std::uint64_t max_file = 256ull * 1024ull * 1024ull;
+    constexpr std::size_t max_entries = 262144u;
+
+    void require(bool condition, const char* message)
+    {
+        if (!condition)
+        {
+            throw std::runtime_error(message);
+        }
+    }
+
+    void check_archive(int status, struct archive* reader)
+    {
+        if (status != ARCHIVE_OK)
+        {
+            const char* message = archive_error_string(reader);
+            throw std::runtime_error(message ? message : "archive read failed");
+        }
+    }
+
+    std::string lower_ascii(std::string value)
+    {
+        for (auto& ch : value)
+        {
+            if (ch >= 'A' && ch <= 'Z')
+            {
+                ch = static_cast<char>(ch + ('a' - 'A'));
+            }
+        }
+        return value;
+    }
+
+    // Deliberately portable historical cache names, not general extraction.
+    // Avoid Windows aliases, ADS, device names, traversal and case collisions.
+    void validate_component(std::string_view part)
+    {
+        require(!part.empty() && part.size() <= 128u && part != "." &&
+            part != ".." && part.back() != '.', "unsafe archive path component");
+        for (const char ch : part)
+        {
+            require((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.',
+                "nonportable archive path component");
+        }
+        const auto stem = lower_ascii(std::string(part.substr(0, part.find('.'))));
+        require(stem != "con" && stem != "prn" && stem != "aux" && stem != "nul" &&
+            !(stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) &&
+                stem[3] >= '0' && stem[3] <= '9'), "reserved archive path component");
+    }
+
+    struct s_path_record
+    {
+        std::string spelling;
+        bool directory{};
+        bool explicit_entry{};
+    };
+
+    std::filesystem::path register_path(std::string name, bool directory,
+        std::map<std::string, s_path_record>& seen)
+    {
+        if (directory && name.ends_with('/'))
+        {
+            name.pop_back();
+        }
+        require(!name.empty() && name.size() <= 512u, "invalid archive path length");
+        std::size_t begin = 0;
+        std::size_t depth = 0;
+        for (;;)
+        {
+            const auto end = name.find('/', begin);
+            const bool final = end == std::string::npos;
+            validate_component(std::string_view(name).substr(begin,
+                final ? std::string::npos : end - begin));
+            require(++depth <= 16u, "archive path is too deep");
+            const auto prefix = name.substr(0, final ? name.size() : end);
+            const bool is_directory = !final || directory;
+            const auto key = lower_ascii(prefix);
+            const auto [it, inserted] = seen.try_emplace(key,
+                s_path_record{prefix, is_directory, final});
+            if (!inserted)
+            {
+                require(it->second.spelling == prefix && it->second.directory == is_directory &&
+                    (!final || (is_directory && !it->second.explicit_entry)),
+                    "duplicate or colliding archive path");
+                if (final)
+                {
+                    it->second.explicit_entry = true;
+                }
+            }
+            require(seen.size() <= max_entries, "too many archive paths");
+            if (final)
+            {
+                break;
+            }
+            begin = end + 1;
+        }
+        return std::filesystem::path(name);
+    }
+
+    struct s_reader_deleter
+    {
+        void operator()(struct archive* reader) const
+        {
+            (void)archive_read_free(reader);
+        }
+    };
+
+    ps2_backend::t_json stage_archive(const std::filesystem::path& raw_archive,
+        std::string_view expected, const std::filesystem::path& raw_destination)
+    {
+        const auto input = std::filesystem::absolute(raw_archive).lexically_normal();
+        const auto destination = std::filesystem::absolute(raw_destination).lexically_normal();
+        require(ps2_backend::valid_sha256(expected), "invalid archive SHA-256");
+        const auto digest = ps2_backend::digest_regular_file(input);
+        require(digest.sha256 == expected && digest.size <= max_total,
+            "archive identity or size mismatch");
+        ps2_backend::require_fresh_ir_backup_directory(destination);
+        std::unique_ptr<struct archive, s_reader_deleter> reader(archive_read_new());
+        require(static_cast<bool>(reader), "cannot allocate archive reader");
+        check_archive(archive_read_support_filter_none(reader.get()), reader.get());
+        check_archive(archive_read_support_format_7zip(reader.get()), reader.get());
+        check_archive(archive_read_support_format_zip(reader.get()), reader.get());
+#ifdef _WIN32
+        check_archive(archive_read_open_filename_w(reader.get(), input.c_str(), 65536), reader.get());
+#else
+        check_archive(archive_read_open_filename(reader.get(), input.c_str(), 65536), reader.get());
+#endif
+        require(std::filesystem::create_directory(destination), "archive destination appeared");
+        try
+        {
+            std::map<std::string, s_path_record> seen;
+            std::uint64_t total = 0;
+            std::size_t entries = 0;
+            bool receipt = false;
+            std::array<char, 65536> buffer{};
+            for (;;)
+            {
+                struct archive_entry* entry = nullptr;
+                const auto status = archive_read_next_header(reader.get(), &entry);
+                if (status == ARCHIVE_EOF)
+                {
+                    break;
+                }
+                check_archive(status, reader.get());
+                require(entry && ++entries <= max_entries, "too many archive entries");
+                require(!archive_entry_hardlink(entry) && !archive_entry_symlink(entry) &&
+                    archive_entry_is_encrypted(entry) == 0 && archive_entry_sparse_count(entry) == 0,
+                    "linked, encrypted or sparse archive entry");
+                const auto type = archive_entry_filetype(entry);
+                const bool directory = type == AE_IFDIR;
+                require(directory || type == AE_IFREG, "unsupported archive entry type");
+                const auto* name = archive_entry_pathname_utf8(entry);
+                require(name, "archive path is not UTF-8");
+                const auto relative = register_path(name, directory, seen);
+                if (directory)
+                {
+                    require(!archive_entry_size_is_set(entry) || archive_entry_size(entry) == 0,
+                        "nonempty archive directory entry");
+                    check_archive(archive_read_data_skip(reader.get()), reader.get());
+                    continue;
+                }
+                const bool is_receipt = relative == "backup-inventory.json";
+                require(is_receipt || ps2_backend::is_ir_backup_file(relative),
+                    "unexpected recovery archive payload");
+                receipt = receipt || is_receipt;
+                require(archive_entry_size_is_set(entry) && archive_entry_size(entry) >= 0,
+                    "missing archive entry size");
+                const auto size = static_cast<std::uint64_t>(archive_entry_size(entry));
+                require(size <= max_file && size <= max_total - total, "archive expansion limit");
+                total += size;
+                const auto output = destination / relative;
+                std::filesystem::create_directories(output.parent_path());
+                require(!std::filesystem::exists(output) &&
+                    !std::filesystem::is_symlink(std::filesystem::symlink_status(output)),
+                    "archive output appeared");
+                std::ofstream stream(output, std::ios::binary);
+                require(static_cast<bool>(stream), "cannot create archive output");
+                std::uint64_t written = 0;
+                for (;;)
+                {
+                    const auto count = archive_read_data(reader.get(), buffer.data(), buffer.size());
+                    require(count >= 0, "archive payload read failed");
+                    if (count == 0)
+                    {
+                        break;
+                    }
+                    const auto bytes = static_cast<std::uint64_t>(count);
+                    require(bytes <= size - written && bytes <= buffer.size(), "archive payload exceeds size");
+                    stream.write(buffer.data(), static_cast<std::streamsize>(count));
+                    require(static_cast<bool>(stream), "archive payload write failed");
+                    written += bytes;
+                }
+                stream.close();
+                require(static_cast<bool>(stream) && written == size, "archive payload size mismatch");
+            }
+            require(receipt && archive_read_has_encrypted_entries(reader.get()) <= 0,
+                "missing recovery receipt or encrypted archive");
+            check_archive(archive_read_close(reader.get()), reader.get());
+            const auto closing = ps2_backend::digest_regular_file(input);
+            require(closing.sha256 == expected && closing.size == digest.size, "archive changed during staging");
+            return ps2_backend::verify_ir_backup(destination);
+        }
+        catch (...)
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(destination, ignored);
+            throw;
+        }
+    }
+
+    template<typename Char>
+    int run(int argc, Char** argv)
+    {
+        try
+        {
+            const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
+            if (command == "--help")
+            {
+                std::cout << "Usage: ps2_backend_archive_cli stage-ir-archive ARCHIVE SHA256 FRESH_DIRECTORY\n"
+                    << archive_version_string() << '\n';
+                return 0;
+            }
+            if (argc != 5 || command != "stage-ir-archive")
+            {
+                std::cerr << "Usage: ps2_backend_archive_cli stage-ir-archive ARCHIVE SHA256 FRESH_DIRECTORY\n";
+                return 2;
+            }
+            const auto sha = std::filesystem::path(argv[3]).generic_u8string();
+            const std::string expected(sha.begin(), sha.end());
+            std::cout << stage_archive(argv[2], expected, argv[4]).dump() << '\n';
+            return std::cout ? 0 : 1;
+        }
+        catch (const std::exception& error)
+        {
+            std::cerr << "PS2 archive refused: " << error.what() << '\n';
+            return 1;
+        }
+    }
+}
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv)
+{
+    return run(argc, argv);
+}
+#else
+int main(int argc, char** argv)
+{
+    return run(argc, argv);
+}
+#endif

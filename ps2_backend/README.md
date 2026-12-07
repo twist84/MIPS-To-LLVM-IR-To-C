@@ -2009,3 +2009,12 @@ copies an unpacked verified backup, including its original receipt, into a
 fresh directory and verifies both trees. Both require an ordinary existing
 parent outside the source. These are isolated maintenance operations;
 they do not extract compressed archives or activate/restore a cache.
+
+With `MIPS_BUILD_PS2_BACKEND_ARCHIVE=ON` and a libarchive development
+package with LZMA support, the optional `ps2_backend_archive_cli` stages
+ZIP/7z recovery archives using `stage-ir-archive ARCHIVE SHA256 FRESH_DIRECTORY`.
+It verifies the archive digest and extracted legacy inventory, allows
+only bounded portable recovery paths, and does not admit or restore a
+cache. See the [refactor roadmap](../docs/native-backend-refactor.md) for
+limits and build instructions. The default launcher/emitter builds are
+unchanged.

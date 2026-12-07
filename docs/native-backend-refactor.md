@@ -102,3 +102,41 @@ Unlike the historical Python partition, these operations deliberately
 retain all source files and never move displaced native objects. This
 costs additional disk space but does not risk existing recovery evidence.
 The legacy 7-Zip archive path remains explicit and unchanged. CI pending.
+
+## R1.4 — optional native archive reader
+
+The maintainer explicitly authorized an archive library. Use libarchive
+(>=3.7, installed development package with LZMA support) for native ZIP
+and 7-Zip streaming. A separate optional executable avoids linking
+archiving dependencies into the launcher, emitter or ordinary backend.
+Initial Windows standalone CI uses the runner's vcpkg package with
+`core,lzma` and static-md; Linux uses its maintained distribution package.
+These package versions are supplied by the CI environment, not yet a
+pinned unified-host dependency. No Python or 7-Zip executable is used by
+the production archive command; independent Python/7-Zip fixture
+generation remains in tests.
+
+```
+cmake -S . -B build-archive -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_ARCHIVE=ON
+cmake --build build-archive --target ps2_backend_archive_cli
+ps2_backend_archive_cli stage-ir-archive ARCHIVE EXPECTED_SHA256 FRESH_DIRECTORY
+```
+
+On Windows provide the existing package's CMake toolchain and matching
+CRT if necessary. The caller supplies a trusted expected archive SHA-256.
+The command uses libarchive's streaming read API, never its general
+filesystem extraction API. It accepts only regular recovery payloads and
+the existing inventory, with portable ASCII names, no links/encryption,
+sparse entries, traversal, duplicate or case-colliding paths, and no
+arbitrary output modes/ownership. Bound path depth/length, entry count,
+per-file bytes (256 MiB) and total expanded regular-file bytes (16 GiB).
+Verify the source digest again and the complete staged backup inventory.
+Failure removes only the newly created staging tree. No active-cache
+publication, restore or current ELF provenance claim. Require a trusted,
+quiescent workspace; output quotas are not a hard decoder memory/time
+sandbox. Unicode archived names and older non-IR-only archives are
+intentionally refused. Directory staging from R1.3 remains available.
+
+Combined CI pending. Next: verify ZIP and independent solid LZMA2 fixture
+coverage on Windows/Linux, then native archive writing and round-trip
+verification. Retain old archive tools until full parity is qualified.
