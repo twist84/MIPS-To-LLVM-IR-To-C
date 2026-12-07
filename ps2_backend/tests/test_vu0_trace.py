@@ -18,7 +18,7 @@ SPEC.loader.exec_module(FIXTURE)
 def main():
     cli = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="vu0-trace-") as temp:
-        left, right = [Path(temp) / name for name in ("left.jsonl", "right.jsonl")]
+        left, right = [Path(temp).resolve() / name for name in ("left.jsonl", "right.jsonl")]
         reference = FIXTURE.make_trace("pcsx2")
         candidate = FIXTURE.make_trace("candidate")
 
@@ -46,6 +46,15 @@ def main():
                 assert message in actual.stdout, actual
 
         compare(reference, candidate, 0, "match exactly")
+        # Historical numeric flag and current boolean producer representations.
+        numeric = copy.deepcopy(reference)
+        boolean = copy.deepcopy(candidate)
+        for value in (0, 1):
+            numeric[0]["initial_state"]["m_bit"] = value
+            numeric[1]["state"]["m_bit"] = value
+            boolean[0]["initial_state"]["m_bit"] = bool(value)
+            boolean[1]["state"]["m_bit"] = bool(value)
+            compare(numeric, boolean, 0, "match exactly")
         changed = copy.deepcopy(candidate)
         changed[1].update(pc=8, lower=0, upper=1)
         state = changed[1]["state"]
@@ -83,7 +92,7 @@ def main():
         compare(reference, changed, 2, "missing state fields")
         # Native strict format restrictions are deliberately stronger than
         # the permissive Python reader on noncanonical architectural data.
-        for field, value in (("vi", [False] * 32), ("running", 1), ("cycle", 1.0)):
+        for field, value in (("vi", [False] * 32), ("running", 1), ("cycle", 1.0), ("m_bit", 2)):
             changed = copy.deepcopy(candidate)
             changed[1]["state"][field] = value
             write(left, reference)

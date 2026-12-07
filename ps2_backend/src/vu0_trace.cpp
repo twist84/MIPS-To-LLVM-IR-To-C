@@ -91,7 +91,14 @@ namespace ps2_backend
                     continue;
                 }
                 const auto& value = state.at(field);
-                if (name == "take_delay_branch" || name == "m_bit" || name == "running")
+                if (name == "m_bit")
+                {
+                    // The original trace fixture used 0/1; both current
+                    // producers emit boolean values for this flag.
+                    require(value.is_boolean() || (value.is_number_unsigned() && json_unsigned(value) <= 1),
+                        "invalid state field: m_bit");
+                }
+                else if (name == "take_delay_branch" || name == "running")
                 {
                     require(value.is_boolean(), std::string("invalid state field: ") + field);
                 }
@@ -101,6 +108,20 @@ namespace ps2_backend
                 }
             }
             validate_registers(state);
+        }
+
+        bool m_bit_value(const t_json& value)
+        {
+            return value.is_boolean() ? json_boolean(value) : json_unsigned(value) != 0;
+        }
+
+        std::string initial_identity(t_json state)
+        {
+            if (state.contains("m_bit"))
+            {
+                state["m_bit"] = m_bit_value(state.at("m_bit"));
+            }
+            return canonical_json(state);
         }
 
         std::string path_text(const std::filesystem::path& path)
@@ -269,11 +290,11 @@ namespace ps2_backend
             {
                 const auto& a = left.at("state").at(field);
                 const auto& b = right.at("state").at(field);
-                if (a == b)
+                const std::string_view name(field);
+                if (a == b || (name == "m_bit" && m_bit_value(a) == m_bit_value(b)))
                 {
                     continue;
                 }
-                const std::string_view name(field);
                 if (name == "vi" || name == "vf")
                 {
                     for (std::size_t reg = 0; reg < 32; ++reg)
@@ -329,8 +350,8 @@ namespace ps2_backend
         right.verify();
         require(left.header().at("program_sha256") == right.header().at("program_sha256"),
             "header mismatch: program_sha256");
-        require(canonical_json(left.header().at("initial_state")) ==
-            canonical_json(right.header().at("initial_state")), "header mismatch: initial_state");
+        require(initial_identity(left.header().at("initial_state")) ==
+            initial_identity(right.header().at("initial_state")), "header mismatch: initial_state");
         if (left.count() != right.count())
         {
             // Preserve the independent comparator's length-mismatch precedence.

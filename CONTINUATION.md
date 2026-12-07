@@ -157,3 +157,10 @@ and register/lane diagnostics, program and initial-state identity checks,
 full mismatch counts and 100 retained messages. Independent Python oracle
 and existing PCSX2 workflow remain unchanged. CI pending. Next R4
 acceptance review and R5 build/developer caller audit.
+
+VU0 CI at 78e75af (47922390688) passed 13/15; both SDK builds and all
+shards/aggregates passed. Standalone Linux refused historical numeric
+m_bit=0; Windows refused the hosted short TEMP alias before parsing.
+Support only boolean or binary integer m_bit with equivalent comparison
+(including initial state), and resolve fixture TEMP paths. Keep all
+ordinary-path and digest protections. Corrected CI pending.

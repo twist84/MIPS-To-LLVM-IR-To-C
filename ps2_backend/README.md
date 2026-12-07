@@ -2212,7 +2212,8 @@ VU0 architectural JSONL traces. Exit 0 match, 1 difference, 2 malformed or
 incompatible input (including different program/initial state). Exact
 instruction, VI/VF lane, pipeline, status and data-memory evidence; first
 100 diagnostics and total mismatch count, length differences take precedence.
-Strict JSON, uint32 words/registers, integer counters and boolean flags;
+Strict JSON, uint32 words/registers, integer counters and boolean flags
+(historical numeric 0/1 m_bit is equivalent to its boolean value);
 256 MiB per input, 1 MiB per line, 1,000,000 steps, exact-byte SHA-256 and
 closing rechecks. Initial state can be partial, but supplied known fields
 must be well-formed. Does not authenticate program bytes or hardware

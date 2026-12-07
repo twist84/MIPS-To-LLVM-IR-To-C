@@ -656,3 +656,9 @@ No independent program authentication or hardware verification. Existing
 candidate/PCSX2 producers, run_differential.py and vu0-differential CI retain
 the independent Python comparator unchanged. Differential and refusal fixtures
 included; CI pending. Next R4 acceptance and R5 caller audit.
+
+Initial VU0 CI at 78e75af ([47922390688](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47922390688)) passed 13/15; standalone tests exposed the
+historical numeric m_bit fixture and Windows 8.3 TEMP alias. Accept only
+boolean or 0/1 integer m_bit, comparing equivalent flag values as the
+Python oracle does; retain all other strict types and path protections.
+Use resolved fixture paths. Corrected CI pending.
