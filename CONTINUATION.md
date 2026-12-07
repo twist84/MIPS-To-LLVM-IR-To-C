@@ -94,3 +94,10 @@ projection, shares exact-byte evidence hashing with runtime-observation
 for historical report/provenance counters, and adds oracle/refusal fixtures.
 CI pending. Keep timing/PPM/archive and M2 trace readers independent until
 R4; audit remaining session and replay receipt consumers before removal.
+
+R3.9 accepted at 2af6be8 (47892907964), all 15 BACKEND jobs passed.
+R3 complete within implemented scope. R4.1 migrates the historical timing
+record parser and sampled throughput calculation into runtime-timing,
+reusing runtime-observation and exact-byte input evidence. CI pending.
+Next R4.2 PPM/capture accounting and remaining archive/trace/profile audit;
+retain independent Python evidence tools. No retail performance claim.

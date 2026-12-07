@@ -19,6 +19,7 @@
 #include "ps2_backend/ir_overlap.h"
 #include "ps2_backend/object_audit.h"
 #include "ps2_backend/runtime_report.h"
+#include "ps2_backend/runtime_timing.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -57,6 +58,7 @@ namespace
             "       ps2_backend_cli binary-accounting guest|native|coff-payload FILE\n"
             "       ps2_backend_cli stopped-report REPORT MAX_DISPATCHES\n"
             "       ps2_backend_cli runtime-observation REPORT PROVENANCE\n"
+            "       ps2_backend_cli runtime-timing REPORT PROVENANCE LOG [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
@@ -121,6 +123,7 @@ namespace
               (command == "table-siblings" && argc == 5) ||
               (command == "binary-accounting" && argc == 4) ||
               ((command == "stopped-report" || command == "runtime-observation") && argc == 4) ||
+              (command == "runtime-timing" && (argc == 5 || argc == 7)) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
               (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
@@ -287,6 +290,23 @@ namespace
                     throw std::runtime_error("invalid maximum dispatch count");
                 }
                 std::cout << ps2_backend::read_stopped_runtime_report(argv[2], maximum).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "runtime-timing")
+            {
+                const auto parse = [](std::string_view value)
+                {
+                    std::uint64_t result{};
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
+                    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                    {
+                        throw std::runtime_error("invalid dispatch window");
+                    }
+                    return result;
+                };
+                const auto first = argc == 7 ? parse(utf8_argument(argv[5])) : 35000000u;
+                const auto last = argc == 7 ? parse(utf8_argument(argv[6])) : 39500000u;
+                std::cout << ps2_backend::inspect_runtime_timing(argv[2], argv[3], argv[4], first, last).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "runtime-observation")

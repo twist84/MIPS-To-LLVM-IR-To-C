@@ -470,3 +470,24 @@ consumes final-report dispatch/clock evidence and optional IOP catalogue;
 packed_profile_compare.py compares experiment-specific registration slots.
 The latter timing/trace/profile work belongs to R4. Keep historical
 archive and replay workflows, CI glue and differential oracles intact.
+
+## R4.1 — historical timing and throughput analysis
+
+R3.9 accepted at 2af6be8 ([47892907964](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47892907964)), all 15 BACKEND jobs passed.
+
+`runtime-timing REPORT PROVENANCE LOG [FIRST_DISPATCH LAST_DISPATCH]`
+reuses runtime-observation for report/provenance checks, parses historical
+EE progress/timing lines and verifies one terminal sample against final
+dispatch and field counts. Retain cumulative counter monotonicity, exact
+unsigned counts, finite nonnegative decimal times, positive interval time,
+whole-run and sampled late-window rates, and presentation-call rate.
+Default 35,000,000–39,500,000 dispatch window matches the Python oracle;
+choose the first sample at or beyond each boundary, not interpolation.
+Missing or same-dispatch boundaries yield null. Retain only previous,
+terminal and selected samples; input bytes remain subject to the 256 MiB
+bound. Refuse malformed recognized lines and rows after the terminal
+(stricter than Python's regex filtering). Recheck SHA-256s of all three
+inputs. Independent archive fixture tests sampled boundaries, missing
+windows, CRLF, malformed and mixed-run records, and unchanged input bytes.
+No capture/CRC validation, exact frame measurement, matched admission or
+performance improvement claim. CI pending. R4.2 capture/PPM evidence next.

@@ -2115,3 +2115,16 @@ source revision, environment, guest fields, dispatches, instruction attempts
 and optional worker/runtime profile data with both input hashes. Does not
 validate timing logs, images, archive CRC, or match the source to binaries.
 Historical archive observations remain available through the Python tool.
+
+`ps2_backend_cli runtime-timing REPORT PROVENANCE LOG [FIRST_DISPATCH LAST_DISPATCH]`
+adds historical EE timing-log throughput to runtime-observation. Default
+window is 35,000,000–39,500,000 dispatches. Requires a single terminal
+record, monotonically increasing cumulative counters and matching report
+fields/dispatches. Select the first observed samples at or beyond the
+thresholds; missing or same-dispatch boundaries give null late_window.
+Includes whole-run field/dispatch rates, elapsed/native/report/IOP/compile
+wait deltas and successful presentation calls per second. SHA-256 binds
+all three explicit inputs; 256 MiB per-file limit. Malformed recognized
+records and timing rows after the terminal record are refused. This is
+not exact dispatch-window timing, unique rendered FPS, capture validation
+or matched replay admission. Historical ZIP audit remains independent.
