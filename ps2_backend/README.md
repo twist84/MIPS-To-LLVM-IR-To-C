@@ -2101,3 +2101,17 @@ are limited to N. Object rankings exclude modules without guest annotations
 (the complete object inventory and totals still include them). The default
 without --top retains the existing unranked report. No runtime admission or
 claim of bounded total analysis memory.
+
+`ps2_backend_cli stopped-report REPORT MAX_DISPATCHES` shares the native
+session finalizer's stopped report validation and receipt projection. It
+checks schema, stopped snapshot, dispatch limit and 32 low GPR entries;
+returns the existing seven-field summary with a digest of the exact input.
+It is read-only and not an independent admission or execution proof.
+
+`ps2_backend_cli runtime-observation REPORT PROVENANCE` reads explicit
+historical first-boot.json and replay-provenance.json files. Checks schema,
+terminal snapshot and consistent unsigned presentation counters; reports
+source revision, environment, guest fields, dispatches, instruction attempts
+and optional worker/runtime profile data with both input hashes. Does not
+validate timing logs, images, archive CRC, or match the source to binaries.
+Historical archive observations remain available through the Python tool.

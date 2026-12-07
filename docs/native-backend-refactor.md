@@ -443,3 +443,30 @@ Independent differential fixtures cover limits, ties, aggregate preservation,
 object joins and flat/compacted parity. Ranked-row count is bounded, not
 analysis graph memory or individual candidate size. No performance claim,
 no execution equivalence or admission changes. CI pending.
+
+## R3.9 — shared runtime report and provenance reader
+
+R3.8 accepted at c656125 ([47890706162](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47890706162)), all 15 BACKEND jobs passed.
+
+First increment: extract the native finalizer's existing stopped-report
+schema, dispatch bound, low GPR array length and receipt projection into
+standalone C++23, used by the finalizer and stopped-report CLI. Bind parsed
+bytes to full SHA-256, check ordinary files and recheck after reading;
+retain the 256 MiB input bound and strict JSON parser. No new execution
+or admission policy, no register element interpretation or new receipt
+fields. The historical runtime-observation CLI checks stopped snapshot,
+report/presentation field agreement and unsigned presentation counters,
+explicit provenance schema, source revision, flags and environment.
+Preserve optional worker/runtime profile JSON without interpreting it.
+No timing/log/PPM matching, archive integrity, binary authentication or
+replay equivalence claim. The historical Python baseline fixture is the
+independent oracle for the overlapping counters and provenance fields.
+Retain existing native finalizer integration tests. CI pending.
+
+Reader audit: native session finalization is the production report consumer
+being consolidated; historical audit_runtime_baseline.py additionally reads
+ZIP CRC, timing samples and PPM captures; analyze_m2_dispatch_trace.py
+consumes final-report dispatch/clock evidence and optional IOP catalogue;
+packed_profile_compare.py compares experiment-specific registration slots.
+The latter timing/trace/profile work belongs to R4. Keep historical
+archive and replay workflows, CI glue and differential oracles intact.

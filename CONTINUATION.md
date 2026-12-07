@@ -87,3 +87,10 @@ with unchanged aggregate counts and default report compatibility. Python
 oracle comparisons, combined attribution and compacted parity fixtures.
 CI pending. Next R3.9 runtime report/receipt reader inventory audit; retain
 legacy callers and independent references until qualified.
+
+R3.8 accepted at c656125 (47890706162), all 15 BACKEND jobs passed.
+R3.9 first increment extracts the native stopped-report reader and
+projection, shares exact-byte evidence hashing with runtime-observation
+for historical report/provenance counters, and adds oracle/refusal fixtures.
+CI pending. Keep timing/PPM/archive and M2 trace readers independent until
+R4; audit remaining session and replay receipt consumers before removal.

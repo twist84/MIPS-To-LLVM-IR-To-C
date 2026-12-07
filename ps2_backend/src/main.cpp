@@ -18,6 +18,7 @@
 #include "ps2_backend/ir_diagnostics.h"
 #include "ps2_backend/ir_overlap.h"
 #include "ps2_backend/object_audit.h"
+#include "ps2_backend/runtime_report.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -54,6 +55,8 @@ namespace
         constexpr const char* usage = "Usage: ps2_backend_cli resolve-boot [disc-directory]\n"
             "       ps2_backend_cli identity ELF\n"
             "       ps2_backend_cli binary-accounting guest|native|coff-payload FILE\n"
+            "       ps2_backend_cli stopped-report REPORT MAX_DISPATCHES\n"
+            "       ps2_backend_cli runtime-observation REPORT PROVENANCE\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
@@ -117,6 +120,7 @@ namespace
         if (!((command == "resolve-boot" && argc <= 3) ||
               (command == "table-siblings" && argc == 5) ||
               (command == "binary-accounting" && argc == 4) ||
+              ((command == "stopped-report" || command == "runtime-observation") && argc == 4) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
               (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
@@ -271,6 +275,23 @@ namespace
                     }
                 }
                 std::cout << ps2_backend::inspect_ir_overlap(argv[2], argc >= 7 ? &inputs : nullptr, rank_limit).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "stopped-report")
+            {
+                const auto value = utf8_argument(argv[3]);
+                std::uint64_t maximum{};
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), maximum);
+                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                {
+                    throw std::runtime_error("invalid maximum dispatch count");
+                }
+                std::cout << ps2_backend::read_stopped_runtime_report(argv[2], maximum).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "runtime-observation")
+            {
+                std::cout << ps2_backend::inspect_runtime_observation(argv[2], argv[3]).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "ir-diagnostics")

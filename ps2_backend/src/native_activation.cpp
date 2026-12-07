@@ -12,6 +12,7 @@
 #include "ps2_backend/catalogue.h"
 #include "ps2_backend/disc.h"
 #include "ps2_backend/iop_catalogue.h"
+#include "ps2_backend/runtime_report.h"
 #include <set>
 #include <charconv>
 #include <chrono>
@@ -5102,18 +5103,7 @@ namespace ps2_backend
         t_json stopped = nullptr;
         if (!result.timed_out && std::filesystem::exists(report))
         {
-            const auto report_hash = digest_regular_file(report).sha256;
-            const auto data = read_manifest(report);
-            require(data.at("schema") == "ee-game-run-report-v1" &&
-                data.at("snapshot_kind") == "stopped" &&
-                json_unsigned(data.at("dispatches")) <= max_dispatches &&
-                json_array(data.at("gpr_lo")).size() == 32,
-                "runner did not produce a valid stopped report");
-            require(digest_regular_file(report).sha256 == report_hash, "runner report changed");
-            stopped = t_json{{"sha256", report_hash}, {"entry_pc", data.at("entry_pc")},
-                {"final_pc", data.at("final_pc")}, {"dispatches", data.at("dispatches")},
-                {"exit_reason", data.at("exit_reason")}, {"dispatch_status", data.at("dispatch_status")},
-                {"guest_instruction_attempts", data.at("guest_instruction_attempts")}};
+            stopped = read_stopped_runtime_report(report, max_dispatches);
         }
         require(digest_regular_file(executable).sha256 == runner_sha256 &&
             digest_regular_file(executable_elf).sha256 == elf_hash &&
