@@ -24,7 +24,7 @@ if(MIPS_BUILD_PS2_BACKEND_LLVM)
     endif()
 endif()
 
-add_library(ps2_backend STATIC src/disc.cpp src/sha256.cpp src/layout.cpp src/options.cpp src/session.cpp src/pnach.cpp src/projection.cpp src/catalogue.cpp src/json.cpp src/inventory.cpp src/provenance.cpp src/link_plan.cpp src/file_lock.cpp src/process.cpp src/live_miss.cpp src/append_publication.cpp src/data_patch.cpp src/settings.cpp src/direct.cpp src/iop_catalogue.cpp src/sibling_tables.cpp src/iop_capture.cpp src/vu1_capture.cpp src/binary_accounting.cpp src/function_ownership.cpp src/ir_diagnostics.cpp src/ir_overlap.cpp src/discovery_evidence.cpp)
+add_library(ps2_backend STATIC src/disc.cpp src/sha256.cpp src/layout.cpp src/options.cpp src/session.cpp src/pnach.cpp src/projection.cpp src/catalogue.cpp src/json.cpp src/inventory.cpp src/provenance.cpp src/link_plan.cpp src/file_lock.cpp src/process.cpp src/live_miss.cpp src/append_publication.cpp src/data_patch.cpp src/settings.cpp src/direct.cpp src/iop_catalogue.cpp src/sibling_tables.cpp src/iop_capture.cpp src/vu1_capture.cpp src/binary_accounting.cpp src/function_ownership.cpp src/ir_diagnostics.cpp src/ir_overlap.cpp src/discovery_evidence.cpp src/object_audit.cpp)
 target_include_directories(ps2_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ps2_backend PUBLIC cxx_std_23)
 find_package(Threads REQUIRED)
@@ -103,6 +103,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_sibling_tables
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sibling_tables.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_object_audit
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_object_audit.py" "$<TARGET_FILE:ps2_backend_cli>")
     add_test(NAME ps2_backend_discovery_evidence
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_discovery_evidence.py" "$<TARGET_FILE:ps2_backend_cli>")

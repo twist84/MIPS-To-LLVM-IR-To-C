@@ -17,6 +17,7 @@
 #include "ps2_backend/function_ownership.h"
 #include "ps2_backend/ir_diagnostics.h"
 #include "ps2_backend/ir_overlap.h"
+#include "ps2_backend/object_audit.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -55,6 +56,7 @@ namespace
             "       ps2_backend_cli binary-accounting guest|native|coff-payload FILE\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap DIRECTORY\n"
+            "       ps2_backend_cli ir-object-audit DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
             "       ps2_backend_cli ir-overlap DIRECTORY METADATA SNAPSHOT|- ELF|- LEDGER|- [LOG ...]\n"
             "       ps2_backend_cli table-siblings ELF PC LIMIT\n"
             "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
@@ -97,6 +99,7 @@ namespace
               (command == "binary-accounting" && argc == 4) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
+              (command == "ir-object-audit" && (argc == 4 || argc == 6)) ||
               (command == "ir-overlap" && (argc == 3 || argc >= 7)) ||
               (command == "iop-irx-imports" && argc == 3) ||
               (command == "iop-disc-catalogue" && argc == 4) ||
@@ -186,6 +189,23 @@ namespace
                 const ps2_backend::c_sibling_tables tables(image);
                 std::cout << ps2_backend::t_json{{"pointer", tables.pointers(pc, limit)},
                     {"guarded", tables.guarded(pc, limit)}}.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "ir-object-audit")
+            {
+                std::filesystem::path elf, library;
+                if (argc == 6)
+                {
+                    if (std::filesystem::path(argv[4]) != "-")
+                    {
+                        elf = argv[4];
+                    }
+                    if (std::filesystem::path(argv[5]) != "-")
+                    {
+                        library = argv[5];
+                    }
+                }
+                std::cout << ps2_backend::inspect_ir_objects(argv[2], argv[3], elf, library).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "ir-overlap")

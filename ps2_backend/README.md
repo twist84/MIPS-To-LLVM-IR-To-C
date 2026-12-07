@@ -2079,3 +2079,8 @@ Metadata inventory must match; optional ledger is bound to the supplied
 ELF digest. Historical logs are unbound caller evidence. Distinguishes
 runtime misses, table siblings, static/nonstatic unattributed entries,
 emitted coverage and dispatch ownership. No ledger writes.
+
+`ps2_backend_cli ir-object-audit DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]`
+joins flat IR and complete object receipt inventories by basename and
+SHA-256, reports executable bytes and optional descriptive binary sizes.
+No shared-module indexes, no runtime admission; 256 MiB per-file bound.

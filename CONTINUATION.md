@@ -69,3 +69,9 @@ BACKEND jobs passed. R3.5 extends the overlap command with explicit
 metadata, optional static source snapshot, ELF-bound historical ledger
 and positive runtime log evidence; independent attribution parity tests.
 Unbound logs are identified as such; no evidence recording or publication.
+
+R3.5 discovery attribution accepted at da55dde (47883929672), all 15
+BACKEND jobs passed. R3.6 adds flat complete object receipt accounting and
+IR coverage joins, optional descriptive ELF/library accounting, hash and
+inventory rechecks. Content-addressed storage is not supported by this
+first diagnostic increment; existing cache verification is unchanged.

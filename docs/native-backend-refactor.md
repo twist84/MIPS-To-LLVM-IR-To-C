@@ -382,3 +382,24 @@ all read inputs to hashes and recheck before returning. Strict aligned
 32-bit PCs, duplicate normalized map key refusal, 256 MiB text bound;
 no ledger writes, source provenance changes or runtime admission. Python
 attribution and ledger reader remain the differential oracle. CI pending.
+
+## R3.6 — object inventory and IR coverage join
+
+R3.5 accepted at da55dde ([47883929672](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47883929672)), all 15 BACKEND jobs passed.
+
+`ir-object-audit DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]` combines the
+existing overlap and executable-section readers for one flat, quiescent
+IR/object inventory. Require a complete receipt, exact row count and byte
+total, one-to-one basename mapping, IR SHA-256 and object SHA-256/size,
+ordinary local files and no extra modules. Historical input paths are
+only basename labels, never opened. Recheck all evidence before report.
+Include object totals even for modules without guest annotations, per-module
+sizes, native executable bytes per unique guest PC and optional descriptive
+ELF/library sizes and hashes. Existing 256 MiB per-file diagnostic bound
+applies to the linked library too. Shared-module indexes are explicitly
+unsupported by this flat reader; existing admission verification unchanged.
+No claim that the supplied ELF/library corresponds to the receipt, that
+native bytes can be attributed to duplicate PCs or that compiler/target
+identity was admitted. Independent Python differential/refusal fixtures.
+Combined discovery/object reporting and ranked output remain future work.
+CI pending.
