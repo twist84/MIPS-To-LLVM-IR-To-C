@@ -31,11 +31,32 @@ jobs:
       - uses: ./.github/actions/setup-msvc
         if: runner.os == 'Windows'
       - uses: ./.github/actions/setup-cmake
-      - name: Configure standalone C++23 backend
-        run: cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON
+      - name: Install Linux archive development package and independent fixture producer
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-dev p7zip-full
+      - name: Install Windows archive development package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $root) { $root = "C:/vcpkg" }
+          & "$root/vcpkg.exe" install "libarchive[core,lzma]:x64-windows-static-md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PS2_ARCHIVE_TOOLCHAIN=$root/scripts/buildsystems/vcpkg.cmake" >> $env:GITHUB_ENV
+      - name: Configure standalone C++23 backend (Linux)
+        if: runner.os == 'Linux'
+        run: cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_ARCHIVE=ON
+      - name: Configure standalone C++23 backend (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_ARCHIVE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:PS2_ARCHIVE_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
       - name: Build
         run: cmake --build build-ps2-backend --parallel 2
       - name: Differential tests
+        env:
+          PS2_REQUIRE_7ZIP_FIXTURE: "1"
         run: ctest --test-dir build-ps2-backend --verbose --output-on-failure --no-tests=error
 
   llvm-linux-build:

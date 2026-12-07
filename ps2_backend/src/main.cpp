@@ -12,6 +12,20 @@
 #include "ps2_backend/direct.h"
 #include "ps2_backend/iop_catalogue.h"
 #include "ps2_backend/iop_capture.h"
+#include "ps2_backend/vu1_capture.h"
+#include "ps2_backend/binary_accounting.h"
+#include "ps2_backend/function_ownership.h"
+#include "ps2_backend/ir_diagnostics.h"
+#include "ps2_backend/ir_overlap.h"
+#include "ps2_backend/object_audit.h"
+#include "ps2_backend/runtime_report.h"
+#include "ps2_backend/runtime_timing.h"
+#include "ps2_backend/runtime_capture.h"
+#include "ps2_backend/ee_pc_profile.h"
+#include "ps2_backend/vu1_worker_profile.h"
+#include "ps2_backend/m2_dispatch_trace.h"
+#include "ps2_backend/ee_instruction_trace.h"
+#include "ps2_backend/vu0_trace.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -47,11 +61,27 @@ namespace
         const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
         constexpr const char* usage = "Usage: ps2_backend_cli resolve-boot [disc-directory]\n"
             "       ps2_backend_cli identity ELF\n"
+            "       ps2_backend_cli binary-accounting guest|native|coff-payload FILE\n"
+            "       ps2_backend_cli stopped-report REPORT MAX_DISPATCHES\n"
+            "       ps2_backend_cli runtime-observation REPORT PROVENANCE\n"
+            "       ps2_backend_cli runtime-timing REPORT PROVENANCE LOG [FIRST_DISPATCH LAST_DISPATCH]\n"
+            "       ps2_backend_cli runtime-capture REPORT PROVENANCE LOG RAW_PPM|- DISPLAY_PPM|- [FIRST_DISPATCH LAST_DISPATCH]\n"
+            "       ps2_backend_cli ee-pc-profile CSV LOG METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
+            "       ps2_backend_cli ee-pc-profile-pair CSV_A LOG_A CSV_B LOG_B METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
+            "       ps2_backend_cli vu1-worker-compare CONTROL EXPANDED slots|packed-p8\n"
+            "       ps2_backend_cli m2-dispatch-trace LOG REPORT [TOP MAX_RECORDS [CATALOG|- [REVISION]]]\n"
+            "       ps2_backend_cli ee-instruction-trace NATIVE [REPORT|- LOOP_PCS|- [REFERENCE PROVENANCE]]\n"
+            "       ps2_backend_cli vu0-trace-compare REFERENCE CANDIDATE\n"
+            "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
+            "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
+            "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
+            "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON ELF|- LIBRARY|- METADATA SNAPSHOT|- LEDGER|- [LOG ...]\n"
+            "       ps2_backend_cli ir-overlap [--top=N] DIRECTORY METADATA SNAPSHOT|- ELF|- LEDGER|- [LOG ...]\n"
             "       ps2_backend_cli table-siblings ELF PC LIMIT\n"
             "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
             "       ps2_backend_cli iop-bootstrap ELF DISC NAME [NAME ...]\n"
             "       ps2_backend_cli iop-loadfile CATALOGUE_JSON FINAL_LOG SHA256\n"
-            "       ps2_backend_cli iop-capture-plan CAPTURE_DIRECTORY\n"
+            "       ps2_backend_cli iop-capture-plan|vu1-capture-plan CAPTURE_DIRECTORY\n"
             "       ps2_backend_cli layout ELF [workspace]\n"
             "       ps2_backend_cli runtime-options|session-core [key=value ...]\n"
             "       ps2_backend_cli toggle-fields|pad-script VALUE\n"
@@ -71,6 +101,10 @@ namespace
             "       ps2_backend_cli direct-runner-launch WORKSPACE RUNNER SESSION_ROOT [OPTIONS...]\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
+            "       ps2_backend_cli plan-ir-backup|verify-ir-backup DIRECTORY\n"
+            "       ps2_backend_cli create-ir-backup|stage-ir-backup SOURCE FRESH_DIRECTORY\n"
+            "       ps2_backend_cli artifact-inventory DIRECTORY all|ir\n"
+            "       ps2_backend_cli verify-artifact-inventory DIRECTORY RECEIPT EXPECTED_SHA256\n"
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
             "       ps2_backend_cli verify-matched GENERATION\n"
             "       ps2_backend_cli source-fingerprints ELF RECOMP SOURCE TOOLS CERTIFICATES\n"
@@ -81,13 +115,46 @@ namespace
             std::cout << usage;
             return 0;
         }
+        std::size_t rank_limit{};
+        if ((command == "ir-overlap" || command == "ir-object-audit") && argc > 2)
+        {
+            const auto option = utf8_argument(argv[2]);
+            if (option.starts_with("--top="))
+            {
+                const std::string_view value = std::string_view(option).substr(6);
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), rank_limit);
+                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+                    rank_limit == 0 || rank_limit > ps2_backend::max_ir_rank)
+                {
+                    std::cerr << "invalid --top limit (1..1000)\n";
+                    return 2;
+                }
+                // Existing positional parsers retain their argument indices.
+                ++argv;
+                --argc;
+            }
+        }
         if (!((command == "resolve-boot" && argc <= 3) ||
               (command == "table-siblings" && argc == 5) ||
+              (command == "binary-accounting" && argc == 4) ||
+              ((command == "stopped-report" || command == "runtime-observation") && argc == 4) ||
+              (command == "runtime-timing" && (argc == 5 || argc == 7)) ||
+              (command == "runtime-capture" && (argc == 7 || argc == 9)) ||
+              (command == "ee-pc-profile" && (argc == 6 || argc == 8)) ||
+              (command == "ee-pc-profile-pair" && (argc == 8 || argc == 10)) ||
+              (command == "vu1-worker-compare" && argc == 5) ||
+              (command == "m2-dispatch-trace" && (argc == 4 || (argc >= 6 && argc <= 8))) ||
+              (command == "ee-instruction-trace" && (argc == 3 || argc == 5 || argc == 7)) ||
+              (command == "vu0-trace-compare" && argc == 4) ||
+              (command == "function-ownership" && argc >= 3) ||
+              (command == "ir-diagnostics" && argc == 3) ||
+              (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
+              (command == "ir-overlap" && (argc == 3 || argc >= 7)) ||
               (command == "iop-irx-imports" && argc == 3) ||
               (command == "iop-disc-catalogue" && argc == 4) ||
               (command == "iop-bootstrap" && argc >= 5) ||
               (command == "iop-loadfile" && argc == 5) ||
-              (command == "iop-capture-plan" && argc == 3) ||
+              ((command == "iop-capture-plan" || command == "vu1-capture-plan") && argc == 3) ||
               (command == "identity" && argc == 3) || (command == "layout" && (argc == 3 || argc == 4)) ||
               command == "runtime-options" || command == "session-core" ||
               (command == "session-plan" && argc >= 7) ||
@@ -96,6 +163,10 @@ namespace
               (command == "find-pnach" && argc == 4) ||
               ((command == "projection" || command == "normalize" || command == "catalogue-preview") && argc >= 4) ||
               ((command == "catalogue" || command == "launcher-catalogue") && argc == 4) ||
+              ((command == "plan-ir-backup" || command == "verify-ir-backup") && argc == 3) ||
+              ((command == "create-ir-backup" || command == "stage-ir-backup") && argc == 4) ||
+              (command == "artifact-inventory" && argc == 4) ||
+              (command == "verify-artifact-inventory" && argc == 5) ||
               (command == "verify-inventory" && argc == 4) ||
               (command == "verify-matched" && argc == 3) ||
               (command == "source-fingerprints" && argc == 7) ||
@@ -116,6 +187,21 @@ namespace
         }
         try
         {
+            if (command == "create-ir-backup" || command == "stage-ir-backup")
+            {
+                const auto inventory = command == "create-ir-backup" ?
+                    ps2_backend::create_ir_backup(argv[2], argv[3]) :
+                    ps2_backend::stage_ir_backup(argv[2], argv[3]);
+                std::cout << inventory.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "plan-ir-backup" || command == "verify-ir-backup")
+            {
+                const auto inventory = command == "plan-ir-backup" ?
+                    ps2_backend::plan_ir_backup(argv[2]) : ps2_backend::verify_ir_backup(argv[2]);
+                std::cout << inventory.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "migrate-settings" || command == "launcher-import-settings")
             {
                 const auto saved = ps2_backend::read_manifest(argv[3]);
@@ -154,6 +240,249 @@ namespace
                 const ps2_backend::c_sibling_tables tables(image);
                 std::cout << ps2_backend::t_json{{"pointer", tables.pointers(pc, limit)},
                     {"guarded", tables.guarded(pc, limit)}}.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "ir-object-audit")
+            {
+                std::filesystem::path elf, library;
+                if (argc >= 6)
+                {
+                    if (std::filesystem::path(argv[4]) != "-")
+                    {
+                        elf = argv[4];
+                    }
+                    if (std::filesystem::path(argv[5]) != "-")
+                    {
+                        library = argv[5];
+                    }
+                }
+                ps2_backend::s_discovery_inputs inputs;
+                if (argc >= 9)
+                {
+                    inputs.metadata = argv[6];
+                    if (std::filesystem::path(argv[7]) != "-")
+                    {
+                        inputs.snapshot = argv[7];
+                    }
+                    if (std::filesystem::path(argv[8]) != "-")
+                    {
+                        inputs.ledger = argv[8];
+                        inputs.elf = elf;
+                    }
+                    for (int i = 9; i < argc; ++i)
+                    {
+                        inputs.logs.emplace_back(argv[i]);
+                    }
+                }
+                std::cout << ps2_backend::inspect_ir_objects(argv[2], argv[3], elf, library,
+                    argc >= 9 ? &inputs : nullptr, rank_limit).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "ir-overlap")
+            {
+                ps2_backend::s_discovery_inputs inputs;
+                if (argc >= 7)
+                {
+                    inputs.metadata = argv[3];
+                    if (std::filesystem::path(argv[4]) != "-")
+                    {
+                        inputs.snapshot = argv[4];
+                    }
+                    if (std::filesystem::path(argv[5]) != "-")
+                    {
+                        inputs.elf = argv[5];
+                    }
+                    if (std::filesystem::path(argv[6]) != "-")
+                    {
+                        inputs.ledger = argv[6];
+                    }
+                    for (int i = 7; i < argc; ++i)
+                    {
+                        inputs.logs.emplace_back(argv[i]);
+                    }
+                }
+                std::cout << ps2_backend::inspect_ir_overlap(argv[2], argc >= 7 ? &inputs : nullptr, rank_limit).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "stopped-report")
+            {
+                const auto value = utf8_argument(argv[3]);
+                std::uint64_t maximum{};
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), maximum);
+                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                {
+                    throw std::runtime_error("invalid maximum dispatch count");
+                }
+                std::cout << ps2_backend::read_stopped_runtime_report(argv[2], maximum).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "runtime-timing" || command == "runtime-capture")
+            {
+                const auto parse = [](std::string_view value)
+                {
+                    std::uint64_t result{};
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
+                    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                    {
+                        throw std::runtime_error("invalid dispatch window");
+                    }
+                    return result;
+                };
+                const bool capture = command == "runtime-capture";
+                const int window = capture ? 7 : 5;
+                const auto first = argc > window ? parse(utf8_argument(argv[window])) : 35000000u;
+                const auto last = argc > window ? parse(utf8_argument(argv[window + 1])) : 39500000u;
+                if (capture)
+                {
+                    const auto raw = std::filesystem::path(argv[5]);
+                    const auto display = std::filesystem::path(argv[6]);
+                    std::cout << ps2_backend::inspect_runtime_capture(argv[2], argv[3], argv[4],
+                        raw == "-" ? std::filesystem::path{} : raw,
+                        display == "-" ? std::filesystem::path{} : display, first, last).dump() << '\n';
+                }
+                else
+                {
+                    std::cout << ps2_backend::inspect_runtime_timing(argv[2], argv[3], argv[4], first, last).dump() << '\n';
+                }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "runtime-observation")
+            {
+                std::cout << ps2_backend::inspect_runtime_observation(argv[2], argv[3]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "ir-diagnostics")
+            {
+                std::cout << ps2_backend::inspect_ee_ir(argv[2]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "vu0-trace-compare")
+            {
+                try
+                {
+                    const auto result = ps2_backend::compare_vu0_traces(argv[2], argv[3]);
+                    if (result.mismatch_count == 0)
+                    {
+                        std::cout << "VU0 traces match exactly\n";
+                        return std::cout ? 0 : 2;
+                    }
+                    std::cout << "VU0 trace mismatch: " << result.mismatch_count << " difference(s)\n";
+                    for (const auto& message : result.mismatches)
+                    {
+                        std::cout << "  " << message << '\n';
+                    }
+                    if (result.mismatch_count > result.mismatches.size())
+                    {
+                        std::cout << "  ... " << result.mismatch_count - result.mismatches.size()
+                            << " additional difference(s)\n";
+                    }
+                    return std::cout ? 1 : 2;
+                }
+                catch (const std::exception& error)
+                {
+                    std::cerr << "trace error: " << error.what() << '\n';
+                    return 2;
+                }
+            }
+            if (command == "ee-instruction-trace")
+            {
+                const auto report = argc >= 5 && std::filesystem::path(argv[3]) != "-" ?
+                    std::filesystem::path(argv[3]) : std::filesystem::path{};
+                const auto loop = argc >= 5 ? utf8_argument(argv[4]) : std::string("-");
+                const auto reference = argc == 7 ? std::filesystem::path(argv[5]) : std::filesystem::path{};
+                const auto provenance = argc == 7 ? utf8_argument(argv[6]) : std::string{};
+                if (argc == 7 && (reference.empty() || provenance.empty()))
+                {
+                    throw std::runtime_error("reference and provenance required");
+                }
+                std::cout << ps2_backend::inspect_ee_instruction_trace(argv[2], report, loop,
+                    reference, provenance).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "m2-dispatch-trace")
+            {
+                const auto parse = [](std::string_view value)
+                {
+                    std::uint64_t result{};
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
+                    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                    {
+                        throw std::runtime_error("invalid M2 trace limit");
+                    }
+                    return result;
+                };
+                const auto top = argc >= 6 ? parse(utf8_argument(argv[4])) : 12u;
+                const auto maximum = argc >= 6 ? parse(utf8_argument(argv[5])) : 200000u;
+                const auto catalog = argc >= 7 && std::filesystem::path(argv[6]) != "-" ?
+                    std::filesystem::path(argv[6]) : std::filesystem::path{};
+                const auto revision = argc == 8 ? ps2_backend::t_json(utf8_argument(argv[7])) :
+                    ps2_backend::t_json(nullptr);
+                std::cout << ps2_backend::inspect_m2_dispatch_trace(argv[2], argv[3],
+                    top, maximum, catalog, revision).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "vu1-worker-compare")
+            {
+                const auto mode = utf8_argument(argv[4]);
+                if (mode != "slots" && mode != "packed-p8")
+                {
+                    throw std::runtime_error("invalid VU1 worker comparison mode");
+                }
+                std::cout << ps2_backend::compare_vu1_worker_profiles(argv[2], argv[3],
+                    mode == "packed-p8").dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "ee-pc-profile" || command == "ee-pc-profile-pair")
+            {
+                const bool paired = command == "ee-pc-profile-pair";
+                const int mode_index = paired ? 7 : 5;
+                const auto mode = utf8_argument(argv[mode_index]);
+                if (mode != "nested" && mode != "flat")
+                {
+                    throw std::runtime_error("invalid EE PC profile mode");
+                }
+                const auto parse = [](std::string_view value)
+                {
+                    std::uint64_t result{};
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
+                    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                    {
+                        throw std::runtime_error("invalid dispatch window");
+                    }
+                    return result;
+                };
+                const auto first = argc > mode_index + 1 ? parse(utf8_argument(argv[mode_index + 1])) : 35000000u;
+                const auto last = argc > mode_index + 1 ? parse(utf8_argument(argv[mode_index + 2])) : 39500000u;
+                if (paired)
+                {
+                    std::cout << ps2_backend::inspect_ee_pc_profile_pair(argv[2], argv[3], argv[4], argv[5],
+                        argv[6], mode == "nested", first, last).dump() << '\n';
+                }
+                else
+                {
+                    std::cout << ps2_backend::inspect_ee_pc_profile(argv[2], argv[3], argv[4],
+                        mode == "nested", first, last).dump() << '\n';
+                }
+                return std::cout ? 0 : 1;
+            }
+            if (command == "function-ownership")
+            {
+                std::vector<std::uint32_t> queries;
+                for (int i = 3; i < argc; ++i)
+                {
+                    queries.push_back(ps2_backend::patch_pc(ps2_backend::t_json(utf8_argument(argv[i]))));
+                }
+                std::cout << ps2_backend::inspect_function_ownership(argv[2], queries).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "binary-accounting")
+            {
+                std::cout << ps2_backend::inspect_binary_accounting(argv[3], utf8_argument(argv[2])).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "vu1-capture-plan")
+            {
+                std::cout << ps2_backend::vu1_capture_plan(argv[2]).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "iop-capture-plan")
@@ -341,6 +670,22 @@ namespace
             {
                 std::cout << ps2_backend::matched_inventory_json(
                     ps2_backend::verify_matched_generation(argv[2])) << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "verify-artifact-inventory")
+            {
+                std::cout << ps2_backend::verify_artifact_inventory(argv[2], argv[3],
+                    utf8_argument(argv[4])).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "artifact-inventory")
+            {
+                const auto mode = utf8_argument(argv[3]);
+                if (mode != "all" && mode != "ir")
+                {
+                    throw std::runtime_error("expected artifact inventory mode all or ir");
+                }
+                std::cout << ps2_backend::inspect_artifact_inventory(argv[2], mode == "ir").dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "verify-inventory")

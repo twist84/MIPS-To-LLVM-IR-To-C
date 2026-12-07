@@ -18,8 +18,11 @@ Direct Boot/Game/raw runner, and native IOP/VU1 builders. Historical
 retained optimized pairs are deferred. The current checkpoint and
 validation status are maintained in [CONTINUATION.md](../CONTINUATION.md)
 and [retail qualification](../docs/native-retail-qualification.md).
-The B1–B11 sections below record incremental implementation and validation;
-earlier pending/opt-in statements describe their historical milestone.
+The B1–B11 and R1–R6 sections below record incremental implementation and
+validation; earlier pending/opt-in statements describe their historical
+milestone. [Refactor acceptance](../docs/native-backend-refactor.md#final-acceptance)
+records the validated recovery, maintenance, diagnostic and developer
+commands. These are separate from guest execution and retail qualification.
 
 For standalone inspection and backend development:
 
@@ -1988,3 +1991,265 @@ PYTHONHOME, raw Direct preview/help, and launcher protocol passed.
 The native-only frontend has hosted validation; prior retail evidence
 applies to the unchanged execution backend. The PR remains open pending
 explicit squash-merge approval.
+
+## Native maintenance refactor
+
+See [roadmap](../docs/native-backend-refactor.md). The standalone CLI
+`verify-ir-backup DIRECTORY` verifies unpacked historical IR backup
+inventories using the existing strict JSON and full parallel content
+digests. It is read-only and does not authorize runtime admission or
+restore the archive. Legacy archive handling is not yet replaced.
+
+`plan-ir-backup DIRECTORY` produces the legacy recovery inventory on
+stdout for an already isolated IR-only tree with no existing receipt.
+Save the output outside the input directory; no cache files are changed.
+See the refactor roadmap for archive-ingestion limitations.
+
+`create-ir-backup SOURCE FRESH_DIRECTORY` copies recovery files from a
+quiescent displaced legacy tree, generates and checks a matching inventory,
+and preserves all original bytes. `stage-ir-backup SOURCE FRESH_DIRECTORY`
+copies an unpacked verified backup, including its original receipt, into a
+fresh directory and verifies both trees. Both require an ordinary existing
+parent outside the source. These are isolated maintenance operations;
+they do not extract compressed archives or activate/restore a cache.
+
+With `MIPS_BUILD_PS2_BACKEND_ARCHIVE=ON` and a libarchive development
+package with LZMA support, the optional `ps2_backend_archive_cli` stages
+ZIP/7z recovery archives using `stage-ir-archive ARCHIVE SHA256 FRESH_DIRECTORY`.
+It verifies the archive digest and extracted legacy inventory, allows
+only bounded portable recovery paths, and does not admit or restore a
+cache. See the [refactor roadmap](../docs/native-backend-refactor.md) for
+limits and build instructions. The default launcher/emitter builds are
+unchanged.
+
+`ps2_backend_archive_cli create-ir-archive BACKUP zip|7z LEVEL FRESH_DIRECTORY`
+writes a ZIP/deflate or 7z/LZMA2 archive from a verified unpacked recovery
+backup (level 1–9). It verifies the resulting archive by extraction and
+complete inventory comparison before publishing it inside a fresh external
+directory. Source files are retained. The stdout report contains the archive
+SHA-256 and size; preserve it separately for later staging. No cache restore
+or automatic source cleanup is performed.
+
+The SDK CLI also accepts an explicitly selected recovery manifest from
+a verified unpacked archive/backup:
+`reconstruct-ir-backup ELF RECOMP SOURCE TOOLS BACKUP INVENTORY_SHA256 MANIFEST_RELATIVE FRESH_DIRECTORY TIMEOUT_MS`.
+Provide the expected backup-inventory.json digest and an exact relative
+translation-cache.json path. This runs the existing source-bound known-IR
+reconstruction in isolation and records backup evidence; no automatic
+cache publication or execution occurs.
+
+For maintenance without guest execution, append an optional mode to
+`prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS`:
+`prepare` (default), `existing` (require canonical IR), `reuse`
+(require an authenticated existing profile), `relink` (new immutable
+generation from verified IR), or `recover` (explicit existing recovery
+policy). This uses the same locked preparation engine as the launcher;
+no warm admission is deferred. The legacy overwrite/changed-source
+refresh operation is not supported by these modes.
+
+For a CMake build directory instead of an explicit recompiler executable,
+use `prepare-disc-config WORKSPACE DISC BUILD CONFIG SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS [mode]`.
+The native selector resolves BUILD relative to WORKSPACE, selects the
+single/multi-config recompiler, and shares the exact prepare-disc mode
+handling. No guest runner is required or launched. This does not migrate
+historical llvmlite caches or permit changed-source IR replacement.
+
+`ps2_backend_cli vu1-capture-plan CAPTURE_DIRECTORY` checks captured VU1
+microcode names, FNV identities, aligned entry PCs and full SHA-256s,
+using the same typed reader as build-vu1-static. Read-only, no LLVM
+required, and no runtime admission. Non-.bin evidence is ignored.
+
+`ps2_backend_cli binary-accounting guest|native|coff-payload FILE` reports
+SHA-256-bound, read-only executable segment/section or COFF payload
+counts, using the existing strict guest ELF mapping. Supports ordinary
+COFF, bigobj, PE and little-endian native ELF32/64; 256 MiB input limit.
+Diagnostic only, not linker output size prediction or runtime admission.
+
+`ps2_backend_cli function-ownership METADATA [PC ...]` reports separate
+instruction and dispatch-block ownership counts and sorted owner entries
+for selected PCs, using the same strict reader as patch validation.
+Requires complete owned_instruction_pcs metadata. Read-only diagnostic;
+metadata SHA-256 is evidence, not source provenance or runtime admission.
+
+`ps2_backend_cli ir-overlap DIRECTORY` compares one flat IR cache's
+observed guest PC/block coverage and closed shared-tail candidates.
+Includes per-file SHA-256 and per-module counts. Diagnostic only; not
+native code equivalence, proof of removable duplication or runtime
+admission. Historical attribution and object-size joins are available below.
+
+Optional historical attribution: `ir-overlap DIRECTORY METADATA SNAPSHOT|- ELF|- LEDGER|- [LOG ...]`.
+Metadata inventory must match; optional ledger is bound to the supplied
+ELF digest. Historical logs are unbound caller evidence. Distinguishes
+runtime misses, table siblings, static/nonstatic unattributed entries,
+emitted coverage and dispatch ownership. No ledger writes.
+
+`ps2_backend_cli ir-object-audit DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]`
+joins flat IR and complete object receipt inventories by basename and
+SHA-256, reports executable bytes and optional descriptive binary sizes.
+No runtime admission; 256 MiB per-file bound.
+
+Object audit also supports existing matched-arm shared-module indexes via
+the shared verifier, and combined attribution with extra arguments
+`METADATA SNAPSHOT|- LEDGER|- [LOG ...]` after ELF and library. A ledger
+requires the supplied ELF. Logical names are preserved, no materialization
+or cache publication occurs.
+
+Both overlap and object audit accept `--top=N` immediately after the command
+(1–1000). Ranked mode retains at most N entries in each ranking, omits the
+unrestricted shared_tail_regions array, and reports exact aggregate counts,
+full module details and input identities. Rankings cover overlapping guest
+modules, duplicated PCs, terminal blocks, multi-block tails and guest
+modules by object/executable bytes. PCs remain numeric; terminal owner names
+are limited to N. Object rankings exclude modules without guest annotations
+(the complete object inventory and totals still include them). The default
+without --top retains the existing unranked report. No runtime admission or
+claim of bounded total analysis memory.
+
+`ps2_backend_cli stopped-report REPORT MAX_DISPATCHES` shares the native
+session finalizer's stopped report validation and receipt projection. It
+checks schema, stopped snapshot, dispatch limit and 32 low GPR entries;
+returns the existing seven-field summary with a digest of the exact input.
+It is read-only and not an independent admission or execution proof.
+
+`ps2_backend_cli runtime-observation REPORT PROVENANCE` reads explicit
+historical first-boot.json and replay-provenance.json files. Checks schema,
+terminal snapshot and consistent unsigned presentation counters; reports
+source revision, environment, guest fields, dispatches, instruction attempts
+and optional worker/runtime profile data with both input hashes. Does not
+validate timing logs, images, archive CRC, or match the source to binaries.
+Historical archive observations remain available through the Python tool.
+
+`ps2_backend_cli runtime-timing REPORT PROVENANCE LOG [FIRST_DISPATCH LAST_DISPATCH]`
+adds historical EE timing-log throughput to runtime-observation. Default
+window is 35,000,000–39,500,000 dispatches. Requires a single terminal
+record, monotonically increasing cumulative counters and matching report
+fields/dispatches. Select the first observed samples at or beyond the
+thresholds; missing or same-dispatch boundaries give null late_window.
+Includes whole-run field/dispatch rates, elapsed/native/report/IOP/compile
+wait deltas and successful presentation calls per second. SHA-256 binds
+all three explicit inputs; 256 MiB per-file limit. Malformed recognized
+records and timing rows after the terminal record are refused. This is
+not exact dispatch-window timing, unique rendered FPS, capture validation
+or matched replay admission. Historical ZIP audit remains independent.
+
+`ps2_backend_cli runtime-capture REPORT PROVENANCE LOG RAW_PPM|- DISPLAY_PPM|- [FIRST_DISPATCH LAST_DISPATCH]`
+combines timing evidence with explicit optional canonical P6 RGB8 capture
+receipts. Use - for an omitted image. Require positive dimensions and exact
+RGB payload length; check raw capture dimensions and file_written against
+the stopped report. Display-corrected capture is independent; no assertion
+about raw pixel equivalence or report dimensions. Hash every supplied file
+and recheck the complete set before returning. The timing reader now also
+reports historical aspect transitions, including 21:9 and 32:9. This is a
+runtime-format reader, not a general PPM decoder or archive validator.
+
+`ps2_backend_archive_cli runtime-archive ARCHIVE SHA256 FRESH_SCRATCH [FIRST_DISPATCH LAST_DISPATCH]`
+reads historical runtime ZIP observations through the optional libarchive
+executable. Supply the expected archive SHA-256 and an absent scratch
+path under an ordinary existing parent in a trusted, quiescent workspace.
+Requires the central directory; reads all regular payloads to completion
+including unselected entries, with existing portable path, duplicate,
+link, encryption, sparse-entry and expansion limits. Only the five fixed
+runtime evidence names are staged; scratch is removed on success and
+cleanup is attempted on failure. Required report/provenance/log and
+optional raw/display images use the shared timing/capture readers. No
+runtime execution, replay admission, arbitrary archive extraction or
+recovery policy changes. Historical ZIP only; 7z runtime observations
+are not supported. Decoder resource use is not a hard sandbox.
+
+`ps2_backend_cli ee-pc-profile CSV LOG METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]`
+inspects historical inclusive native boundary profiles. Checks canonical
+unquoted numeric CSV, unique aligned PCs, summary/count/dispatch-window
+consistency, nested accounting and overflow. Reuses patch_pc and preserves
+first metadata block owner as the historical lookup candidate (not proven
+runtime ownership); reports ambiguous PCs/time and unresolved time. Outputs
+ranked owners, top 100 PCs, count-only identity and exact input digests.
+Default window 35,000,000–39,500,000; same -1024/+1025 tolerance as the
+Python reference. Does not authenticate the runner, runtime or experiment.
+
+`ps2_backend_cli ee-pc-profile-pair CSV_A LOG_A CSV_B LOG_B METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]`
+validates two raw profile/log pairs using the same metadata and window,
+then joins candidate owners, including owners present in only one run.
+Returns both profiles and mean inclusive, nested and residual native times,
+non-idle instruction counts and a count_identity_match flag. Exact integer
+and half-unit mean ranking avoids uint64 addition overflow; fractional
+means are serialized as floating-point JSON. No matched execution claim.
+
+`ps2_backend_cli vu1-worker-compare CONTROL EXPANDED slots|packed-p8`
+compares explicit historical worker delta JSON objects containing
+program_deltas and checkpoints. Join by registration index, verify exact
+PC/code identity and unsigned counters, preserve repeated non-target
+identities, and calculate exclusive nanoseconds per profiled pair and
+relative change (null for undefined rates). slots is the general policy;
+packed-p8 additionally requires the five original hot identities to be
+unique and measured in both runs, and flags the three additional
+transforms. Checkpoints are retained and compared descriptively, not
+independently authenticated. Input SHA-256s are bound to parsed bytes.
+No runner or matched workload verification, replay admission or runtime
+changes. Retain historical Python experiment checks and oracle.
+
+`ps2_backend_cli m2-dispatch-trace LOG REPORT [TOP MAX_RECORDS [CATALOG|- [REVISION]]]`
+ports historical M2 offline host-dispatch accounting: final record per
+ordinal, repeated/missing indices, bounded hot PC/edge rankings and phase
+histograms, nearest preceding trace-dispatch annotations for IRQ/RPC
+log events, final runner flag observations and optional descriptive IOP
+catalogue count comparison. Defaults 12 ranked rows and 200,000 retained
+indices; maximum 64 and 1,000,000 respectively. Input hashes are bound to
+parsed bytes. Canonical ASCII trace tokens; unrelated/unrecognized lines
+ignored, overflowing matched counters refused, JSON text must be valid
+UTF-8. Historical reports may omit snapshot_kind, but explicit snapshots
+must be stopped. No cycle, instruction, ELF or matched execution proof.
+
+`ps2_backend_cli ee-instruction-trace NATIVE [REPORT|- LOOP_PCS|- [REFERENCE PROVENANCE]]`
+validates canonical numeric attempt/PC/opcode CSV and its bounded trace
+footer; optional stopped report and captured contiguous loop pattern.
+An explicit already aligned reference with caller-supplied provenance
+compares PC/opcode and reports only supplied matched cycle timestamps.
+Equal reference cycles are allowed; native attempts strictly increase.
+No synthetic EE cycles, independent hardware verification or runtime
+admission. Up to 1,000,000 rows per trace and 256 MiB per input; UTF-8 BOM
+and CRLF accepted, canonical unquoted decimal/hex fields only. Exact
+input hashes and closing rechecks. Retain Python validation oracle.
+
+`ps2_backend_cli vu0-trace-compare REFERENCE CANDIDATE` compares canonical
+VU0 architectural JSONL traces. Exit 0 match, 1 difference, 2 malformed or
+incompatible input (including different program/initial state). Exact
+instruction, VI/VF lane, pipeline, status and data-memory evidence; first
+100 diagnostics and total mismatch count, length differences take precedence.
+Strict JSON, uint32 words/registers, integer counters and boolean flags
+(historical numeric 0/1 m_bit is equivalent to its boolean value);
+256 MiB per input, 1 MiB per line, 1,000,000 steps, exact-byte SHA-256 and
+closing rechecks. Initial state can be partial, but supplied known fields
+must be well-formed. Does not authenticate program bytes or hardware
+execution. Existing Python PCSX2 differential oracle remains independent.
+
+`ps2_backend_llvm_cli verify-ir INPUT.ll|DIRECTORY` checks textual LLVM IR
+using LLVM 22's assembly parser and verifier, without retargeting or object
+emission. Directory mode selects only immediate .ll files; no recursion or
+internal globbing. Maximum 100,000 modules, 64 MiB each, 16 GiB total.
+Reports SDK version, exact module sizes and SHA-256, and aggregate counts
+only after all modules and closing checks pass. No cache or admission
+changes; the legacy Python verifier remains an independent reference.
+
+`ps2_backend_cli artifact-inventory DIRECTORY all|ir` reports recursive
+regular-file SHA-256/size inventories for explicit developer inputs. IR
+mode selects .ll/.bc; all mode includes empty files. Reject redirected or
+special entries even when not selected. Limit 100,000 entries, 32 path
+components, 4096 UTF-8 path bytes, and 64 GiB of selected input. Recheck
+inventory and exact digests. No writes, compiler provenance or runtime
+admission; use a quiescent ordinary tree, redirect stdout outside it.
+
+`ps2_backend_cli verify-artifact-inventory DIRECTORY RECEIPT EXPECTED_SHA256`
+compares a prior artifact-inventory observation against the current tree.
+Store the receipt outside the observed directory and provide its exact
+SHA-256 independently. The strict complete comparison refuses changed
+selected files, counts, hashes or schema; the receipt is limited to 256 MiB.
+No cache admission or compiler/source authentication is implied.
+
+## Refactor acceptance
+
+R1–R5 accepted at tested source a1b417c (15/15 BACKEND jobs,
+[47929550545](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47929550545)).
+R6 caller audit complete; no legacy or reference implementation removed.
+See the [refactor roadmap](../docs/native-backend-refactor.md) for bounds,
+acceptance history and retirement rationale. No new retail or throughput
+claim follows from these diagnostic and maintenance migrations.

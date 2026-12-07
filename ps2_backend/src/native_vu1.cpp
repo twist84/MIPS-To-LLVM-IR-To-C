@@ -1,4 +1,5 @@
 #include "ps2_backend/native_vu1.h"
+#include "ps2_backend/vu1_capture.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/file_lock.h"
 #include "ps2_backend/process.h"
@@ -67,50 +68,6 @@ namespace ps2_backend
             output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
             output.close();
             require(static_cast<bool>(output), "VU1 artifact write failed");
-        }
-
-        struct s_capture
-        {
-            std::string name, sha256;
-            std::uint32_t pc{};
-            bool operator==(const s_capture&) const = default;
-        };
-
-        std::vector<s_capture> inspect(const std::filesystem::path& directory)
-        {
-            require(std::filesystem::is_directory(directory) &&
-                std::filesystem::canonical(directory) == directory, "invalid VU1 capture directory");
-            const std::regex pattern(R"(^([0-9a-f]{4})-([0-9a-f]{16})-(0|[1-9]|1[0-5])\.bin$)");
-            std::vector<s_capture> rows;
-            for (const auto& file : std::filesystem::directory_iterator(directory))
-            {
-                if (file.path().extension() != ".bin")
-                {
-                    continue;
-                }
-                const auto name = utf8(file.path().filename());
-                std::smatch match;
-                require(std::regex_match(name, match, pattern), "invalid VU1 capture filename");
-                const auto pc = static_cast<std::uint32_t>(std::stoul(match[1].str(), nullptr, 16));
-                require(pc < 16384u && (pc & 7u) == 0, "invalid VU1 capture entry");
-                const auto bytes = read_bytes(file.path(), 16384u);
-                require(bytes.size() == 16384u, "VU1 capture must contain exactly 16 KiB");
-                std::uint64_t hash = 14695981039346656037ull;
-                for (unsigned char byte : bytes)
-                {
-                    hash ^= byte;
-                    hash *= 1099511628211ull;
-                }
-                require(hash == std::stoull(match[2].str(), nullptr, 16), "VU1 capture filename hash differs");
-                rows.push_back({name, hash_bytes(bytes), pc});
-                require(rows.size() <= 65536u, "too many VU1 captures");
-            }
-            std::sort(rows.begin(), rows.end(), [](const auto& left, const auto& right)
-            {
-                return left.name < right.name;
-            });
-            require(!rows.empty(), "no VU1 captures");
-            return rows;
         }
 
         void replace_all(std::string& text, std::string_view old, std::string_view replacement)
@@ -192,7 +149,7 @@ namespace ps2_backend
             std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
             !inside(input, dest) && !inside(dest, input) && !inside(dest, lifter) &&
             !inside(dest, driver_file), "unsafe VU1 static output");
-        const auto inputs = inspect(input);
+        const auto inputs = inspect_vu1_captures(input);
         const auto lifter_hash = digest_regular_file(lifter).sha256;
         const auto compiler_hash = digest_regular_file(driver_file).sha256;
         const c_file_lock lock(dest.parent_path() / (utf8(dest.filename()) + ".native-vu1.lock"));
@@ -288,7 +245,7 @@ namespace ps2_backend
             {"manifest_sha256", digest_regular_file(publish / "vu1-objects.cmake").sha256}};
         const auto receipt_bytes = receipt.dump(2) + "\n";
         write_bytes(publish / "vu1-static-receipt.json", receipt_bytes);
-        require(inspect(input) == inputs && inspect(staged) == inputs &&
+        require(inspect_vu1_captures(input) == inputs && inspect_vu1_captures(staged) == inputs &&
             digest_regular_file(lifter).sha256 == lifter_hash &&
             std::filesystem::canonical(driver) == driver_file &&
             digest_regular_file(driver_file).sha256 == compiler_hash &&

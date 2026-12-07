@@ -1,0 +1,6 @@
+undefined
+`ps2_backend_cli ir-diagnostics FILE` reports emitted EE guest annotation
+and counted-PC inventories, switch-backed dispatch blocks, membership,
+internal/external guest-label edges and terminals. Uses the historical
+annotation-only fallback where no entry switch exists. SHA-256-bound,
+read-only textual diagnostic, not a general LLVM parser or runtime proof.

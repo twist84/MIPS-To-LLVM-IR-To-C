@@ -24,7 +24,7 @@ if(MIPS_BUILD_PS2_BACKEND_LLVM)
     endif()
 endif()
 
-add_library(ps2_backend STATIC src/disc.cpp src/sha256.cpp src/layout.cpp src/options.cpp src/session.cpp src/pnach.cpp src/projection.cpp src/catalogue.cpp src/json.cpp src/inventory.cpp src/provenance.cpp src/link_plan.cpp src/file_lock.cpp src/process.cpp src/live_miss.cpp src/append_publication.cpp src/data_patch.cpp src/settings.cpp src/direct.cpp src/iop_catalogue.cpp src/sibling_tables.cpp src/iop_capture.cpp)
+add_library(ps2_backend STATIC src/disc.cpp src/sha256.cpp src/layout.cpp src/options.cpp src/session.cpp src/pnach.cpp src/projection.cpp src/catalogue.cpp src/json.cpp src/inventory.cpp src/provenance.cpp src/link_plan.cpp src/file_lock.cpp src/process.cpp src/live_miss.cpp src/append_publication.cpp src/data_patch.cpp src/settings.cpp src/direct.cpp src/iop_catalogue.cpp src/sibling_tables.cpp src/iop_capture.cpp src/vu1_capture.cpp src/binary_accounting.cpp src/function_ownership.cpp src/ir_diagnostics.cpp src/ir_overlap.cpp src/discovery_evidence.cpp src/object_audit.cpp src/runtime_report.cpp src/runtime_timing.cpp src/runtime_capture.cpp src/ee_pc_profile.cpp src/vu1_worker_profile.cpp src/m2_dispatch_trace.cpp src/ee_instruction_trace.cpp src/vu0_trace.cpp)
 target_include_directories(ps2_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ps2_backend PUBLIC cxx_std_23)
 find_package(Threads REQUIRED)
@@ -69,6 +69,33 @@ if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
 endif()
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
+
+if(MIPS_BUILD_PS2_BACKEND_ARCHIVE)
+    find_package(LibArchive 3.7 REQUIRED)
+    add_executable(ps2_backend_archive_cli src/archive_main.cpp)
+    target_link_libraries(ps2_backend_archive_cli PRIVATE ps2_backend LibArchive::LibArchive)
+    set_target_properties(ps2_backend_archive_cli PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
+    if(WIN32)
+        target_compile_definitions(ps2_backend_archive_cli PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    if(MSVC)
+        target_compile_options(ps2_backend_archive_cli PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(ps2_backend_archive_cli PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(MINGW)
+        target_link_options(ps2_backend_archive_cli PRIVATE -municode)
+    endif()
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME ps2_backend_archive
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_archive.py" "$<TARGET_FILE:ps2_backend_archive_cli>")
+        add_test(NAME ps2_backend_runtime_archive
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_archive.py" "$<TARGET_FILE:ps2_backend_archive_cli>")
+    endif()
+endif()
+
 if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_boot_differential
         COMMAND "${Python3_EXECUTABLE}"
@@ -79,6 +106,51 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_sibling_tables
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sibling_tables.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_object_audit
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_object_audit.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_discovery_evidence
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_discovery_evidence.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_vu0_trace
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_vu0_trace.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_ee_instruction_trace
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ee_instruction_trace.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_m2_dispatch_trace
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_m2_dispatch_trace.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_vu1_worker_profile
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_vu1_worker_profile.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_ee_pc_profile
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ee_pc_profile.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_runtime_capture
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_capture.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_runtime_timing
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_timing.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_runtime_report
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_report.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_ir_overlap
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ir_overlap.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_ir_diagnostics
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ir_diagnostics.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_function_ownership
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_function_ownership.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_binary_accounting
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_binary_accounting.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_vu1_capture
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_vu1_capture.py" "$<TARGET_FILE:ps2_backend_cli>")
     add_test(NAME ps2_backend_iop_capture
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_iop_capture.py" "$<TARGET_FILE:ps2_backend_cli>")
@@ -106,6 +178,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_projection_differential
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_projection.py" "$<TARGET_FILE:ps2_backend_cli>")
+    add_test(NAME ps2_backend_ir_backup_differential
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ir_backup.py" "$<TARGET_FILE:ps2_backend_cli>")
     add_test(NAME ps2_backend_inventory_differential
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_inventory.py" "$<TARGET_FILE:ps2_backend_cli>")

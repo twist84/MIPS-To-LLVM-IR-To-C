@@ -136,12 +136,52 @@ namespace ps2_backend
         std::unique_ptr<s_impl> m_impl;
     };
 
+    // Read-only artifact inventory for an explicit ordinary directory.
+    // IR mode selects .ll and .bc files; all mode includes every regular file.
+    // This observes bytes only and never grants cache or execution admission.
+    t_json inspect_artifact_inventory(const std::filesystem::path& directory, bool ir_only);
+    // Compare a complete prior observation bound to a caller-supplied SHA-256.
+    // The receipt must be outside the observed directory; no admission authority.
+    t_json verify_artifact_inventory(const std::filesystem::path& directory,
+        const std::filesystem::path& receipt, std::string_view expected_sha256);
+
     t_json read_manifest(const std::filesystem::path& path);
     bool valid_sha256(std::string_view value);
+
+    // Read-only verification of an unpacked historical recovery IR backup.
+    // Internal inventory integrity only; not current source/ELF provenance,
+    // native cache admission, archive extraction or restoration authority.
+    t_json verify_ir_backup(const std::filesystem::path& root);
+
+    // Produce a historical backup inventory for an already isolated,
+    // allowlisted IR-only tree without writing a receipt or moving files.
+    // Existing receipts are refused; stdout must be saved outside root.
+    t_json plan_ir_backup(const std::filesystem::path& root);
+
+    // Copy recovery files from a displaced legacy tree into a fresh
+    // isolated directory, leaving all source bytes and native payloads.
+    // Does not authorize cache admission or publish an active generation.
+    t_json create_ir_backup(const std::filesystem::path& source,
+        const std::filesystem::path& destination);
+
+    // Copy an already verified unpacked backup with its exact receipt.
+    // A fresh, separate destination is required; no source modification.
+    t_json stage_ir_backup(const std::filesystem::path& source,
+        const std::filesystem::path& destination);
+
+    // Shared recovery filename allowlist and fresh-directory guard for
+    // isolated archive staging. Callers must validate archive path syntax.
+    bool is_ir_backup_file(const std::filesystem::path& relative);
+    void require_fresh_ir_backup_directory(const std::filesystem::path& destination);
 
     // Verify a matched patch inventory against an independently supplied
     // hash map. Both ordinary and content-addressed shared modules are supported.
     // This does not authenticate the generation receipt or authorize linking.
+    using t_module_paths = std::map<std::string, std::filesystem::path>;
+    // Same verification as verify_module_inventory; return logical names
+    // with their checked local or content-addressed physical paths.
+    t_module_paths resolve_module_inventory(const std::filesystem::path& folder,
+        const t_options& expected, const std::map<std::string, std::uint64_t>& sizes = {});
     t_options verify_module_inventory(const std::filesystem::path& folder,
                                       const t_options& expected,
                                       const std::map<std::string, std::uint64_t>& sizes = {});

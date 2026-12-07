@@ -13,6 +13,10 @@
 
 namespace ps2_backend
 {
+    // Read-only LLVM SDK parse/verification for a .ll file or flat directory.
+    // No object emission, cache publication or guest admission.
+    t_json verify_native_ir(const std::filesystem::path& input);
+
     // Exact LLVM SDK identity, separate from the historical llvmlite emitter.
     t_json native_target_identity();
 

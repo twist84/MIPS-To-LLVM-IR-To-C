@@ -27,6 +27,41 @@ def main():
         source = root / "fixture.ll"
         original = b'target triple = "mipsel-unknown-linux-gnu"\ndefine i32 @guest_add(i32 %x) {\n %r = add i32 %x, 42\n ret i32 %r\n}\n'
         source.write_bytes(original)
+        # Read-only verification uses LLVM's verifier, not target emission.
+        summary = invoke("verify-ir", source)
+        assert summary["schema"] == "ps2-native-ir-verification-v1"
+        assert summary["llvm_version"] == target["llvm_version"]
+        assert summary["module_count"] == 1 and summary["total_bytes"] == len(original)
+        assert summary["modules"] == [{"name": "fixture.ll", "size_bytes": len(original),
+                                        "sha256": hashlib.sha256(original).hexdigest()}]
+        assert not summary["runtime_launch_allowed"]
+        inventory = root / "verify"
+        inventory.mkdir()
+        (inventory / "z.ll").write_bytes(original)
+        (inventory / "a.ll").write_bytes(b"define void @empty() { ret void }\n")
+        (inventory / "ignored.txt").write_bytes(b"not llvm")
+        snapshot = {p.name: p.read_bytes() for p in inventory.iterdir()}
+        verified = invoke("verify-ir", inventory)
+        assert verified["module_count"] == 2
+        assert verified["total_bytes"] == len(snapshot["a.ll"]) + len(snapshot["z.ll"])
+        assert [row["name"] for row in verified["modules"]] == ["a.ll", "z.ll"]
+        assert all(row["sha256"] == hashlib.sha256(snapshot[row["name"]]).hexdigest()
+                   for row in verified["modules"])
+        assert {p.name: p.read_bytes() for p in inventory.iterdir()} == snapshot
+        bad = inventory / "bad.ll"
+        for invalid_ir in (b"not llvm", b"", b"define i32 @bad(i1 %c) {\n"
+                           b"entry:\n br i1 %c, label %a, label %b\n"
+                           b"a:\n %x = add i32 1, 2\n br label %b\n"
+                           b"b:\n ret i32 %x\n}\n"):
+            bad.write_bytes(invalid_ir)
+            invoke("verify-ir", inventory, ok=False)
+            assert bad.read_bytes() == invalid_ir
+        bad.unlink()
+        empty = root / "empty"
+        empty.mkdir()
+        invoke("verify-ir", empty, ok=False)
+        invoke("verify-ir", inventory / "ignored.txt", ok=False)
+        assert source.read_bytes() == original
         harness = root / "harness.c"
         harness.write_text("extern int guest_add(int); int main(void) { return guest_add(5) != 47; }\n")
         for profile in range(6):

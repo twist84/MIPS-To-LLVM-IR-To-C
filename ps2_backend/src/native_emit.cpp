@@ -18,6 +18,7 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
+#include <algorithm>
 #include <charconv>
 #include <fstream>
 #include <memory>
@@ -185,6 +186,110 @@ namespace ps2_backend
         }
         return t_json{{"cpu", cpu}, {"features", features},
             {"triple", llvm::sys::getDefaultTargetTriple()}, {"llvm_version", llvm_version()}};
+    }
+
+    t_json verify_native_ir(const std::filesystem::path& input)
+    {
+        constexpr std::uint64_t max_module_bytes = 64u * 1024u * 1024u;
+        constexpr std::uint64_t max_total_bytes = 16ull * 1024u * 1024u * 1024u;
+        constexpr std::size_t max_modules = 100000;
+        const auto root = std::filesystem::absolute(input).lexically_normal();
+        if (std::filesystem::canonical(root) != root)
+        {
+            throw std::runtime_error("IR verification requires an ordinary input path");
+        }
+        const bool directory = std::filesystem::is_directory(root);
+        const auto enumerate = [&]()
+        {
+            std::vector<std::filesystem::path> paths;
+            if (directory)
+            {
+                for (const auto& entry : std::filesystem::directory_iterator(root))
+                {
+                    if (entry.path().extension() == ".ll")
+                    {
+                        if (paths.size() >= max_modules)
+                        {
+                            throw std::runtime_error("IR verification module limit exceeded");
+                        }
+                        paths.push_back(entry.path());
+                    }
+                }
+                std::sort(paths.begin(), paths.end());
+            }
+            else if (root.extension() == ".ll")
+            {
+                paths.push_back(root);
+            }
+            if (paths.empty())
+            {
+                throw std::runtime_error("no textual LLVM IR modules");
+            }
+            return paths;
+        };
+        const auto paths = enumerate();
+        std::vector<s_file_digest> digests;
+        digests.reserve(paths.size());
+        t_json modules = t_json::array();
+        std::uint64_t total{};
+        for (const auto& path : paths)
+        {
+            if (std::filesystem::file_size(path) > max_module_bytes)
+            {
+                throw std::runtime_error("IR verification module size limit exceeded");
+            }
+            const auto digest = digest_regular_file(path);
+            if (digest.size == 0 || digest.size > max_module_bytes || digest.size > max_total_bytes - total)
+            {
+                throw std::runtime_error("IR verification input size limit exceeded");
+            }
+            std::ifstream stream(path, std::ios::binary);
+            std::string raw(static_cast<std::size_t>(digest.size), '\0');
+            stream.read(raw.data(), static_cast<std::streamsize>(raw.size()));
+            if (!stream || stream.peek() != std::char_traits<char>::eof() ||
+                stream.bad() || hash_bytes(raw) != digest.sha256)
+            {
+                throw std::runtime_error("IR verification input changed during read");
+            }
+            const auto utf8 = path.filename().u8string();
+            const std::string name(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+            llvm::LLVMContext context;
+            llvm::SMDiagnostic diagnostic;
+            auto module = llvm::parseAssemblyString(raw, diagnostic, context);
+            if (!module)
+            {
+                std::string message;
+                llvm::raw_string_ostream details(message);
+                diagnostic.print("ps2_backend", details);
+                throw std::runtime_error(name + ": LLVM parse failed: " + details.str());
+            }
+            try
+            {
+                verify_module(*module);
+            }
+            catch (const std::exception& error)
+            {
+                throw std::runtime_error(name + ": " + error.what());
+            }
+            total += digest.size;
+            digests.push_back(digest);
+            modules.push_back({{"name", name}, {"sha256", digest.sha256}, {"size_bytes", digest.size}});
+        }
+        if (enumerate() != paths)
+        {
+            throw std::runtime_error("IR verification inventory changed");
+        }
+        for (std::size_t index = 0; index < paths.size(); ++index)
+        {
+            const auto closing = digest_regular_file(paths[index]);
+            if (closing.size != digests[index].size || closing.sha256 != digests[index].sha256)
+            {
+                throw std::runtime_error("IR verification input changed");
+            }
+        }
+        return {{"schema", "ps2-native-ir-verification-v1"}, {"llvm_version", llvm_version()},
+            {"module_count", paths.size()}, {"total_bytes", total}, {"modules", modules},
+            {"runtime_launch_allowed", false}};
     }
 
     t_json emit_native_module(const std::filesystem::path& input,

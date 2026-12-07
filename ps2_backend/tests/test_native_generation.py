@@ -1170,6 +1170,67 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         reconstruct[8] = root / "unordered-history-denied"
         denied = subprocess.run([str(x) for x in reconstruct], capture_output=True)
         assert denied.returncode != 0 and not reconstruct[8].exists()
+        # A verified IR-only archive (or unpacked displaced backup) can now
+        # feed the same reconstruction engine. Historical receipt paths are
+        # selected explicitly; never install backed-up IR or native objects.
+        backup_root = root / "historical-backup"
+        backup_ir = backup_root / "ir"
+        backup_ir.mkdir(parents=True)
+        for name in known:
+            shutil.copyfile(multi_oracle_meta.parent / name, backup_ir / name)
+        selected = backup_root / "O2/translation-cache.json"
+        selected.parent.mkdir()
+        shutil.copyfile(legacy, selected)
+        backup_inventory = backup_root / "backup-inventory.json"
+
+        def publish_backup_inventory():
+            files = {p.relative_to(backup_root).as_posix(): {
+                "sha256": digest(p), "size": p.stat().st_size}
+                for p in backup_root.rglob("*") if p.is_file() and p != backup_inventory}
+            backup_inventory.write_text(json.dumps({
+                "schema": "ee-recovery-ir-backup-v1", "files": files}), encoding="utf-8")
+            return digest(backup_inventory)
+
+        backup_hash = publish_backup_inventory()
+        backup_output = root / "backup-reconstructed"
+        backup_command = [cli, "reconstruct-ir-backup", multi, recomp, source, tools,
+                          backup_root, backup_hash, "O2/translation-cache.json",
+                          backup_output, 120000]
+        backup_receipt = json.loads(run(backup_command))
+        assert backup_receipt == json.loads((backup_output / "backup-reconstruction.json").read_text())
+        assert backup_receipt["schema"] == "ps2-native-backup-reconstruction-v1"
+        assert not backup_receipt["runtime_launch_allowed"]
+        assert backup_receipt["backup_inventory_sha256"] == backup_hash
+        assert backup_receipt["manifest_sha256"] == digest(selected)
+        assert backup_receipt["reconstruction_sha256"] == digest(backup_output / "reconstruction.json")
+        assert backup_receipt["reconstruction"]["inputs"]["ir_hashes"] == receipt["inputs"]["ir_hashes"]
+        assert backup_receipt["reconstruction"]["inputs"]["map_sha256"] == receipt["inputs"]["map_sha256"]
+        assert digest(backup_inventory) == backup_hash
+        refused_backup = root / "backup-refused"
+
+        def refuse_backup(hash_value=backup_hash, manifest_name="O2/translation-cache.json",
+                          output=refused_backup):
+            command = backup_command[:7] + [hash_value, manifest_name, output, 120000]
+            denied = subprocess.run([str(x) for x in command], capture_output=True)
+            assert denied.returncode != 0 and not output.exists(), denied
+
+        refuse_backup("0" * 64)
+        refuse_backup(manifest_name="../translation-cache.json")
+        refuse_backup(manifest_name="ir/" + known[0])
+        refuse_backup(output=backup_root / "nested")
+        original_manifest = selected.read_bytes()
+        selected.write_bytes(original_manifest + b" ")
+        refuse_backup()
+        # Even with a freshly self-consistent backup inventory, source
+        # identity is still checked against the actual ELF.
+        wrong = json.loads(original_manifest)
+        wrong["inputs"]["ELF"] = "0" * 64
+        selected.write_text(json.dumps(wrong), encoding="utf-8")
+        refuse_backup(publish_backup_inventory())
+        selected.write_bytes(original_manifest)
+        assert publish_backup_inventory() == backup_hash
+        assert (multi_cache / "native-active.json").read_bytes() == multi_pointer
+        assert {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()} == multi_original
         multi_full = root / "multi-full"
         full_receipt = json.loads(run([cli, "prepare-generation", multi, multi_oracle_meta, recomp,
                                        source, tools, compiler, multi_full, 2, 2]))
@@ -1981,6 +2042,11 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\GAME.ELF;1\n", encoding="ascii")
         game, identity = game_identity(elf)
         args = [cli, "prepare-disc", root, disc, recomp, source, tools, compiler, 0, 2, 120000]
+        # Maintenance-only modes must not implicitly lower a cold cache.
+        for mode in ("existing", "reuse", "relink", "recover", "invalid"):
+            denied = subprocess.run([str(x) for x in [*args, mode]], capture_output=True)
+            assert denied.returncode != 0, (mode, denied)
+            assert not (root / "generated" / game / "ee/ir").exists()
         auto_settings = root / "automatic-settings.json"
         auto_config = {"discard_card_writes": True,
                        "runtime": {"session_mode": "Automatic", "window": "0", "snapshot": "0",
@@ -2051,6 +2117,48 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert warm["ir_hit"] and warm["generation_hit"] and warm["selection"] == cold["selection"]
         assert before == {path.relative_to(work).as_posix(): digest(path)
                           for path in work.rglob("*") if path.is_file()}
+        for mode in ("prepare", "existing", "reuse"):
+            maintenance = json.loads(run([*args, mode]))
+            assert maintenance["selection"] == warm["selection"]
+            assert maintenance["ir_hit"] and maintenance["generation_hit"]
+            assert not maintenance["runtime_launch_allowed"]
+        assert before == {path.relative_to(work).as_posix(): digest(path)
+                          for path in work.rglob("*") if path.is_file()}
+        # The configuration-aware maintenance adapter uses the same locked
+        # engine and does not need an EE runner. Exercise the actual single-
+        # config build and an isolated multi-config recompiler-only layout.
+        maintenance_config = [cli, "prepare-disc-config", root, disc, recomp.parent,
+                              "Release", source, tools, compiler, 0, 2, 120000]
+        configured = json.loads(run([*maintenance_config, "reuse"]))
+        assert configured["selection"] == warm["selection"]
+        assert configured["ir_hit"] and configured["generation_hit"]
+        assert not configured["runtime_launch_allowed"]
+        isolated = root / "Recompiler only"
+        (isolated / "Release").mkdir(parents=True)
+        (isolated / "CMakeCache.txt").write_text(
+            "CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n", encoding="ascii")
+        shutil.copyfile(recomp, isolated / "Release" / recomp.name)
+        # Preserve executable permissions on POSIX, though warm reuse must
+        # not execute the recompiler.
+        shutil.copymode(recomp, isolated / "Release" / recomp.name)
+        alternate = list(maintenance_config)
+        alternate[4] = isolated.relative_to(root)
+        assert not (isolated / "Release" / runner.name).exists()
+        configured = json.loads(run([*alternate, "reuse"]))
+        assert configured["selection"] == warm["selection"]
+        assert not configured["runtime_launch_allowed"]
+        for index, invalid in ((4, root / "missing build"), (5, "../wrong")):
+            rejected = list(maintenance_config)
+            rejected[index] = invalid
+            denied = subprocess.run([str(x) for x in [*rejected, "reuse"]], capture_output=True)
+            assert denied.returncode != 0 and not denied.stdout, denied
+        assert before == {path.relative_to(work).as_posix(): digest(path)
+                          for path in work.rglob("*") if path.is_file()}
+        missing_profile = list(args)
+        missing_profile[8] = 1
+        denied = subprocess.run([str(x) for x in [*missing_profile, "reuse"]], capture_output=True)
+        assert denied.returncode != 0
+        assert not (work / "native-sdk/profile-1/native-active.json").exists()
         # Warm preparation may reuse its own opening IR authentication,
         # but never a previous process's content hashes. Preserve the
         # timestamp and length while corrupting both IR and native object.
@@ -2156,6 +2264,31 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert digest(card) == card_hash
         assert before == {path.relative_to(work).as_posix(): digest(path)
                           for path in work.rglob("*") if path.is_file()}
+        # The matched replay above must preserve the entire original cache.
+        # Only now deliberately create/relink another SDK profile. Keep
+        # every pre-existing path byte-identical and allow additions solely
+        # under the explicitly requested new profile.
+        profile_prepared = json.loads(run([*missing_profile, "existing"]))
+        assert profile_prepared["ir_hit"] and not profile_prepared["generation_hit"]
+        profile_cache = Path(profile_prepared["cache"])
+        old_pointer = (profile_cache / "native-active.json").read_bytes()
+        old_generation = profile_prepared["selection"]["pointer"]["generation"]
+        relinked = json.loads(run([*missing_profile, "relink"]))
+        assert relinked["ir_hit"] and not relinked["generation_hit"]
+        assert not relinked["runtime_launch_allowed"]
+        assert relinked["recovery"]["schema"] == "ps2-native-sdk-relink-v1"
+        assert not relinked["recovery"]["guest_ir_rebuilt"]
+        new_generation = relinked["selection"]["pointer"]["generation"]
+        assert old_generation != new_generation
+        assert (profile_cache / old_generation / "generation.json").is_file()
+        assert (profile_cache / new_generation / "previous-native-active.json").read_bytes() == old_pointer
+        assert {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in actual["functions"]} == hashes
+        assert json.loads(run([*missing_profile, "reuse"]))["selection"] == relinked["selection"]
+        after_maintenance = {path.relative_to(work).as_posix(): digest(path)
+                             for path in work.rglob("*") if path.is_file()}
+        assert all(after_maintenance.get(name) == value for name, value in before.items())
+        added = after_maintenance.keys() - before.keys()
+        assert added and all(name.startswith("native-sdk/profile-1/") for name in added)
         # The supervisor must not inherit an unrelated patch, card or GPU setting.
         dirty = dict(os.environ, PS2_MEMCARD=str(root / "missing.raw"),
                      PS2_EE_JIT_LIBRARY=str(root / "missing.dll"), EE_WEBGPU_ASPECT="invalid")

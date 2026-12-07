@@ -8,6 +8,11 @@ option(MIPS_BUILD_EE_ORC "Build optional native EE LLVM ORC bridge" OFF)
 option(MIPS_BUILD_LLVM_TO_C "Build the experimental LLVM IR-to-C backend" OFF)
 option(MIPS_BUILD_PS2_BACKEND "Build the native C++23 PS2 tooling backend" OFF)
 option(MIPS_BUILD_PS2_BACKEND_LLVM "Build optional native LLVM 22 object emitter" OFF)
+option(MIPS_BUILD_PS2_BACKEND_ARCHIVE "Build optional native recovery archive maintenance CLI (libarchive)" OFF)
+
+if(MIPS_BUILD_PS2_BACKEND_ARCHIVE AND NOT MIPS_BUILD_PS2_BACKEND)
+    message(FATAL_ERROR "Archive maintenance requires MIPS_BUILD_PS2_BACKEND=ON")
+endif()
 
 if(MIPS_BUILD_RAYLIB_LAUNCHER AND (NOT MIPS_BUILD_PS2_BACKEND OR NOT MIPS_BUILD_PS2_BACKEND_LLVM))
     message(FATAL_ERROR "Native launcher requires MIPS_BUILD_PS2_BACKEND=ON and MIPS_BUILD_PS2_BACKEND_LLVM=ON; use scripts_r5900/build_ps2_cpp23.bat")
