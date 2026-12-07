@@ -3,6 +3,7 @@
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/layout.h"
+#include "ps2_backend/live_miss.h"
 
 #include <stdexcept>
 
@@ -51,4 +52,23 @@ namespace ps2_backend::native_activation_detail
         const std::filesystem::path& metadata, const t_json& inputs);
 
     bool incremental_validation_requested();
+
+    struct s_replacement_prefix
+    {
+        s_live_prefix ir;
+        std::filesystem::path directory;
+        t_json receipt;
+        std::string receipt_sha256;
+    };
+
+
+    // Caller holds the shared IR and active pointer locks. Any previous
+    // replacement prefix is session-local and must be authenticated.
+    t_json link_staged_miss_locked(const std::filesystem::path& elf,
+        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
+        const std::filesystem::path& source, const std::filesystem::path& tools,
+        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
+        const std::filesystem::path& directory, unsigned profile, const std::filesystem::path& staged,
+        std::string_view stage_sha256, const std::filesystem::path& output, unsigned workers,
+        const s_replacement_prefix* previous = nullptr, bool stream_output = false);
 }

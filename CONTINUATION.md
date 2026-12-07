@@ -15,3 +15,9 @@ BACKEND CI pending. Next: separate staged miss linking and patch certification
 only at verified ownership boundaries; continue independent structural audit
 while CI runs. Keep submodule pins unchanged until separately scoped.
 No squash merge without explicit authorisation.
+
+C1.2 queued: staged AOT miss replacement linking is extracted into
+native_replacement.cpp, with the existing public lock-owning wrapper and
+private locked helper/prefix. No change to append validation, compilation,
+receipt publication, cleanup or lock lifetime. C1.1 CI must finish before
+advancing this commit. C1.2 BACKEND validation required.

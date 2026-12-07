@@ -37,3 +37,12 @@ documents internal cross-TU lock preconditions. No public header changes.
 Function bodies are mechanically moved, not redesigned; CMake lists the
 new translation units. Validate existing BACKEND Linux/Windows builds,
 all native fixture shards and differential tests. No new performance claim.
+
+## C1.2 — Separate staged AOT replacement linking
+
+Move link_staged_miss and its locked implementation out of activation into
+native_replacement.cpp. Preserve the exact prefix type, argument defaults
+at the private declaration, all checks, progress messages, cleanup and
+public wrapper lock acquisition order. The activation supervisor calls the
+same helper under its existing locks. No public API, JSON or guest changes.
+C1.2 is queued behind C1.1 CI.
