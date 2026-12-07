@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -384,7 +385,7 @@ namespace ps2_backend
                 (live_groups && (orc_bridge || overlay_patch) && data_patch && executable_patch && miss_budget == 0 &&
                     !persist_discovery && diagnostic_masks.size() <= 64u), "incompatible live group session");
             require(!orc_bridge || (sparse_patch && !overlay_patch), "ORC requires isolated sparse patch preparation");
-            const auto bridge = orc_bridge ? std::filesystem::absolute(orc_bridge->library).lexically_normal() : std::filesystem::path{};
+            auto bridge = orc_bridge ? std::filesystem::absolute(orc_bridge->library).lexically_normal() : std::filesystem::path{};
             if (orc_bridge)
             {
                 require(valid_sha256(orc_bridge->sha256) && digest_regular_file(bridge).sha256 == orc_bridge->sha256,
@@ -403,16 +404,16 @@ namespace ps2_backend
             require(miss_budget <= 128 && workers >= 1 && workers <= 64, "invalid experimental live expansion limits");
             require(max_dispatches > 0 && (replay || direct || max_dispatches <= 1000000000u) &&
                 timeout_ms > 0 && timeout_ms <= 86400000u, "bounded session limits required");
-            const auto executable = std::filesystem::absolute(runner).lexically_normal();
+            auto executable = std::filesystem::absolute(runner).lexically_normal();
             require(valid_sha256(runner_sha256) &&
                 digest_regular_file(executable).sha256 == runner_sha256, "runner digest differs");
-            const auto dest = std::filesystem::absolute(session).lexically_normal();
+            auto dest = std::filesystem::absolute(session).lexically_normal();
             require(std::filesystem::is_directory(dest.parent_path()) &&
                 std::filesystem::canonical(dest.parent_path()) == dest.parent_path() &&
                 !std::filesystem::exists(dest) &&
                 !std::filesystem::is_symlink(std::filesystem::symlink_status(dest)),
                 "session directory must be fresh");
-            return {bridge, executable, dest, mixed};
+            return {std::move(bridge), std::move(executable), std::move(dest), mixed};
         }
 
         struct s_session_admission_plans
@@ -432,7 +433,7 @@ namespace ps2_backend
             bool executable_patch, bool sparse_patch, bool overlay_patch, bool live_groups,
             const std::optional<s_orc_bridge>& orc_bridge, const std::filesystem::path& bridge)
         {
-            const auto direct_plan = direct ? std::optional<t_json>(plan_direct_preparation_session(*direct, dest)) : std::nullopt;
+            auto direct_plan = direct ? std::optional<t_json>(plan_direct_preparation_session(*direct, dest)) : std::nullopt;
             if (direct_plan)
             {
                 require(!json_boolean(direct_plan->at("link_only")) &&
@@ -445,7 +446,7 @@ namespace ps2_backend
                     persist_discovery == (miss_budget != 0),
                     "Direct game preparation differs");
             }
-            const auto replay_plan = replay ? std::optional<s_native_replay_plan>(
+            auto replay_plan = replay ? std::optional<s_native_replay_plan>(
                 plan_native_replay(*replay, dest)) : std::nullopt;
             if (replay_plan)
             {
@@ -474,7 +475,7 @@ namespace ps2_backend
                         !overlay_patch && !orc_bridge && !live_groups, "unexpected native replay patch");
                 }
             }
-            return {direct_plan, replay_plan};
+            return {std::move(direct_plan), std::move(replay_plan)};
         }
 
         struct s_session_patch_selection
@@ -549,15 +550,15 @@ namespace ps2_backend
                     (void)preview_selection(*catalogue, groups);
                 }
             }
-            const auto ram_patch = combined_ram ?
+            auto ram_patch = combined_ram ?
                 prepare_data_patch(executable_elf, metadata, *combined_ram) : t_json(nullptr);
-            const auto code = executable_patch ? std::optional<s_code_patch>(
+            auto code = executable_patch ? std::optional<s_code_patch>(
                 prepare_code_patch(executable_elf, metadata, *data_patch, tools,
                             overlay_patch || orc_bridge.has_value(), orc_bridge.has_value(),
                             overlay_patch || orc_bridge.has_value())) : std::nullopt;
-            const auto scheduled_code = replay_plan && replay_plan->patch ?
+            auto scheduled_code = replay_plan && replay_plan->patch ?
                 replay_plan->patch->code_toggle_fields : std::vector<std::uint32_t>{};
-            const auto scheduled_ram = replay_plan && replay_plan->patch ?
+            auto scheduled_ram = replay_plan && replay_plan->patch ?
                 replay_plan->patch->ram_toggle_fields : std::vector<std::uint32_t>{};
             if (!scheduled_code.empty() || !scheduled_ram.empty())
             {
@@ -590,9 +591,9 @@ namespace ps2_backend
             {
                 (void)sparse_patch_owners(*code, read_manifest(metadata));
             }
-            const auto patch = code ? code->receipt :
+            auto patch = code ? code->receipt :
                 data_patch ? prepare_data_patch(executable_elf, metadata, *data_patch) : t_json(nullptr);
-            return {ram_patch, code, scheduled_code, scheduled_ram, patch};
+            return {std::move(ram_patch), std::move(code), std::move(scheduled_code), std::move(scheduled_ram), std::move(patch)};
         }
 
     }

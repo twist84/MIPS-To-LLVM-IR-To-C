@@ -111,3 +111,12 @@ combined patch/toggle selection into private functions returning typed
 aggregates. Keep shared IR and active pointer locks in the caller, and
 preserve deferred preparation and fresh generation authentication between
 the original stages. No admission policy changes. BACKEND required after C1.7.
+
+### Combined validation checkpoint
+
+At maintainer request, advance C1.6–C1.8 together with the aggregate return
+move cleanup rather than waiting for individual intermediate runs. C1.5
+was still in CI at the checkpoint; the combined HEAD must pass BACKEND
+before acceptance. Avoid copies of the patch image, JSON plans and paths
+by moving the local values into the returned result aggregates. Callers
+retain const structured bindings. C1.1–C1.4 acceptance is unchanged.
