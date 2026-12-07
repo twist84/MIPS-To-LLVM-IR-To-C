@@ -2206,3 +2206,14 @@ No synthetic EE cycles, independent hardware verification or runtime
 admission. Up to 1,000,000 rows per trace and 256 MiB per input; UTF-8 BOM
 and CRLF accepted, canonical unquoted decimal/hex fields only. Exact
 input hashes and closing rechecks. Retain Python validation oracle.
+
+`ps2_backend_cli vu0-trace-compare REFERENCE CANDIDATE` compares canonical
+VU0 architectural JSONL traces. Exit 0 match, 1 difference, 2 malformed or
+incompatible input (including different program/initial state). Exact
+instruction, VI/VF lane, pipeline, status and data-memory evidence; first
+100 diagnostics and total mismatch count, length differences take precedence.
+Strict JSON, uint32 words/registers, integer counters and boolean flags;
+256 MiB per input, 1 MiB per line, 1,000,000 steps, exact-byte SHA-256 and
+closing rechecks. Initial state can be partial, but supplied known fields
+must be well-formed. Does not authenticate program bytes or hardware
+execution. Existing Python PCSX2 differential oracle remains independent.

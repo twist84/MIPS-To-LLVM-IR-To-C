@@ -25,6 +25,7 @@
 #include "ps2_backend/vu1_worker_profile.h"
 #include "ps2_backend/m2_dispatch_trace.h"
 #include "ps2_backend/ee_instruction_trace.h"
+#include "ps2_backend/vu0_trace.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -70,6 +71,7 @@ namespace
             "       ps2_backend_cli vu1-worker-compare CONTROL EXPANDED slots|packed-p8\n"
             "       ps2_backend_cli m2-dispatch-trace LOG REPORT [TOP MAX_RECORDS [CATALOG|- [REVISION]]]\n"
             "       ps2_backend_cli ee-instruction-trace NATIVE [REPORT|- LOOP_PCS|- [REFERENCE PROVENANCE]]\n"
+            "       ps2_backend_cli vu0-trace-compare REFERENCE CANDIDATE\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
@@ -141,6 +143,7 @@ namespace
               (command == "vu1-worker-compare" && argc == 5) ||
               (command == "m2-dispatch-trace" && (argc == 4 || (argc >= 6 && argc <= 8))) ||
               (command == "ee-instruction-trace" && (argc == 3 || argc == 5 || argc == 7)) ||
+              (command == "vu0-trace-compare" && argc == 4) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
               (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
@@ -348,6 +351,34 @@ namespace
             {
                 std::cout << ps2_backend::inspect_ee_ir(argv[2]).dump() << '\n';
                 return std::cout ? 0 : 1;
+            }
+            if (command == "vu0-trace-compare")
+            {
+                try
+                {
+                    const auto result = ps2_backend::compare_vu0_traces(argv[2], argv[3]);
+                    if (result.mismatch_count == 0)
+                    {
+                        std::cout << "VU0 traces match exactly\n";
+                        return std::cout ? 0 : 2;
+                    }
+                    std::cout << "VU0 trace mismatch: " << result.mismatch_count << " difference(s)\n";
+                    for (const auto& message : result.mismatches)
+                    {
+                        std::cout << "  " << message << '\n';
+                    }
+                    if (result.mismatch_count > result.mismatches.size())
+                    {
+                        std::cout << "  ... " << result.mismatch_count - result.mismatches.size()
+                            << " additional difference(s)\n";
+                    }
+                    return std::cout ? 1 : 2;
+                }
+                catch (const std::exception& error)
+                {
+                    std::cerr << "trace error: " << error.what() << '\n';
+                    return 2;
+                }
             }
             if (command == "ee-instruction-trace")
             {

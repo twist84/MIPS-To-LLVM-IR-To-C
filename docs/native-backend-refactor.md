@@ -637,3 +637,22 @@ Python differential fixtures cover equal-cycle issue, truncated/complete
 alignment, captured-loop gaps, malformed footer, bounds and mismatches.
 Keep existing independent Python acceptance tool and workflow unchanged.
 CI pending. Next VU0 architectural trace comparison.
+
+### R4.6 — VU0 architectural trace comparison
+
+EE instruction trace accepted at d5dc2f4 ([47920095755](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47920095755)), all 15 BACKEND jobs passed.
+
+`vu0-trace-compare REFERENCE CANDIDATE` compares the existing VU0 JSONL
+format, exact program digest and complete supplied initial state, sequential
+steps, instruction words, VI/VF lanes, pipeline/branch/status and data-memory
+digests. Exit 0 match, 1 architectural difference, 2 malformed/incompatible
+input. Preserve length-mismatch precedence and retain first 100 differences
+with the total count. Drain both streams before returning a result, bound
+inputs to 256 MiB, lines to 1 MiB and steps to 1,000,000 per trace, and verify
+exact read bytes and closing SHA-256. Strict JSON, uint32 instruction and
+register words, integer counters and boolean flags; partial initial states
+are permitted as in the original oracle, with supplied known fields checked.
+No independent program authentication or hardware verification. Existing
+candidate/PCSX2 producers, run_differential.py and vu0-differential CI retain
+the independent Python comparator unchanged. Differential and refusal fixtures
+included; CI pending. Next R4 acceptance and R5 caller audit.

@@ -149,3 +149,11 @@ passed. R4.6 EE instruction-order comparison adds bounded CSV/footer,
 loop/terminal validation and explicitly labelled reference alignment;
 no synthesized cycles. Independent Python differential fixtures. CI
 pending. Next VU0 architectural trace comparison, then R5 tooling audit.
+
+R4.6 EE instruction trace accepted at d5dc2f4 (47920095755), all 15
+BACKEND jobs passed. Both submodules unchanged. Native vu0-trace-compare
+adds streaming bounded JSONL comparison with exact architectural field
+and register/lane diagnostics, program and initial-state identity checks,
+full mismatch counts and 100 retained messages. Independent Python oracle
+and existing PCSX2 workflow remain unchanged. CI pending. Next R4
+acceptance review and R5 build/developer caller audit.
