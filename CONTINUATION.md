@@ -51,3 +51,9 @@ reads. Explicit const inputs and mutable acknowledgement references;
 callbacks retain original invocation points and capture lifetimes. No
 changes to validation ordering, lock scope or receipts. Validate each
 queued revision in order.
+
+C1.7 prepared behind C1.6: extract stopped-session replacement chain
+verification and locked persistent append publication as named functions.
+The original guards, acknowledgement parsing, receipt and selection steps
+remain unchanged. The caller continues owning both locks. C1.4 CI was
+active at preparation time; validate queued revisions in order.
