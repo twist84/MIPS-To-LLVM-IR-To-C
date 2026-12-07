@@ -2195,3 +2195,14 @@ parsed bytes. Canonical ASCII trace tokens; unrelated/unrecognized lines
 ignored, overflowing matched counters refused, JSON text must be valid
 UTF-8. Historical reports may omit snapshot_kind, but explicit snapshots
 must be stopped. No cycle, instruction, ELF or matched execution proof.
+
+`ps2_backend_cli ee-instruction-trace NATIVE [REPORT|- LOOP_PCS|- [REFERENCE PROVENANCE]]`
+validates canonical numeric attempt/PC/opcode CSV and its bounded trace
+footer; optional stopped report and captured contiguous loop pattern.
+An explicit already aligned reference with caller-supplied provenance
+compares PC/opcode and reports only supplied matched cycle timestamps.
+Equal reference cycles are allowed; native attempts strictly increase.
+No synthetic EE cycles, independent hardware verification or runtime
+admission. Up to 1,000,000 rows per trace and 256 MiB per input; UTF-8 BOM
+and CRLF accepted, canonical unquoted decimal/hex fields only. Exact
+input hashes and closing rechecks. Retain Python validation oracle.

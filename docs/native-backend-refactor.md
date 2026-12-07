@@ -617,3 +617,23 @@ fixtures cover deduplication, out-of-range records, truncated coverage,
 phases, event context, flags, catalogue, empty trace and refusal cases.
 No runtime admission or instruction/cycle attribution. R4.6 CI pending. Audit EE/VU0
 trace comparators next, retaining independent validation tools.
+
+### R4.6 — EE instruction order validation
+
+M2 analysis accepted at 23c3ba9 ([47917938997](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47917938997)), all 15 BACKEND jobs passed.
+
+`ee-instruction-trace NATIVE [REPORT|- LOOP_PCS|- [REFERENCE PROVENANCE]]`
+ports compare_ee_instruction_traces.py canonical CSV validation, strict
+attempt ordinals, aligned PC and exact opcode words, mandatory bounded
+footer/range, optional stopped report and contiguous captured loop checks.
+An explicit reference and nonempty caller provenance are paired; validate
+nondecreasing external timestamps and exact PC/opcode prefix (extra rows
+only for truncated native capture). Preserve cycle-neutral conclusions;
+report only supplied reference cycle span, no extrapolation or hardware
+verification. Bound each table to 1,000,000 rows and 256 MiB input,
+accept BOM/CRLF and unquoted decimal/hex fields (not arbitrary CSV
+quoting or Python integer syntax). Hash exact bytes and recheck inputs.
+Python differential fixtures cover equal-cycle issue, truncated/complete
+alignment, captured-loop gaps, malformed footer, bounds and mismatches.
+Keep existing independent Python acceptance tool and workflow unchanged.
+CI pending. Next VU0 architectural trace comparison.

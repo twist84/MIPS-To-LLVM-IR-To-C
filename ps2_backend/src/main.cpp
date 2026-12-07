@@ -24,6 +24,7 @@
 #include "ps2_backend/ee_pc_profile.h"
 #include "ps2_backend/vu1_worker_profile.h"
 #include "ps2_backend/m2_dispatch_trace.h"
+#include "ps2_backend/ee_instruction_trace.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -68,6 +69,7 @@ namespace
             "       ps2_backend_cli ee-pc-profile-pair CSV_A LOG_A CSV_B LOG_B METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli vu1-worker-compare CONTROL EXPANDED slots|packed-p8\n"
             "       ps2_backend_cli m2-dispatch-trace LOG REPORT [TOP MAX_RECORDS [CATALOG|- [REVISION]]]\n"
+            "       ps2_backend_cli ee-instruction-trace NATIVE [REPORT|- LOOP_PCS|- [REFERENCE PROVENANCE]]\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
@@ -138,6 +140,7 @@ namespace
               (command == "ee-pc-profile-pair" && (argc == 8 || argc == 10)) ||
               (command == "vu1-worker-compare" && argc == 5) ||
               (command == "m2-dispatch-trace" && (argc == 4 || (argc >= 6 && argc <= 8))) ||
+              (command == "ee-instruction-trace" && (argc == 3 || argc == 5 || argc == 7)) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
               (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
@@ -344,6 +347,21 @@ namespace
             if (command == "ir-diagnostics")
             {
                 std::cout << ps2_backend::inspect_ee_ir(argv[2]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "ee-instruction-trace")
+            {
+                const auto report = argc >= 5 && std::filesystem::path(argv[3]) != "-" ?
+                    std::filesystem::path(argv[3]) : std::filesystem::path{};
+                const auto loop = argc >= 5 ? utf8_argument(argv[4]) : std::string("-");
+                const auto reference = argc == 7 ? std::filesystem::path(argv[5]) : std::filesystem::path{};
+                const auto provenance = argc == 7 ? utf8_argument(argv[6]) : std::string{};
+                if (argc == 7 && (reference.empty() || provenance.empty()))
+                {
+                    throw std::runtime_error("reference and provenance required");
+                }
+                std::cout << ps2_backend::inspect_ee_instruction_trace(argv[2], report, loop,
+                    reference, provenance).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "m2-dispatch-trace")

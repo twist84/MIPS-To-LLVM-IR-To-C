@@ -143,3 +143,9 @@ ordinal accounting, bounded PC/edge ranks, historical phases and event
 annotations, optional catalogue evidence and exact input hashes. Python
 differential fixtures. R4.6 CI pending. Next audit EE/VU0 trace comparators and
 retain independent acceptance oracles.
+
+R4.6 M2 analysis accepted at 23c3ba9 (47917938997), all 15 BACKEND jobs
+passed. R4.6 EE instruction-order comparison adds bounded CSV/footer,
+loop/terminal validation and explicitly labelled reference alignment;
+no synthesized cycles. Independent Python differential fixtures. CI
+pending. Next VU0 architectural trace comparison, then R5 tooling audit.
