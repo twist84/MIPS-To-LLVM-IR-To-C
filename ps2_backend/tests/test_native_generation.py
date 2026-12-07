@@ -2042,6 +2042,11 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\GAME.ELF;1\n", encoding="ascii")
         game, identity = game_identity(elf)
         args = [cli, "prepare-disc", root, disc, recomp, source, tools, compiler, 0, 2, 120000]
+        # Maintenance-only modes must not implicitly lower a cold cache.
+        for mode in ("existing", "reuse", "relink", "recover", "invalid"):
+            denied = subprocess.run([str(x) for x in [*args, mode]], capture_output=True)
+            assert denied.returncode != 0, (mode, denied)
+            assert not (root / "generated" / game / "ee/ir").exists()
         auto_settings = root / "automatic-settings.json"
         auto_config = {"discard_card_writes": True,
                        "runtime": {"session_mode": "Automatic", "window": "0", "snapshot": "0",
@@ -2112,6 +2117,18 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert warm["ir_hit"] and warm["generation_hit"] and warm["selection"] == cold["selection"]
         assert before == {path.relative_to(work).as_posix(): digest(path)
                           for path in work.rglob("*") if path.is_file()}
+        for mode in ("prepare", "existing", "reuse"):
+            maintenance = json.loads(run([*args, mode]))
+            assert maintenance["selection"] == warm["selection"]
+            assert maintenance["ir_hit"] and maintenance["generation_hit"]
+            assert not maintenance["runtime_launch_allowed"]
+        assert before == {path.relative_to(work).as_posix(): digest(path)
+                          for path in work.rglob("*") if path.is_file()}
+        missing_profile = list(args)
+        missing_profile[8] = 1
+        denied = subprocess.run([str(x) for x in [*missing_profile, "reuse"]], capture_output=True)
+        assert denied.returncode != 0
+        assert not (work / "native-sdk/profile-1/native-active.json").exists()
         # Warm preparation may reuse its own opening IR authentication,
         # but never a previous process's content hashes. Preserve the
         # timestamp and length while corrupting both IR and native object.
@@ -2129,6 +2146,22 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
             assert digest(active) == before[active.relative_to(work).as_posix()]
             path.write_bytes(old)
         assert json.loads(run(args))["selection"] == warm["selection"]
+        profile_prepared = json.loads(run([*missing_profile, "existing"]))
+        assert profile_prepared["ir_hit"] and not profile_prepared["generation_hit"]
+        profile_cache = Path(profile_prepared["cache"])
+        old_pointer = (profile_cache / "native-active.json").read_bytes()
+        old_generation = profile_prepared["selection"]["pointer"]["generation"]
+        relinked = json.loads(run([*missing_profile, "relink"]))
+        assert relinked["ir_hit"] and not relinked["generation_hit"]
+        assert not relinked["runtime_launch_allowed"]
+        assert relinked["recovery"]["schema"] == "ps2-native-sdk-relink-v1"
+        assert not relinked["recovery"]["guest_ir_rebuilt"]
+        new_generation = relinked["selection"]["pointer"]["generation"]
+        assert old_generation != new_generation
+        assert (profile_cache / old_generation / "generation.json").is_file()
+        assert (profile_cache / new_generation / "previous-native-active.json").read_bytes() == old_pointer
+        assert {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in actual["functions"]} == hashes
+        assert json.loads(run([*missing_profile, "reuse"]))["selection"] == relinked["selection"]
         # Opted-in warm preparation must preserve the selection and reject
         # same-size restored-mtime mutations, even after a proof is saved.
         incremental_env = dict(os.environ, PS2_CPP23_INCREMENTAL_VALIDATION="1")

@@ -42,6 +42,13 @@ namespace
     }
 
     template <typename Char>
+    std::string argument_text(const Char* arg)
+    {
+        const auto raw = std::filesystem::path(arg).u8string();
+        return std::string(reinterpret_cast<const char*>(raw.data()), raw.size());
+    }
+
+    template <typename Char>
     int run(int argc, Char** argv)
     {
         try
@@ -646,12 +653,23 @@ namespace
                 std::cout << response.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if (command == "prepare-disc" && argc == 11)
+            if (command == "prepare-disc" && (argc == 11 || argc == 12))
             {
+                const auto mode = argc == 12 ? argument_text(argv[11]) : std::string("prepare");
+                const bool existing = mode == "existing" || mode == "reuse" || mode == "relink";
+                const bool recover = mode == "recover";
+                if (mode != "prepare" && !existing && !recover)
+                {
+                    throw std::runtime_error("invalid maintenance preparation mode");
+                }
+                // The existing locked preparation engine owns every source,
+                // profile, generation and recovery decision. Never defer
+                // authentication in a standalone maintenance operation.
                 std::cout << ps2_backend::prepare_disc_generation(argv[2], argv[3], argv[4],
                     argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
                     parse_number(argv[8], 5), parse_number(argv[9], 64),
-                    parse_number(argv[10], 86400000u)).dump() << '\n';
+                    parse_number(argv[10], 86400000u), false, existing || recover, recover,
+                    mode == "relink", mode == "reuse", false).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "prepare-generation" && argc == 11)
@@ -695,12 +713,7 @@ namespace
                  command == "run-active-jit-discover" || command == "run-active-combined-jit-discover" ||
                  command == "run-active-jit-groups" || command == "run-active-combined-jit-groups") && argc >= 18)
             {
-                const auto text = [](const auto* arg)
-                {
-                    const auto raw = std::filesystem::path(arg).u8string();
-                    return std::string(reinterpret_cast<const char*>(raw.data()), raw.size());
-                };
-                ps2_backend::s_data_patch_selection patch{argv[15], text(argv[16]), {}};
+                ps2_backend::s_data_patch_selection patch{argv[15], argument_text(argv[16]), {}};
                 std::optional<ps2_backend::s_data_patch_selection> combined;
                 std::optional<ps2_backend::s_orc_bridge> bridge;
                 const bool combined_command = command == "run-active-combined" ||
@@ -718,7 +731,7 @@ namespace
                     {
                         throw std::runtime_error("JIT requires bridge, bridge digest and explicit groups");
                     }
-                    bridge = ps2_backend::s_orc_bridge{argv[17], text(argv[18])};
+                    bridge = ps2_backend::s_orc_bridge{argv[17], argument_text(argv[18])};
                     first_group = 19;
                     if (discover)
                     {
@@ -738,16 +751,16 @@ namespace
                 {
                     // Optional deterministic diagnostic schedule, before
                     // group names. Normal live clients write request files.
-                    while (first_group < argc && text(argv[first_group]).starts_with("--live-mask="))
+                    while (first_group < argc && argument_text(argv[first_group]).starts_with("--live-mask="))
                     {
-                        const auto mask = text(argv[first_group]).substr(12);
+                        const auto mask = argument_text(argv[first_group]).substr(12);
                         diagnostic_masks.push_back(parse_number(mask.c_str(), 0xffffffffu));
                         ++first_group;
                     }
                 }
                 for (int index = first_group; index < argc; ++index)
                 {
-                    const auto group = text(argv[index]);
+                    const auto group = argument_text(argv[index]);
                     if (combined_command && group == "--")
                     {
                         if (combined || patch.groups.empty())
@@ -771,7 +784,7 @@ namespace
                 }
                 std::cout << ps2_backend::run_active_generation(argv[2], argv[3], argv[4],
                     argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
-                    argv[8], parse_number(argv[9], 5), argv[10], text(argv[11]),
+                    argv[8], parse_number(argv[9], 5), argv[10], argument_text(argv[11]),
                     argv[12], parse_number(argv[13], 1000000000u),
                     parse_number(argv[14], 86400000u), miss_budget, 1, false, patch, command != "run-active-data", combined,
                     command == "run-active-code-sparse" || command == "run-active-overlay" || jit_command ||
@@ -782,7 +795,7 @@ namespace
             if (command == "reconstruct-ir-backup" && argc == 11)
             {
                 std::cout << ps2_backend::reconstruct_ir_backup(argv[2], argv[3], argv[4],
-                    argv[5], argv[6], text(argv[7]), text(argv[8]), argv[9],
+                    argv[5], argv[6], argument_text(argv[7]), argument_text(argv[8]), argv[9],
                     parse_number(argv[10], 86400000u)).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
@@ -846,7 +859,7 @@ namespace
                 "       ps2_backend_llvm_cli run-disc-config|run-disc-config-stream WORKSPACE DISC BUILD CONFIG SOURCE TOOLS COMPILER SESSION SETTINGS_JSON PROFILE WORKERS MISS_BUDGET\n"
                 "       ps2_backend_llvm_cli run-direct-game|run-direct-boot WORKSPACE RECOMP SOURCE TOOLS COMPILER RUNNER SHA SESSION [OPTIONS...]\n"
                 "       ps2_backend_llvm_cli run-direct-game-stream|run-direct-boot-stream (same arguments; live output and guest exit status)\n"
-                "       ps2_backend_llvm_cli prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS\n"
+                "       ps2_backend_llvm_cli prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS [prepare|existing|reuse|relink|recover]\n"
                 "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n"
                 "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"
                 "       ps2_backend_llvm_cli check-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE\n"

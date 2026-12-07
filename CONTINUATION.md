@@ -13,9 +13,12 @@ R1.6 adds reconstruct-ir-backup: explicitly select a historical translation
 receipt from an unpacked verified backup bound by the expected inventory
 digest, and reuse exact-known-entry reconstruction from the current ELF.
 No copying recovered IR into canonical cache or automatic activation.
-Combined CI pending. Next: validate R1.6, assess whether further archive
-or recovery migration is needed, then proceed to R2 native maintenance
-and shared CLI ergonomics. Keep automatic recovery selection unchanged
-until an explicit integration design is validated. No user cache changes,
-submodule changes or merge without approval. Preserve Python provenance
-inputs and independent references.
+R1.6 CI exposed a command-local UTF-8 lambda scope error in both LLVM
+builds (47865651647). Promote it to a shared argument helper; no change
+to admission semantics. R2.1 exposes existing prepare/existing/reuse/
+relink/recover policies through prepare-disc without guest execution.
+Combined CI pending. Next validate R1.6/R2.1 and audit remaining maintenance
+callers. Intentional lowering-source changes in the old refresh script
+remain unsupported; never overwrite canonical IR or silently substitute
+a recovery. No user cache changes, submodule changes or merge without
+approval. Preserve Python provenance inputs and independent references.

@@ -2034,3 +2034,12 @@ Provide the expected backup-inventory.json digest and an exact relative
 translation-cache.json path. This runs the existing source-bound known-IR
 reconstruction in isolation and records backup evidence; no automatic
 cache publication or execution occurs.
+
+For maintenance without guest execution, append an optional mode to
+`prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS`:
+`prepare` (default), `existing` (require canonical IR), `reuse`
+(require an authenticated existing profile), `relink` (new immutable
+generation from verified IR), or `recover` (explicit existing recovery
+policy). This uses the same locked preparation engine as the launcher;
+no warm admission is deferred. The legacy overwrite/changed-source
+refresh operation is not supported by these modes.

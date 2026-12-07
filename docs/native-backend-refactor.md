@@ -208,3 +208,27 @@ receipt, exact reconstruction parity, wrong inventory digest, wrong
 manifest selection, nested destination, changed backup bytes and a
 self-consistent receipt with the wrong ELF. Next R2 maintenance and CLI
 consolidation after acceptance unless further R1 requirements are found.
+
+## R2.1 — native standalone maintenance policy
+
+R1.6 initial CI (47865651647) failed both LLVM builds because the new
+command used a UTF-8 conversion lambda declared in the patch-command
+branch. Share the conversion helper across commands; retain the original
+UTF-8 conversion semantics.
+
+The existing SDK `prepare-disc` command accepts an optional final mode:
+`prepare` (default), `existing`, `reuse`, `relink`, or `recover`.
+These map directly onto the locked preparation engine's existing policies.
+Existing requires authenticated canonical IR and may build a missing
+profile; reuse requires an existing authenticated profile; relink forces
+a new immutable generation from verified IR and retains the prior pointer;
+recover uses the existing explicit known-entry repair policy. None
+starts a guest or defers warm authentication. Default positional calls
+remain unchanged. Invalid modes fail before preparation. The older
+Python prepare_runtime_cache.py supports legacy llvmlite layouts and
+entry-only seeds; those are not silently mapped to the native SDK.
+refresh_known_ir.py also supports intentional lowering-source changes;
+that operation remains explicitly outside this refactor's accepted
+recovery scope. No Python deletion or canonical IR overwrite.
+Combined R1.6/R2.1 CI pending; tests exercise cold refusal, warm modes,
+missing profile reuse refusal and relink on a separate profile.
