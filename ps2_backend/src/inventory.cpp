@@ -275,6 +275,47 @@ namespace ps2_backend
             {"runtime_launch_allowed", false}};
     }
 
+    t_json verify_artifact_inventory(const std::filesystem::path& directory,
+        const std::filesystem::path& receipt, std::string_view expected_sha256)
+    {
+        const auto root = std::filesystem::absolute(directory).lexically_normal();
+        const auto manifest = std::filesystem::absolute(receipt).lexically_normal();
+        ordinary_directory(root);
+        ordinary_file(manifest);
+        // Check the canonical ancestor chain using ordinary-path checks above.
+        // On Windows use equivalent() for case-insensitive directory identity.
+        for (auto parent = manifest.parent_path(); !parent.empty(); parent = parent.parent_path())
+        {
+            require(!std::filesystem::equivalent(parent, root), "artifact receipt must be outside inventory");
+            if (parent == parent.parent_path())
+            {
+                break;
+            }
+        }
+        require(valid_sha256(expected_sha256), "invalid expected artifact receipt digest");
+        const auto size = std::filesystem::file_size(manifest);
+        require(size > 0 && size <= 256u * 1024u * 1024u, "artifact receipt size limit exceeded");
+        std::ifstream stream(manifest, std::ios::binary);
+        std::string bytes(static_cast<std::size_t>(size), '\0');
+        stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        require(static_cast<bool>(stream) && stream.peek() == std::char_traits<char>::eof() &&
+            !stream.bad(), "artifact receipt read failed");
+        c_file_sha256 hash;
+        hash.update({reinterpret_cast<std::uint8_t*>(bytes.data()), bytes.size()});
+        require(hash.finish() == expected_sha256, "artifact receipt SHA-256 differs");
+        const auto expected = parse_json(bytes);
+        require(expected.is_object() && expected.contains("schema") &&
+            expected.at("schema") == "ps2-artifact-inventory-v1" &&
+            expected.contains("mode") && expected.at("mode").is_string(), "invalid artifact receipt schema");
+        const auto& mode = json_text(expected.at("mode"));
+        require(mode == "all" || mode == "ir", "invalid artifact receipt mode");
+        auto actual = inspect_artifact_inventory(root, mode == "ir");
+        require(canonical_json(actual) == canonical_json(expected), "artifact inventory differs");
+        const auto closing = digest_regular_file(manifest);
+        require(closing.size == size && closing.sha256 == expected_sha256, "artifact receipt changed");
+        return actual;
+    }
+
     bool valid_sha256(std::string_view value)
     {
         return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char ch)

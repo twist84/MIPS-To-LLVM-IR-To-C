@@ -181,3 +181,12 @@ migrations do not establish runtime speedups. R5.1 at 5935054 now in CI.
 R5.2 independent artifact-inventory all|ir uses existing ordinary-path and
 parallel digest checks, recursive inventory and exact closing rechecks.
 Keep C23 audit/build orchestration independent. CI pending.
+
+R5.1 accepted at 5935054 (47925947720), all 15 BACKEND jobs passed.
+R5.2 now on branch at 7f141e5, BACKEND 47927838031 pending.
+R5.3 adds verify-artifact-inventory with caller-supplied receipt SHA-256,
+strict complete comparison and read-only refusal fixtures; no admission.
+R6 preliminary caller audit found legacy batch/patch/ROM0 paths still
+executing Python, independent launcher/LLVM-to-C/PCSX2 oracles, and five
+production provenance inputs. No file removals justified by the current
+scope. See roadmap for exact caller families and required retirement gates.

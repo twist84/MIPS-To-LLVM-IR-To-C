@@ -60,6 +60,48 @@ def main():
         expected_ir = {relative: {"sha256": sha, "size_bytes": size}
                        for (_, relative), (_, sha, size) in discover({"fixture": artifacts}).items()}
         assert artifact_inventory("ir") == expected_ir
+        # Verify a prior inventory with an independently supplied receipt hash.
+        receipt_path = root / "artifact-receipt.json"
+
+        def verify_artifacts(receipt, expected_hash=None, ok=True):
+            if expected_hash is None:
+                expected_hash = hashlib.sha256(receipt.read_bytes()).hexdigest()
+            run = subprocess.run([str(cli), "verify-artifact-inventory", str(artifacts),
+                                  str(receipt), expected_hash], capture_output=True,
+                                 encoding="utf-8", errors="replace")
+            assert run.returncode == (0 if ok else 1), run
+            if ok:
+                assert json.loads(run.stdout) == json.loads(receipt.read_bytes())
+            else:
+                assert not run.stdout, run
+
+        for mode in ("all", "ir"):
+            original_receipt = subprocess.check_output(
+                [str(cli), "artifact-inventory", str(artifacts), mode])
+            receipt_path.write_bytes(original_receipt)
+            verify_artifacts(receipt_path)
+            verify_artifacts(receipt_path, "0" * 64, ok=False)
+            module = artifacts / "a.bc"
+            original_module = module.read_bytes()
+            module.write_bytes(b"changed")
+            verify_artifacts(receipt_path, ok=False)
+            module.write_bytes(original_module)
+            extra = artifacts / "extra.ll"
+            extra.touch()
+            verify_artifacts(receipt_path, ok=False)
+            extra.unlink()
+            wrong = json.loads(original_receipt)
+            wrong["file_count"] = True
+            receipt_path.write_text(json.dumps(wrong), encoding="utf-8")
+            verify_artifacts(receipt_path, ok=False)
+            receipt_path.write_bytes(b'{"schema":"ps2-artifact-inventory-v1","mode":"all","mode":"ir"}')
+            verify_artifacts(receipt_path, ok=False)
+            inside = artifacts / "receipt.json"
+            inside.write_bytes(original_receipt)
+            verify_artifacts(inside, ok=False)
+            inside.unlink()
+            receipt_path.write_bytes(original_receipt)
+            verify_artifacts(receipt_path)
         artifact_inventory("invalid", ok=False)
         empty = root / "empty-artifacts"
         empty.mkdir()

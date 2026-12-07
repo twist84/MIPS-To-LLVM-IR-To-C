@@ -711,3 +711,46 @@ compiler or source provenance. Require trusted quiescent input; do not
 write output inside the inventory. Compare IR selection and hashes against
 unchanged independent Python audit. No conversion, compiler invocation,
 cleanup, or legacy wrapper removal. R5.2 CI pending.
+
+R5.1 accepted at 5935054 ([47925947720](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47925947720)), all 15 BACKEND jobs passed.
+
+## R5.3 — Verify a prior artifact inventory
+
+Reuse R5.2 for a complete comparison against a previously recorded
+observation. `verify-artifact-inventory DIRECTORY RECEIPT EXPECTED_SHA256`
+requires an ordinary external receipt, a caller-supplied exact lowercase
+SHA-256 and a complete strict JSON match with the observed inventory.
+Receipt limit 256 MiB; the existing inventory limits still apply. Refuse
+wrong digest, invalid/duplicate schema keys, altered or extra selected
+artifacts, type differences and receipts within the input tree. Rehash
+receipt at close. No automatic restore, cache admission, compiler/source
+identity or new trust in an unauthenticated receipt. This ports the
+reusable inventory comparison pattern from prepare_c23_aot.py and hosted
+fixture cache verification without replacing their independent source,
+toolchain or build-specific gates. CI pending.
+
+## R6 — Initial caller and retirement audit
+
+Review at 7f141e5 with default-branch code search cross-checked against
+native launcher/build paths and this PR's changes. This is a scoped caller
+audit, not proof of absence of external callers or a complete dynamic call graph.
+
+| Family | Actual remaining dependency / disposition |
+| --- | --- |
+| Native launcher transport | launcher/CMakeLists.txt requires native CLIs; native_launcher_backend.py is retained by test_options, test_settings, test_projection, test_session and native-raylib-launcher CI as independent reference. No production fallback. |
+| Native host bootstrap and replay | build_ps2_cpp23.bat disables Python discovery and BUILD_TESTING; run_ps2_game_cpp23.bat calls run-disc-config-stream. Legacy run_ps2_game.bat still selects its historical Python path unless --cpp23 is used. |
+| Boot/layout and maintenance | run_ps2_game.bat invokes resolve_ps2_boot.py, r5900_layout.py, recover_translation_cache.py, refresh_known_ir.py, prepare_runtime_cache.py, run_known_replays.py and run_boot_session.py. build_sdbz_all_native.bat, run_sdbz_cdvd.bat and run_sdbz_native.bat still reference legacy preparation. Preserve distinct cache identities and historical overwrite/replay semantics. |
+| Patch wrappers | launch_ps2_gui.py and launch_ps2_gui_patch.py still use legacy direct/patch options, preparation, live group control and optimized/data launch paths. Historical replay scripts and ps2-patches CI depend on those paths. |
+| IOP/VU1 and LLVM-to-C | build_iop_aot.py and build_vu1_aot.py remain callers of the C23 bundle, legacy batch and original acceptance tests; verify_ir.py participates in independent LLVM/C23 tests. |
+| SDK/ROM0 | ensure_wgpu_native.py remains in legacy run_ps2_game.bat; native graphical provisioning is already Python-free. ensure_openps2bios.py remains in run_sdbz_native.bat and ROM0 tests; no equivalent automatic latest-release workflow has been qualified for retirement. |
+| Provenance | provenance.cpp hashes run_game.py, verify_ir.py, shared_ee_ir.py, link_native_objects.py, native_alu_certificate.py. Keep their bytes unchanged without a versioned identity migration. |
+| Evidence/CI | Retain Python R1–R5 reference implementations, PCSX2 comparator, hosted fixture cache, setup helpers, C23 audit, and historical research drivers. |
+
+Do not delete an implementation merely because a native alternative exists.
+Retirement requires no remaining production/legacy/test callers, equivalent
+qualified replacement for the supported use, and preservation of historical
+provenance. Current native production already meets its execution-dependency
+boundary; no candidate deletion is justified by this audit. Recheck R5 CI
+and document final scope before declaring R6 complete. Separate retirement
+of legacy defaults and historical cache formats requires explicit scope and
+qualification; do not silently switch defaults.

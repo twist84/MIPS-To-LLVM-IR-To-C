@@ -2234,3 +2234,10 @@ special entries even when not selected. Limit 100,000 entries, 32 path
 components, 4096 UTF-8 path bytes, and 64 GiB of selected input. Recheck
 inventory and exact digests. No writes, compiler provenance or runtime
 admission; use a quiescent ordinary tree, redirect stdout outside it.
+
+`ps2_backend_cli verify-artifact-inventory DIRECTORY RECEIPT EXPECTED_SHA256`
+compares a prior artifact-inventory observation against the current tree.
+Store the receipt outside the observed directory and provide its exact
+SHA-256 independently. The strict complete comparison refuses changed
+selected files, counts, hashes or schema; the receipt is limited to 256 MiB.
+No cache admission or compiler/source authentication is implied.
