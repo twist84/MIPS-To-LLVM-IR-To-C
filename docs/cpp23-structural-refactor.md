@@ -169,6 +169,11 @@ supervisor, maintaining runner, guard and lock lifetimes. No protocol,
 receipt, source identity or refusal policy changes. Validate C1.9a–d as a
 combined BACKEND batch; no intermediate validation claim.
 
+C1.9a–d collectively accepted at `49137d244544eb7af453c036b2c9f8b234aaba0a`:
+[BACKEND 47942734390](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47942734390),
+15/15 actual jobs passed, including every Windows and Linux fixture shard.
+No separate intermediate acceptance is claimed.
+
 ## C1.9e — Separate ordinary discovery initialisation
 
 Separate the immutable artifact guard acquisition, original/patch ownership
@@ -218,3 +223,13 @@ in activation because it uses the existing synchronous caller closure.
 Explicitly declare the discovery record validator used across the discovery
 boundary. Preserve all bodies, lock ownership, publication sequence and
 existing output. BACKEND validation required.
+
+## C1.9j — Separate runner request construction and ORC object cache setup
+
+Use the existing typed process request for initial arguments and paths.
+Separate ORC object cache identity creation, environment configuration and
+closing authentication into private named helpers with one typed cache record.
+Keep environment setup and object cache creation at the original call sites,
+including the original bridge digest and namespace checks. Remove only
+unused using declarations left after the preceding extractions. No change
+to runner arguments, environment, cache identity or output. BACKEND required.

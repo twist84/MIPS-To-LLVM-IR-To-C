@@ -24,8 +24,11 @@ No separate intermediate acceptance is claimed.
 C1.9a e7c6f11: cache-miss request/response and journal publication.
 C1.9b 64bac88: staged AOT miss and ordered replacement receipt source.
 C1.9c 23885d7: ordinary ORC miss staging, retained lift and typed progress.
-C1.9d: ordinary ORC acknowledgement collection. Combined C1.9a–d requires
-BACKEND validation; no candidate tests claimed yet.
+C1.9d 49137d2: ordinary ORC acknowledgement collection.
+C1.9a–d collectively accepted at `49137d244544eb7af453c036b2c9f8b234aaba0a`:
+[BACKEND 47942734390](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47942734390),
+15/15 actual jobs passed, including every Windows and Linux fixture shard.
+No separate intermediate acceptance is claimed.
 
 C1.9e separates ordinary discovery guards, ownership and journal setup.
 C1.9f separates closing patch/cache validation and session receipt publication.
@@ -33,7 +36,10 @@ C1.9g moves typed admission into native_session_admission.cpp.
 C1.9h separates discovery protocol and authenticated state into native_session_discovery.cpp.
 C1.9i separates finalisation into native_session_finalisation.cpp and completes
 its private discovery record validator declaration.
-Next: finish C1 activation and review duplicate private interfaces. Preserve public APIs,
+C1.9j separates process request construction and ORC object cache setup/validation.
+C1.9e–j are a combined implementation batch awaiting fresh BACKEND CI.
+Next: validate that batch, then finish activation and review C1/C2 priorities.
+Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.
 No squash merge without explicit authorisation.

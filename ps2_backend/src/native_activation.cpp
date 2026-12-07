@@ -39,16 +39,13 @@ namespace ps2_backend
         using native_activation_detail::verify_digest;
         using native_activation_detail::archive_native_inventory;
         using native_activation_detail::s_replacement_prefix;
-        using native_activation_detail::link_staged_miss_locked;
         using native_activation_detail::select_native_generation_locked;
         using native_session_admission::validate_session_request;
         using native_session_admission::validate_session_plans;
         using native_session_admission::validate_session_patch_selection;
         using native_session_discovery::s_cache_miss_request;
-        using native_session_discovery::s_ordinary_artifact_guards;
         using native_session_discovery::s_ordinary_ownership;
         using native_session_discovery::s_ordinary_journal;
-        using native_session_discovery::s_aot_miss_response;
         using native_session_discovery::validate_session_discovery_record;
         using native_session_discovery::read_discovery_journal;
         using native_session_discovery::read_cache_miss_request;
@@ -70,23 +67,14 @@ namespace ps2_backend
     namespace
     {
         using native_patch_detail::s_code_patch;
-        using native_patch_detail::s_guarded_table;
-        using native_patch_detail::t_wrapper_targets;
         using native_patch_detail::hash_bytes;
         using native_patch_detail::hex_word;
         using native_patch_detail::mapped_word;
-        using native_patch_detail::guarded_tables;
         using native_patch_detail::prepare_code_patch;
         using native_patch_detail::instruction_set;
-        using native_patch_detail::wrapper_candidates;
-        using native_patch_detail::certify_wrapper;
-        using native_patch_detail::certify_split_record;
-        using native_patch_detail::certify_trampoline;
-        using native_patch_detail::sparse_patch_owners;
 
         using native_patch_detail::s_raw_lift_cache;
         using native_patch_detail::lift_pair_arm;
-        using native_patch_detail::publish_raw_lifts;
         using native_patch_detail::patch_cache_key;
         using native_patch_detail::patch_stage_locator;
         using native_patch_detail::require_patch_cache_directory;
@@ -96,8 +84,101 @@ namespace ps2_backend
         using native_patch_detail::patch_stage_receipt;
         using native_patch_detail::patch_stage_files;
         using native_patch_detail::restore_patch_stage;
-        using native_patch_detail::publish_patch_stage;
         using native_patch_detail::link_code_patch;
+
+        s_process_request prepare_session_process_request(const std::filesystem::path& executable,
+            const std::filesystem::path& executable_elf, const std::filesystem::path& library,
+            const std::filesystem::path& dest, const std::filesystem::path& report,
+            std::uint32_t max_dispatches, bool stream_output,
+            const std::optional<s_native_replay_plan>& replay_plan,
+            const std::optional<t_json>& direct_plan, const std::optional<s_direct_preparation_request>& direct)
+        {
+            s_process_request request;
+            request.executable = executable;
+            request.working_directory = dest;
+            request.log = dest / "runner.log";
+            request.relay_output = stream_output;
+            request.arguments = {utf8(executable_elf), utf8(library),
+                "--max-dispatches=" + std::to_string(max_dispatches),
+                "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
+                "--report=" + utf8(report)};
+            if (replay_plan)
+            {
+                request.arguments = {utf8(executable_elf), utf8(library)};
+                request.arguments.insert(request.arguments.end(), replay_plan->arguments.begin(),
+                    replay_plan->arguments.end());
+            }
+            if (direct_plan)
+            {
+                request.working_directory = std::filesystem::canonical(direct->workspace);
+                request.arguments = {utf8(executable_elf), utf8(library)};
+                for (const auto& argument : json_array(direct_plan->at("session_arguments")))
+                {
+                    request.arguments.push_back(json_text(argument));
+                }
+            }
+            return request;
+        }
+
+        struct s_session_object_cache
+        {
+            std::filesystem::path directory;
+            t_json identity = nullptr;
+            std::string marker_hash;
+        };
+
+        // The active generation lock remains owned by the caller.
+        s_session_object_cache prepare_session_object_cache(bool enabled, const std::filesystem::path& cache,
+            const std::filesystem::path& effective_bridge, const std::string& effective_bridge_hash,
+            const t_json& selection, std::string_view runner_sha256, t_options& environment)
+        {
+            s_session_object_cache object_cache;
+            if (enabled)
+            {
+                require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash, "ORC bridge changed");
+                environment["PS2_EE_JIT_LIBRARY"] = utf8(effective_bridge);
+                // Selection-independent namespace; the bridge separately binds
+                // exact module IR, symbol, target, CPU features, layout and opt.
+                const t_json identity{{"schema", "ps2-native-orc-object-cache-v1"},
+                    {"generation", selection.at("pointer").at("generation_sha256")},
+                    {"runner", runner_sha256}, {"bridge", effective_bridge_hash}};
+                // Each object already has a full 64-digit filename and a
+                // private writer directory. Leave room for both under the
+                // canonical per-game, per-profile cache.
+                const auto root = cache / "orc";
+                std::filesystem::create_directory(root);
+                require_patch_cache_directory(root);
+                const auto key = patch_cache_key(identity);
+                object_cache.directory = root / key.substr(0, 24);
+                object_cache.identity = t_json{{"key", key}, {"inputs", identity}};
+                const bool created = std::filesystem::create_directory(object_cache.directory);
+                require_patch_cache_directory(object_cache.directory);
+                const auto marker = object_cache.directory / "identity.json";
+                if (created)
+                {
+                    std::ofstream output(marker, std::ios::binary);
+                    output << object_cache.identity.dump(2) << '\n';
+                    output.close();
+                    require(static_cast<bool>(output), "ORC object cache identity write failed");
+                }
+                object_cache.marker_hash = digest_regular_file(marker).sha256;
+                require(read_manifest(marker) == object_cache.identity &&
+                    digest_regular_file(marker).sha256 == object_cache.marker_hash,
+                    "ORC object cache namespace identity differs");
+                environment["PS2_EE_ORC_OBJECT_CACHE"] = utf8(object_cache.directory);
+            }
+            return object_cache;
+        }
+
+        void validate_session_object_cache(const std::filesystem::path& effective_bridge,
+            const std::string& effective_bridge_hash, const s_session_object_cache& object_cache)
+        {
+            require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash, "ORC bridge changed");
+            require_patch_cache_directory(object_cache.directory);
+            const auto marker = object_cache.directory / "identity.json";
+            require(digest_regular_file(marker).sha256 == object_cache.marker_hash &&
+                read_manifest(marker) == object_cache.identity, "ORC object cache namespace changed");
+        }
 
         void validate_session_overlay(bool acknowledged, bool overlay_patch,
             const std::optional<s_orc_bridge>& orc_bridge, const t_json& projected_link,
@@ -555,38 +636,15 @@ namespace ps2_backend
             executable_elf, metadata, tools, data_patch, combined_ram, replay_plan,
             orc_bridge, executable_patch, sparse_patch, overlay_patch, mixed, live_groups, miss_budget);
         require(std::filesystem::create_directory(dest), "session directory appeared");
-        s_process_request request;
-        request.executable = executable;
-        request.working_directory = dest;
-        request.log = dest / "runner.log";
-        request.relay_output = stream_output;
         const auto report = dest / "runner-report.json";
-        request.arguments = {utf8(executable_elf), utf8(library),
-            "--max-dispatches=" + std::to_string(max_dispatches),
-            "--loop-budget=0", "--loop-yield-resumes=0", "--memcard-discard-writes",
-            "--report=" + utf8(report)};
-        if (replay_plan)
-        {
-            request.arguments = {utf8(executable_elf), utf8(library)};
-            request.arguments.insert(request.arguments.end(), replay_plan->arguments.begin(),
-                replay_plan->arguments.end());
-        }
-        if (direct_plan)
-        {
-            request.working_directory = std::filesystem::canonical(direct->workspace);
-            request.arguments = {utf8(executable_elf), utf8(library)};
-            for (const auto& argument : json_array(direct_plan->at("session_arguments")))
-            {
-                request.arguments.push_back(json_text(argument));
-            }
-        }
+        auto request = prepare_session_process_request(executable, executable_elf, library,
+            dest, report, max_dispatches, stream_output, replay_plan, direct_plan, direct);
         const auto patch_plan = dest / (code ? "code-vsync.txt" : "data-vsync.txt");
         t_json projected_link = nullptr;
         t_json stage_inputs = nullptr;
         std::filesystem::path stage_cache;
         bool stage_cache_hit = false;
         s_raw_lift_cache raw_cache;
-        std::filesystem::path object_cache;
         const auto ram_plan = dest / "data-vsync.txt";
         const auto validate_combined = [&]()
         {
@@ -735,46 +793,12 @@ namespace ps2_backend
         {
             request.environment["PS2_EE_DIRECT_DISPATCH"] = "1";
         }
-        t_json object_cache_identity = nullptr;
-        std::string object_cache_marker_hash;
-        if (orc_bridge || unpatched_orc)
-        {
-            require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash, "ORC bridge changed");
-            request.environment["PS2_EE_JIT_LIBRARY"] = utf8(effective_bridge);
-            // Selection-independent namespace; the bridge separately binds
-            // exact module IR, symbol, target, CPU features, layout and opt.
-            const t_json identity{{"schema", "ps2-native-orc-object-cache-v1"},
-                {"generation", selection.at("pointer").at("generation_sha256")},
-                {"runner", runner_sha256}, {"bridge", effective_bridge_hash}};
-            // Each object already has a full 64-digit filename and a
-            // private writer directory. Leave room for both under the
-            // canonical per-game, per-profile cache.
-            const auto root = cache / "orc";
-            std::filesystem::create_directory(root);
-            require_patch_cache_directory(root);
-            const auto key = patch_cache_key(identity);
-            object_cache = root / key.substr(0, 24);
-            object_cache_identity = t_json{{"key", key}, {"inputs", identity}};
-            const bool created = std::filesystem::create_directory(object_cache);
-            require_patch_cache_directory(object_cache);
-            const auto marker = object_cache / "identity.json";
-            if (created)
-            {
-                std::ofstream output(marker, std::ios::binary);
-                output << object_cache_identity.dump(2) << '\n';
-                output.close();
-                require(static_cast<bool>(output), "ORC object cache identity write failed");
-            }
-            object_cache_marker_hash = digest_regular_file(marker).sha256;
-            require(read_manifest(marker) == object_cache_identity &&
-                digest_regular_file(marker).sha256 == object_cache_marker_hash,
-                "ORC object cache namespace identity differs");
-            request.environment["PS2_EE_ORC_OBJECT_CACHE"] = utf8(object_cache);
-        }
+        const auto object_cache = prepare_session_object_cache(orc_bridge.has_value() || unpatched_orc,
+            cache, effective_bridge, effective_bridge_hash, selection, runner_sha256, request.environment);
         const auto validate_overlay = [&](bool acknowledged)
         {
             validate_session_overlay(acknowledged, overlay_patch, orc_bridge,
-                projected_link, dest, bridge, object_cache);
+                projected_link, dest, bridge, object_cache.directory);
         };
         validate_overlay(false);
         if (!scheduled_code.empty())
@@ -1026,11 +1050,7 @@ namespace ps2_backend
         validate_overlay(!result.timed_out && result.exit_code != 1 && result.exit_code != 2);
         if (orc_bridge || unpatched_orc)
         {
-            require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash, "ORC bridge changed");
-            require_patch_cache_directory(object_cache);
-            const auto marker = object_cache / "identity.json";
-            require(digest_regular_file(marker).sha256 == object_cache_marker_hash &&
-                read_manifest(marker) == object_cache_identity, "ORC object cache namespace changed");
+            validate_session_object_cache(effective_bridge, effective_bridge_hash, object_cache);
         }
         const auto closing_generation_ms = finalise_session_caches_locked(elf, metadata,
             recompiler, source, tools, compiler, emitter, cache, dest, profile, session_inputs,
@@ -1091,7 +1111,7 @@ namespace ps2_backend
             {"patch_stage_cache", (orc_bridge || overlay_patch || full_stage) ? t_json{{"key", patch_cache_key(stage_inputs)},
                 {"hit", stage_cache_hit}} : t_json(nullptr)},
             {"raw_lift_cache", t_json{{"hits", raw_cache.hits}, {"misses", raw_cache.misses}}},
-            {"orc_object_cache", (orc_bridge || unpatched_orc) ? t_json(utf8(object_cache)) : t_json(nullptr)},
+            {"orc_object_cache", (orc_bridge || unpatched_orc) ? t_json(utf8(object_cache.directory)) : t_json(nullptr)},
             {"replacement_sha256", chain.empty() ? t_json(nullptr) : t_json(chain.back().receipt_sha256)},
             {"runtime_launch_allowed", false}};
         if (direct_plan)
