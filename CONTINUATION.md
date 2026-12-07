@@ -52,3 +52,8 @@ R2.2 VU1 capture inspection and R3.1 binary accounting accepted at 8a92f77
 patch inventory and PC parser into the shared backend, with standalone
 function-ownership summary/query diagnostics and independent fixtures.
 Existing patch admission callers use the same unchanged validation.
+
+R3.2 shared function ownership accepted at c5b012d (47875655794), all 15
+BACKEND jobs passed. R3.3 ports per-module emitted EE IR textual scan and
+graph diagnostics from audit_ee_function_overlap.py; retain Python oracle
+and higher-level audit until validated. No runtime semantics inferred.

@@ -321,3 +321,22 @@ function extents. Does not read IR or ELF or verify provenance, and does
 not replace emitted-IR overlap/graph diagnostics. Independent fixtures
 cover mixed decimal/hex PCs, shared ownership, missing queries and strict
 refusals. Existing patch admission callers retain unchanged checks. CI pending.
+
+## R3.3 — emitted EE IR diagnostics
+
+R3.2 accepted at c5b012d ([47875655794](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47875655794)),
+all 15 BACKEND jobs passed.
+
+`ir-diagnostics FILE` ports the per-module scan_details reader from
+ audit_ee_function_overlap.py into standalone C++23. Scan guest PC
+annotations, counted guest instructions, actual dispatch-switch entries,
+label membership, internal/external guest-label edges and terminal blocks.
+Retain the historical annotation-only fallback, first guest-definition
+boundary, duplicate annotation occurrence count and distinction between
+emitted labels and dispatch entries. Full file SHA-256, 256 MiB read bound,
+unsigned 32-bit PC bound; no LLVM SDK dependency. Python oracle fixtures
+exercise CRLF, helpers, multiple guest functions, external labels, missing
+cases, repeated annotations and empty inputs. This is a textual convention
+reader, not a general LLVM parser, architectural CFG proof or runtime
+admission. Cross-module overlap and shared-tail aggregation remain next.
+CI pending.
