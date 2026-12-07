@@ -1347,7 +1347,7 @@ namespace ps2_backend
         return inventory;
     }
 
-    t_options verify_module_inventory(const std::filesystem::path& raw, const t_options& expected,
+    t_module_paths resolve_module_inventory(const std::filesystem::path& raw, const t_options& expected,
                                       const std::map<std::string, std::uint64_t>& sizes)
     {
         const auto folder = std::filesystem::absolute(raw).lexically_normal();
@@ -1392,7 +1392,7 @@ namespace ps2_backend
                 require(expected.contains(name), "unowned local module");
             }
         }
-        t_options verified;
+        t_module_paths verified;
         for (const auto& [name, hash] : expected)
         {
             const auto local = folder / name;
@@ -1404,13 +1404,24 @@ namespace ps2_backend
             {
                 const auto blob = game / ".shared-modules" / kind / hash.substr(0, 2) / (hash + suffix);
                 verify(blob, name, hash);
+                verified.emplace(name, blob);
             }
-            verified.emplace(name, hash);
+            else
+            {
+                verified.emplace(name, local);
+            }
         }
         require(digest_regular_file(inventory).sha256 == inventory_hash &&
             present(index) == shared && (!shared || digest_regular_file(index).sha256 == index_hash),
             "inventory changed during verification");
         return verified;
+    }
+
+    t_options verify_module_inventory(const std::filesystem::path& folder, const t_options& expected,
+        const std::map<std::string, std::uint64_t>& sizes)
+    {
+        (void)resolve_module_inventory(folder, expected, sizes);
+        return expected;
     }
 
     s_matched_inventory verify_matched_generation(const std::filesystem::path& raw)

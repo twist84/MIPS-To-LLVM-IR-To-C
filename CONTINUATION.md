@@ -75,3 +75,8 @@ BACKEND jobs passed. R3.6 adds flat complete object receipt accounting and
 IR coverage joins, optional descriptive ELF/library accounting, hash and
 inventory rechecks. Content-addressed storage is not supported by this
 first diagnostic increment; existing cache verification is unchanged.
+
+R3.6 flat object receipt audit accepted at 973920a (47885930718), all 15
+BACKEND jobs passed. R3.7 reuses the existing matched-inventory verifier
+for content-addressed paths, preserves logical names, and permits combined
+discovery and object reporting. No new admission policy. CI pending.

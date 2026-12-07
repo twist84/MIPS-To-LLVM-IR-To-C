@@ -153,7 +153,7 @@ namespace ps2_backend
             return regions;
         }
 
-        using t_paths = std::map<std::string, std::filesystem::path>;
+        using t_paths = t_module_paths;
 
         t_paths list_modules(const std::filesystem::path& root)
         {
@@ -172,12 +172,9 @@ namespace ps2_backend
         }
     }
 
-    t_json inspect_ir_overlap(const std::filesystem::path& directory, const s_discovery_inputs* discovery)
+    t_json inspect_ir_paths(const t_module_paths& paths, const s_discovery_inputs* discovery)
     {
-        const auto root = std::filesystem::absolute(directory).lexically_normal();
-        require(std::filesystem::is_directory(root) && std::filesystem::canonical(root) == root,
-            "IR directory must be ordinary");
-        const auto paths = list_modules(root);
+        require(!paths.empty() && paths.size() <= 65536, "invalid IR module count");
         std::vector<s_module> modules;
         std::map<std::uint32_t, std::vector<std::size_t>> owners;
         std::map<std::uint32_t, std::uint64_t> block_counts;
@@ -307,7 +304,6 @@ namespace ps2_backend
                 {"partially_overlapping", partial.contains(i)}});
         }
         const auto attribution = discovery ? attribute_discovery(*discovery, hashes, owners, rows) : t_json(nullptr);
-        require(list_modules(root) == paths, "IR directory inventory changed");
         for (const auto& [name, path] : paths)
         {
             require(digest_regular_file(path).sha256 == json_text(hashes.at(name)),
@@ -338,6 +334,17 @@ namespace ps2_backend
         {
             result["discovery"] = attribution;
         }
+        return result;
+    }
+
+    t_json inspect_ir_overlap(const std::filesystem::path& directory, const s_discovery_inputs* discovery)
+    {
+        const auto root = std::filesystem::absolute(directory).lexically_normal();
+        require(std::filesystem::is_directory(root) && std::filesystem::canonical(root) == root,
+            "IR directory must be ordinary");
+        const auto paths = list_modules(root);
+        const auto result = inspect_ir_paths(paths, discovery);
+        require(list_modules(root) == paths, "IR directory inventory changed");
         return result;
     }
 }

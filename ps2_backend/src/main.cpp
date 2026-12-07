@@ -57,6 +57,7 @@ namespace
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
+            "       ps2_backend_cli ir-object-audit DIRECTORY OBJECTS_JSON ELF|- LIBRARY|- METADATA SNAPSHOT|- LEDGER|- [LOG ...]\n"
             "       ps2_backend_cli ir-overlap DIRECTORY METADATA SNAPSHOT|- ELF|- LEDGER|- [LOG ...]\n"
             "       ps2_backend_cli table-siblings ELF PC LIMIT\n"
             "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
@@ -99,7 +100,7 @@ namespace
               (command == "binary-accounting" && argc == 4) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
-              (command == "ir-object-audit" && (argc == 4 || argc == 6)) ||
+              (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
               (command == "ir-overlap" && (argc == 3 || argc >= 7)) ||
               (command == "iop-irx-imports" && argc == 3) ||
               (command == "iop-disc-catalogue" && argc == 4) ||
@@ -194,7 +195,7 @@ namespace
             if (command == "ir-object-audit")
             {
                 std::filesystem::path elf, library;
-                if (argc == 6)
+                if (argc >= 6)
                 {
                     if (std::filesystem::path(argv[4]) != "-")
                     {
@@ -205,7 +206,26 @@ namespace
                         library = argv[5];
                     }
                 }
-                std::cout << ps2_backend::inspect_ir_objects(argv[2], argv[3], elf, library).dump() << '\n';
+                ps2_backend::s_discovery_inputs inputs;
+                if (argc >= 9)
+                {
+                    inputs.metadata = argv[6];
+                    if (std::filesystem::path(argv[7]) != "-")
+                    {
+                        inputs.snapshot = argv[7];
+                    }
+                    if (std::filesystem::path(argv[8]) != "-")
+                    {
+                        inputs.ledger = argv[8];
+                        inputs.elf = elf;
+                    }
+                    for (int i = 9; i < argc; ++i)
+                    {
+                        inputs.logs.emplace_back(argv[i]);
+                    }
+                }
+                std::cout << ps2_backend::inspect_ir_objects(argv[2], argv[3], elf, library,
+                    argc >= 9 ? &inputs : nullptr).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "ir-overlap")

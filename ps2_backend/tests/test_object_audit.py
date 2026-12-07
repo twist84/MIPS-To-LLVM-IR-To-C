@@ -11,6 +11,7 @@ from audit_ee_function_overlap import audit, read_object_inventory
 from ee_ownership_binary import executable_segments, native_executable_sections
 from test_binary_accounting import coff, guest_elf, native_elf
 from test_ir_overlap import module
+import patch_cache_store as store
 
 
 def sha(data):
@@ -84,6 +85,52 @@ def main():
             path.write_bytes(b"{}")
             assert subprocess.run(cmd, capture_output=True).returncode != 0
             path.unlink()
+        # Compact a copy into the existing matched-generation layout; compare
+        # logical reports despite missing local IR/object files.
+        arm = root / "generated" / "patches" / "TEST" / ("matched-" + "1" * 24) / "original"
+        si, so = arm / "ir", arm / "objects"
+        si.mkdir(parents=True)
+        so.mkdir()
+        for p in ir.glob("*.ll"):
+            (si / p.name).write_bytes(p.read_bytes())
+        for p in objects.iterdir():
+            (so / p.name).write_bytes(p.read_bytes())
+        metadata = dict(function_count=3, discovered_entries=["0x1000"],
+                        functions=[dict(vaddr=hex(pc), ir_path=name + ".ll", block_pcs=blocks)
+                                   for pc, name, blocks in ((0x1000, "a", ["0x1000", "0x1004"]),
+                                                            (0x1004, "b", ["0x1004"]),
+                                                            (0x2000, "empty", []))])
+        mp = si / "ee_functions.json"
+        mp.write_text(json.dumps(metadata), encoding="utf-8")
+        scmd = [str(cli), "ir-object-audit", str(si), str(so / "objects.json"),
+                str(elf), str(library), str(mp), "-", "-"]
+        flat = json.loads(subprocess.run(scmd, capture_output=True, check=True).stdout)
+        assert not flat["shared_inventory"]
+        assert flat["discovery"]["entries"]["0x1004"]["earlier_inventory_modules_covering_pc"] == 1
+        ih = {p.name: sha(p.read_bytes()) for p in si.glob("*.ll")}
+        oh = {p.name: sha(p.read_bytes()) for p in so.glob("*.o")}
+        store.compact(si, ih, apply=True)
+        store.compact(so, oh, apply=True)
+        assert not list(si.glob("*.ll")) and not list(so.glob("*.o"))
+        shared_before = {p: p.read_bytes() for p in arm.parent.parent.rglob("*") if p.is_file()}
+        compact = json.loads(subprocess.run(scmd, capture_output=True, check=True).stdout)
+        assert compact.pop("shared_inventory")
+        flat.pop("shared_inventory")
+        assert compact == flat
+        assert {p: p.read_bytes() for p in arm.parent.parent.rglob("*") if p.is_file()} == shared_before
+        blob = store.View(si).resolve("a.ll", ih["a.ll"])
+        old = blob.read_bytes()
+        blob.write_bytes(b"changed")
+        assert subprocess.run(scmd, capture_output=True).returncode != 0
+        blob.write_bytes(old)
+        (si / "a.ll").write_bytes(b"wrong local duplicate")
+        assert subprocess.run(scmd, capture_output=True).returncode != 0
+        (si / "a.ll").unlink()
+        marker = so / store.INDEX
+        old = marker.read_bytes()
+        marker.write_bytes(b"{}")
+        assert subprocess.run(scmd, capture_output=True).returncode != 0
+        marker.write_bytes(old)
     print("IR object audit differential passed")
 
 

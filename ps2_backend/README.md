@@ -2084,3 +2084,9 @@ emitted coverage and dispatch ownership. No ledger writes.
 joins flat IR and complete object receipt inventories by basename and
 SHA-256, reports executable bytes and optional descriptive binary sizes.
 No shared-module indexes, no runtime admission; 256 MiB per-file bound.
+
+Object audit also supports existing matched-arm shared-module indexes via
+the shared verifier, and combined attribution with extra arguments
+`METADATA SNAPSHOT|- LEDGER|- [LOG ...]` after ELF and library. A ledger
+requires the supplied ELF. Logical names are preserved, no materialization
+or cache publication occurs.

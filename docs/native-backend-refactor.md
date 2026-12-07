@@ -403,3 +403,23 @@ native bytes can be attributed to duplicate PCs or that compiler/target
 identity was admitted. Independent Python differential/refusal fixtures.
 Combined discovery/object reporting and ranked output remain future work.
 CI pending.
+
+## R3.7 — shared inventories and combined reporting
+
+R3.6 accepted at 973920a ([47885930718](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47885930718)), all 15 BACKEND jobs passed.
+
+Extract checked physical path resolution from the existing matched-module
+verifier; retain its scope, index, receipt, local duplicate and blob
+verification, and keep the existing hash-returning API. Object diagnostics
+support a matched generation arm's content-addressed IR/object inventories
+when either index exists, using receipt IR/object digests and logical
+module names. Reverify both inventories after scanning. The flat path
+remains unchanged in scope. Extended command:
+`ir-object-audit DIRECTORY OBJECTS_JSON ELF|- LIBRARY|- METADATA SNAPSHOT|- LEDGER|- [LOG ...]`.
+Combined discovery attribution and object accounting reuse both readers.
+Only a paired ledger uses the ELF for discovery identity; other ELF/library
+metrics remain descriptive. No matched-generation admission or current
+source verification claim. Independent compacted fixture compares logical
+flat/compacted reports and rejects corrupt blobs, local copies and indexes.
+Still subject to diagnostic file-size bound and quiescent workspace; no
+large-cache performance claim. CI pending.

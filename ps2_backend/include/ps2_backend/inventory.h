@@ -168,6 +168,11 @@ namespace ps2_backend
     // Verify a matched patch inventory against an independently supplied
     // hash map. Both ordinary and content-addressed shared modules are supported.
     // This does not authenticate the generation receipt or authorize linking.
+    using t_module_paths = std::map<std::string, std::filesystem::path>;
+    // Same verification as verify_module_inventory; return logical names
+    // with their checked local or content-addressed physical paths.
+    t_module_paths resolve_module_inventory(const std::filesystem::path& folder,
+        const t_options& expected, const std::map<std::string, std::uint64_t>& sizes = {});
     t_options verify_module_inventory(const std::filesystem::path& folder,
                                       const t_options& expected,
                                       const std::map<std::string, std::uint64_t>& sizes = {});
