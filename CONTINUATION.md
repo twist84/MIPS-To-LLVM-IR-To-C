@@ -164,3 +164,10 @@ m_bit=0; Windows refused the hosted short TEMP alias before parsing.
 Support only boolean or binary integer m_bit with equivalent comparison
 (including initial state), and resolve fixture TEMP paths. Keep all
 ordinary-path and digest protections. Corrected CI pending.
+
+R5.1 independent implementation: read-only LLVM 22 SDK verify-ir for an
+explicit textual IR file or flat directory. Reuses the LLVM verifier,
+ordinary-path digests and existing native emitter fixture. No object
+emission, retargeting, cache changes or runtime admission. Keep historical
+verify_ir.py unchanged for independent emission, C23 and provenance.
+R4 VU0 acceptance still requires corrected CI. R5.1 CI pending.

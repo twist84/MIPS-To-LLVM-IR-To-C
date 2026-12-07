@@ -2218,3 +2218,11 @@ Strict JSON, uint32 words/registers, integer counters and boolean flags
 closing rechecks. Initial state can be partial, but supplied known fields
 must be well-formed. Does not authenticate program bytes or hardware
 execution. Existing Python PCSX2 differential oracle remains independent.
+
+`ps2_backend_llvm_cli verify-ir INPUT.ll|DIRECTORY` checks textual LLVM IR
+using LLVM 22's assembly parser and verifier, without retargeting or object
+emission. Directory mode selects only immediate .ll files; no recursion or
+internal globbing. Maximum 100,000 modules, 64 MiB each, 16 GiB total.
+Reports SDK version, exact module sizes and SHA-256, and aggregate counts
+only after all modules and closing checks pass. No cache or admission
+changes; the legacy Python verifier remains an independent reference.

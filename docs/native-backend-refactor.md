@@ -662,3 +662,25 @@ historical numeric m_bit fixture and Windows 8.3 TEMP alias. Accept only
 boolean or 0/1 integer m_bit, comparing equivalent flag values as the
 Python oracle does; retain all other strict types and path protections.
 Use resolved fixture paths. Corrected CI pending.
+
+## R5.1 — Read-only native LLVM IR verification
+
+Audit actual default-branch callers before migration: verify_ir.py remains
+in independent LLVM-to-C tests, historical patch builds and native source
+fingerprints. Do not replace that script or its provenance. Existing native
+SDK emission already covers supported production preparation. C23 inventory
+and bundle builders belong to separate LLVM-to-C validation; hosted fixture
+cache and setup helpers remain CI orchestration. Historical cleanup and
+experiment-specific build scripts are not blanket migration targets.
+
+`ps2_backend_llvm_cli verify-ir INPUT.ll|DIRECTORY` supports one explicit
+textual IR module or a nonrecursive directory of .ll modules. Reuse LLVM 22
+assembly parser and verifier without initialization of a target machine,
+retargeting, lowering or writing objects. Bound 100,000 modules, 64 MiB
+per module and 16 GiB total. Sort filenames, verify exact read bytes and
+closing inventory/digests. Return module names, sizes, hashes, SDK version
+and aggregate byte count only after all inputs pass. No glob expansion,
+bitcode, recursive inventory, admission, object receipt or production
+cache changes. Require an ordinary quiescent input path. Extend the existing
+native emit CI fixture with valid modules, exact hashes, empty inventory,
+parse/verification failures and input immutability. CI pending.

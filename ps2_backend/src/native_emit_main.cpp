@@ -189,6 +189,11 @@ namespace
                 std::cout << ps2_backend::native_target_identity().dump() << '\n';
                 return std::cout ? 0 : 1;
             }
+            if (command == "verify-ir" && argc == 3)
+            {
+                std::cout << ps2_backend::verify_native_ir(argv[2]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "emit-one" && argc == 5)
             {
                 const std::filesystem::path profile(argv[4]);
@@ -865,6 +870,7 @@ namespace
                 "       ps2_backend_llvm_cli probe-ntfs-inventory DIRECTORY [MIN_CHECKPOINT_BYTES]\n"
                 "       ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY\n"
                 "       ps2_backend_llvm_cli build-iop-aot CAPTURE IOP_RECOMP COMPILER OUTPUT\n"
+                "       ps2_backend_llvm_cli verify-ir INPUT.ll|DIRECTORY\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
                 "       ps2_backend_llvm_cli emit-batch INPUTS_JSON FRESH_DIRECTORY PROFILE WORKERS [PREVIOUS RECEIPT_SHA256]\n"
                 "       ps2_backend_llvm_cli link-batch META BATCH RECEIPT_SHA256 SOURCE COMPILER FRESH_DIRECTORY [PREVIOUS LINK_RECEIPT_SHA256]\n"
