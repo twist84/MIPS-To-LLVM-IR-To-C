@@ -116,7 +116,63 @@ def main():
         receipt.write_bytes(valid)
         assert receipt.read_bytes() == valid
         assert target.read_bytes() == original
-    print("Native IR backup inventory differential passed")
+
+        def copy_backup(command, source, destination, ok=True):
+            result = subprocess.run([str(CLI), command, str(source), str(destination)],
+                                    capture_output=True, encoding="utf-8", timeout=60)
+            assert (result.returncode == 0) == ok, result
+            if ok:
+                assert json.loads(result.stdout) == inventory == verify_ir_backup(destination)
+                for name in files:
+                    assert (source / name).read_bytes() == (destination / name).read_bytes()
+            else:
+                assert not result.stdout, result
+
+        staged = root.parent / "staged"
+        copy_backup("stage-ir-backup", root, staged)
+        assert (staged / receipt.name).read_bytes() == valid
+        copy_backup("stage-ir-backup", root, staged, False)
+        copy_backup("stage-ir-backup", root, root / "nested", False)
+        assert not (root / "nested").exists()
+        assert receipt.read_bytes() == valid
+        target.write_bytes(b"corrupt")
+        refused = root.parent / "refused"
+        copy_backup("stage-ir-backup", root, refused, False)
+        assert not refused.exists()
+        target.write_bytes(original)
+
+        # Reproduce the useful IR partition from a displaced tree without
+        # moving or deleting its native objects, reports or receipts.
+        receipt.unlink()
+        payload = root / "O2/objects/native.o"
+        payload.write_bytes(b"keep native bytes")
+        report = root / "diagnostics.log"
+        report.write_bytes(b"keep diagnostics")
+        created = root.parent / "created"
+        copy_backup("create-ir-backup", root, created)
+        assert payload.read_bytes() == b"keep native bytes"
+        assert report.read_bytes() == b"keep diagnostics"
+        assert not (created / "O2/objects/native.o").exists()
+        assert not (created / report.name).exists()
+        assert not receipt.exists()
+        copy_backup("create-ir-backup", root, created, False)
+        copy_backup("create-ir-backup", root, root / "nested", False)
+        assert not (root / "nested").exists()
+        empty = root.parent / "no-ir"
+        empty.mkdir()
+        (empty / "translation-cache.json").write_text("{}", encoding="utf-8")
+        copy_backup("create-ir-backup", empty, refused, False)
+        assert not refused.exists()
+        try:
+            (root / "redirected").symlink_to(root / "ir", target_is_directory=True)
+        except OSError:
+            pass
+        else:
+            copy_backup("create-ir-backup", root, refused, False)
+            assert not refused.exists()
+            (root / "redirected").unlink()
+        assert target.read_bytes() == original
+    print("Native IR backup inventory and staging differential passed")
 
 
 if __name__ == "__main__":

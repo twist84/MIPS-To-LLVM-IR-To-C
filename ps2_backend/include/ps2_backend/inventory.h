@@ -149,6 +149,17 @@ namespace ps2_backend
     // Existing receipts are refused; stdout must be saved outside root.
     t_json plan_ir_backup(const std::filesystem::path& root);
 
+    // Copy recovery files from a displaced legacy tree into a fresh
+    // isolated directory, leaving all source bytes and native payloads.
+    // Does not authorize cache admission or publish an active generation.
+    t_json create_ir_backup(const std::filesystem::path& source,
+        const std::filesystem::path& destination);
+
+    // Copy an already verified unpacked backup with its exact receipt.
+    // A fresh, separate destination is required; no source modification.
+    t_json stage_ir_backup(const std::filesystem::path& source,
+        const std::filesystem::path& destination);
+
     // Verify a matched patch inventory against an independently supplied
     // hash map. Both ordinary and content-addressed shared modules are supported.
     // This does not authenticate the generation receipt or authorize linking.

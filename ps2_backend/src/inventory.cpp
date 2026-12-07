@@ -1119,7 +1119,8 @@ namespace ps2_backend
                     (first == u8"objects" && second == u8"objects.json"));
         }
 
-        t_backup_files enumerate_backup_files(const std::filesystem::path& root)
+        t_backup_files enumerate_backup_files(const std::filesystem::path& root,
+            bool filter_displaced = false)
         {
             t_backup_files files;
             const auto receipt = root / "backup-inventory.json";
@@ -1138,7 +1139,11 @@ namespace ps2_backend
                     if (path != receipt)
                     {
                         const auto relative = path.lexically_relative(root);
-                        require(recovery_backup_file(relative), "unexpected IR backup file");
+                        if (!recovery_backup_file(relative))
+                        {
+                            require(filter_displaced, "unexpected IR backup file");
+                            continue;
+                        }
                         const auto name = relative.generic_u8string();
                         require(files.emplace(std::string(name.begin(), name.end()), path).second,
                             "duplicate IR backup path");
@@ -1159,6 +1164,45 @@ namespace ps2_backend
             }
             return paths;
         }
+        t_json backup_inventory(const t_backup_files& files)
+        {
+            const auto digests = digest_regular_files(backup_paths(files));
+            t_json records = t_json::object();
+            std::size_t index = 0;
+            for (const auto& [name, path] : files)
+            {
+                (void)path;
+                const auto& digest = digests.at(index++);
+                records[name] = {{"size", digest.size}, {"sha256", digest.sha256}};
+            }
+            return {{"schema", "ee-recovery-ir-backup-v1"}, {"files", records}};
+        }
+
+        void require_backup_destination(const std::filesystem::path& source,
+            const std::filesystem::path& destination)
+        {
+            ordinary_directory(destination.parent_path());
+            require(!present(destination), "IR backup destination must be fresh");
+            const auto relative = destination.parent_path().lexically_relative(source);
+            require(relative.empty() || *relative.begin() == "..",
+                "IR backup destination must be outside the source");
+        }
+
+        void copy_backup_files(const std::filesystem::path& source,
+            const std::filesystem::path& destination, const t_backup_files& files)
+        {
+            for (const auto& [name, path] : files)
+            {
+                (void)name;
+                ordinary_file(path);
+                const auto output = destination / path.lexically_relative(source);
+                std::filesystem::create_directories(output.parent_path());
+                ordinary_directory(output.parent_path());
+                require(!present(output) && std::filesystem::copy_file(path, output),
+                    "IR backup copy failed");
+                ordinary_file(output);
+            }
+        }
     }
 
     t_json plan_ir_backup(const std::filesystem::path& raw)
@@ -1168,18 +1212,10 @@ namespace ps2_backend
         const auto receipt = root / "backup-inventory.json";
         require(!present(receipt), "IR backup inventory already exists");
         const auto files = enumerate_backup_files(root);
-        const auto digests = digest_regular_files(backup_paths(files));
-        t_json records = t_json::object();
-        std::size_t index = 0;
-        for (const auto& [name, path] : files)
-        {
-            (void)path;
-            const auto& digest = digests.at(index++);
-            records[name] = {{"size", digest.size}, {"sha256", digest.sha256}};
-        }
+        const auto inventory = backup_inventory(files);
         require(enumerate_backup_files(root) == files && !present(receipt),
             "IR backup inventory changed during planning");
-        return {{"schema", "ee-recovery-ir-backup-v1"}, {"files", records}};
+        return inventory;
     }
 
     t_json verify_ir_backup(const std::filesystem::path& raw)
@@ -1218,6 +1254,84 @@ namespace ps2_backend
         }
         require(enumerate_backup_files(root) == files && digest_regular_file(receipt).sha256 == receipt_hash,
             "IR backup inventory changed during verification");
+        return inventory;
+    }
+
+    t_json create_ir_backup(const std::filesystem::path& raw_source,
+        const std::filesystem::path& raw_destination)
+    {
+        const auto source = std::filesystem::absolute(raw_source).lexically_normal();
+        const auto destination = std::filesystem::absolute(raw_destination).lexically_normal();
+        ordinary_directory(source);
+        require_backup_destination(source, destination);
+        const auto source_receipt = source / "backup-inventory.json";
+        require(!present(source_receipt), "source already has an IR backup inventory");
+        const auto files = enumerate_backup_files(source, true);
+        require(!files.empty(), "no recovery files in displaced tree");
+        require(std::any_of(files.begin(), files.end(), [](const auto& entry)
+        {
+            return entry.second.extension() == ".ll";
+        }), "no IR modules in displaced tree");
+        const auto inventory = backup_inventory(files);
+        require(std::filesystem::create_directory(destination), "IR backup destination appeared");
+        try
+        {
+            ordinary_directory(destination);
+            copy_backup_files(source, destination, files);
+            require(plan_ir_backup(destination) == inventory, "copied IR backup differs");
+            require(enumerate_backup_files(source, true) == files &&
+                backup_inventory(files) == inventory && !present(source_receipt),
+                "displaced IR backup source changed during copy");
+            const auto receipt = destination / "backup-inventory.json";
+            require(!present(receipt), "IR backup receipt appeared");
+            std::ofstream stream(receipt, std::ios::binary);
+            stream << inventory.dump(2) << '\n';
+            stream.close();
+            require(static_cast<bool>(stream), "IR backup receipt write failed");
+            require(verify_ir_backup(destination) == inventory, "created IR backup differs");
+        }
+        catch (...)
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(destination, ignored);
+            throw;
+        }
+        return inventory;
+    }
+
+    t_json stage_ir_backup(const std::filesystem::path& raw_source,
+        const std::filesystem::path& raw_destination)
+    {
+        const auto source = std::filesystem::absolute(raw_source).lexically_normal();
+        const auto destination = std::filesystem::absolute(raw_destination).lexically_normal();
+        ordinary_directory(source);
+        require_backup_destination(source, destination);
+        const auto source_receipt = source / "backup-inventory.json";
+        const auto receipt_hash = digest_regular_file(source_receipt).sha256;
+        const auto inventory = verify_ir_backup(source);
+        const auto files = enumerate_backup_files(source);
+        require(std::filesystem::create_directory(destination), "IR backup destination appeared");
+        try
+        {
+            ordinary_directory(destination);
+            copy_backup_files(source, destination, files);
+            require(plan_ir_backup(destination).at("files") == inventory.at("files"),
+                "staged IR backup differs");
+            require(verify_ir_backup(source) == inventory &&
+                digest_regular_file(source_receipt).sha256 == receipt_hash,
+                "IR backup source changed during staging");
+            const auto receipt = destination / "backup-inventory.json";
+            require(!present(receipt) && std::filesystem::copy_file(source_receipt, receipt),
+                "IR backup receipt copy failed");
+            require(digest_regular_file(receipt).sha256 == receipt_hash &&
+                verify_ir_backup(destination) == inventory, "staged IR backup receipt differs");
+        }
+        catch (...)
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(destination, ignored);
+            throw;
+        }
         return inventory;
     }
 

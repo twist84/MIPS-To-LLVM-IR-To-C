@@ -72,6 +72,7 @@ namespace
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
             "       ps2_backend_cli plan-ir-backup|verify-ir-backup DIRECTORY\n"
+            "       ps2_backend_cli create-ir-backup|stage-ir-backup SOURCE FRESH_DIRECTORY\n"
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
             "       ps2_backend_cli verify-matched GENERATION\n"
             "       ps2_backend_cli source-fingerprints ELF RECOMP SOURCE TOOLS CERTIFICATES\n"
@@ -98,6 +99,7 @@ namespace
               ((command == "projection" || command == "normalize" || command == "catalogue-preview") && argc >= 4) ||
               ((command == "catalogue" || command == "launcher-catalogue") && argc == 4) ||
               ((command == "plan-ir-backup" || command == "verify-ir-backup") && argc == 3) ||
+              ((command == "create-ir-backup" || command == "stage-ir-backup") && argc == 4) ||
               (command == "verify-inventory" && argc == 4) ||
               (command == "verify-matched" && argc == 3) ||
               (command == "source-fingerprints" && argc == 7) ||
@@ -118,6 +120,14 @@ namespace
         }
         try
         {
+            if (command == "create-ir-backup" || command == "stage-ir-backup")
+            {
+                const auto inventory = command == "create-ir-backup" ?
+                    ps2_backend::create_ir_backup(argv[2], argv[3]) :
+                    ps2_backend::stage_ir_backup(argv[2], argv[3]);
+                std::cout << inventory.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "plan-ir-backup" || command == "verify-ir-backup")
             {
                 const auto inventory = command == "plan-ir-backup" ?

@@ -2001,3 +2001,11 @@ restore the archive. Legacy archive handling is not yet replaced.
 stdout for an already isolated IR-only tree with no existing receipt.
 Save the output outside the input directory; no cache files are changed.
 See the refactor roadmap for archive-ingestion limitations.
+
+`create-ir-backup SOURCE FRESH_DIRECTORY` copies recovery files from a
+quiescent displaced legacy tree, generates and checks a matching inventory,
+and preserves all original bytes. `stage-ir-backup SOURCE FRESH_DIRECTORY`
+copies an unpacked verified backup, including its original receipt, into a
+fresh directory and verifies both trees. Both require an ordinary existing
+parent outside the source. These are isolated maintenance operations;
+they do not extract compressed archives or activate/restore a cache.

@@ -75,3 +75,30 @@ textual 7-Zip listing alone is not sufficient to establish safe extraction
 paths, reparse/link behavior or resource bounds; retain compressed archive
 handling as a separate design step. No new dependency, extraction or
 restoration in this commit. Combined CI pending.
+
+## R1.3 — non-destructive creation and staging
+
+R1.1/R1.2 passed all 15 BACKEND jobs at d060242
+([47857407636](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47857407636)).
+The C++23 CLI now provides:
+
+- `create-ir-backup SOURCE FRESH_DIRECTORY`: copy only legacy recovery
+  files from an already displaced, quiescent tree, require at least one
+  LLVM IR module, verify the copy and publish a matching inventory. Keep
+  all native objects, libraries and diagnostics in the original tree.
+- `stage-ir-backup SOURCE FRESH_DIRECTORY`: verify a complete unpacked
+  backup, copy its exact allowlisted files and inventory, and verify
+  source and destination again. Preserve original receipt bytes.
+
+Both require an ordinary, existing destination parent outside the source
+and a fresh output directory; refuse redirects, existing outputs and
+unexpected files in verified backups. Source and selected payload hashes
+are compared before and after copying. No existing path is overwritten,
+and the operation removes only its own fresh staging directory on error.
+Run in a trusted, quiescent workspace, not concurrently with cache
+publication or hostile filesystem changes. No archive extraction, atomic
+active-cache publication, automatic restore or native admission is implied.
+Unlike the historical Python partition, these operations deliberately
+retain all source files and never move displaced native objects. This
+costs additional disk space but does not risk existing recovery evidence.
+The legacy 7-Zip archive path remains explicit and unchanged. CI pending.
