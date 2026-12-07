@@ -242,3 +242,27 @@ whole-cache snapshot assertion. Move it after that assertion; keep the
 original immutability comparison intact and assert every original path
 has the original digest, with additions restricted to profile-1. No
 production changes or weakened admission checks. Corrected CI pending.
+
+## R2.2 — configuration-aware native maintenance
+
+`prepare-disc-config WORKSPACE DISC BUILD CONFIG SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS [mode]`
+uses the same native build-selection rules as run-disc-config and the
+same maintenance policy dispatch as prepare-disc. Resolve BUILD relative
+to WORKSPACE, select single/multi-config recompiler from CMakeCache.txt,
+and authenticate the recompiler. Unlike replay, no runner is needed.
+The existing explicit executable interface remains unchanged; no new cache
+identity, implicit recovery, or guest execution. Fixtures compare warm
+selection and full-cache immutability with the explicit interface, use an
+isolated multi-config recompiler-only build, and reject bad configuration
+and missing build paths. CI required.
+
+Caller audit: build_sdbz_all_native.bat and probe_sdbz_all_native.bat use
+prepare_runtime_cache.py and the historical llvmlite library and ISO/ROM0
+probe. trace_sdbz_vblank.bat also uses that cache, and run_ps2_game.bat
+retains its explicit historical overwrite/recovery workflow. Do not
+redirect these callers to a different native SDK identity or alter their
+historical probe semantics. run_ps2_game_cpp23.bat already delegates typed
+replay to the native CLI, and matched neutral/Cross has a native path.
+run_known_replays.py retains historical archive/trace comparison and
+llvmlite semantics; refresh_known_ir.py permits intentional lowering-source
+changes and is not equivalent to native exact reconstruction.

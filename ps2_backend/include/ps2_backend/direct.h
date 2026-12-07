@@ -17,7 +17,9 @@ namespace ps2_backend
     t_json direct_preparation_plan(const std::filesystem::path& workspace, std::string_view tool,
                                   std::span<const std::string> arguments);
 
-    // Shared single/multi-config selection; return recompiler, runner.
+    // Shared single/multi-config selection. Maintenance requires only the recompiler;
+    // execution additionally requires the runner.
+    std::filesystem::path direct_build_recompiler(const t_json& plan);
     std::pair<std::filesystem::path, std::filesystem::path> direct_build_tools(const t_json& plan);
     std::vector<std::string> direct_preparation_invocation(const std::filesystem::path& workspace,
         std::string_view tool, const std::filesystem::path& cli,

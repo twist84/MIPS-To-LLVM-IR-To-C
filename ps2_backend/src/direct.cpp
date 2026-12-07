@@ -1265,7 +1265,7 @@ namespace ps2_backend
             {"iop_catalogue_error", catalogue_error}};
     }
 
-    std::pair<std::filesystem::path, std::filesystem::path> direct_build_tools(const t_json& plan)
+    static std::filesystem::path direct_build_directory(const t_json& plan)
     {
         auto build = from_text(json_text(plan.at("build")));
         const auto& configuration = json_text(plan.at("configuration"));
@@ -1299,17 +1299,31 @@ namespace ps2_backend
                 throw std::runtime_error("cannot read Direct build configuration");
             }
         }
+        return build;
+    }
+
+    static std::filesystem::path direct_build_executable(const std::filesystem::path& build,
+        std::string_view name)
+    {
+        auto executable = build / name;
 #ifdef _WIN32
-        constexpr const char* recomp_name = "ee_recomp.exe";
-        constexpr const char* runner_name = "ee_game_runner.exe";
-#else
-        constexpr const char* recomp_name = "ee_recomp";
-        constexpr const char* runner_name = "ee_game_runner";
+        executable += ".exe";
 #endif
-        const auto recomp = std::filesystem::canonical(build / recomp_name);
-        const auto runner = std::filesystem::canonical(build / runner_name);
-        (void)digest_regular_file(recomp);
-        (void)digest_regular_file(runner);
+        executable = std::filesystem::canonical(executable);
+        (void)digest_regular_file(executable);
+        return executable;
+    }
+
+    std::filesystem::path direct_build_recompiler(const t_json& plan)
+    {
+        return direct_build_executable(direct_build_directory(plan), "ee_recomp");
+    }
+
+    std::pair<std::filesystem::path, std::filesystem::path> direct_build_tools(const t_json& plan)
+    {
+        const auto build = direct_build_directory(plan);
+        const auto recomp = direct_build_executable(build, "ee_recomp");
+        const auto runner = direct_build_executable(build, "ee_game_runner");
         return {recomp, runner};
     }
 

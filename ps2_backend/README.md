@@ -2043,3 +2043,10 @@ generation from verified IR), or `recover` (explicit existing recovery
 policy). This uses the same locked preparation engine as the launcher;
 no warm admission is deferred. The legacy overwrite/changed-source
 refresh operation is not supported by these modes.
+
+For a CMake build directory instead of an explicit recompiler executable,
+use `prepare-disc-config WORKSPACE DISC BUILD CONFIG SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS [mode]`.
+The native selector resolves BUILD relative to WORKSPACE, selects the
+single/multi-config recompiler, and shares the exact prepare-disc mode
+handling. No guest runner is required or launched. This does not migrate
+historical llvmlite caches or permit changed-source IR replacement.

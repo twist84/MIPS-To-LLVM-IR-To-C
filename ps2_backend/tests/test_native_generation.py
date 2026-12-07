@@ -2124,6 +2124,36 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
             assert not maintenance["runtime_launch_allowed"]
         assert before == {path.relative_to(work).as_posix(): digest(path)
                           for path in work.rglob("*") if path.is_file()}
+        # The configuration-aware maintenance adapter uses the same locked
+        # engine and does not need an EE runner. Exercise the actual single-
+        # config build and an isolated multi-config recompiler-only layout.
+        maintenance_config = [cli, "prepare-disc-config", root, disc, recomp.parent,
+                              "Release", source, tools, compiler, 0, 2, 120000]
+        configured = json.loads(run([*maintenance_config, "reuse"]))
+        assert configured["selection"] == warm["selection"]
+        assert configured["ir_hit"] and configured["generation_hit"]
+        assert not configured["runtime_launch_allowed"]
+        isolated = root / "Recompiler only"
+        (isolated / "Release").mkdir(parents=True)
+        (isolated / "CMakeCache.txt").write_text(
+            "CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n", encoding="ascii")
+        shutil.copyfile(recomp, isolated / "Release" / recomp.name)
+        # Preserve executable permissions on POSIX, though warm reuse must
+        # not execute the recompiler.
+        shutil.copymode(recomp, isolated / "Release" / recomp.name)
+        alternate = list(maintenance_config)
+        alternate[4] = isolated.relative_to(root)
+        assert not (isolated / "Release" / runner.name).exists()
+        configured = json.loads(run([*alternate, "reuse"]))
+        assert configured["selection"] == warm["selection"]
+        assert not configured["runtime_launch_allowed"]
+        for index, invalid in ((4, root / "missing build"), (5, "../wrong")):
+            rejected = list(maintenance_config)
+            rejected[index] = invalid
+            denied = subprocess.run([str(x) for x in [*rejected, "reuse"]], capture_output=True)
+            assert denied.returncode != 0 and not denied.stdout, denied
+        assert before == {path.relative_to(work).as_posix(): digest(path)
+                          for path in work.rglob("*") if path.is_file()}
         missing_profile = list(args)
         missing_profile[8] = 1
         denied = subprocess.run([str(x) for x in [*missing_profile, "reuse"]], capture_output=True)

@@ -49,6 +49,16 @@ namespace
     }
 
     template <typename Char>
+    ps2_backend::t_json build_selection(const std::filesystem::path& workspace,
+        const Char* build_arg, const Char* config_arg)
+    {
+        const auto build = std::filesystem::absolute(workspace / build_arg).lexically_normal();
+        const auto build_text = build.u8string();
+        return {{"build", std::string(build_text.begin(), build_text.end())},
+            {"configuration", argument_text(config_arg)}};
+    }
+
+    template <typename Char>
     int run(int argc, Char** argv)
     {
         try
@@ -256,13 +266,8 @@ namespace
                 // runner digest. Dispatch the same typed replay entry point
                 // in-process; no shell, Python or second supervisor.
                 const auto workspace = std::filesystem::canonical(argv[2]);
-                const auto build = std::filesystem::absolute(workspace / argv[4]).lexically_normal();
-                const auto build_text = build.u8string();
-                const auto config_text = std::filesystem::path(argv[5]).u8string();
-                const ps2_backend::t_json selection{
-                    {"build", std::string(build_text.begin(), build_text.end())},
-                    {"configuration", std::string(config_text.begin(), config_text.end())}};
-                const auto [recompiler, runner] = ps2_backend::direct_build_tools(selection);
+                const auto [recompiler, runner] = ps2_backend::direct_build_tools(
+                    build_selection(workspace, argv[4], argv[5]));
                 const auto runner_hash = ps2_backend::digest_regular_file(runner).sha256;
                 const std::vector<std::filesystem::path> arguments{
                     argv[0], command == "run-disc-config-stream" ?
@@ -653,9 +658,13 @@ namespace
                 std::cout << response.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if (command == "prepare-disc" && (argc == 11 || argc == 12))
+            if ((command == "prepare-disc" && (argc == 11 || argc == 12)) ||
+                (command == "prepare-disc-config" && (argc == 12 || argc == 13)))
             {
-                const auto mode = argc == 12 ? argument_text(argv[11]) : std::string("prepare");
+                const bool configured = command == "prepare-disc-config";
+                const int offset = configured ? 1 : 0;
+                const auto mode = argc == 12 + offset ?
+                    argument_text(argv[11 + offset]) : std::string("prepare");
                 const bool existing = mode == "existing" || mode == "reuse" || mode == "relink";
                 const bool recover = mode == "recover";
                 if (mode != "prepare" && !existing && !recover)
@@ -665,10 +674,15 @@ namespace
                 // The existing locked preparation engine owns every source,
                 // profile, generation and recovery decision. Never defer
                 // authentication in a standalone maintenance operation.
-                std::cout << ps2_backend::prepare_disc_generation(argv[2], argv[3], argv[4],
-                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
-                    parse_number(argv[8], 5), parse_number(argv[9], 64),
-                    parse_number(argv[10], 86400000u), false, existing || recover, recover,
+                const auto workspace = configured ? std::filesystem::canonical(argv[2]) :
+                    std::filesystem::path(argv[2]);
+                const auto recompiler = configured ? ps2_backend::direct_build_recompiler(
+                    build_selection(workspace, argv[4], argv[5])) : std::filesystem::path(argv[4]);
+                std::cout << ps2_backend::prepare_disc_generation(workspace, argv[3], recompiler,
+                    argv[5 + offset], argv[6 + offset], argv[7 + offset],
+                    std::filesystem::canonical(argv[0]),
+                    parse_number(argv[8 + offset], 5), parse_number(argv[9 + offset], 64),
+                    parse_number(argv[10 + offset], 86400000u), false, existing || recover, recover,
                     mode == "relink", mode == "reuse", false).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
@@ -860,6 +874,7 @@ namespace
                 "       ps2_backend_llvm_cli run-direct-game|run-direct-boot WORKSPACE RECOMP SOURCE TOOLS COMPILER RUNNER SHA SESSION [OPTIONS...]\n"
                 "       ps2_backend_llvm_cli run-direct-game-stream|run-direct-boot-stream (same arguments; live output and guest exit status)\n"
                 "       ps2_backend_llvm_cli prepare-disc WORKSPACE DISC RECOMP SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS [prepare|existing|reuse|relink|recover]\n"
+                "       ps2_backend_llvm_cli prepare-disc-config WORKSPACE DISC BUILD CONFIG SOURCE TOOLS COMPILER PROFILE WORKERS TIMEOUT_MS [prepare|existing|reuse|relink|recover]\n"
                 "       ps2_backend_llvm_cli prepare-generation ELF META RECOMP SOURCE TOOLS COMPILER FRESH_DIRECTORY PROFILE WORKERS\n"
                 "       ps2_backend_llvm_cli activate-generation ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE GENERATION SHA256\n"
                 "       ps2_backend_llvm_cli check-active ELF META RECOMP SOURCE TOOLS COMPILER CACHE PROFILE\n"

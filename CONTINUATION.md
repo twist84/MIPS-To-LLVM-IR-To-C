@@ -28,3 +28,8 @@ remaining failures, then audit remaining maintenance callers. Intentional loweri
 remain unsupported; never overwrite canonical IR or silently substitute
 a recovery. No user cache changes, submodule changes or merge without
 approval. Preserve Python provenance inputs and independent references.
+
+R2.2 first increment: configuration-aware prepare-disc-config shares the
+native build selector and prepare-disc policy path, with no runner
+requirement. See roadmap for remaining caller audit and legacy boundaries.
+Combined CI required; do not remove historical callers or provenance inputs.
