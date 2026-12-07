@@ -198,3 +198,13 @@ Call sites and lock acquisition order stay in native_activation.cpp. The
 new translation unit is part of ps2_backend_llvm; no installed headers,
 public API, guest behaviour, dependencies or test expectations change.
 BACKEND validation required.
+
+## C1.9h — Separate discovery protocol and authenticated state
+
+Move the non-template cache-miss protocol, journal and retained lift helpers,
+artifact guards, initial ownership/journal authentication and staged AOT miss
+helper into private native_session_discovery.h/.cpp. The two ordinary miss
+helpers that use the caller's synchronous validator remain in activation;
+no type erasure or new callback lifetime is introduced. Keep both lock
+ownership and all poll call sites in the supervisor. Add the new TU to
+ps2_backend_llvm. No public header or schema changes. BACKEND required.
