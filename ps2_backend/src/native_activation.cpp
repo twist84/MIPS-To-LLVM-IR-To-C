@@ -347,6 +347,98 @@ namespace ps2_backend
             original_journal = journal;
         }
 
+        struct s_aot_miss_response
+        {
+            std::string response;
+            unsigned added;
+        };
+
+        // Both generation locks are held by the session supervisor.
+        s_aot_miss_response stage_session_aot_miss(
+            const std::filesystem::path& executable_elf, const std::filesystem::path& metadata,
+            const std::filesystem::path& recompiler, const std::filesystem::path& source,
+            const std::filesystem::path& tools, const std::filesystem::path& compiler,
+            const std::filesystem::path& emitter, const std::filesystem::path& cache,
+            const std::filesystem::path& dest, unsigned profile, unsigned workers,
+            const std::string& elf_hash, unsigned sequence, const s_cache_miss_request& miss_request,
+            unsigned table_limit, unsigned miss_budget, unsigned expanded_functions, bool stream_output,
+            std::optional<c_sibling_tables>& sibling_tables, std::vector<s_replacement_prefix>& chain)
+        {
+            const auto& address = miss_request.address;
+            const auto pc = miss_request.pc;
+            const auto stage = dest / ("miss-" + std::to_string(sequence));
+            const auto* previous = chain.empty() ? nullptr : &chain.back();
+            const auto available = std::min(table_limit, miss_budget - expanded_functions - 1);
+            std::vector<std::uint32_t> siblings;
+            if (available != 0)
+            {
+                if (!sibling_tables)
+                {
+                    require(digest_regular_file(executable_elf).sha256 == elf_hash,
+                        "ELF changed before sibling index");
+                    sibling_tables.emplace(read_elf_bytes(executable_elf));
+                    require(digest_regular_file(executable_elf).sha256 == elf_hash,
+                        "ELF changed while indexing siblings");
+                }
+                siblings = sibling_tables->guarded(pc, available);
+                if (siblings.empty())
+                {
+                    siblings = sibling_tables->pointers(pc, available);
+                }
+            }
+            if (stream_output)
+            {
+                std::cout << "Native backend: Guest paused for AOT miss " << address
+                    << ", request " << sequence << "; staging lift" << std::endl;
+            }
+            const auto miss = stage_live_miss(executable_elf, metadata, recompiler, source,
+                tools, stage, pc, previous == nullptr ? nullptr : &previous->ir, siblings);
+            const auto added = json_array(miss.at("new_modules")).size();
+            require(added > 0 && added <= miss_budget - expanded_functions,
+                "cache miss batch exceeded remaining function budget");
+            const auto stage_hash = digest_regular_file(stage / "staged-miss.json").sha256;
+            const auto replacement_dir = dest / ("replacement-" + std::to_string(sequence));
+            auto replacement = link_staged_miss_locked(executable_elf, metadata, recompiler,
+                source, tools, compiler, emitter, cache, profile, stage, stage_hash,
+                replacement_dir, workers, previous, stream_output);
+            const auto replacement_hash = digest_regular_file(replacement_dir / "replacement.json").sha256;
+            const auto next_library = replacement_dir / from_utf8(json_text(replacement.at("library")));
+            verify_digest(next_library, replacement.at("library_sha256"), replacement.at("library_size"));
+            auto response = utf8(next_library);
+            require(response.find_first_of("\r\n") == response.npos, "invalid replacement response path");
+            s_live_prefix prefix;
+            prefix.metadata = stage / "merged-metadata.json";
+            prefix.inputs = miss.at("base");
+            prefix.inputs["metadata_sha256"] = miss.at("merged_metadata_sha256");
+            prefix.inputs["map_sha256"] = miss.at("merged_map_sha256");
+            prefix.inputs["ir_hashes"] = miss.at("ir_hashes");
+            if (previous != nullptr)
+            {
+                prefix.paths = previous->ir.paths;
+            }
+            else
+            {
+                for (const auto& [name, hash] : json_object(miss.at("base").at("ir_hashes")))
+                {
+                    (void)hash;
+                    prefix.paths.emplace(name, std::filesystem::absolute(metadata).lexically_normal().parent_path() / from_utf8(name));
+                }
+            }
+            for (const auto& row : json_array(miss.at("new_modules")))
+            {
+                const auto module = stage / from_utf8(json_text(row.at("module")));
+                require(prefix.paths.emplace(utf8(module.filename()), module).second,
+                    "replacement path collides");
+            }
+            // Use the original shared-source identity, not the
+            // synthetic cumulative map as the provenance anchor.
+            const auto baseline = verify_shared_source(executable_elf, metadata,
+                translation_sources(executable_elf, recompiler, source, tools, false));
+            (void)verify_live_prefix(prefix, baseline);
+            chain.push_back({std::move(prefix), replacement_dir, std::move(replacement), replacement_hash});
+            return {std::move(response), static_cast<unsigned>(added)};
+        }
+
         t_json validate_replacement_chain(const std::vector<s_replacement_prefix>& chain,
             const std::filesystem::path& executable_elf, const std::filesystem::path& metadata,
             const std::filesystem::path& recompiler, const std::filesystem::path& source,
@@ -1336,9 +1428,6 @@ namespace ps2_backend
         require(digest_regular_file(executable).sha256 == runner_sha256 &&
             digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")),
             "launch artifacts changed");
-        t_json replacement = nullptr;
-        std::filesystem::path replacement_dir;
-        std::string replacement_hash;
         std::vector<s_replacement_prefix> chain;
         unsigned sequence = 1;
         unsigned responses = 0;
@@ -1502,78 +1591,13 @@ namespace ps2_backend
                 }
                 else if (expanded_functions < miss_budget)
                 {
-                    const auto stage = dest / ("miss-" + std::to_string(sequence));
-                    const auto* previous = chain.empty() ? nullptr : &chain.back();
-                    const auto available = std::min(table_limit, miss_budget - expanded_functions - 1);
-                    std::vector<std::uint32_t> siblings;
-                    if (available != 0)
-                    {
-                        if (!sibling_tables)
-                        {
-                            require(digest_regular_file(executable_elf).sha256 == elf_hash,
-                                "ELF changed before sibling index");
-                            sibling_tables.emplace(read_elf_bytes(executable_elf));
-                            require(digest_regular_file(executable_elf).sha256 == elf_hash,
-                                "ELF changed while indexing siblings");
-                        }
-                        siblings = sibling_tables->guarded(pc, available);
-                        if (siblings.empty())
-                        {
-                            siblings = sibling_tables->pointers(pc, available);
-                        }
-                    }
-                    if (stream_output)
-                    {
-                        std::cout << "Native backend: Guest paused for AOT miss " << address
-                            << ", request " << sequence << "; staging lift" << std::endl;
-                    }
-                    const auto miss = stage_live_miss(executable_elf, metadata, recompiler, source,
-                        tools, stage, pc, previous == nullptr ? nullptr : &previous->ir, siblings);
-                    const auto added = json_array(miss.at("new_modules")).size();
-                    require(added > 0 && added <= miss_budget - expanded_functions,
-                        "cache miss batch exceeded remaining function budget");
-                    const auto stage_hash = digest_regular_file(stage / "staged-miss.json").sha256;
-                    replacement_dir = dest / ("replacement-" + std::to_string(sequence));
-                    replacement = link_staged_miss_locked(executable_elf, metadata, recompiler,
-                        source, tools, compiler, emitter, cache, profile, stage, stage_hash,
-                        replacement_dir, workers, previous, stream_output);
-                    replacement_hash = digest_regular_file(replacement_dir / "replacement.json").sha256;
-                    const auto next_library = replacement_dir / from_utf8(json_text(replacement.at("library")));
-                    verify_digest(next_library, replacement.at("library_sha256"), replacement.at("library_size"));
-                    response = utf8(next_library);
-                    require(response.find_first_of("\r\n") == response.npos, "invalid replacement response path");
-                    s_live_prefix prefix;
-                    prefix.metadata = stage / "merged-metadata.json";
-                    prefix.inputs = miss.at("base");
-                    prefix.inputs["metadata_sha256"] = miss.at("merged_metadata_sha256");
-                    prefix.inputs["map_sha256"] = miss.at("merged_map_sha256");
-                    prefix.inputs["ir_hashes"] = miss.at("ir_hashes");
-                    if (previous != nullptr)
-                    {
-                        prefix.paths = previous->ir.paths;
-                    }
-                    else
-                    {
-                        for (const auto& [name, hash] : json_object(miss.at("base").at("ir_hashes")))
-                        {
-                            (void)hash;
-                            prefix.paths.emplace(name, std::filesystem::absolute(metadata).lexically_normal().parent_path() / from_utf8(name));
-                        }
-                    }
-                    for (const auto& row : json_array(miss.at("new_modules")))
-                    {
-                        const auto module = stage / from_utf8(json_text(row.at("module")));
-                        require(prefix.paths.emplace(utf8(module.filename()), module).second,
-                            "replacement path collides");
-                    }
-                    // Use the original shared-source identity, not the
-                    // synthetic cumulative map as the provenance anchor.
-                    const auto baseline = verify_shared_source(executable_elf, metadata,
-                        translation_sources(executable_elf, recompiler, source, tools, false));
-                    (void)verify_live_prefix(prefix, baseline);
-                    chain.push_back({std::move(prefix), replacement_dir, replacement, replacement_hash});
+                    auto staged = stage_session_aot_miss(executable_elf, metadata, recompiler, source,
+                        tools, compiler, emitter, cache, dest, profile, workers, elf_hash, sequence,
+                        *miss_request, table_limit, miss_budget, expanded_functions, stream_output,
+                        sibling_tables, chain);
+                    response = std::move(staged.response);
                     ++responses;
-                    expanded_functions += static_cast<unsigned>(added);
+                    expanded_functions += staged.added;
                 }
                 else
                 {
@@ -1761,7 +1785,8 @@ namespace ps2_backend
             {"live_groups", live_groups ? t_json{{"status", live_status}, {"plan_sha256", group_plan_hash},
                 {"acknowledgements", live_acks}, {"active_mask", live_mask ? t_json(*live_mask) : t_json(nullptr)}} :
                 t_json(nullptr)},
-            {"expansion_budget_reached", budget_reached}, {"replacement", replacement},
+            {"expansion_budget_reached", budget_reached},
+            {"replacement", chain.empty() ? t_json(nullptr) : chain.back().receipt},
             {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? ram_patch : patch},
             {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},
             {"orc_bridge_sha256", effective_bridge.empty() ? t_json(nullptr) : t_json(effective_bridge_hash)},
@@ -1769,7 +1794,7 @@ namespace ps2_backend
                 {"hit", stage_cache_hit}} : t_json(nullptr)},
             {"raw_lift_cache", t_json{{"hits", raw_cache.hits}, {"misses", raw_cache.misses}}},
             {"orc_object_cache", (orc_bridge || unpatched_orc) ? t_json(utf8(object_cache)) : t_json(nullptr)},
-            {"replacement_sha256", replacement.is_null() ? t_json(nullptr) : t_json(replacement_hash)},
+            {"replacement_sha256", chain.empty() ? t_json(nullptr) : t_json(chain.back().receipt_sha256)},
             {"runtime_launch_allowed", false}};
         if (direct_plan)
         {

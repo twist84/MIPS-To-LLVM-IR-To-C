@@ -131,3 +131,14 @@ original staging/cleanup and Windows/Linux rename semantics; the caller
 still owns both locks and acknowledgement ordering. The poll callback
 retains the ordinary/AOT compilation branches. No new public interface,
 cache schema or test expectations. BACKEND validation required.
+
+## C1.9b — Separate staged AOT miss handling
+
+Extract sibling lookup, bounded miss staging, replacement linking and
+cumulative prefix authentication into a private helper. The poll callback
+keeps request ordering, budget decisions, response publication and counters.
+Use the existing ordered replacement chain as the sole retained receipt
+and digest source; the final session receipt still contains the latest
+replacement or null when no replacement was admitted. Preserve lock ownership,
+provenance anchors, output and all existing refusal conditions. BACKEND
+validation required; do not claim retail qualification.
