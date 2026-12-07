@@ -1794,3 +1794,31 @@ or above that size for checkpoint attempts; smaller files are fully hashed
 against the same expected digest in both arms, never trusted by size. The
 report includes threshold, candidate file and byte counts. This parameter
 is diagnostic only; production policy and proof schema remain unchanged.
+
+## V3.7 outcome — deferred for production
+
+Retail canonical IR inventory (15,926 files, 957,280,489 bytes), normal
+non-elevated Windows CMD, same SHA-256 results in each arm:
+
+| Experiment | Full hash (ms) | Cold (ms) | Warm (ms) | Warm reused |
+| --- | ---: | ---: | ---: | ---: |
+| All files, 61abf39 | 10736 | 27787 | 27664 | 15926 |
+| 1 MiB minimum, a2e281d | 10331 | 10464 | 10436 | 47 |
+
+The selective arm covered 62,223,745 bytes (6.50%); remaining 15,879
+files were fully hashed. Warm selective is 105 ms (1.02%) slower than its
+own full baseline. These single-run measurements do not establish any
+selective improvement, and exclude persistent proof costs. All-file reuse
+was 2.577x as slow as full hashing. Actual NTFS V3 reuse works through the
+GUID root attribute handle without elevation, but is not justified as
+a production optimization for this inventory. Retain parallel full SHA-256.
+Keep PS2_CPP23_INCREMENTAL_VALIDATION unset for normal sessions. The
+experimental opt-in and read-only diagnostics remain available; do not
+extend this experiment, benchmark persistent proof, or select a production
+threshold absent new evidence and explicit scope approval. a2e281d passed
+all 15 BACKEND jobs (47824915926).
+
+Resume the outstanding B10 Hybrid JIT/live group retail acceptance using
+the previously V6-qualified recovered host, without rebuilding/recovering
+solely for the deferred V3 pilot. Native default switch and merge remain
+subject to explicit approval.
