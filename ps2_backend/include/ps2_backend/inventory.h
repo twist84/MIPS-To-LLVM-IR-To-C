@@ -123,7 +123,11 @@ namespace ps2_backend
         ~c_incremental_inventory();
         c_incremental_inventory(const c_incremental_inventory&) = delete;
         c_incremental_inventory& operator=(const c_incremental_inventory&) = delete;
-        s_inventory_verification verify(const std::vector<s_expected_file>& files);
+        // Optional size policy controls whether to attempt USN observation,
+        // never whether to authenticate content. Zero retains the existing
+        // all-files pilot. A bypassed file is fully SHA-256 verified.
+        s_inventory_verification verify(const std::vector<s_expected_file>& files,
+            std::uint64_t minimum_checkpoint_bytes = 0);
         s_incremental_counts counts() const;
         bool publish();
 

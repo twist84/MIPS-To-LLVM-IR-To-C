@@ -1784,3 +1784,13 @@ not only the largest file. Successful single-file retail observation uses
 GUID root attributes (USN V3), now preferred; other read-only acquisition
 methods remain fallbacks. Persistent proof costs and end-to-end startup/
 closing latency require separate retail measurement.
+
+Retail canonical IR measurement at 61abf39: 15,926 files, 957,280,489
+bytes; full hash 10,736 ms, cold checkpoint 27,787 ms, warm reuse 27,664
+ms (all files reused). The all-file pilot is slower on this workload and
+should remain disabled for normal retail use. Optional diagnostic argument
+`probe-ntfs-inventory DIRECTORY MIN_CHECKPOINT_BYTES` selects only files at
+or above that size for checkpoint attempts; smaller files are fully hashed
+against the same expected digest in both arms, never trusted by size. The
+report includes threshold, candidate file and byte counts. This parameter
+is diagnostic only; production policy and proof schema remain unchanged.

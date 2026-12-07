@@ -424,3 +424,15 @@ using real parallel full and in-memory cold/warm verification on flat IR/
 object inventory; no proof publication or cache activation. Single large
 file timing does not qualify bulk performance or persistent cross-process
 reuse. CI pending. Measure bulk before full retail replay/recovery.
+
+V3.7 bulk retail result at 61abf39 (15/15 BACKEND passed, 47822726494):
+15,926 canonical IR files, 957,280,489 bytes, all 15,926 checkpointed and
+reused in warm arm, no warm hashes. Full/cold/warm 10,736/27,787/27,664 ms.
+Warm is 2.577x slower than full; do not enable all-file pilot for retail.
+Single large-file gain does not generalize. Next focused experiment adds
+optional diagnostic-only size threshold, authenticates all smaller files
+with the normal SHA-256 routine and reports eligible file/byte counts.
+Production calls retain existing opt-in behavior, no threshold selected as
+a default. Compare one representative 1 MiB threshold before considering
+any persistent proof or full gameplay exercise. If no meaningful benefit,
+defer V3 bulk optimization rather than expanding scope. CI pending.

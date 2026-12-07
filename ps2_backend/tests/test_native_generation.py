@@ -1772,6 +1772,16 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
         if sys.platform != "win32":
             assert bulk["warm"]["reused"] == 0 and bulk["warm"]["checkpointed"] == 0
         print("NTFS inventory diagnostic:", bulk, flush=True)
+        assert bulk["minimum_checkpoint_bytes"] == 0
+        assert bulk["candidate_files"] == bulk["files"] and bulk["candidate_bytes"] == bulk["bytes"]
+        # Bypass checkpoint acquisition for all fixture files, but still
+        # verify every digest through the same parallel worker routine.
+        selective = json.loads(run([cli, "probe-ntfs-inventory", retained.parent, str(bulk["bytes"] + 1)]))
+        assert selective["files"] == bulk["files"] and selective["bytes"] == bulk["bytes"]
+        assert selective["candidate_files"] == 0 and selective["candidate_bytes"] == 0
+        for arm in ("cold", "warm"):
+            assert selective[arm] == {"hashed": bulk["files"], "reused": 0, "checkpointed": 0}
+        assert sorted(p.name for p in retained.parent.iterdir()) == inventory_before
         for index in range(2):
             dest = discovery_root / f"p40-orc-{index}"
             command_p40 = [cli, "run-disc-session", discovery_root, discovery_root,

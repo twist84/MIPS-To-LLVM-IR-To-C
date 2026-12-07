@@ -927,7 +927,8 @@ namespace ps2_backend
 
     c_incremental_inventory::~c_incremental_inventory() = default;
 
-    s_inventory_verification c_incremental_inventory::verify(const std::vector<s_expected_file>& files)
+    s_inventory_verification c_incremental_inventory::verify(const std::vector<s_expected_file>& files,
+        std::uint64_t minimum_checkpoint_bytes)
     {
         require(!m_impl->failed, "incremental inventory verification already failed");
         try
@@ -971,7 +972,20 @@ namespace ps2_backend
                     }
                     try
                     {
-                        results[index] = verify_incremental_file(files[index].path, files[index].sha256, prior[index]);
+                        const auto& file = files[index];
+                        if (minimum_checkpoint_bytes != 0 &&
+                            std::filesystem::file_size(file.path) < minimum_checkpoint_bytes)
+                        {
+                            // Size is a performance hint only: authenticate
+                            // every byte and invalidate any prior checkpoint.
+                            auto digest = digest_regular_file(file.path);
+                            require(digest.sha256 == file.sha256, "incremental artifact digest differs");
+                            results[index] = {std::move(digest), {}, false};
+                        }
+                        else
+                        {
+                            results[index] = verify_incremental_file(file.path, file.sha256, prior[index]);
+                        }
                     }
                     catch (...)
                     {

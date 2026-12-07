@@ -78,11 +78,13 @@ namespace
                 }.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if (command == "probe-ntfs-inventory" && argc == 3)
+            if (command == "probe-ntfs-inventory" && (argc == 3 || argc == 4))
             {
                 // Compare the same flat inventory using the actual bounded
                 // parallel verifier. Never load or publish a proof, nor
                 // make a generation admission decision from these hashes.
+                const auto minimum_checkpoint_bytes = argc == 4 ?
+                    parse_number(argv[3], 1024u * 1024u * 1024u) : 0u;
                 const auto root = std::filesystem::absolute(argv[2]).lexically_normal();
                 std::vector<std::filesystem::path> paths;
                 for (const auto& entry : std::filesystem::directory_iterator(root))
@@ -103,17 +105,23 @@ namespace
                 const auto hashed = std::chrono::steady_clock::now();
                 std::vector<ps2_backend::s_expected_file> expected;
                 expected.reserve(paths.size());
-                std::uint64_t bytes{};
+                std::uint64_t bytes{}, candidate_bytes{};
+                std::size_t candidate_files{};
                 for (std::size_t i = 0; i < paths.size(); ++i)
                 {
                     expected.push_back({paths[i], baseline[i].sha256});
                     bytes += baseline[i].size;
+                    if (baseline[i].size >= minimum_checkpoint_bytes)
+                    {
+                        candidate_bytes += baseline[i].size;
+                        ++candidate_files;
+                    }
                 }
                 ps2_backend::c_incremental_inventory inventory({}, std::string(64, '0'));
                 const auto cold_started = std::chrono::steady_clock::now();
-                const auto cold = inventory.verify(expected);
+                const auto cold = inventory.verify(expected, minimum_checkpoint_bytes);
                 const auto checkpointed = std::chrono::steady_clock::now();
-                const auto warm = inventory.verify(expected);
+                const auto warm = inventory.verify(expected, minimum_checkpoint_bytes);
                 const auto finished = std::chrono::steady_clock::now();
                 if (inventory.publish())
                 {
@@ -140,7 +148,9 @@ namespace
                 };
                 std::cout << ps2_backend::t_json{
                     {"schema", "ps2-ntfs-inventory-probe-v1"}, {"files", paths.size()},
-                    {"bytes", bytes}, {"full_hash_ms", ms(hashed - started)},
+                    {"bytes", bytes}, {"minimum_checkpoint_bytes", minimum_checkpoint_bytes},
+                    {"candidate_files", candidate_files}, {"candidate_bytes", candidate_bytes},
+                    {"full_hash_ms", ms(hashed - started)},
                     {"checkpoint_ms", ms(checkpointed - cold_started)},
                     {"warm_check_ms", ms(finished - checkpointed)},
                     {"cold", counts(cold)}, {"warm", counts(warm)}
@@ -816,7 +826,7 @@ namespace
             }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
                 "       ps2_backend_llvm_cli probe-ntfs FILE\n"
-                "       ps2_backend_llvm_cli probe-ntfs-inventory DIRECTORY\n"
+                "       ps2_backend_llvm_cli probe-ntfs-inventory DIRECTORY [MIN_CHECKPOINT_BYTES]\n"
                 "       ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY\n"
                 "       ps2_backend_llvm_cli build-iop-aot CAPTURE IOP_RECOMP COMPILER OUTPUT\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"
