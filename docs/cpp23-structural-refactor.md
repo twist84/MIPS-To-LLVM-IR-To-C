@@ -46,3 +46,17 @@ at the private declaration, all checks, progress messages, cleanup and
 public wrapper lock acquisition order. The activation supervisor calls the
 same helper under its existing locks. No public API, JSON or guest changes.
 C1.2 is queued behind C1.1 CI.
+
+C1.1 accepted: a5d7d16, [BACKEND 47932892528](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47932892528), 15/15 actual jobs passed.
+
+## C1.3 — Isolate executable patch certification
+
+Move the complete patch projection/certification section (including
+file-backed word mapping, guarded tables, immediate/boot/sparse replacement
+eligibility, structural rewrite, trampoline/wrapper and ownership checks)
+into native_patch_certification.cpp. Preserve body tokens and static
+assertions; expose only required private types and functions through
+native_patch_detail.h. Keep patch cache/lowering/linking and execution
+supervision in activation for the next independent split. No changes to
+certificate rules, patch eligibility, receipt or guest ABI. C1.3 requires
+BACKEND validation after C1.2 acceptance.

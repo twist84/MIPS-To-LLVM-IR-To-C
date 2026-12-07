@@ -21,3 +21,10 @@ native_replacement.cpp, with the existing public lock-owning wrapper and
 private locked helper/prefix. No change to append validation, compilation,
 receipt publication, cleanup or lock lifetime. C1.1 CI must finish before
 advancing this commit. C1.2 BACKEND validation required.
+
+C1.1 accepted at a5d7d16, all 15 BACKEND jobs passed (47932892528).
+C1.2 at 0612d04 now in BACKEND 47934844665. C1.3 isolates patch
+projection and certification, guarded tables, wrapper/trampoline and
+structural ownership checks into native_patch_certification.cpp, with a
+source-private native_patch_detail.h. All helper bodies retained; no
+certification policy, guest code or public header change. Queue behind C1.2.
