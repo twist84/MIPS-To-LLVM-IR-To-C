@@ -23,8 +23,9 @@ comparison (run 47866954510): the new maintenance test created profile-1
 before the matched-replay immutability check. Move the profile creation
 and relink test after that original assertion, and verify all prior paths
 remain byte-identical and additions belong solely to profile-1.
-Corrected CI pending. First inspect actual BACKEND jobs and fix any
-remaining failures, then audit remaining maintenance callers. Intentional lowering-source changes in the old refresh script
+Corrected CI accepted: all 15 BACKEND jobs passed at 9365f11
+(47868832432), including both initial-preparation shards. R1.6 and R2.1
+accepted. Continue R2.2 and audit remaining maintenance callers. Intentional lowering-source changes in the old refresh script
 remain unsupported; never overwrite canonical IR or silently substitute
 a recovery. No user cache changes, submodule changes or merge without
 approval. Preserve Python provenance inputs and independent references.
@@ -32,4 +33,4 @@ approval. Preserve Python provenance inputs and independent references.
 R2.2 first increment: configuration-aware prepare-disc-config shares the
 native build selector and prepare-disc policy path, with no runner
 requirement. See roadmap for remaining caller audit and legacy boundaries.
-Combined CI required; do not remove historical callers or provenance inputs.
+R2.2 CI required; do not remove historical callers or provenance inputs.

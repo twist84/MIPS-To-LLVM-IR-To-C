@@ -241,7 +241,9 @@ The new profile-1 creation/relink ran before the existing matched replay
 whole-cache snapshot assertion. Move it after that assertion; keep the
 original immutability comparison intact and assert every original path
 has the original digest, with additions restricted to profile-1. No
-production changes or weakened admission checks. Corrected CI pending.
+production changes or weakened admission checks. All 15 BACKEND jobs
+passed at 9365f11 ([47868832432](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47868832432)),
+including both initial-preparation shards. R1.6 and R2.1 accepted.
 
 ## R2.2 — configuration-aware native maintenance
 
