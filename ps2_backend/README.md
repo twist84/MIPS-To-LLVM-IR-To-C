@@ -2128,3 +2128,13 @@ all three explicit inputs; 256 MiB per-file limit. Malformed recognized
 records and timing rows after the terminal record are refused. This is
 not exact dispatch-window timing, unique rendered FPS, capture validation
 or matched replay admission. Historical ZIP audit remains independent.
+
+`ps2_backend_cli runtime-capture REPORT PROVENANCE LOG RAW_PPM|- DISPLAY_PPM|- [FIRST_DISPATCH LAST_DISPATCH]`
+combines timing evidence with explicit optional canonical P6 RGB8 capture
+receipts. Use - for an omitted image. Require positive dimensions and exact
+RGB payload length; check raw capture dimensions and file_written against
+the stopped report. Display-corrected capture is independent; no assertion
+about raw pixel equivalence or report dimensions. Hash every supplied file
+and recheck the complete set before returning. The timing reader now also
+reports historical aspect transitions, including 21:9 and 32:9. This is a
+runtime-format reader, not a general PPM decoder or archive validator.

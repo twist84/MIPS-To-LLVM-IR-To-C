@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace ps2_backend
 {
@@ -131,11 +132,29 @@ namespace ps2_backend
         constexpr std::string_view timing = "EE timing: ";
         std::optional<s_sample> previous, first, last, terminal;
         std::uint64_t progress_count{};
+        t_json aspects = t_json::array();
+        constexpr std::string_view aspect_prefix = "[gpu] display aspect=";
         for (std::size_t offset = 0; offset < text.size();)
         {
             const auto end = text.find('\n', offset);
             auto line = text.substr(offset, end == text.npos ? text.npos : end - offset);
             offset = end == text.npos ? text.size() : end + 1;
+            // Match historical aspect markers exactly, with optional CRLF.
+            // Ultrawide values emitted by newer runners are retained too.
+            auto aspect_line = line;
+            if (aspect_line.ends_with('\r'))
+            {
+                aspect_line.remove_suffix(1);
+            }
+            if (aspect_line.starts_with(aspect_prefix))
+            {
+                const auto aspect = aspect_line.substr(aspect_prefix.size());
+                if (aspect == "4:3" || aspect == "16:9" || aspect == "native" ||
+                    aspect == "1:1" || aspect == "21:9" || aspect == "32:9")
+                {
+                    aspects.push_back(std::string(aspect));
+                }
+            }
             const auto trim = line.find_last_not_of(" \t\r\v\f");
             line = trim == line.npos ? std::string_view{} : line.substr(0, trim + 1);
             const bool final = line.starts_with(timing);
@@ -177,6 +196,7 @@ namespace ps2_backend
         observation["schema"] = "ps2-runtime-timing-observation-v1";
         observation["log_sha256"] = digest.sha256;
         observation["progress_samples"] = progress_count;
+        observation["aspect_transitions"] = std::move(aspects);
         observation["requested_dispatch_window"] = {first_dispatch, last_dispatch};
         observation["limitations"] = {"observational_only_not_matched_baseline",
             "source_revision_not_binary_authentication", "sampled_window_not_exact_dispatch_boundaries",

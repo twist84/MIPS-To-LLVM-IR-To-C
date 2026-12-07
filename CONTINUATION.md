@@ -101,3 +101,10 @@ record parser and sampled throughput calculation into runtime-timing,
 reusing runtime-observation and exact-byte input evidence. CI pending.
 Next R4.2 PPM/capture accounting and remaining archive/trace/profile audit;
 retain independent Python evidence tools. No retail performance claim.
+
+R4.1 accepted at 128767e (47895149407), all 15 BACKEND jobs passed.
+R4.2 adds runtime-capture: shared timing and canonical P6 RGB8 receipts,
+raw report consistency, optional independent display capture and aspect
+markers (including ultrawide). Python differential/refusal fixtures.
+CI pending. Next R4.3 archive-based runtime observation via the existing
+optional libarchive target, without weakening recovery archive rules.

@@ -20,6 +20,7 @@
 #include "ps2_backend/object_audit.h"
 #include "ps2_backend/runtime_report.h"
 #include "ps2_backend/runtime_timing.h"
+#include "ps2_backend/runtime_capture.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -59,6 +60,7 @@ namespace
             "       ps2_backend_cli stopped-report REPORT MAX_DISPATCHES\n"
             "       ps2_backend_cli runtime-observation REPORT PROVENANCE\n"
             "       ps2_backend_cli runtime-timing REPORT PROVENANCE LOG [FIRST_DISPATCH LAST_DISPATCH]\n"
+            "       ps2_backend_cli runtime-capture REPORT PROVENANCE LOG RAW_PPM|- DISPLAY_PPM|- [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
@@ -124,6 +126,7 @@ namespace
               (command == "binary-accounting" && argc == 4) ||
               ((command == "stopped-report" || command == "runtime-observation") && argc == 4) ||
               (command == "runtime-timing" && (argc == 5 || argc == 7)) ||
+              (command == "runtime-capture" && (argc == 7 || argc == 9)) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
               (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
@@ -292,7 +295,7 @@ namespace
                 std::cout << ps2_backend::read_stopped_runtime_report(argv[2], maximum).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if (command == "runtime-timing")
+            if (command == "runtime-timing" || command == "runtime-capture")
             {
                 const auto parse = [](std::string_view value)
                 {
@@ -304,9 +307,22 @@ namespace
                     }
                     return result;
                 };
-                const auto first = argc == 7 ? parse(utf8_argument(argv[5])) : 35000000u;
-                const auto last = argc == 7 ? parse(utf8_argument(argv[6])) : 39500000u;
-                std::cout << ps2_backend::inspect_runtime_timing(argv[2], argv[3], argv[4], first, last).dump() << '\n';
+                const bool capture = command == "runtime-capture";
+                const int window = capture ? 7 : 5;
+                const auto first = argc > window ? parse(utf8_argument(argv[window])) : 35000000u;
+                const auto last = argc > window ? parse(utf8_argument(argv[window + 1])) : 39500000u;
+                if (capture)
+                {
+                    const auto raw = std::filesystem::path(argv[5]);
+                    const auto display = std::filesystem::path(argv[6]);
+                    std::cout << ps2_backend::inspect_runtime_capture(argv[2], argv[3], argv[4],
+                        raw == "-" ? std::filesystem::path{} : raw,
+                        display == "-" ? std::filesystem::path{} : display, first, last).dump() << '\n';
+                }
+                else
+                {
+                    std::cout << ps2_backend::inspect_runtime_timing(argv[2], argv[3], argv[4], first, last).dump() << '\n';
+                }
                 return std::cout ? 0 : 1;
             }
             if (command == "runtime-observation")

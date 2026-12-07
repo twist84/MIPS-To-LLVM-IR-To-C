@@ -491,3 +491,23 @@ inputs. Independent archive fixture tests sampled boundaries, missing
 windows, CRLF, malformed and mixed-run records, and unchanged input bytes.
 No capture/CRC validation, exact frame measurement, matched admission or
 performance improvement claim. CI pending. R4.2 capture/PPM evidence next.
+
+## R4.2 — runtime capture evidence
+
+R4.1 accepted at 128767e ([47895149407](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47895149407)), all 15 BACKEND jobs passed.
+
+`runtime-capture REPORT PROVENANCE LOG RAW_PPM|- DISPLAY_PPM|- [FIRST_DISPATCH LAST_DISPATCH]`
+reuses timing analysis and the strict report reader. Canonical runtime P6
+RGB8 reader verifies three header lines, positive uint64 dimensions and
+exact binary payload length without multiplication overflow; hash and
+recheck all explicit inputs. The per-file 256 MiB diagnostic bound still
+applies. Raw capture must match gpu_display dimensions and file_written;
+display-corrected capture gets an independent receipt, not an assumed
+pixel or dimension relationship. Optional images use explicit '-' rather
+than silently swallowing missing paths. Aspect transitions are recorded by
+the timing reader, preserving historical values and recognizing 21:9/32:9
+as an intentional extension. Python archive oracle covers shared fields,
+missing captures, binary whitespace pixels, malformed/overflowing headers,
+report mismatches, and unchanged files. No general PPM decoding, archive
+integrity, matched execution or presentation equivalence claim. CI pending.
+Next R4.3 runtime archive reader; retain existing recovery archive scope.
