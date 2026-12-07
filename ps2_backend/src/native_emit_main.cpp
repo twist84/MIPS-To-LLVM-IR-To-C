@@ -381,8 +381,9 @@ namespace
                 {
                     throw std::runtime_error("native replay runner digest differs");
                 }
-                const auto prepared = ps2_backend::prepare_disc_generation(argv[2], plan.disc, argv[4],
-                    argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms, stream_output, plan.matched);
+                auto prepared = ps2_backend::prepare_disc_generation(argv[2], plan.disc, argv[4],
+                    argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms, stream_output,
+                    plan.matched, false, false, false, !automatic && !plan.matched && !plan.quick_probe);
                 const auto path = [&](const char* key)
                 {
                     const auto& value = ps2_backend::json_text(prepared.at(key));
@@ -509,7 +510,8 @@ namespace
                         patch ? std::optional<ps2_backend::s_data_patch_selection>(patch->primary) : std::nullopt,
                         patch && patch->executable, patch ? patch->ram : std::nullopt,
                         patch && patch->executable && patch->mode != "authenticated", patch && patch->overlay, bridge,
-                        patch && patch->live, {}, replay, stream_output, expected_selection);
+                        patch && patch->live, {}, replay, stream_output, expected_selection, {},
+                        prepared.contains("deferred_pointer_sha256") ? &prepared : nullptr);
                     if (!plan.quick_probe)
                     {
                         break;

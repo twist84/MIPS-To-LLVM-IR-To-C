@@ -61,13 +61,16 @@ namespace ps2_backend
 
     // Prepare a cold canonical game or authenticate an existing warm one.
     // Does not launch the runner or replace stale or unidentified IR.
+    // Combined Full replay may defer warm admission; its pending receipt
+    // has no selection or launch authority until run_active_generation.
     t_json prepare_disc_generation(const std::filesystem::path& workspace,
         const std::filesystem::path& disc, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output = false,
         bool existing_only = false, bool recover_native = false,
-        bool force_relink = false, bool reuse_only = false);
+        bool force_relink = false, bool reuse_only = false,
+        bool defer_warm_replay = false);
 
     struct s_orc_bridge
     {
@@ -90,7 +93,8 @@ namespace ps2_backend
         const std::vector<std::uint32_t>& diagnostic_masks = {},
         const std::optional<s_native_replay_request>& replay = {}, bool stream_output = false,
         const std::optional<t_json>& expected_selection = {},
-        const std::optional<s_direct_preparation_request>& direct = {});
+        const std::optional<s_direct_preparation_request>& direct = {},
+        t_json* deferred_preparation = nullptr);
 
     // Canonical full-discovery Game runner pilot; authenticates preparation,
     // executes under the same generation locks and retains session evidence.

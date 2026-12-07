@@ -1831,3 +1831,31 @@ owner and dispatch coverage must still match, and boot injection, mixed
 boot/VSync ownership and live boot toggles remain refused. Unsupported
 sparse replacements report the PC and exact original/projected words,
 mask and timing. Retail acceptance remains pending.
+
+### Warm Full replay admission consolidation
+
+User reports no visible camera change in 13332.7z and elects not to pursue
+live visual behaviour. Acknowledged group transitions, graceful execution and
+receipt authentication are accepted; actual camera effect is unverified and
+not a B11 gate by user direction. Do not claim visual live-patch correctness
+or request further live patch testing. The runtime applies original/projected
+RAM words and clears native target/successor caches on VBlank; the receipt
+alone does not establish that an affected camera instruction was reached.
+
+The combined single Full replay path now defers the warm preparation's
+full generation authentication to the existing runtime admission. This is
+not reuse of prior digests across an unlocked interval: the pending internal
+preparation has null selection and known-manifest, and binds the exact
+active pointer digest across the handoff. The runtime acquires both locks,
+performs the same complete source/object/link/toolchain/library verification,
+rechecks pointer, game and typed plan identity, then archives the verified
+source inventory and completes the normal preparation receipt. No prior
+receipt can authorize runtime entry. Standalone prepare, cold generation,
+recovery, Automatic, Quick probe, matched and Direct paths retain their
+existing checks. Post-patch and closing generation checks remain intact.
+The fixture checks one startup admission on warm Full replay, equal
+preparation receipts and refusal of same-size restored-mtime IR/object
+corruption. No NTFS V3 changes. CI pending; no measured retail speedup yet.
+Changed emitter requires one explicit profile-5 recovery after CI passes
+if doing a local timing smoke. Native default switch/merge still require
+explicit approval.

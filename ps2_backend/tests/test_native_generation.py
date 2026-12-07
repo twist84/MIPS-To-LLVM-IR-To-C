@@ -2164,6 +2164,7 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert completed.returncode == 0, completed
         replay = json.loads(completed.stdout)
         assert replay["preparation"]["generation_hit"]
+        assert replay["preparation"] == warm
         session_receipt = replay["session"]
         assert session_receipt["schema"] == "ps2-native-replay-session-v1"
         assert session_receipt["report"] is not None and not session_receipt["timed_out"]
@@ -2207,10 +2208,33 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
                                   timeout=180)
         assert streamed.returncode == session_receipt["exit_code"], streamed.stderr
         raw_output = streamed.stdout.replace(b"\r\n", b"\n")
-        for stage in (b"Inspecting disc and shared IR", b"Authenticating existing guest IR",
-                      b"Authenticating native generation", b"Native library ready",
-                      b"Executing guest", b"Finishing session", b"Session receipt published"):
+        for stage in (b"Inspecting disc and shared IR", b"Deferring warm authentication to runtime admission",
+                      b"Warm generation pending runtime admission", b"Authenticating native generation",
+                      b"Native library ready", b"Executing guest", b"Finishing session", b"Session receipt published"):
             assert b"Native backend: " + stage in raw_output, raw_output[-4096:]
+        startup = raw_output.split(b"Native backend: Executing guest", 1)[0]
+        assert startup.count(b"Generation validation receipt (") == 1, startup[-4096:]
+        assert startup.count(b"Generation validation native object inventory and link plan (") == 1
+        assert startup.count(b"Generation validation closing source and library verification (") == 1
+        # Deferred preparation is not admission: the real warm replay must
+        # still reject same-size, restored-mtime source and object mutations.
+        for index, path in enumerate((ir / actual["functions"][0]["ir_path"],
+                     generation / "batch" / row["name"] / row["receipt"]["object"])):
+            old = path.read_bytes()
+            stamp = path.stat()
+            tampered_session = root / f"deferred-tampered-{index}"
+            tampered_command = list(stream_command)
+            tampered_command[12] = tampered_session
+            try:
+                path.write_bytes(bytes([old[0] ^ 1]) + old[1:])
+                os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                denied = subprocess.run([str(x) for x in tampered_command], env=dirty, capture_output=True,
+                                        timeout=180)
+                assert denied.returncode != 0 and not tampered_session.exists(), denied
+                assert b"Native backend: Executing guest" not in denied.stdout
+                assert digest(active) == before[active.relative_to(work).as_posix()]
+            finally:
+                path.write_bytes(old)
         assert (stream_session / "runner.log").read_bytes().replace(b"\r\n", b"\n") in raw_output
         streamed_receipt = json.loads((stream_session / "session.json").read_text())
         assert streamed_receipt["exit_code"] == session_receipt["exit_code"]

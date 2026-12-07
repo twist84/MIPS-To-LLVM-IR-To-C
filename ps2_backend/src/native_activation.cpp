@@ -416,8 +416,10 @@ namespace ps2_backend
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         unsigned profile, unsigned workers, std::uint32_t timeout_ms, bool stream_output, bool existing_only,
-        bool recover_native, bool force_relink, bool reuse_only)
+        bool recover_native, bool force_relink, bool reuse_only, bool defer_warm_replay)
     {
+        require(!defer_warm_replay || (!existing_only && !recover_native && !force_relink && !reuse_only),
+            "deferred admission requires combined Full replay");
         require((!force_relink && !reuse_only) || (existing_only && !recover_native &&
             !(force_relink && reuse_only)), "invalid Direct preparation mode");
         const bool rebuild_native = recover_native || force_relink;
@@ -655,11 +657,14 @@ namespace ps2_backend
         };
         t_json reconstruction = nullptr;
         t_json verified_preparation = nullptr;
-        // Defer warm IR authentication into the generation transaction
-        // only when the explicitly opted-in profile already has a pointer.
-        // The IR lock is held here; the pointer lock is acquired below.
-        const bool deferred_ir = ir_hit && !rebuild_native && incremental_validation_requested() &&
+        // A combined Full replay will perform a fresh complete admission
+        // under both runtime locks. Do not authenticate the same warm
+        // generation in preparation merely to discard that result.
+        const bool has_warm_pointer = ir_hit && !rebuild_native &&
             present(layout.ee / "native-sdk" / ("profile-" + std::to_string(profile)) / "native-active.json");
+        const bool deferred_replay = has_warm_pointer && defer_warm_replay;
+        const bool deferred_ir = has_warm_pointer &&
+            (deferred_replay || incremental_validation_requested());
         bool verified = false;
         if (pending_promotion)
         {
@@ -671,7 +676,8 @@ namespace ps2_backend
         }
         else if (ir_hit)
         {
-            progress("Authenticating existing guest IR");
+            progress(deferred_replay ? "Deferring warm authentication to runtime admission" :
+                "Authenticating existing guest IR");
             check_directory(ir);
             try
             {
@@ -804,7 +810,13 @@ namespace ps2_backend
         t_json selection;
         t_json authenticated_inputs;
         t_json recovery = nullptr;
-        if (generation_hit && !rebuild_native)
+        if (deferred_replay)
+        {
+            // No selection is issued here. Runtime must authenticate the
+            // complete generation and archive its verified source inventory.
+            require(generation_hit, "deferred native generation disappeared");
+        }
+        else if (generation_hit && !rebuild_native)
         {
             progress("Authenticating native generation");
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
@@ -873,16 +885,27 @@ namespace ps2_backend
         // Warm preparation still owns both locks and has just finished the
         // closing full source scan. Archiving only reads metadata and writes
         // the content-addressed receipt, never modifies the verified IR.
-        const auto known_manifest = archive_native_inventory(layout, metadata,
-            authenticated_inputs.is_null() ?
+        const auto known_manifest = deferred_replay ? t_json(nullptr) :
+            archive_native_inventory(layout, metadata, authenticated_inputs.is_null() ?
                 verify_shared_source(elf, metadata, translation_sources(elf, executable, source, tools, false)) :
                 authenticated_inputs);
-        progress("Native library ready");
-        return t_json{{"schema", "ps2-native-disc-preparation-v1"}, {"elf", utf8(elf)},
+        auto prepared = t_json{{"schema", "ps2-native-disc-preparation-v1"}, {"elf", utf8(elf)},
             {"elf_identity", expected_identity}, {"game", layout.identity.key},
             {"metadata", utf8(metadata)}, {"cache", utf8(cache)}, {"ir_hit", ir_hit && reconstruction.is_null()},
             {"generation_hit", generation_hit && !rebuild_native}, {"selection", selection},
             {"recovery", recovery}, {"known_manifest", known_manifest}, {"runtime_launch_allowed", false}};
+        if (deferred_replay)
+        {
+            // Bind the pointer across the unlocked handoff, but never use
+            // this digest or pending JSON as authentication authority.
+            prepared["deferred_pointer_sha256"] = digest_regular_file(active).sha256;
+            progress("Warm generation pending runtime admission");
+        }
+        else
+        {
+            progress("Native library ready");
+        }
+        return prepared;
     }
 
     struct s_replacement_prefix
@@ -3760,8 +3783,11 @@ namespace ps2_backend
         const std::vector<std::uint32_t>& diagnostic_masks,
         const std::optional<s_native_replay_request>& replay, bool stream_output,
         const std::optional<t_json>& expected_selection,
-        const std::optional<s_direct_preparation_request>& direct)
+        const std::optional<s_direct_preparation_request>& direct,
+        t_json* deferred_preparation)
     {
+        require(!deferred_preparation || (replay && !direct && !expected_selection && !persist_discovery),
+            "deferred preparation requires single Full replay");
         require(!stream_output || replay.has_value() || direct.has_value(),
             "streaming requires typed native replay or Direct game");
         require(!direct || (!replay && !data_patch && !combined_ram && !executable_patch &&
@@ -3805,6 +3831,25 @@ namespace ps2_backend
             "native generation cache must be an ordinary existing directory");
         const c_file_lock pointer_lock(cache / ".native-active.lock");
         t_json session_inputs;
+        if (deferred_preparation)
+        {
+            const auto& prepared = *deferred_preparation;
+            require(prepared.at("schema") == "ps2-native-disc-preparation-v1" &&
+                json_boolean(prepared.at("generation_hit")) && json_boolean(prepared.at("ir_hit")) &&
+                prepared.at("selection").is_null() && prepared.at("known_manifest").is_null() &&
+                prepared.at("recovery").is_null() && !json_boolean(prepared.at("runtime_launch_allowed")) &&
+                prepared.at("elf") == utf8(std::filesystem::canonical(elf)) &&
+                prepared.at("metadata") == utf8(std::filesystem::absolute(metadata).lexically_normal()) &&
+                prepared.at("cache") == utf8(cache) &&
+                prepared.at("deferred_pointer_sha256") == digest_regular_file(cache / "native-active.json").sha256,
+                "deferred native preparation changed before admission");
+            if (stream_output)
+            {
+                std::cout << "Native backend: Authenticating native generation" << std::endl;
+            }
+        }
+        // Always perform fresh complete authentication. Deferred preparation
+        // cannot supply a verified inventory, skip checks, or launch a library.
         const auto selection = select_native_generation_locked(elf, metadata, recompiler,
             source, tools, compiler, emitter, cache, profile, {}, stream_output, &session_inputs, nullptr, true);
         require(!expected_selection || selection == *expected_selection,
@@ -3853,6 +3898,25 @@ namespace ps2_backend
             {
                 require(!data_patch && !combined_ram && !executable_patch && !sparse_patch &&
                     !overlay_patch && !orc_bridge && !live_groups, "unexpected native replay patch");
+            }
+        }
+        if (deferred_preparation)
+        {
+            auto& prepared = *deferred_preparation;
+            require(replay_plan && !replay_plan->matched && !replay_plan->quick_probe &&
+                prepared.at("deferred_pointer_sha256") == active_hash,
+                "deferred Full replay admission differs");
+            const auto layout = inspect_game_layout(replay->session.workspace, executable_elf);
+            require(prepared.at("game") == layout.identity.key &&
+                prepared.at("elf_identity") == parse_json(identity_json(layout.identity)),
+                "deferred replay game identity differs");
+            prepared["known_manifest"] = archive_native_inventory(layout,
+                std::filesystem::absolute(metadata).lexically_normal(), session_inputs);
+            prepared["selection"] = selection;
+            prepared.erase("deferred_pointer_sha256");
+            if (stream_output)
+            {
+                std::cout << "Native backend: Native library ready" << std::endl;
             }
         }
         const bool unpatched_orc = replay_plan && !replay_plan->orc_bridge.empty();
