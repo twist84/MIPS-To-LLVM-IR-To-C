@@ -1721,3 +1721,12 @@ one full IR scan at shutdown, not the final integrity check. The session
 receipt records closing_generation_validation_ms (null when that check is
 not required), and streaming output reports total finalization wall time
 only after atomic receipt publication.
+
+V3 NTFS pilot: `verify_incremental_file` verifies an independently supplied
+expected digest and can issue a per-file USN checkpoint from a held
+write/delete-denying NTFS handle. Reuse requires the same volume GUID,
+journal ID, file ID, USN, size/write/change times and continuous journal
+range. An unavailable journal, unsupported record, missing prior proof or
+changed checkpoint uses full SHA-256. No volume/journal changes or privilege
+elevation. This primitive is not yet connected to generation selection or a
+persistent proof store; the default validation path remains unchanged.

@@ -49,9 +49,48 @@ int main(int argc, char** argv)
         require(argc == 2, "fixture directory required");
         const auto root = std::filesystem::absolute(argv[1]).lexically_normal();
         require(std::filesystem::create_directory(root), "fixture directory already exists");
+        // Synthetic continuity checks run on every platform, including
+        // hosts that cannot open an NTFS volume journal.
+        using ps2_backend::ntfs_stamp_reusable;
+        const ps2_backend::s_ntfs_file_stamp prior{{"volume", 42, 10, 5, 100}, 123, 8, 1, 2, 40};
+        auto now = prior;
+        now.checkpoint.next = 120;
+        require(ntfs_stamp_reusable(prior, now), "unchanged journal record refused");
+        auto changed = now;
+        changed.usn++;
+        require(!ntfs_stamp_reusable(prior, changed), "changed USN reused");
+        changed = now;
+        changed.file_id++;
+        require(!ntfs_stamp_reusable(prior, changed), "replaced file reused");
+        changed = now;
+        changed.checkpoint.journal++;
+        require(!ntfs_stamp_reusable(prior, changed), "new journal reused");
+        changed = now;
+        changed.checkpoint.first = 101;
+        require(!ntfs_stamp_reusable(prior, changed), "journal rollover reused");
+        changed = now;
+        changed.checkpoint.next = 99;
+        require(!ntfs_stamp_reusable(prior, changed), "journal rollback reused");
+        changed = now;
+        changed.change_time++;
+        require(!ntfs_stamp_reusable(prior, changed), "changed metadata reused");
+
         const auto path = root / "artifact.bin";
         write(path, "original");
         const auto expected = ps2_backend::digest_regular_file(path).sha256;
+        const auto cold = ps2_backend::verify_incremental_file(path, expected);
+        require(!cold.reused && cold.digest.sha256 == expected, "cold incremental verification differs");
+        const auto warm = ps2_backend::verify_incremental_file(path, expected, cold.stamp);
+        require(warm.digest.sha256 == expected && (!cold.stamp || warm.reused),
+            "unchanged incremental verification differs");
+        std::cout << "NTFS journal available: " << (cold.stamp ? "yes" : "no (full hash fallback)") << '\n';
+        const auto original_time = std::filesystem::last_write_time(path);
+        write(path, "modified");
+        std::filesystem::last_write_time(path, original_time);
+        refused([&]() { (void)ps2_backend::verify_incremental_file(path, expected, cold.stamp); });
+        write(path, "original");
+        const auto restored = ps2_backend::verify_incremental_file(path, expected, cold.stamp);
+        require(!restored.reused, "changed file reused after restore");
         refused([&]() { ps2_backend::c_authenticated_file invalid(path, std::string(64, '0')); });
         const auto alias = root / "alias.bin";
 #ifdef _WIN32

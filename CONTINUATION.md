@@ -340,3 +340,14 @@ Remaining retail qualification: Hybrid JIT/live group, zero discovery,
 compatible non-restart-only group, 1x/no Scale2x, disposable card, Close
 game. Use existing recovered build; no further ORC replay or rebuild.
 No default switch/merge without explicit approval.
+
+User authorized V3 NTFS incremental validation after V6 retail timing.
+First implementation batch adds protected-handle file USN observations,
+volume journal identity and continuity, pure checkpoint comparison, and
+expected-SHA-bound incremental verification primitive. Unsupported or
+inaccessible journal and changed stamps hash full contents. Tests cover
+synthetic rollover/rollback/recreation/identity/change-time/USN and live
+same-size restored-mtime mutation with fallback reporting. No automatic
+journal creation/elevation. Primitive only, not yet wired into generation
+validation; persistent proof storage/trust and inventory-wide integration
+remain next. CI pending. No measured improvement or default switch.

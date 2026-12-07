@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace ps2_backend
@@ -25,6 +26,9 @@ namespace ps2_backend
     // NTFS, retain a read handle denying writes/deletion; on other systems
     // or when protection is unavailable, verify full bytes on every check.
     // No persistent cache and no timestamp-only trust.
+    struct s_ntfs_file_stamp;
+    struct s_incremental_digest;
+
     class c_authenticated_file
     {
     public:
@@ -36,11 +40,44 @@ namespace ps2_backend
         void verify() const;
 
     private:
+        friend s_incremental_digest verify_incremental_file(const std::filesystem::path&,
+            std::string_view, const std::optional<s_ntfs_file_stamp>&);
         struct s_guard;
         std::filesystem::path m_path;
         std::string m_expected;
         std::unique_ptr<s_guard> m_guard;
     };
+
+    // The USN checkpoint is an observation, not digest authority. Only a
+    // previously authenticated record may be supplied for reuse.
+    struct s_ntfs_checkpoint
+    {
+        std::string volume;
+        std::uint64_t journal{};
+        std::int64_t first{}, lowest{}, next{};
+    };
+
+    struct s_ntfs_file_stamp
+    {
+        s_ntfs_checkpoint checkpoint;
+        std::uint64_t file_id{}, size{}, last_write{}, change_time{};
+        std::int64_t usn{};
+    };
+
+    struct s_incremental_digest
+    {
+        s_file_digest digest;
+        std::optional<s_ntfs_file_stamp> stamp;
+        bool reused{};
+    };
+
+    bool ntfs_stamp_reusable(const s_ntfs_file_stamp& previous, const s_ntfs_file_stamp& current);
+
+    // Expected digest comes from authenticated provenance, never the
+    // incremental cache. An unavailable or discontinuous journal falls
+    // back to full hashing. No journal creation or privilege elevation.
+    s_incremental_digest verify_incremental_file(const std::filesystem::path& path,
+        std::string_view expected_sha256, const std::optional<s_ntfs_file_stamp>& previous = {});
 
     t_json read_manifest(const std::filesystem::path& path);
     bool valid_sha256(std::string_view value);
