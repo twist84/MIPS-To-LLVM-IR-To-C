@@ -650,3 +650,26 @@ No more local validation required for current scope. B11 native default
 switch and squash merge of PR #205 still require explicit approval.
 Preserve Python as an explicit legacy/reference path and retain existing
 cache/provenance refusal gates. NTFS incremental validation remains off.
+
+### B11 — mandatory native launcher
+
+Maintainer approved removal of Python execution from the native raylib
+launcher. Unified C++23 catalogue/settings/replay and native Direct Boot,
+Game preparation and raw runner are the only launcher paths. The raw
+Native runner already had a C++ supervisor (direct-runner-launch); reuse
+it rather than invent a replacement. Build configuration now requires
+the native backend and LLVM SDK emitter and a configured clang++ driver.
+Remove Python path and backend toggle from the Game tab and ignore their
+obsolete saved settings; continue saving the profile and other settings.
+Preserve historical Direct tool transport IDs and settings indices, but
+display native labels. Legacy settings import reads JSON using the native
+CLI, never Python. A previously selected retained optimized pair remains
+explicitly unsupported until a native mode is selected; do not silently
+substitute another patch mode or import historical libraries. Standalone
+Python scripts and differential tests are retained outside the launcher,
+and existing reference script provenance fingerprints remain required.
+Existing cache and runtime admission guarantees unchanged. Added unified
+production smoke checking absence of fallback wiring and raw Direct
+preview/help with invalid PYTHONHOME. [BACKEND][GPU] CI required; no merge
+authorization implied. Retail startup validation remains accepted at
+ae137f8. B11 implementation pending CI, PR stays open.

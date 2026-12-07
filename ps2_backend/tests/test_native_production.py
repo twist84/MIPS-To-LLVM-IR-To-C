@@ -36,6 +36,26 @@ def main():
         env["PYTHONHOME"] = str(root / "nonexistent-python-home")
         # The already-running test harness is Python, not the child backend.
         # A subprocess that tries to start Python will lack a valid stdlib.
+        # A launcher build must have no executable Python fallback.
+        launcher = (ROOT / "launcher/main.cpp").read_text(encoding="utf-8")
+        for forbidden in ("m_python", "m_native_replay", "native_launcher_backend.py",
+                          "C++23 replay: Off", "Python (legacy)"):
+            assert forbidden not in launcher, forbidden
+        for required in ('"launcher-catalogue"', '"launcher-import-settings"',
+                         '"direct-runner-launch"', '"direct-runner-preview"',
+                         "direct_preparation_invocation", "native_replay_arguments"):
+            assert required in launcher, required
+        catalogue_cli = cli.with_name(cli.name.replace("_llvm_cli", "_cli"))
+        runner = build / ("ee_game_runner.exe" if os.name == "nt" else "ee_game_runner")
+        direct_root = root / "direct"
+        direct_root.mkdir()
+        preview = subprocess.run([str(x) for x in (catalogue_cli, "direct-runner-preview",
+            root, runner, "--direct-help")], env=env, capture_output=True, text=True, timeout=30)
+        assert preview.returncode == 0 and "MIPS_DIRECT_ARGV_V1" in preview.stdout, preview
+        direct = subprocess.run([str(x) for x in (catalogue_cli, "direct-runner-launch",
+            root, runner, direct_root, "--direct-help")], env=env, capture_output=True, text=True, timeout=30)
+        assert direct.returncode == 0, direct.stdout + direct.stderr
+        assert (direct_root / "direct-1/runner.log").is_file()
         previous = None
         for warm in (False, True):
             session = root / ("warm" if warm else "cold")
