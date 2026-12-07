@@ -2073,3 +2073,9 @@ observed guest PC/block coverage and closed shared-tail candidates.
 Includes per-file SHA-256 and per-module counts. Diagnostic only; not
 native code equivalence, proof of removable duplication or runtime
 admission. Historical discovery and object-size joins remain in Python.
+
+Optional historical attribution: `ir-overlap DIRECTORY METADATA SNAPSHOT|- ELF|- LEDGER|- [LOG ...]`.
+Metadata inventory must match; optional ledger is bound to the supplied
+ELF digest. Historical logs are unbound caller evidence. Distinguishes
+runtime misses, table siblings, static/nonstatic unattributed entries,
+emitted coverage and dispatch ownership. No ledger writes.

@@ -63,3 +63,9 @@ BACKEND jobs passed. R3.4 adds standalone ir-overlap coverage accounting
 and closed shared-tail candidate enumeration using the shared scanner.
 Keep the Python audit for discovery provenance, native object sizes,
 ranked reports and independent differential testing. CI pending.
+
+R3.4 overlap and shared tails accepted at 71d60ff (47881252538), 15/15
+BACKEND jobs passed. R3.5 extends the overlap command with explicit
+metadata, optional static source snapshot, ELF-bound historical ledger
+and positive runtime log evidence; independent attribution parity tests.
+Unbound logs are identified as such; no evidence recording or publication.

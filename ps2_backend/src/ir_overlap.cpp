@@ -172,7 +172,7 @@ namespace ps2_backend
         }
     }
 
-    t_json inspect_ir_overlap(const std::filesystem::path& directory)
+    t_json inspect_ir_overlap(const std::filesystem::path& directory, const s_discovery_inputs* discovery)
     {
         const auto root = std::filesystem::absolute(directory).lexically_normal();
         require(std::filesystem::is_directory(root) && std::filesystem::canonical(root) == root,
@@ -306,6 +306,7 @@ namespace ps2_backend
                 {"shared_block_starts", shared_blocks}, {"wholly_contained", contained.contains(i)},
                 {"partially_overlapping", partial.contains(i)}});
         }
+        const auto attribution = discovery ? attribute_discovery(*discovery, hashes, owners, rows) : t_json(nullptr);
         require(list_modules(root) == paths, "IR directory inventory changed");
         for (const auto& [name, path] : paths)
         {
@@ -318,7 +319,7 @@ namespace ps2_backend
             [](const auto& row) { return row.second > 1; });
         const auto shared_terminals = std::count_if(terminals.begin(), terminals.end(),
             [](const auto& row) { return row.second > 1; });
-        return t_json{{"schema", "ps2-ee-ir-overlap-v1"}, {"runtime_launch_allowed", false},
+        t_json result{{"schema", "ps2-ee-ir-overlap-v1"}, {"runtime_launch_allowed", false},
             {"ir_hashes", hashes}, {"modules_scanned", paths.size()}, {"aggregate_ir_bytes", bytes},
             {"guest_modules", modules.size()}, {"unique_guest_pcs", owners.size()},
             {"unique_annotated_or_counted_guest_pcs", owners.size()}, {"unique_annotated_guest_pcs", annotations.size()},
@@ -333,5 +334,10 @@ namespace ps2_backend
             {"shared_terminal_block_candidates", shared_terminals},
             {"multi_block_shared_tail_pair_regions", tail_count}, {"shared_tail_regions", tails},
             {"module_details", rows}};
+        if (discovery)
+        {
+            result["discovery"] = attribution;
+        }
+        return result;
     }
 }

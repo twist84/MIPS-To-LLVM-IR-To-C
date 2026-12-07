@@ -362,3 +362,23 @@ ranked reports or the historical full audit. No performance claim yet;
 large-cache memory/time measurement is still required. Independent Python
 oracle fixtures cover containment, shared/partial/PC-only coverage,
 closed tails, cycles and mixed exit/cycle exclusion. CI pending.
+
+## R3.5 — discovery evidence and attribution
+
+R3.4 accepted at 71d60ff ([47881252538](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47881252538)), all 15 BACKEND jobs passed.
+
+`ir-overlap DIRECTORY METADATA SNAPSHOT|- ELF|- LEDGER|- [LOG ...]`
+adds historical discovery attribution to the existing coverage reader.
+Require metadata filenames to match the actual IR inventory (portable
+basename normalization) and unique entries; optional source snapshot must
+match the static entry set. Ledger must be explicitly paired with the
+original ELF and match its SHA-256. Positive runtime log markers are
+ported from ee_discovery_evidence.py, keeping table siblings separate
+from confirmed misses. Unbound logs and snapshot are caller-supplied
+historical evidence, not authenticated runtime truth. Report nonexclusive
+source counts, other emitted module coverage, earlier inventory coverage
+(not necessarily compilation order), and separate dispatch owners. Bind
+all read inputs to hashes and recheck before returning. Strict aligned
+32-bit PCs, duplicate normalized map key refusal, 256 MiB text bound;
+no ledger writes, source provenance changes or runtime admission. Python
+attribution and ledger reader remain the differential oracle. CI pending.
