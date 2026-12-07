@@ -347,6 +347,210 @@ namespace ps2_backend
             original_journal = journal;
         }
 
+        std::filesystem::path ordinary_lift_location(const std::filesystem::path& ordinary_lift_root,
+            const t_json& journal, const t_json& session_inputs, const t_json& record)
+        {
+            // The journal authenticates the exact IR bytes, not cached
+            // metadata or the native object. Keep different lifters separate.
+            const t_json identity{{"schema", "ps2-native-ordinary-lift-v1"},
+                {"journal", journal.at("identity")},
+                {"recompiler", session_inputs.at("host_sources").at("ee_recomp")},
+                {"record", record}};
+            return ordinary_lift_root / patch_cache_key(identity).substr(0, 32);
+        }
+        bool ordinary_lift_exists(const std::filesystem::path& path)
+        {
+            return std::filesystem::exists(path) ||
+                std::filesystem::is_symlink(std::filesystem::symlink_status(path));
+        }
+
+        // Caller has verified the acknowledgement and published the journal.
+        void publish_retained_ordinary_lift(const std::filesystem::path& ordinary_lift_root,
+            const t_json& journal, const t_json& session_inputs,
+            const std::filesystem::path& pending_folder, const t_json& pending)
+        {
+            // Publish only after the runner acknowledgement and durable
+            // journal replacement. The journal remains the independent
+            // digest authority; a cached file alone cannot admit an entry.
+            require_patch_cache_directory(ordinary_lift_root);
+            const auto retained = ordinary_lift_location(ordinary_lift_root, journal, session_inputs, pending.at("record"));
+            if (!ordinary_lift_exists(retained))
+            {
+                const auto staging = ordinary_lift_root / (".pending-" + utf8(retained.filename()));
+                require(std::filesystem::create_directory(staging), "ordinary lift publication pending");
+                try
+                {
+                    require(std::filesystem::copy_file(pending_folder / "module.ll", staging / "module.ll"),
+                        "ordinary lift publication copy failed");
+                    const auto digest = digest_regular_file(staging / "module.ll");
+                    require(digest.sha256 == json_text(pending.at("record").at("ir_sha256")),
+                        "ordinary lift publication digest differs");
+                    std::filesystem::rename(staging, retained);
+                }
+                catch (...)
+                {
+                    std::error_code ignored;
+                    std::filesystem::remove_all(staging, ignored);
+                    throw;
+                }
+            }
+            require_patch_cache_directory(retained);
+            require(digest_regular_file(retained / "module.ll").sha256 == json_text(pending.at("record").at("ir_sha256")),
+                "retained ordinary lift differs");
+        }
+
+        struct s_ordinary_miss_progress
+        {
+            unsigned lift_hits = 0;
+            unsigned lift_misses = 0;
+            std::optional<t_json> pending;
+            std::filesystem::path pending_folder;
+            std::chrono::steady_clock::time_point started{};
+        };
+
+        // Both locks and the authenticated artifact guards remain owned by the supervisor.
+        // The validator is the original session-specific closure and is called synchronously.
+        std::string stage_session_ordinary_miss(
+            const std::filesystem::path& protocol, unsigned sequence, const s_cache_miss_request& miss_request,
+            const std::filesystem::path& recompiler, const std::filesystem::path& executable_elf,
+            const std::vector<std::uint8_t>& original_image, const s_elf_mapping& original_mapping,
+            const std::set<std::uint32_t>& ordinary_reserved, const std::set<std::uint32_t>& ordinary_blocks,
+            const std::map<std::uint32_t, t_json>& journal_entries, const std::filesystem::path& ordinary_lift_root,
+            const t_json& journal, const t_json& session_inputs, s_ordinary_miss_progress& ordinary_progress,
+            bool stream_output, const auto& validate_ordinary_inputs)
+        {
+            const auto& address = miss_request.address;
+            const auto pc = miss_request.pc;
+            ordinary_progress.started = std::chrono::steady_clock::now();
+            if (stream_output)
+            {
+                std::cout << "Native backend: Guest paused for ORC miss " << address
+                    << ", request " << sequence << "; validating and lifting" << std::endl;
+            }
+            require(!ordinary_progress.pending && !ordinary_reserved.contains(pc) && !ordinary_blocks.contains(pc) &&
+                mapped_word(original_image, original_mapping, pc, true).has_value(),
+                "ordinary discovery request overlaps existing or reserved ownership");
+            validate_ordinary_inputs();
+            const auto validated_at = std::chrono::steady_clock::now();
+            const auto folder = protocol / ("jit-" + std::to_string(sequence));
+            require(std::filesystem::create_directory(folder), "ordinary discovery folder exists");
+            std::set<std::uint32_t> words, blocks;
+            std::filesystem::path lifted_module;
+            const auto previous_record = journal_entries.find(pc);
+            const auto retained = previous_record == journal_entries.end() ?
+                std::filesystem::path{} : ordinary_lift_location(ordinary_lift_root, journal, session_inputs, previous_record->second);
+            const bool lift_hit = !retained.empty() && ordinary_lift_exists(retained);
+            const auto symbol = "ee_fn_" + hex_word(pc);
+            if (lift_hit)
+            {
+                require_patch_cache_directory(ordinary_lift_root);
+                require_patch_cache_directory(retained);
+                lifted_module = retained / "module.ll";
+                for (const auto& pair : json_array(previous_record->second.at("words")))
+                {
+                    words.insert(patch_pc(pair.at(0)));
+                }
+                blocks = ordinary_ir_dispatch_cases(lifted_module,
+                    json_text(previous_record->second.at("ir_sha256")), symbol, pc);
+                ++ordinary_progress.lift_hits;
+            }
+            else
+            {
+                const auto lifted = lift_pair_arm(recompiler, executable_elf, folder / "lift", pc, nullptr, true);
+                lifted_module = lifted.module;
+                words = instruction_set(lifted.function, "owned_instruction_pcs");
+                blocks = instruction_set(lifted.function, "block_pcs");
+                ++ordinary_progress.lift_misses;
+            }
+            const auto lifted_at = std::chrono::steady_clock::now();
+            require(!words.empty() && words.size() <= 65536u && blocks.contains(pc) &&
+                std::includes(words.begin(), words.end(), blocks.begin(), blocks.end()),
+                "ordinary retained lift ownership differs");
+            t_json evidence = t_json::array();
+            for (const auto address : words)
+            {
+                const auto word = mapped_word(original_image, original_mapping, address, true);
+                require(word && !ordinary_reserved.contains(address),
+                    "ordinary lift overlaps reserved patch word");
+                evidence.push_back(t_json::array({address, *word}));
+            }
+            for (auto it = blocks.begin(); it != blocks.end();)
+            {
+                require(!ordinary_reserved.contains(*it), "ordinary lift overlaps reserved patch dispatch");
+                if (ordinary_blocks.contains(*it))
+                {
+                    it = blocks.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+            require(blocks.contains(pc), "ordinary lift lacks new entry");
+            const auto digest = digest_regular_file(lifted_module);
+            require(digest.size > 0 && digest.size <= 16u * 1024u * 1024u, "ordinary IR exceeds bridge limits");
+            const t_json record{{"entry", pc}, {"words", evidence}, {"ir_sha256", digest.sha256}};
+            require(previous_record == journal_entries.end() || previous_record->second == record,
+                "ordinary lift conflicts with acknowledged journal");
+            const auto target = folder / "module.ll";
+            require(std::filesystem::copy_file(lifted_module, target), "ordinary module copy failed");
+            verify_digest(target, t_json(digest.sha256), t_json(digest.size));
+            // Compare all cases before admission, including those
+            // removed because another owner is already registered.
+            const auto complete_cases = ordinary_ir_dispatch_cases(target, digest.sha256, symbol, pc);
+            std::set<std::uint32_t> expected_cases;
+            for (const auto address : complete_cases)
+            {
+                require(words.contains(address) && !ordinary_reserved.contains(address),
+                    "ordinary IR dispatch overlaps reserved or unowned word");
+                if (!ordinary_blocks.contains(address))
+                {
+                    expected_cases.insert(address);
+                }
+            }
+            require(expected_cases == blocks, "ordinary IR dispatch and ownership differ");
+            const auto plan = folder / "plan.txt";
+            std::ofstream output(plan, std::ios::binary);
+            output << "EE_JIT_V1\n" << pc << ' ' << words.size() << ' ' << blocks.size()
+                << "\nee_fn_" << hex_word(pc) << '\n';
+            for (const auto& pair : evidence)
+            {
+                output << json_unsigned(pair.at(0)) << ' ' << json_unsigned(pair.at(1)) << '\n';
+            }
+            for (const auto address : blocks)
+            {
+                output << address << '\n';
+            }
+            output.close();
+            require(static_cast<bool>(output), "ordinary discovery plan write failed");
+            const auto plan_written_at = std::chrono::steady_clock::now();
+            validate_ordinary_inputs();
+            const auto revalidated_at = std::chrono::steady_clock::now();
+            ordinary_progress.pending = t_json{{"sequence", sequence}, {"blocks", blocks},
+                {"plan_sha256", digest_regular_file(plan).sha256}, {"record", record}};
+            ordinary_progress.pending_folder = folder;
+            auto response = "jit=" + utf8(plan);
+            require(response.find_first_of("\r\n") == response.npos, "invalid ordinary response path");
+            if (stream_output)
+            {
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - ordinary_progress.started).count();
+                const auto ms = [](auto duration)
+                {
+                    return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
+                };
+                std::cout << "Native backend: ORC miss phases (ms): precheck="
+                    << ms(validated_at - ordinary_progress.started)
+                    << ", lift=" << ms(lifted_at - validated_at)
+                    << " (" << (lift_hit ? "cache hit" : "fresh") << ")"
+                    << ", plan=" << ms(plan_written_at - lifted_at)
+                    << ", recheck=" << ms(revalidated_at - plan_written_at) << std::endl;
+                std::cout << "Native backend: ORC miss plan ready (" << elapsed
+                    << " ms); awaiting runner admission" << std::endl;
+            }
+            return response;
+        }
+
         struct s_aot_miss_response
         {
             std::string response;
@@ -1223,13 +1427,10 @@ namespace ps2_backend
         const auto original_mapping = ordinary_discovery ? load_segments(original_image) : s_elf_mapping{};
         const auto discovery_journal = cache / "jit-discovery.json";
         const auto ordinary_lift_root = cache / "jit-lifts";
-        unsigned ordinary_lift_hits = 0, ordinary_lift_misses = 0;
+        s_ordinary_miss_progress ordinary_progress;
         t_json journal = nullptr;
         t_json ordinary_admissions = t_json::array();
         std::map<std::uint32_t, t_json> journal_entries;
-        std::optional<t_json> pending_ordinary;
-        std::filesystem::path pending_folder;
-        std::chrono::steady_clock::time_point ordinary_started{};
         const auto validate_discovery_record = [&](const t_json& record)
         {
             return validate_session_discovery_record(record, original_image, original_mapping);
@@ -1312,21 +1513,6 @@ namespace ps2_backend
                 journal = original_journal;
             }
         }
-        const auto ordinary_lift_location = [&](const t_json& record)
-        {
-            // The journal authenticates the exact IR bytes, not cached
-            // metadata or the native object. Keep different lifters separate.
-            const t_json identity{{"schema", "ps2-native-ordinary-lift-v1"},
-                {"journal", journal.at("identity")},
-                {"recompiler", session_inputs.at("host_sources").at("ee_recomp")},
-                {"record", record}};
-            return ordinary_lift_root / patch_cache_key(identity).substr(0, 32);
-        };
-        const auto ordinary_lift_exists = [](const std::filesystem::path& path)
-        {
-            return std::filesystem::exists(path) ||
-                std::filesystem::is_symlink(std::filesystem::symlink_status(path));
-        };
         const auto validate_ordinary_inputs = [&]()
         {
             require(ordinary_discovery && ordinary_artifacts.size() == 5u,
@@ -1355,23 +1541,23 @@ namespace ps2_backend
         };
         const auto collect_ordinary = [&]()
         {
-            if (!pending_ordinary)
+            if (!ordinary_progress.pending)
             {
                 return;
             }
-            const auto accepted = pending_folder / "accepted.txt";
+            const auto accepted = ordinary_progress.pending_folder / "accepted.txt";
             if (!std::filesystem::exists(accepted) &&
                 !std::filesystem::is_symlink(std::filesystem::symlink_status(accepted)))
             {
                 return;
             }
             validate_ordinary_inputs();
-            const auto& pending = *pending_ordinary;
+            const auto& pending = *ordinary_progress.pending;
             const auto expected = std::to_string(json_unsigned(pending.at("record").at("entry"))) + "\n";
             require(digest_regular_file(accepted).sha256 == hash_bytes(std::span<const std::uint8_t>(
                 reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size())) &&
-                pending.at("plan_sha256") == digest_regular_file(pending_folder / "plan.txt").sha256 &&
-                pending.at("record").at("ir_sha256") == digest_regular_file(pending_folder / "module.ll").sha256,
+                pending.at("plan_sha256") == digest_regular_file(ordinary_progress.pending_folder / "plan.txt").sha256 &&
+                pending.at("record").at("ir_sha256") == digest_regular_file(ordinary_progress.pending_folder / "module.ll").sha256,
                 "ordinary discovery acknowledgement or staged identity differs");
             const auto entry = validate_discovery_record(pending.at("record"));
             const auto [it, inserted] = journal_entries.emplace(entry, pending.at("record"));
@@ -1381,34 +1567,7 @@ namespace ps2_backend
             {
                 publish_discovery_journal(cache, discovery_journal, journal_entries, journal, original_journal);
             }
-            // Publish only after the runner acknowledgement and durable
-            // journal replacement. The journal remains the independent
-            // digest authority; a cached file alone cannot admit an entry.
-            require_patch_cache_directory(ordinary_lift_root);
-            const auto retained = ordinary_lift_location(pending.at("record"));
-            if (!ordinary_lift_exists(retained))
-            {
-                const auto staging = ordinary_lift_root / (".pending-" + utf8(retained.filename()));
-                require(std::filesystem::create_directory(staging), "ordinary lift publication pending");
-                try
-                {
-                    require(std::filesystem::copy_file(pending_folder / "module.ll", staging / "module.ll"),
-                        "ordinary lift publication copy failed");
-                    const auto digest = digest_regular_file(staging / "module.ll");
-                    require(digest.sha256 == json_text(pending.at("record").at("ir_sha256")),
-                        "ordinary lift publication digest differs");
-                    std::filesystem::rename(staging, retained);
-                }
-                catch (...)
-                {
-                    std::error_code ignored;
-                    std::filesystem::remove_all(staging, ignored);
-                    throw;
-                }
-            }
-            require_patch_cache_directory(retained);
-            require(digest_regular_file(retained / "module.ll").sha256 == json_text(pending.at("record").at("ir_sha256")),
-                "retained ordinary lift differs");
+            publish_retained_ordinary_lift(ordinary_lift_root, journal, session_inputs, ordinary_progress.pending_folder, pending);
             for (const auto& value : json_array(pending.at("blocks")))
             {
                 ordinary_blocks.insert(patch_pc(value));
@@ -1417,11 +1576,11 @@ namespace ps2_backend
             if (stream_output)
             {
                 const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() - ordinary_started).count();
+                    std::chrono::steady_clock::now() - ordinary_progress.started).count();
                 std::cout << "Native backend: ORC miss " << hex_word(entry)
                     << " acknowledged and journal verified (" << elapsed << " ms)" << std::endl;
             }
-            pending_ordinary.reset();
+            ordinary_progress.pending.reset();
         };
         request.timeout_ms = timeout_ms;
         // Both locks are already held; never reacquire the same OS lock.
@@ -1454,138 +1613,14 @@ namespace ps2_backend
                 {
                     return;
                 }
-                const auto& [address, pc, request_hash] = *miss_request;
                 std::string response = "STOP";
                 if (expanded_functions < miss_budget && ordinary_discovery)
                 {
                     collect_ordinary();
-                    ordinary_started = std::chrono::steady_clock::now();
-                    if (stream_output)
-                    {
-                        std::cout << "Native backend: Guest paused for ORC miss " << address
-                            << ", request " << sequence << "; validating and lifting" << std::endl;
-                    }
-                    require(!pending_ordinary && !ordinary_reserved.contains(pc) && !ordinary_blocks.contains(pc) &&
-                        mapped_word(original_image, original_mapping, pc, true).has_value(),
-                        "ordinary discovery request overlaps existing or reserved ownership");
-                    validate_ordinary_inputs();
-                    const auto validated_at = std::chrono::steady_clock::now();
-                    const auto folder = protocol / ("jit-" + std::to_string(sequence));
-                    require(std::filesystem::create_directory(folder), "ordinary discovery folder exists");
-                    std::set<std::uint32_t> words, blocks;
-                    std::filesystem::path lifted_module;
-                    const auto previous_record = journal_entries.find(pc);
-                    const auto retained = previous_record == journal_entries.end() ?
-                        std::filesystem::path{} : ordinary_lift_location(previous_record->second);
-                    const bool lift_hit = !retained.empty() && ordinary_lift_exists(retained);
-                    const auto symbol = "ee_fn_" + hex_word(pc);
-                    if (lift_hit)
-                    {
-                        require_patch_cache_directory(ordinary_lift_root);
-                        require_patch_cache_directory(retained);
-                        lifted_module = retained / "module.ll";
-                        for (const auto& pair : json_array(previous_record->second.at("words")))
-                        {
-                            words.insert(patch_pc(pair.at(0)));
-                        }
-                        blocks = ordinary_ir_dispatch_cases(lifted_module,
-                            json_text(previous_record->second.at("ir_sha256")), symbol, pc);
-                        ++ordinary_lift_hits;
-                    }
-                    else
-                    {
-                        const auto lifted = lift_pair_arm(recompiler, executable_elf, folder / "lift", pc, nullptr, true);
-                        lifted_module = lifted.module;
-                        words = instruction_set(lifted.function, "owned_instruction_pcs");
-                        blocks = instruction_set(lifted.function, "block_pcs");
-                        ++ordinary_lift_misses;
-                    }
-                    const auto lifted_at = std::chrono::steady_clock::now();
-                    require(!words.empty() && words.size() <= 65536u && blocks.contains(pc) &&
-                        std::includes(words.begin(), words.end(), blocks.begin(), blocks.end()),
-                        "ordinary retained lift ownership differs");
-                    t_json evidence = t_json::array();
-                    for (const auto address : words)
-                    {
-                        const auto word = mapped_word(original_image, original_mapping, address, true);
-                        require(word && !ordinary_reserved.contains(address),
-                            "ordinary lift overlaps reserved patch word");
-                        evidence.push_back(t_json::array({address, *word}));
-                    }
-                    for (auto it = blocks.begin(); it != blocks.end();)
-                    {
-                        require(!ordinary_reserved.contains(*it), "ordinary lift overlaps reserved patch dispatch");
-                        if (ordinary_blocks.contains(*it))
-                        {
-                            it = blocks.erase(it);
-                        }
-                        else
-                        {
-                            ++it;
-                        }
-                    }
-                    require(blocks.contains(pc), "ordinary lift lacks new entry");
-                    const auto digest = digest_regular_file(lifted_module);
-                    require(digest.size > 0 && digest.size <= 16u * 1024u * 1024u, "ordinary IR exceeds bridge limits");
-                    const t_json record{{"entry", pc}, {"words", evidence}, {"ir_sha256", digest.sha256}};
-                    require(previous_record == journal_entries.end() || previous_record->second == record,
-                        "ordinary lift conflicts with acknowledged journal");
-                    const auto target = folder / "module.ll";
-                    require(std::filesystem::copy_file(lifted_module, target), "ordinary module copy failed");
-                    verify_digest(target, t_json(digest.sha256), t_json(digest.size));
-                    // Compare all cases before admission, including those
-                    // removed because another owner is already registered.
-                    const auto complete_cases = ordinary_ir_dispatch_cases(target, digest.sha256, symbol, pc);
-                    std::set<std::uint32_t> expected_cases;
-                    for (const auto address : complete_cases)
-                    {
-                        require(words.contains(address) && !ordinary_reserved.contains(address),
-                            "ordinary IR dispatch overlaps reserved or unowned word");
-                        if (!ordinary_blocks.contains(address))
-                        {
-                            expected_cases.insert(address);
-                        }
-                    }
-                    require(expected_cases == blocks, "ordinary IR dispatch and ownership differ");
-                    const auto plan = folder / "plan.txt";
-                    std::ofstream output(plan, std::ios::binary);
-                    output << "EE_JIT_V1\n" << pc << ' ' << words.size() << ' ' << blocks.size()
-                        << "\nee_fn_" << hex_word(pc) << '\n';
-                    for (const auto& pair : evidence)
-                    {
-                        output << json_unsigned(pair.at(0)) << ' ' << json_unsigned(pair.at(1)) << '\n';
-                    }
-                    for (const auto address : blocks)
-                    {
-                        output << address << '\n';
-                    }
-                    output.close();
-                    require(static_cast<bool>(output), "ordinary discovery plan write failed");
-                    const auto plan_written_at = std::chrono::steady_clock::now();
-                    validate_ordinary_inputs();
-                    const auto revalidated_at = std::chrono::steady_clock::now();
-                    pending_ordinary = t_json{{"sequence", sequence}, {"blocks", blocks},
-                        {"plan_sha256", digest_regular_file(plan).sha256}, {"record", record}};
-                    pending_folder = folder;
-                    response = "jit=" + utf8(plan);
-                    require(response.find_first_of("\r\n") == response.npos, "invalid ordinary response path");
-                    if (stream_output)
-                    {
-                        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now() - ordinary_started).count();
-                        const auto ms = [](auto duration)
-                        {
-                            return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
-                        };
-                        std::cout << "Native backend: ORC miss phases (ms): precheck="
-                            << ms(validated_at - ordinary_started)
-                            << ", lift=" << ms(lifted_at - validated_at)
-                            << " (" << (lift_hit ? "cache hit" : "fresh") << ")"
-                            << ", plan=" << ms(plan_written_at - lifted_at)
-                            << ", recheck=" << ms(revalidated_at - plan_written_at) << std::endl;
-                        std::cout << "Native backend: ORC miss plan ready (" << elapsed
-                            << " ms); awaiting runner admission" << std::endl;
-                    }
+                    response = stage_session_ordinary_miss(protocol, sequence, *miss_request,
+                        recompiler, executable_elf, original_image, original_mapping,
+                        ordinary_reserved, ordinary_blocks, journal_entries, ordinary_lift_root,
+                        journal, session_inputs, ordinary_progress, stream_output, validate_ordinary_inputs);
                     ++responses;
                     ++expanded_functions;
                 }
@@ -1604,7 +1639,7 @@ namespace ps2_backend
                     budget_reached = true;
                 }
                 publish_cache_miss_response(protocol, suffix, sequence, response,
-                    request_path, request_hash, stream_output);
+                    request_path, miss_request->sha256, stream_output);
                 ++sequence;
             };
         }
@@ -1652,7 +1687,7 @@ namespace ps2_backend
         if (ordinary_discovery)
         {
             collect_ordinary();
-            require(!pending_ordinary, "unacknowledged ordinary discovery admission");
+            require(!ordinary_progress.pending, "unacknowledged ordinary discovery admission");
             require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash &&
                 journal_on_disk() == original_journal, "ordinary discovery bridge or journal changed");
             // The common closing generation check below also covers discovery.
@@ -1777,7 +1812,7 @@ namespace ps2_backend
             {"expanded_functions", expanded_functions},
             {"ordinary_discovery_admissions", ordinary_admissions},
             {"ordinary_lift_cache", ordinary_discovery ?
-                t_json{{"hits", ordinary_lift_hits}, {"misses", ordinary_lift_misses}} : t_json(nullptr)},
+                t_json{{"hits", ordinary_progress.lift_hits}, {"misses", ordinary_progress.lift_misses}} : t_json(nullptr)},
             {"ordinary_discovery_artifact_guards", ordinary_discovery ?
                 t_json{{"guarded", guarded_artifacts}, {"full_hash", ordinary_artifacts.size() - guarded_artifacts}} :
                 t_json(nullptr)},

@@ -25,8 +25,9 @@ report individual acceptance for queued revisions.
 
 C1.9a extracts cache-miss request/response and acknowledged journal publication.
 Validate combined C1.5–C1.8 before advancing this candidate. C1.9b additionally extracts staged AOT miss handling and uses the ordered
-replacement chain for final receipt fields. Validate C1.9a–b with BACKEND,
-then continue ordinary discovery decomposition. Preserve public APIs, guest semantics,
+replacement chain for final receipt fields. Validate C1.9a–c with BACKEND. C1.9c extracts ordinary ORC miss preparation,
+retained lift publication and typed progress; next decompose acknowledgement
+collection and initial discovery configuration. Preserve public APIs, guest semantics,
 authentication, lock order, cache formats and existing dependencies.
 Keep both submodule pins unchanged until separately scoped.
 No squash merge without explicit authorisation.

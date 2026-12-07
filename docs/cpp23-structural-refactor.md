@@ -142,3 +142,14 @@ and digest source; the final session receipt still contains the latest
 replacement or null when no replacement was admitted. Preserve lock ownership,
 provenance anchors, output and all existing refusal conditions. BACKEND
 validation required; do not claim retail qualification.
+
+## C1.9c — Separate ordinary ORC miss preparation and retained lift publication
+
+Move the ordinary lift cache key/existence checks, acknowledged retained
+lift publication and request preparation into private named helpers. A
+session-local typed progress record owns pending admission, timing and
+cache hit/miss counters. The original synchronous input validator stays
+in the caller and runs at the same two points; no type-erased callback or
+new ownership is introduced. Preserve evidence, dispatch filtering,
+plan bytes, acknowledgement gating, counters and all artifact guards.
+BACKEND validation required.
