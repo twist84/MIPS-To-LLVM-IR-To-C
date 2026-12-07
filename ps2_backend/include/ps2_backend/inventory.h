@@ -3,6 +3,7 @@
 #include "ps2_backend/json.h"
 #include "ps2_backend/options.h"
 
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -43,11 +44,24 @@ namespace ps2_backend
         std::string authenticated_sha256;
     };
 
+    // V3 NTFS records may encode a legacy 64-bit ID in a 128-bit field.
+    // Never truncate a genuinely wider identity.
+    bool ntfs_v3_file_id_matches(const std::array<std::uint8_t, 16>& record,
+        const std::array<std::uint8_t, 16>& held, std::uint64_t legacy);
+
+    struct s_ntfs_observation
+    {
+        const char* status{"unavailable"};
+        std::uint32_t win32_error{};
+        std::uint16_t record_version{};
+    };
+
     struct s_incremental_digest
     {
         s_file_digest digest;
         std::optional<s_ntfs_file_stamp> stamp;
         bool reused{};
+        s_ntfs_observation before{}, after{};
     };
 
     class c_authenticated_file

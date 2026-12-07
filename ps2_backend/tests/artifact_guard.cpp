@@ -87,6 +87,21 @@ int main(int argc, char** argv)
         changed.usn = 0;
         require(!ntfs_stamp_reusable(prior, changed), "missing file USN reused");
 
+        // Version 3 file identity observed on the retail NTFS volume.
+        const std::array<std::uint8_t, 16> file_id_v3{
+            0x33, 0xa3, 0x28, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        constexpr std::uint64_t legacy_id = 0x001000000028a333ull;
+        require(ps2_backend::ntfs_v3_file_id_matches(file_id_v3, file_id_v3, legacy_id),
+            "valid V3 identity refused");
+        auto changed_id = file_id_v3;
+        changed_id[15] = 1;
+        require(!ps2_backend::ntfs_v3_file_id_matches(changed_id, changed_id, legacy_id),
+            "wider V3 identity truncated");
+        require(!ps2_backend::ntfs_v3_file_id_matches(changed_id, file_id_v3, legacy_id),
+            "foreign V3 identity accepted");
+        require(!ps2_backend::ntfs_v3_file_id_matches(file_id_v3, file_id_v3, legacy_id + 1),
+            "mismatched legacy identity accepted");
+
         const auto path = root / "artifact.bin";
         write(path, "original");
         const auto expected = ps2_backend::digest_regular_file(path).sha256;
@@ -97,6 +112,9 @@ int main(int argc, char** argv)
         require(warm.digest.sha256 == expected && (!cold.stamp || warm.reused),
             "unchanged incremental verification differs");
         std::cout << "NTFS journal available: " << (cold.stamp ? "yes" : "no (full hash fallback)") << '\n';
+        std::cout << "NTFS observation: " << cold.before.status << " / " << cold.after.status
+            << " error " << cold.before.win32_error << " / " << cold.after.win32_error
+            << " record " << cold.before.record_version << " / " << cold.after.record_version << '\n';
         const auto original_time = std::filesystem::last_write_time(path);
         write(path, "modified");
         std::filesystem::last_write_time(path, original_time);

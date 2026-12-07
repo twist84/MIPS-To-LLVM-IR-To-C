@@ -394,3 +394,13 @@ validation and guest environment exclusion, synthetic additional continuity
 cases, real same-size restored-mtime replacement refusal, and verbose
 standalone CI to make journal availability visible. New CI pending. Need
 actual reuse evidence before retail benchmark; no default switch/merge.
+
+V3.6 c3dfeda passed all 15 BACKEND jobs (47816008044), but hosted
+Windows standalone and retail read-only probe both used full hashing.
+Retail volume journal query succeeds without elevation and the selected IR
+returns a V3 file USN record with a zero-extended 64-bit NTFS file ID.
+Compatibility repair accepts V2/V3, verifies all V3 identifier bytes against
+FileIdInfo and the legacy ID, refuses wider identities instead of truncating,
+and reports per-observation failure stage/Win32 error/version in probe JSON.
+Existing journal continuity and expected digest rules unchanged. CI pending;
+repeat read-only probe only after build validation. No retail speedup claimed.

@@ -308,19 +308,30 @@ namespace ps2_backend
                 same_file(identity, current), "guarded artifact path changed");
         }
 
-        std::optional<s_ntfs_file_stamp> observe(const std::filesystem::path& path) const
+        std::optional<s_ntfs_file_stamp> observe(const std::filesystem::path& path,
+            s_ntfs_observation& diagnostic) const
         {
+            const auto failure = [&](const char* stage, DWORD error = 0)
+                -> std::optional<s_ntfs_file_stamp>
+            {
+                diagnostic.status = stage;
+                diagnostic.win32_error = error;
+                return {};
+            };
             // Use the actual mounted volume, not a guessed drive letter.
             wchar_t mount[MAX_PATH + 1]{}, volume[MAX_PATH + 1]{};
-            if (!GetVolumePathNameW(path.c_str(), mount, static_cast<DWORD>(std::size(mount))) ||
-                !GetVolumeNameForVolumeMountPointW(mount, volume, static_cast<DWORD>(std::size(volume))))
+            if (!GetVolumePathNameW(path.c_str(), mount, static_cast<DWORD>(std::size(mount))))
             {
-                return {};
+                return failure("volume-path", GetLastError());
+            }
+            if (!GetVolumeNameForVolumeMountPointW(mount, volume, static_cast<DWORD>(std::size(volume))))
+            {
+                return failure("volume-guid", GetLastError());
             }
             std::wstring name(volume);
             if (name.empty() || name.back() != L'\\' || GetDriveTypeW(mount) != DRIVE_FIXED)
             {
-                return {};
+                return failure("unsupported-volume");
             }
             name.pop_back();
             s_guard volume_handle;
@@ -328,52 +339,110 @@ namespace ps2_backend
                 FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
             if (volume_handle.handle == INVALID_HANDLE_VALUE)
             {
-                return {};
+                return failure("volume-open", GetLastError());
             }
             const auto query = [&](USN_JOURNAL_DATA_V0& data)
             {
                 DWORD bytes{};
-                return DeviceIoControl(volume_handle.handle, FSCTL_QUERY_USN_JOURNAL, nullptr, 0,
-                    &data, static_cast<DWORD>(sizeof(data)), &bytes, nullptr) != 0 &&
-                    bytes >= sizeof(data) && data.UsnJournalID != 0 && data.FirstUsn >= 0 &&
+                if (!DeviceIoControl(volume_handle.handle, FSCTL_QUERY_USN_JOURNAL, nullptr, 0,
+                    &data, static_cast<DWORD>(sizeof(data)), &bytes, nullptr))
+                {
+                    diagnostic.win32_error = GetLastError();
+                    return false;
+                }
+                return bytes >= sizeof(data) && data.UsnJournalID != 0 && data.FirstUsn >= 0 &&
                     data.LowestValidUsn >= 0 && data.NextUsn > 0 &&
                     data.FirstUsn <= data.NextUsn && data.LowestValidUsn <= data.NextUsn;
             };
             USN_JOURNAL_DATA_V0 before{}, after{};
             if (!query(before))
             {
-                return {};
+                return failure("journal-query-before", diagnostic.win32_error);
             }
-            // FSCTL_READ_FILE_USN_DATA returns the last USN for this file.
-            // V2 is sufficient for NTFS; unfamiliar records fall back.
+            // Accept both documented file USN record formats. Never accept
+            // V4 extent records or silently truncate a wider file identity.
             READ_FILE_USN_DATA request{};
             request.MinMajorVersion = 2;
-            request.MaxMajorVersion = 2;
-            alignas(USN_RECORD_V2) std::array<std::uint8_t, 4096> buffer{};
+            request.MaxMajorVersion = 3;
+            std::array<std::uint8_t, 4096> buffer{};
             DWORD bytes{};
             if (!DeviceIoControl(handle, FSCTL_READ_FILE_USN_DATA, &request,
                     static_cast<DWORD>(sizeof(request)), buffer.data(),
-                    static_cast<DWORD>(buffer.size()), &bytes, nullptr) ||
-                bytes < offsetof(USN_RECORD_V2, FileName))
+                    static_cast<DWORD>(buffer.size()), &bytes, nullptr))
             {
-                return {};
+                return failure("file-usn-query", GetLastError());
             }
-            USN_RECORD_V2 record{};
-            std::memcpy(&record, buffer.data(), offsetof(USN_RECORD_V2, FileName));
-            FILE_BASIC_INFO basic{};
-            BY_HANDLE_FILE_INFORMATION file{};
+            if (bytes < 8 || bytes > buffer.size())
+            {
+                return failure("file-usn-header");
+            }
+            DWORD record_length{};
+            WORD major{};
+            std::memcpy(&record_length, buffer.data(), sizeof(record_length));
+            std::memcpy(&major, buffer.data() + sizeof(record_length), sizeof(major));
+            diagnostic.record_version = major;
             const auto file_id = (static_cast<std::uint64_t>(identity.nFileIndexHigh) << 32) |
                 identity.nFileIndexLow;
-            if (record.MajorVersion != 2 || record.RecordLength > bytes ||
-                record.RecordLength < offsetof(USN_RECORD_V2, FileName) ||
-                record.FileReferenceNumber != file_id || record.Usn <= 0 ||
-                !GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic)) ||
-                !GetFileInformationByHandle(handle, &file) || !same_file(identity, file) ||
-                !query(after) || before.UsnJournalID != after.UsnJournalID ||
-                after.NextUsn < before.NextUsn || record.Usn >= after.NextUsn ||
-                record.Usn < after.LowestValidUsn)
+            USN file_usn{};
+            if (record_length > bytes)
             {
-                return {};
+                return failure("file-usn-length");
+            }
+            if (major == 2 && record_length >= offsetof(USN_RECORD_V2, FileName))
+            {
+                USN_RECORD_V2 record{};
+                std::memcpy(&record, buffer.data(), offsetof(USN_RECORD_V2, FileName));
+                if (record.FileReferenceNumber != file_id)
+                {
+                    return failure("file-id-v2");
+                }
+                file_usn = record.Usn;
+            }
+            else if (major == 3 && record_length >= offsetof(USN_RECORD_V3, FileName))
+            {
+                USN_RECORD_V3 record{};
+                std::memcpy(&record, buffer.data(), offsetof(USN_RECORD_V3, FileName));
+                FILE_ID_INFO id{};
+                if (!GetFileInformationByHandleEx(handle, FileIdInfo, &id, sizeof(id)))
+                {
+                    return failure("file-id-query", GetLastError());
+                }
+                std::array<std::uint8_t, 16> recorded{}, held{};
+                std::memcpy(recorded.data(), record.FileReferenceNumber.Identifier, recorded.size());
+                std::memcpy(held.data(), id.FileId.Identifier, held.size());
+                if (!ntfs_v3_file_id_matches(recorded, held, file_id))
+                {
+                    return failure("file-id-v3");
+                }
+                file_usn = record.Usn;
+            }
+            else
+            {
+                return failure("file-usn-version-or-length");
+            }
+            FILE_BASIC_INFO basic{};
+            BY_HANDLE_FILE_INFORMATION file{};
+            if (!GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic)))
+            {
+                return failure("file-basic-info", GetLastError());
+            }
+            if (!GetFileInformationByHandle(handle, &file))
+            {
+                return failure("file-handle-info", GetLastError());
+            }
+            if (!same_file(identity, file))
+            {
+                return failure("file-identity-changed");
+            }
+            if (!query(after))
+            {
+                return failure("journal-query-after", diagnostic.win32_error);
+            }
+            if (file_usn <= 0 || before.UsnJournalID != after.UsnJournalID ||
+                after.NextUsn < before.NextUsn || file_usn >= after.NextUsn ||
+                file_usn < after.LowestValidUsn)
+            {
+                return failure("journal-continuity");
             }
             // Journal identifier is scoped to the actual volume GUID.
             // Volume names consist of ASCII characters.
@@ -383,16 +452,18 @@ namespace ps2_backend
             {
                 if (static_cast<std::uint32_t>(ch) > 127u)
                 {
-                    return {};
+                    return failure("volume-guid-encoding");
                 }
                 volume_id.push_back(static_cast<char>(ch));
             }
             const auto size = (static_cast<std::uint64_t>(file.nFileSizeHigh) << 32) | file.nFileSizeLow;
             const auto written = (static_cast<std::uint64_t>(file.ftLastWriteTime.dwHighDateTime) << 32) |
                 file.ftLastWriteTime.dwLowDateTime;
+            diagnostic.status = "available";
+            diagnostic.win32_error = 0;
             return s_ntfs_file_stamp{{volume_id, after.UsnJournalID, after.FirstUsn,
                 after.LowestValidUsn, after.NextUsn}, file_id, size, written,
-                static_cast<std::uint64_t>(basic.ChangeTime.QuadPart), record.Usn, {}};
+                static_cast<std::uint64_t>(basic.ChangeTime.QuadPart), file_usn, {}};
         }
 
         std::string hash_contents() const
@@ -462,6 +533,17 @@ namespace ps2_backend
         require(digest_regular_file(m_path).sha256 == m_expected, "artifact digest differs");
     }
 
+    bool ntfs_v3_file_id_matches(const std::array<std::uint8_t, 16>& record,
+        const std::array<std::uint8_t, 16>& held, std::uint64_t legacy)
+    {
+        std::array<std::uint8_t, 16> expected{};
+        for (std::size_t index = 0; index < sizeof(legacy); ++index)
+        {
+            expected[index] = static_cast<std::uint8_t>(legacy >> (index * 8u));
+        }
+        return legacy != 0 && record == held && held == expected;
+    }
+
     bool ntfs_stamp_reusable(const s_ntfs_file_stamp& previous, const s_ntfs_file_stamp& current)
     {
         const auto& a = previous.checkpoint;
@@ -491,19 +573,20 @@ namespace ps2_backend
         ordinary_file(path);
 #ifdef _WIN32
         c_authenticated_file::s_guard guard;
+        s_ntfs_observation before_diagnostic{}, after_diagnostic{};
         if (guard.acquire(path))
         {
             guard.verify_path(path);
-            const auto before = guard.observe(path);
+            const auto before = guard.observe(path, before_diagnostic);
             if (previous && previous->authenticated_sha256 == expected_sha256 &&
                 before && ntfs_stamp_reusable(*previous, *before))
             {
                 guard.verify_path(path);
-                auto after = guard.observe(path);
+                auto after = guard.observe(path, after_diagnostic);
                 if (after && ntfs_stamp_reusable(*before, *after))
                 {
                     after->authenticated_sha256 = std::string(expected_sha256);
-                    return {{std::string(expected_sha256), after->size}, after, true};
+                    return {{std::string(expected_sha256), after->size}, after, true, before_diagnostic, after_diagnostic};
                 }
             }
             // Authenticate the exact protected handle before issuing a new
@@ -511,7 +594,7 @@ namespace ps2_backend
             const auto hash = guard.hash_contents();
             require(hash == expected_sha256, "incremental artifact digest differs");
             guard.verify_path(path);
-            auto after = guard.observe(path);
+            auto after = guard.observe(path, after_diagnostic);
             if (!before || !after || !ntfs_stamp_reusable(*before, *after))
             {
                 after.reset();
@@ -522,14 +605,18 @@ namespace ps2_backend
             }
             const auto size = (static_cast<std::uint64_t>(guard.identity.nFileSizeHigh) << 32) |
                 guard.identity.nFileSizeLow;
-            return {{hash, size}, after, false};
+            return {{hash, size}, after, false, before_diagnostic, after_diagnostic};
         }
 #else
         (void)previous;
 #endif
         const auto digest = digest_regular_file(path);
         require(digest.sha256 == expected_sha256, "incremental artifact digest differs");
-        return {digest, {}, false};
+#ifdef _WIN32
+        return {digest, {}, false, {"protected-handle-unavailable"}, {}};
+#else
+        return {digest, {}, false, {"unsupported-platform"}, {}};
+#endif
     }
 
     std::vector<s_file_digest> digest_regular_files(const std::vector<std::filesystem::path>& paths)

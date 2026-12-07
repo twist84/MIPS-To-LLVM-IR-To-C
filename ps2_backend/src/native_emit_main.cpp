@@ -62,11 +62,18 @@ namespace
                 {
                     return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
                 };
+                const auto observation = [](const ps2_backend::s_ntfs_observation& detail)
+                {
+                    return ps2_backend::t_json{{"status", detail.status},
+                        {"win32_error", detail.win32_error}, {"record_version", detail.record_version}};
+                };
                 std::cout << ps2_backend::t_json{
                     {"schema", "ps2-ntfs-probe-v1"}, {"size", baseline.size},
                     {"sha256", baseline.sha256}, {"checkpoint_available", cold.stamp.has_value()},
                     {"warm_reused", warm.reused}, {"full_hash_ms", ms(hashed - started)},
-                    {"checkpoint_ms", ms(checkpointed - hashed)}, {"warm_check_ms", ms(finished - checkpointed)}
+                    {"checkpoint_ms", ms(checkpointed - hashed)}, {"warm_check_ms", ms(finished - checkpointed)},
+                    {"cold_before", observation(cold.before)}, {"cold_after", observation(cold.after)},
+                    {"warm_before", observation(warm.before)}, {"warm_after", observation(warm.after)}
                 }.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
