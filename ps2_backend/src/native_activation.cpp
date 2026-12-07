@@ -1432,6 +1432,39 @@ namespace ps2_backend
                 (original & register_mask) == (projected & register_mask);
         }
 
+        // Restart-only, full-word boot substitutions needed by the
+        // documented progressive video setup. No control transfers, new
+        // dispatch roots, changes to store displacement or injected code.
+        constexpr bool boot_straight_replacement(std::uint32_t original, std::uint32_t projected)
+        {
+            const auto immediate = [](std::uint32_t word)
+            {
+                const auto opcode = word >> 26;
+                return opcode >= 9u && opcode <= 15u &&
+                    (opcode != 15u || ((word >> 21) & 31u) == 0u);
+            };
+            return ((original >> 26) == 43u && (projected >> 26) == 43u &&
+                    (original & 0xffffu) == (projected & 0xffffu)) ||
+                (original == 0 && immediate(projected)) ||
+                (projected == 0 && immediate(original));
+        }
+
+        static_assert(boot_straight_replacement(0xac6030f0u, 0xac6230f0u));
+        static_assert(boot_straight_replacement(0xac403148u, 0xac603148u));
+        static_assert(boot_straight_replacement(0, 0x24040002u));
+        static_assert(boot_straight_replacement(0x24150280u, 0));
+        static_assert(!boot_straight_replacement(0xac6030f0u, 0xac6230f4u));
+        static_assert(!boot_straight_replacement(0x0c040010u, 0));
+        static_assert(!boot_straight_replacement(0, 0x10000001u));
+        static_assert(!boot_straight_replacement(0, 0x3c220009u));
+
+        bool sparse_straight_replacement(const s_code_word& row)
+        {
+            return immediate_alu_replacement(row.original, row.projected) ||
+                (row.timing == 0 && row.mask == 0xffffffffu &&
+                 boot_straight_replacement(row.original, row.projected));
+        }
+
         std::map<std::uint32_t, std::uint32_t> known_file_data_words(
             const t_json& manifest, const std::string& elf_sha256)
         {
@@ -1706,7 +1739,7 @@ namespace ps2_backend
                         boot_changed.insert(row.write.address);
                     }
                     immediate_alu_only = immediate_alu_only &&
-                        immediate_alu_replacement(row.old_word, row.write.value);
+                        sparse_straight_replacement(patch_rows.at(row.write.address));
                 }
                 plan += hex_word(row.write.address) + " " + hex_word(row.old_word) + " " +
                     hex_word(row.write.value) + " " + hex_word(spans[i].byte_mask);
@@ -2102,7 +2135,7 @@ namespace ps2_backend
                     {
                         continue;
                     }
-                    if (!immediate_alu_replacement(row.original, row.projected) && !wrapper_call)
+                    if (!sparse_straight_replacement(row) && !wrapper_call)
                     {
                         require(!source && row.timing == 1, "trampoline requires one timing-1 hook");
                         source = pc;
@@ -2161,7 +2194,7 @@ namespace ps2_backend
         std::set<std::uint32_t> sparse_patch_owners(const s_code_patch& patch, const t_json& original)
         {
             require((patch.immediate_alu_only || patch.allow_injected) && !patch.changed.empty(),
-                "sparse patch requires supported immediate ALU replacements with unchanged registers");
+                "sparse patch requires supported straight replacements or certified injection");
             std::set<std::uint32_t> all_words;
             for (const auto& fn : json_array(original.at("functions")))
             {
@@ -2176,16 +2209,22 @@ namespace ps2_backend
                 {
                     continue;
                 }
-                if (!immediate_alu_replacement(row.original, row.projected))
+                if (!sparse_straight_replacement(row))
                 {
                     const auto target = direct_jump_target(pc, row.projected);
                     const auto old_call = direct_jump_target(pc, row.original, 3u);
                     const auto new_call = direct_jump_target(pc, row.projected, 3u);
                     const bool wrapper_call = old_call && new_call && wrappers.contains(*new_call) &&
                         wrappers.at(*new_call).contains(pc) && wrappers.at(*new_call).at(pc) == *old_call;
-                    require(patch.allow_injected && patch.boot_changed.empty() && row.timing == 1 &&
+                    if (!(patch.allow_injected && patch.boot_changed.empty() && row.timing == 1 &&
                         (!all_words.contains(pc) || wrapper_call || (target && !all_words.contains(*target) &&
-                         patch.changed.contains(*target))), "unsupported sparse replacement or trampoline hook");
+                         patch.changed.contains(*target)))))
+                    {
+                        throw std::runtime_error("unsupported sparse replacement or trampoline hook: PC=0x" +
+                            hex_word(pc) + " original=0x" + hex_word(row.original) + " projected=0x" +
+                            hex_word(row.projected) + " mask=0x" + hex_word(row.mask) +
+                            " timing=" + std::to_string(row.timing));
+                    }
                 }
             }
             std::map<std::uint32_t, std::size_t> block_owners;

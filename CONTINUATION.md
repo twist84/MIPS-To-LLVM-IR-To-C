@@ -464,3 +464,18 @@ Resume the outstanding B10 Hybrid JIT/live group retail acceptance using
 the previously V6-qualified recovered host, without rebuilding/recovering
 solely for the deferred V3 pilot. Native default switch and merge remain
 subject to explicit approval.
+
+B10 992.7z link input refusal traced to PATH mismatch; restoring recorded
+PATH resolves selection (4276.7z). Current catalogue all eight groups
+restart-only; 512x448 4:3 nine boot words refused by sparse replacement
+policy. Earlier repository fixture DE2DF62D.pnach documents original SW
+operand changes at 0010681c/00106824 and NOP/immediate changes at 00199c08/
+001064b0, matching the selected progressive replacement words. New scoped
+boot full-word straight rule permits SW->SW at unchanged displacement,
+NOP<->valid immediate ALU only. Existing ownership/CFG, no shared boot/
+VSync owners, timing, authenticated original bytes and no boot injection
+remain mandatory. Refusals identify PC/original/projected/mask/timing.
+Compile-time cases cover documented pairs; integration exercises boot NOP
+substitutions and refuses boot branch and timing-1 NOP. CI pending; exact
+retail admission not yet proven. Separate eligible live group still needed.
+Do not use primary memory card for retail patch validation.

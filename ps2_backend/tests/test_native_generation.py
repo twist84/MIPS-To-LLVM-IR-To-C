@@ -514,7 +514,11 @@ def generation(cli, recomp, compiler, runner, bridge):
                               b"patch=1,EE,00100010,word,24840002\n"
                               b"[BootShared]\npatch=0,EE,00100010,word,24840002\n"
                               b"patch=1,EE,00100020,word,24420002\n"
-                              b"[BootNoChange]\npatch=0,EE,00100040,word,24020007\n")
+                              b"[BootNoChange]\npatch=0,EE,00100040,word,24020007\n"
+                              b"[BootStraight]\npatch=0,EE,00100040,word,00000000\n"
+                              b"patch=0,EE,00100044,word,24020009\n"
+                              b"[BootBranch]\npatch=0,EE,00100040,word,10000001\n"
+                              b"[LiveNop]\npatch=1,EE,00100040,word,00000000\n")
             # The full-library VSync and full-link sparse paths do not
             # implement pre-execution dispatch selection.
             for label, args in (("full", code_args), ("sparse", sparse_args)):
@@ -551,6 +555,35 @@ def generation(cli, recomp, compiler, runner, bridge):
             # full-projected execution, not just the admission acknowledgement.
             assert boot_reports[0][1]["gpr_lo"][2] == projected_results[0][1]["gpr_lo"][2]
             assert boot_reports[0][1]["gpr_lo"][2] != actual_overlay["gpr_lo"][2]
+            # Move the immediate into the adjacent owned NOP without
+            # changing the CFG. Both replacements are boot-only.
+            straight_reports = []
+            for label, args, extra in (("overlay", overlay_args, []),
+                                       ("jit", jit_args, [bridge, digest(bridge)])):
+                straight_session = root / ("boot-straight-" + label)
+                straight = json.loads(run([*args, straight_session, 16, 120000,
+                    patches, digest(pnach), *extra, "BootStraight"]))
+                assert not straight["timed_out"]
+                assert (straight_session / "code-vsync.txt").read_bytes() == (
+                    b"ps2-executable-vsync-v3\n2\n"
+                    b"00100040 24020007 00000000 ffffffff 0\n"
+                    b"00100044 00000000 24020009 ffffffff 0\n")
+                assert "EE boot patch: activated before guest execution, dispatch=0" in (
+                    straight_session / "runner.log").read_text(errors="replace")
+                assert (straight_session / "projected/admission" / owner / "accepted.txt").is_file()
+                report = json.loads((straight_session / "runner-report.json").read_text())
+                assert report["gpr_lo"][2] == boot_reports[0][1]["gpr_lo"][2]
+                straight_reports.append((straight["exit_code"], report))
+            assert straight_reports[0][0] == straight_reports[1][0]
+            for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
+                        "guest_instruction_attempts", "gpr_lo", "history"):
+                assert straight_reports[0][1][key] == straight_reports[1][1][key], key
+            for group in ("BootBranch", "LiveNop"):
+                denied = root / ("boot-straight-denied-" + group)
+                result = subprocess.run([str(x) for x in [*jit_args, denied, 16, 120000,
+                    patches, digest(pnach), bridge, digest(bridge), group]], capture_output=True)
+                assert result.returncode != 0 and not denied.exists()
+                assert b"PC=0x00100040" in result.stderr, result
             mixed_session = root / "boot-mixed"
             mixed = json.loads(run([*jit_args, mixed_session, 16, 120000, patches,
                                     digest(pnach), bridge, digest(bridge), "BootMixed"]))

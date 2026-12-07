@@ -1822,3 +1822,12 @@ Resume the outstanding B10 Hybrid JIT/live group retail acceptance using
 the previously V6-qualified recovered host, without rebuilding/recovering
 solely for the deferred V3 pilot. Native default switch and merge remain
 subject to explicit approval.
+
+Restart-only sparse/Hybrid boot support now permits full-word SW operand
+changes with identical displacement and canonical NOP substitutions to/from
+valid nontrapping immediate ALU instructions. These forms cover the earlier
+documented progressive initialization replacements; original/projected
+owner and dispatch coverage must still match, and boot injection, mixed
+boot/VSync ownership and live boot toggles remain refused. Unsupported
+sparse replacements report the PC and exact original/projected words,
+mask and timing. Retail acceptance remains pending.
