@@ -2146,22 +2146,6 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
             assert digest(active) == before[active.relative_to(work).as_posix()]
             path.write_bytes(old)
         assert json.loads(run(args))["selection"] == warm["selection"]
-        profile_prepared = json.loads(run([*missing_profile, "existing"]))
-        assert profile_prepared["ir_hit"] and not profile_prepared["generation_hit"]
-        profile_cache = Path(profile_prepared["cache"])
-        old_pointer = (profile_cache / "native-active.json").read_bytes()
-        old_generation = profile_prepared["selection"]["pointer"]["generation"]
-        relinked = json.loads(run([*missing_profile, "relink"]))
-        assert relinked["ir_hit"] and not relinked["generation_hit"]
-        assert not relinked["runtime_launch_allowed"]
-        assert relinked["recovery"]["schema"] == "ps2-native-sdk-relink-v1"
-        assert not relinked["recovery"]["guest_ir_rebuilt"]
-        new_generation = relinked["selection"]["pointer"]["generation"]
-        assert old_generation != new_generation
-        assert (profile_cache / old_generation / "generation.json").is_file()
-        assert (profile_cache / new_generation / "previous-native-active.json").read_bytes() == old_pointer
-        assert {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in actual["functions"]} == hashes
-        assert json.loads(run([*missing_profile, "reuse"]))["selection"] == relinked["selection"]
         # Opted-in warm preparation must preserve the selection and reject
         # same-size restored-mtime mutations, even after a proof is saved.
         incremental_env = dict(os.environ, PS2_CPP23_INCREMENTAL_VALIDATION="1")
@@ -2250,6 +2234,31 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert digest(card) == card_hash
         assert before == {path.relative_to(work).as_posix(): digest(path)
                           for path in work.rglob("*") if path.is_file()}
+        # The matched replay above must preserve the entire original cache.
+        # Only now deliberately create/relink another SDK profile. Keep
+        # every pre-existing path byte-identical and allow additions solely
+        # under the explicitly requested new profile.
+        profile_prepared = json.loads(run([*missing_profile, "existing"]))
+        assert profile_prepared["ir_hit"] and not profile_prepared["generation_hit"]
+        profile_cache = Path(profile_prepared["cache"])
+        old_pointer = (profile_cache / "native-active.json").read_bytes()
+        old_generation = profile_prepared["selection"]["pointer"]["generation"]
+        relinked = json.loads(run([*missing_profile, "relink"]))
+        assert relinked["ir_hit"] and not relinked["generation_hit"]
+        assert not relinked["runtime_launch_allowed"]
+        assert relinked["recovery"]["schema"] == "ps2-native-sdk-relink-v1"
+        assert not relinked["recovery"]["guest_ir_rebuilt"]
+        new_generation = relinked["selection"]["pointer"]["generation"]
+        assert old_generation != new_generation
+        assert (profile_cache / old_generation / "generation.json").is_file()
+        assert (profile_cache / new_generation / "previous-native-active.json").read_bytes() == old_pointer
+        assert {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in actual["functions"]} == hashes
+        assert json.loads(run([*missing_profile, "reuse"]))["selection"] == relinked["selection"]
+        after_maintenance = {path.relative_to(work).as_posix(): digest(path)
+                             for path in work.rglob("*") if path.is_file()}
+        assert all(after_maintenance.get(name) == value for name, value in before.items())
+        added = after_maintenance.keys() - before.keys()
+        assert added and all(name.startswith("native-sdk/profile-1/") for name in added)
         # The supervisor must not inherit an unrelated patch, card or GPU setting.
         dirty = dict(os.environ, PS2_MEMCARD=str(root / "missing.raw"),
                      PS2_EE_JIT_LIBRARY=str(root / "missing.dll"), EE_WEBGPU_ASPECT="invalid")

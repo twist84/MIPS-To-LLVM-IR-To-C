@@ -232,3 +232,13 @@ that operation remains explicitly outside this refactor's accepted
 recovery scope. No Python deletion or canonical IR overwrite.
 Combined R1.6/R2.1 CI pending; tests exercise cold refusal, warm modes,
 missing profile reuse refusal and relink on a separate profile.
+
+### R2.1 fixture correction
+
+The 3ae360a run ([47866954510](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47866954510))
+compiled both LLVM targets but failed initial-preparation on both platforms.
+The new profile-1 creation/relink ran before the existing matched replay
+whole-cache snapshot assertion. Move it after that assertion; keep the
+original immutability comparison intact and assert every original path
+has the original digest, with additions restricted to profile-1. No
+production changes or weakened admission checks. Corrected CI pending.

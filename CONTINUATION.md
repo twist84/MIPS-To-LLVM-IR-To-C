@@ -17,8 +17,14 @@ R1.6 CI exposed a command-local UTF-8 lambda scope error in both LLVM
 builds (47865651647). Promote it to a shared argument helper; no change
 to admission semantics. R2.1 exposes existing prepare/existing/reuse/
 relink/recover policies through prepare-disc without guest execution.
-Combined CI pending. Next validate R1.6/R2.1 and audit remaining maintenance
-callers. Intentional lowering-source changes in the old refresh script
+At 3ae360a both LLVM builds and standalone jobs passed, but both
+initial-preparation fixtures failed at the original whole-cache snapshot
+comparison (run 47866954510): the new maintenance test created profile-1
+before the matched-replay immutability check. Move the profile creation
+and relink test after that original assertion, and verify all prior paths
+remain byte-identical and additions belong solely to profile-1.
+Corrected CI pending. First inspect actual BACKEND jobs and fix any
+remaining failures, then audit remaining maintenance callers. Intentional lowering-source changes in the old refresh script
 remain unsupported; never overwrite canonical IR or silently substitute
 a recovery. No user cache changes, submodule changes or merge without
 approval. Preserve Python provenance inputs and independent references.
