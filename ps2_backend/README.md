@@ -1988,3 +1988,11 @@ PYTHONHOME, raw Direct preview/help, and launcher protocol passed.
 The native-only frontend has hosted validation; prior retail evidence
 applies to the unchanged execution backend. The PR remains open pending
 explicit squash-merge approval.
+
+## Native maintenance refactor
+
+See [roadmap](../docs/native-backend-refactor.md). The standalone CLI
+`verify-ir-backup DIRECTORY` verifies unpacked historical IR backup
+inventories using the existing strict JSON and full parallel content
+digests. It is read-only and does not authorize runtime admission or
+restore the archive. Legacy archive handling is not yet replaced.

@@ -1,0 +1,98 @@
+"""Read-only native recovery backup verification against the legacy oracle."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools_r5900"))
+from cache_backup import verify_ir_backup
+
+CLI = Path(sys.argv[1]).resolve()
+
+
+def run(root, ok):
+    result = subprocess.run([str(CLI), "verify-ir-backup", str(root)],
+                            capture_output=True, text=True, timeout=60)
+    assert (result.returncode == 0) == ok, result
+    if ok:
+        assert json.loads(result.stdout) == verify_ir_backup(root)
+    else:
+        assert not result.stdout, result
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="ir-backup-") as temp:
+        root = Path(temp) / "backup"
+        root.mkdir()
+        receipt = root / "backup-inventory.json"
+        paths = ("ir/00000000.ll", "ir/ee_functions.json", "ir/.shared-ir-provenance.json",
+                 "translation-cache.json", "O2/objects/objects.json",
+                 "legacy-old/IR-O2/shared-ir.json", "ir/é.ll")
+        files = {}
+        for name in paths:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = name.encode("utf-8")
+            path.write_bytes(data)
+            files[name] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        inventory = {"schema": "ee-recovery-ir-backup-v1", "files": files}
+
+        def publish():
+            receipt.write_text(json.dumps(inventory), encoding="utf-8")
+
+        publish()
+        run(root, True)
+        target = root / paths[0]
+        original = target.read_bytes()
+        stamp = target.stat()
+        target.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        run(root, False)
+        target.write_bytes(original)
+        target.unlink()
+        run(root, False)
+        target.write_bytes(original)
+        extra = root / "ir/extra.ll"
+        extra.write_bytes(b"extra")
+        run(root, False)
+        extra.unlink()
+        extra = root / "O2/objects/native.o"
+        extra.write_bytes(b"object")
+        files["O2/objects/native.o"] = {"size": 6, "sha256": hashlib.sha256(b"object").hexdigest()}
+        publish()
+        run(root, False)
+        extra.unlink()
+        del files["O2/objects/native.o"]
+        files["../outside.ll"] = dict(files[paths[0]])
+        publish()
+        run(root, False)
+        del files["../outside.ll"]
+        files[paths[0]]["size"] = True
+        publish()
+        run(root, False)
+        files[paths[0]]["size"] = len(original)
+        publish()
+        valid = receipt.read_bytes()
+        receipt.write_text('{"schema":"ee-recovery-ir-backup-v1","files":{},"files":{}}', encoding="utf-8")
+        run(root, False)
+        receipt.write_bytes(valid)
+        link = root / "redirected"
+        try:
+            link.symlink_to(root / "ir", target_is_directory=True)
+        except OSError:
+            pass  # Windows symlink creation may require developer mode.
+        else:
+            run(root, False)
+            link.unlink()
+        run(root, True)
+        assert receipt.read_bytes() == valid
+        assert target.read_bytes() == original
+    print("Native IR backup inventory differential passed")
+
+
+if __name__ == "__main__":
+    main()

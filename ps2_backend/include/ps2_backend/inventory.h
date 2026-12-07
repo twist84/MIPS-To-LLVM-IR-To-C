@@ -139,6 +139,11 @@ namespace ps2_backend
     t_json read_manifest(const std::filesystem::path& path);
     bool valid_sha256(std::string_view value);
 
+    // Read-only verification of an unpacked historical recovery IR backup.
+    // Internal inventory integrity only; not current source/ELF provenance,
+    // native cache admission, archive extraction or restoration authority.
+    t_json verify_ir_backup(const std::filesystem::path& root);
+
     // Verify a matched patch inventory against an independently supplied
     // hash map. Both ordinary and content-addressed shared modules are supported.
     // This does not authenticate the generation receipt or authorize linking.

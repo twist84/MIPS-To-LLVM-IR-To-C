@@ -1085,6 +1085,102 @@ namespace ps2_backend
         return parse_json(bytes);
     }
 
+    t_json verify_ir_backup(const std::filesystem::path& raw)
+    {
+        const auto root = std::filesystem::absolute(raw).lexically_normal();
+        ordinary_directory(root);
+        const auto receipt = root / "backup-inventory.json";
+        const auto receipt_hash = digest_regular_file(receipt).sha256;
+        const auto inventory = read_manifest(receipt);
+        require(json_text(inventory.at("schema")) == "ee-recovery-ir-backup-v1",
+            "unsupported IR backup inventory");
+        const auto& expected = json_object(inventory.at("files"));
+
+        const auto recovery_file = [](const std::filesystem::path& relative)
+        {
+            auto part = relative.begin();
+            for (; part != relative.end(); ++part)
+            {
+                const auto name = part->generic_u8string();
+                if (name != u8"O1" && name != u8"O2" && name != u8"O3" &&
+                    name != u8"IR-O2" && name != u8"O2-native" && !name.starts_with(u8"legacy-"))
+                {
+                    break;
+                }
+            }
+            if (part == relative.end())
+            {
+                return false;
+            }
+            const auto first = part->generic_u8string();
+            ++part;
+            if (part == relative.end())
+            {
+                return first == u8"translation-cache.json" || first == u8"shared-ir.json";
+            }
+            const auto second = part->generic_u8string();
+            ++part;
+            return part == relative.end() &&
+                ((first == u8"ir" && (second.ends_with(u8".ll") ||
+                    second == u8"ee_functions.json" || second == u8".shared-ir-provenance.json")) ||
+                    (first == u8"objects" && second == u8"objects.json"));
+        };
+
+        const auto enumerate = [&]()
+        {
+            std::map<std::string, std::filesystem::path> files;
+            ordinary_directory(root);
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
+            {
+                const auto& path = entry.path();
+                require(!redirected(path), "redirected IR backup entry");
+                if (entry.is_directory())
+                {
+                    ordinary_directory(path);
+                }
+                else
+                {
+                    ordinary_file(path);
+                    if (path != receipt)
+                    {
+                        const auto relative = path.lexically_relative(root);
+                        require(recovery_file(relative), "unexpected IR backup file");
+                        const auto name = relative.generic_u8string();
+                        require(files.emplace(std::string(name.begin(), name.end()), path).second,
+                            "duplicate IR backup path");
+                    }
+                }
+            }
+            return files;
+        };
+        const auto files = enumerate();
+        require(files.size() == expected.size(), "IR backup inventory/hash mismatch");
+        std::vector<std::filesystem::path> paths;
+        paths.reserve(files.size());
+        for (const auto& [name, path] : files)
+        {
+            require(expected.contains(name), "IR backup inventory/hash mismatch");
+            const auto& record = json_object(expected.at(name));
+            require(record.size() == 2 && record.contains("size") && record.contains("sha256") &&
+                valid_sha256(json_text(record.at("sha256"))), "invalid IR backup file record");
+            (void)json_unsigned(record.at("size"));
+            paths.push_back(path);
+        }
+        const auto digests = digest_regular_files(paths);
+        std::size_t index = 0;
+        for (const auto& [name, path] : files)
+        {
+            (void)path;
+            const auto& record = expected.at(name);
+            const auto& digest = digests.at(index++);
+            require(digest.size == json_unsigned(record.at("size")) &&
+                digest.sha256 == json_text(record.at("sha256")), "IR backup inventory/hash mismatch");
+        }
+        require(enumerate() == files && digest_regular_file(receipt).sha256 == receipt_hash,
+            "IR backup inventory changed during verification");
+        return inventory;
+    }
+
     t_options verify_module_inventory(const std::filesystem::path& raw, const t_options& expected,
                                       const std::map<std::string, std::uint64_t>& sizes)
     {
