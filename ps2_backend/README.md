@@ -2055,3 +2055,9 @@ historical llvmlite caches or permit changed-source IR replacement.
 microcode names, FNV identities, aligned entry PCs and full SHA-256s,
 using the same typed reader as build-vu1-static. Read-only, no LLVM
 required, and no runtime admission. Non-.bin evidence is ignored.
+
+`ps2_backend_cli binary-accounting guest|native|coff-payload FILE` reports
+SHA-256-bound, read-only executable segment/section or COFF payload
+counts, using the existing strict guest ELF mapping. Supports ordinary
+COFF, bigobj, PE and little-endian native ELF32/64; 256 MiB input limit.
+Diagnostic only, not linker output size prediction or runtime admission.

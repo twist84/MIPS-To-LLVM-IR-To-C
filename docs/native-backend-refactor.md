@@ -285,3 +285,19 @@ supported, and read-only operation. Existing runtime VU1 tests retained.
 Legacy build_vu1_aot.py also supports profiled/shared/diagnostic builds and
 receipt-selected subsets; these are not replaced by the native static
 builder or inspection command. CI pending.
+
+## R3.1 — shared executable binary accounting
+
+`ps2_backend_cli binary-accounting guest|native|coff-payload FILE`
+provides the read-only accounting used by historical ee_ownership_binary.py.
+Guest executable PT_LOAD bytes reuse the existing validated MIPS ELF32
+mapping (stricter than the historical oracle). Native executable section
+bytes support little-endian ELF32/64, ordinary COFF, Microsoft bigobj and
+PE, including separate PE virtual bytes. COFF payload mode counts raw
+initialized, executable, excluded and remaining object bytes, not a
+prediction of linked image size. Require bounded header/table/section
+ranges, refuse impossible aggregate raw byte totals, preserve the
+256 MiB input limit of the existing binary reader, and bind output to
+full SHA-256 observed before/after reading. No source writes, runtime
+admission or guest execution. Python remains the independent oracle;
+fixtures cover each format and malformed/truncated inputs. CI pending.

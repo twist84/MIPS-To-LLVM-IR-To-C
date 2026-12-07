@@ -13,6 +13,7 @@
 #include "ps2_backend/iop_catalogue.h"
 #include "ps2_backend/iop_capture.h"
 #include "ps2_backend/vu1_capture.h"
+#include "ps2_backend/binary_accounting.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -48,6 +49,7 @@ namespace
         const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
         constexpr const char* usage = "Usage: ps2_backend_cli resolve-boot [disc-directory]\n"
             "       ps2_backend_cli identity ELF\n"
+            "       ps2_backend_cli binary-accounting guest|native|coff-payload FILE\n"
             "       ps2_backend_cli table-siblings ELF PC LIMIT\n"
             "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
             "       ps2_backend_cli iop-bootstrap ELF DISC NAME [NAME ...]\n"
@@ -86,6 +88,7 @@ namespace
         }
         if (!((command == "resolve-boot" && argc <= 3) ||
               (command == "table-siblings" && argc == 5) ||
+              (command == "binary-accounting" && argc == 4) ||
               (command == "iop-irx-imports" && argc == 3) ||
               (command == "iop-disc-catalogue" && argc == 4) ||
               (command == "iop-bootstrap" && argc >= 5) ||
@@ -174,6 +177,11 @@ namespace
                 const ps2_backend::c_sibling_tables tables(image);
                 std::cout << ps2_backend::t_json{{"pointer", tables.pointers(pc, limit)},
                     {"guarded", tables.guarded(pc, limit)}}.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "binary-accounting")
+            {
+                std::cout << ps2_backend::inspect_binary_accounting(argv[3], utf8_argument(argv[2])).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "vu1-capture-plan")

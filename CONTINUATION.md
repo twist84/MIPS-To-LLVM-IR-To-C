@@ -39,3 +39,9 @@ R2.2 capture inspection increment: extract the VU1 builder's capture
 validation into the standalone backend and expose vu1-capture-plan.
 Keep the same sorted filename/entry/FNV/full SHA-256 inventory, with
 builder closing revalidation unchanged. Standalone and SDK CI required.
+
+R3 first independent increment (after R2.2 capture reader): native
+binary-accounting guest/native/coff-payload reuses the existing guest
+ELF mapping and consolidates historical executable-section and COFF
+payload accounting. Keep the Python oracle and callers until hosted
+validation; diagnostic only. See roadmap for strict input bounds.
