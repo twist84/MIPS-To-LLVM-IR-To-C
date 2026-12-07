@@ -2061,3 +2061,9 @@ SHA-256-bound, read-only executable segment/section or COFF payload
 counts, using the existing strict guest ELF mapping. Supports ordinary
 COFF, bigobj, PE and little-endian native ELF32/64; 256 MiB input limit.
 Diagnostic only, not linker output size prediction or runtime admission.
+
+`ps2_backend_cli function-ownership METADATA [PC ...]` reports separate
+instruction and dispatch-block ownership counts and sorted owner entries
+for selected PCs, using the same strict reader as patch validation.
+Requires complete owned_instruction_pcs metadata. Read-only diagnostic;
+metadata SHA-256 is evidence, not source provenance or runtime admission.

@@ -301,3 +301,23 @@ ranges, refuse impossible aggregate raw byte totals, preserve the
 full SHA-256 observed before/after reading. No source writes, runtime
 admission or guest execution. Python remains the independent oracle;
 fixtures cover each format and malformed/truncated inputs. CI pending.
+
+## R3.2 — shared function ownership reader
+
+R2.2 configuration maintenance accepted at 1e475f9 (47871172551), and
+VU1 capture inspection plus R3.1 binary accounting accepted at 8a92f77
+(47873462857): all 15 BACKEND jobs passed in each run.
+
+Move the existing strict patch PC parser and instruction/block ownership
+inventory out of native_activation.cpp into the standalone backend,
+preserving all checks, owner sets and error messages. Expose
+`function-ownership METADATA [PC ...]` with SHA-256-bound function count,
+unique PC/owner-reference/multi-owner PC counts, and sorted owners for
+requested PCs (including unowned queries). Shared instruction and dispatch
+ownership remain separate; duplicates within a function, incomplete
+records, invalid PCs and inconsistent counts are refused. Older metadata
+without owned_instruction_pcs is unsupported rather than guessed from
+function extents. Does not read IR or ELF or verify provenance, and does
+not replace emitted-IR overlap/graph diagnostics. Independent fixtures
+cover mixed decimal/hex PCs, shared ownership, missing queries and strict
+refusals. Existing patch admission callers retain unchanged checks. CI pending.

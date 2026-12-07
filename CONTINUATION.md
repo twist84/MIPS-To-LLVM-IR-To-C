@@ -33,7 +33,8 @@ approval. Preserve Python provenance inputs and independent references.
 R2.2 first increment: configuration-aware prepare-disc-config shares the
 native build selector and prepare-disc policy path, with no runner
 requirement. See roadmap for remaining caller audit and legacy boundaries.
-R2.2 CI required; do not remove historical callers or provenance inputs.
+R2.2 configuration maintenance accepted at 1e475f9 (47871172551):
+15/15 BACKEND jobs passed. Do not remove historical callers or provenance inputs.
 
 R2.2 capture inspection increment: extract the VU1 builder's capture
 validation into the standalone backend and expose vu1-capture-plan.
@@ -45,3 +46,9 @@ binary-accounting guest/native/coff-payload reuses the existing guest
 ELF mapping and consolidates historical executable-section and COFF
 payload accounting. Keep the Python oracle and callers until hosted
 validation; diagnostic only. See roadmap for strict input bounds.
+
+R2.2 VU1 capture inspection and R3.1 binary accounting accepted at 8a92f77
+(47873462857), all 15 BACKEND jobs passed. R3.2 extracts the existing strict
+patch inventory and PC parser into the shared backend, with standalone
+function-ownership summary/query diagnostics and independent fixtures.
+Existing patch admission callers use the same unchanged validation.

@@ -1,4 +1,5 @@
 #include "ps2_backend/native_emit.h"
+#include "ps2_backend/function_ownership.h"
 #include "ps2_backend/file_lock.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/link_plan.h"
@@ -1211,69 +1212,6 @@ namespace ps2_backend
             for (int shift = 28; shift >= 0; shift -= 4)
             {
                 result.push_back(digits[(value >> shift) & 15u]);
-            }
-            return result;
-        }
-
-        std::uint32_t patch_pc(const t_json& item)
-        {
-            std::uint64_t value{};
-            if (item.is_string())
-            {
-                auto text = std::string_view(json_text(item));
-                int base = 10;
-                if (text.starts_with("0x") || text.starts_with("0X"))
-                {
-                    text.remove_prefix(2);
-                    base = 16;
-                }
-                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value, base);
-                require(!text.empty() && parsed.ec == std::errc{} &&
-                    parsed.ptr == text.data() + text.size(), "invalid patch owner PC");
-            }
-            else
-            {
-                value = json_unsigned(item);
-            }
-            require(value <= 0xfffffffcu && (value & 3u) == 0, "invalid patch owner PC");
-            return static_cast<std::uint32_t>(value);
-        }
-
-        using t_pc_owners = std::map<std::uint32_t, std::set<std::uint32_t>>;
-
-        struct s_patch_inventory
-        {
-            t_pc_owners words, blocks;
-        };
-
-        s_patch_inventory patch_inventory(const t_json& metadata)
-        {
-            s_patch_inventory result;
-            std::set<std::uint32_t> entries;
-            const auto& functions = json_array(metadata.at("functions"));
-            require(json_unsigned(metadata.at("function_count")) == functions.size(),
-                "incomplete original patch inventory");
-            for (const auto& fn : functions)
-            {
-                const auto entry = patch_pc(fn.at("vaddr"));
-                require(entry != 0u && entries.insert(entry).second, "duplicate original entry");
-                std::set<std::uint32_t> words, blocks;
-                for (const auto& value : json_array(fn.at("owned_instruction_pcs")))
-                {
-                    require(words.insert(patch_pc(value)).second, "duplicate original instruction");
-                }
-                for (const auto& value : json_array(fn.at("block_pcs")))
-                {
-                    const auto pc = patch_pc(value);
-                    require(words.contains(pc) && blocks.insert(pc).second, "invalid original block");
-                    result.blocks[pc].insert(entry);
-                }
-                require(blocks.contains(entry) && words.size() == json_unsigned(fn.at("insn_count")),
-                    "incomplete original owner");
-                for (const auto pc : words)
-                {
-                    result.words[pc].insert(entry);
-                }
             }
             return result;
         }
