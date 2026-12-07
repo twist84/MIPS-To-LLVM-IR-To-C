@@ -378,3 +378,9 @@ linking remain full. Existing real preparation fixture covers opted-in
 cold/warm, same-size restored-mtime IR/object mutation and corrupt proof
 fallback; CI pending. Next expose phase hit/hash counters and qualify actual
 Windows journal availability/performance. No default switch or merge.
+
+V3.5 d26d86c integration follow-up: report actual reused/hashed/checkpointed
+check counts and separate proof publication milliseconds. Keep default-path
+snapshot assertion exact by removing only the test-created optional proof
+before continuing the pre-existing fixture. New CI pending. Counters are
+per selection, including repeated scans, not unique files. No retail claim.

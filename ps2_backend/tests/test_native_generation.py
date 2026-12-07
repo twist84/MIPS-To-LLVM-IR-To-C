@@ -2023,6 +2023,11 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
             checked = incremental_prepare()
             assert checked.returncode == 0, checked.stderr
             assert json.loads(checked.stdout)["selection"] == warm["selection"]
+        # The ordinary (non-opt-in) checks below still compare the exact
+        # original inventory snapshot. Remove only this fixture's optional
+        # proof; no canonical artifact or generation is touched.
+        if proof.exists():
+            proof.unlink()
         auto_command[12] = root / "automatic-warm"
         auto = json.loads(run(auto_command))
         assert auto["automatic_selection"] == "Quick probe"

@@ -378,11 +378,17 @@ namespace ps2_backend
         }
         if (inventory)
         {
+            const auto started = std::chrono::steady_clock::now();
+            const auto counts = inventory->counts();
             const bool published = inventory->publish();
             if (stream_output)
             {
-                std::cout << "Native backend: NTFS incremental inventory "
-                    << (published ? "published" : "unavailable; full hashing fallback") << std::endl;
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started).count();
+                std::cout << "Native backend: NTFS inventory checks: reused=" << counts.reused
+                    << ", hashed=" << counts.hashed << ", checkpointed=" << counts.checkpointed
+                    << "; proof " << (published ? "published" : "not published")
+                    << " (" << elapsed << " ms)" << std::endl;
             }
         }
         return t_json{{"pointer", pointer}, {"library", utf8(library)},

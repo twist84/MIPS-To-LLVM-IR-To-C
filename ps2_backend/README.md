@@ -1757,3 +1757,9 @@ Standalone check-active, actual compilation/linking, new candidate activation,
 explicit recovery and relink use the full verification path. Unset the
 variable to disable this pilot. Linux ignores the opt-in. No speedup claimed
 until actual journal availability and retail timings are measured.
+
+Each opted-in generation selection reports total IR/object checks reused,
+fully hashed and checkpointed, plus proof publication time. Counts include
+both opening and closing scans where applicable; they are checks, not unique
+file counts. A failure to publish does not imply no in-memory reuse; use
+the actual counters to determine the effective path.

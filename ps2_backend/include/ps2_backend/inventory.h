@@ -89,6 +89,11 @@ namespace ps2_backend
         std::size_t reused{}, hashed{}, checkpointed{};
     };
 
+    struct s_incremental_counts
+    {
+        std::size_t reused{}, hashed{}, checkpointed{};
+    };
+
     // Optional Windows user-scoped DPAPI proof inventory. Scope is an
     // independently authenticated generation identity. Only verified
     // batches can enter a new inventory; publish explicitly after all
@@ -102,6 +107,7 @@ namespace ps2_backend
         c_incremental_inventory(const c_incremental_inventory&) = delete;
         c_incremental_inventory& operator=(const c_incremental_inventory&) = delete;
         s_inventory_verification verify(const std::vector<s_expected_file>& files);
+        s_incremental_counts counts() const;
         bool publish();
 
     private:

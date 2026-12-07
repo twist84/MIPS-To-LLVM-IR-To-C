@@ -590,6 +590,7 @@ namespace ps2_backend
         std::filesystem::path store;
         std::string scope;
         std::map<std::string, s_ntfs_file_stamp> previous, verified;
+        s_incremental_counts counts;
         bool failed = false;
 
         static constexpr std::size_t max_bytes = 64u * 1024u * 1024u;
@@ -840,6 +841,9 @@ namespace ps2_backend
                 summary.digests.push_back(std::move(item.digest));
             }
             require(m_impl->verified.size() <= s_impl::max_records, "incremental inventory count exceeds limit");
+            m_impl->counts.reused += summary.reused;
+            m_impl->counts.hashed += summary.hashed;
+            m_impl->counts.checkpointed += summary.checkpointed;
             return summary;
         }
         catch (...)
@@ -847,6 +851,11 @@ namespace ps2_backend
             m_impl->failed = true;
             throw;
         }
+    }
+
+    s_incremental_counts c_incremental_inventory::counts() const
+    {
+        return m_impl->counts;
     }
 
     bool c_incremental_inventory::publish()
