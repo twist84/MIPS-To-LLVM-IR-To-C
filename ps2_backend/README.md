@@ -2152,3 +2152,13 @@ optional raw/display images use the shared timing/capture readers. No
 runtime execution, replay admission, arbitrary archive extraction or
 recovery policy changes. Historical ZIP only; 7z runtime observations
 are not supported. Decoder resource use is not a hard sandbox.
+
+`ps2_backend_cli ee-pc-profile CSV LOG METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]`
+inspects historical inclusive native boundary profiles. Checks canonical
+unquoted numeric CSV, unique aligned PCs, summary/count/dispatch-window
+consistency, nested accounting and overflow. Reuses patch_pc and preserves
+first metadata block owner as the historical lookup candidate (not proven
+runtime ownership); reports ambiguous PCs/time and unresolved time. Outputs
+ranked owners, top 100 PCs, count-only identity and exact input digests.
+Default window 35,000,000–39,500,000; same -1024/+1025 tolerance as the
+Python reference. Does not authenticate the runner, runtime or experiment.

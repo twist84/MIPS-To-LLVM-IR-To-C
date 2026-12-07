@@ -114,3 +114,11 @@ R4.3 runtime-archive uses optional libarchive ZIP central-directory
 reader, full entry reads, fixed evidence staging and shared capture
 analysis with expected archive digest. Independent ZIP differential and
 refusal fixtures. CI pending. Next R4.4 EE PC profile/owner attribution.
+
+R4.3 accepted at 9426e02 (47909238640), all 15 BACKEND jobs passed after
+Actions recovery. R4.4 first increment ee-pc-profile ports historical
+inclusive native boundary accounting, metadata-order candidate owner
+attribution, count identity and ranked rows; flags ambiguous/unresolved
+ownership. Independent Python pure-analysis differential fixtures. CI
+pending. Next R4.4 paired aggregation or R4.5 worker profile audit; retain
+experiment orchestration and provenance gates.

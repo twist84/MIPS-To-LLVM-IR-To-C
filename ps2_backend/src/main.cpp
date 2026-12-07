@@ -21,6 +21,7 @@
 #include "ps2_backend/runtime_report.h"
 #include "ps2_backend/runtime_timing.h"
 #include "ps2_backend/runtime_capture.h"
+#include "ps2_backend/ee_pc_profile.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -61,6 +62,7 @@ namespace
             "       ps2_backend_cli runtime-observation REPORT PROVENANCE\n"
             "       ps2_backend_cli runtime-timing REPORT PROVENANCE LOG [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli runtime-capture REPORT PROVENANCE LOG RAW_PPM|- DISPLAY_PPM|- [FIRST_DISPATCH LAST_DISPATCH]\n"
+            "       ps2_backend_cli ee-pc-profile CSV LOG METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
@@ -127,6 +129,7 @@ namespace
               ((command == "stopped-report" || command == "runtime-observation") && argc == 4) ||
               (command == "runtime-timing" && (argc == 5 || argc == 7)) ||
               (command == "runtime-capture" && (argc == 7 || argc == 9)) ||
+              (command == "ee-pc-profile" && (argc == 6 || argc == 8)) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
               (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
@@ -333,6 +336,29 @@ namespace
             if (command == "ir-diagnostics")
             {
                 std::cout << ps2_backend::inspect_ee_ir(argv[2]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "ee-pc-profile")
+            {
+                const auto mode = utf8_argument(argv[5]);
+                if (mode != "nested" && mode != "flat")
+                {
+                    throw std::runtime_error("invalid EE PC profile mode");
+                }
+                const auto parse = [](std::string_view value)
+                {
+                    std::uint64_t result{};
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
+                    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                    {
+                        throw std::runtime_error("invalid dispatch window");
+                    }
+                    return result;
+                };
+                const auto first = argc == 8 ? parse(utf8_argument(argv[6])) : 35000000u;
+                const auto last = argc == 8 ? parse(utf8_argument(argv[7])) : 39500000u;
+                std::cout << ps2_backend::inspect_ee_pc_profile(argv[2], argv[3], argv[4],
+                    mode == "nested", first, last).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "function-ownership")

@@ -534,3 +534,26 @@ Independent Python ZIP fixtures cover optional members, corrupt ignored
 payload, duplicates, links, traversal, missing evidence, digest and
 scratch refusals. Historical ZIP only; 7z runtime archive support is not
 introduced. CI pending. Next R4.4 EE PC profile/owner attribution.
+
+## R4.4 — EE PC profile accounting
+
+R4.3 accepted at 9426e02 ([47909238640](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47909238640)), all 15 BACKEND jobs passed after Actions recovery.
+
+`ee-pc-profile CSV LOG METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]`
+ports ee_late_profile.py pure profile accounting. Reuse patch_pc, preserve
+metadata order's first block owner candidate (not minimum PC or confirmed
+execution owner), report ambiguous PC count/inclusive time and unresolved
+time. Metadata accepts historical block-only records; do not use patch
+admission validation as a prerequisite. Check unique aligned PCs, canonical
+unquoted numeric CSV, single matching summary, exact uint64 sums, overflow,
+nested consistency and the historical -1024/+1025 dispatch tolerance.
+Bound row count to summary (1..1,000,000) and input files to 256 MiB each;
+rank all candidate owners and top 100 entries by inclusive time with
+stable PC ties. Count-only identity matches compact sorted Python JSON,
+not measured time. Bind CSV, log and metadata to exact input hashes and
+recheck before returning. Differential fixtures execute the original pure
+Python analysis functions without importing experiment orchestration.
+No matched workload/runner authentication, new runtime execution,
+full ownership claim or performance improvement claim. CI pending.
+Retain historical experiment orchestration; paired aggregation and
+worker/trace readers remain to be migrated.
