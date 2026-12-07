@@ -23,8 +23,9 @@ branch at maintainer request. Validate the combined HEAD with BACKEND
 before accepting C1.5–C1.8. An earlier run may be superseded; do not
 report individual acceptance for queued revisions.
 
-Next: check combined CI, fix any regressions, then C1.9 process/discovery
-supervision decomposition. Preserve public APIs, guest semantics,
+C1.9a extracts cache-miss request/response and acknowledged journal publication.
+Validate combined C1.5–C1.8 before advancing this candidate. Then validate
+C1.9a with BACKEND and continue ordinary discovery / AOT miss decomposition. Preserve public APIs, guest semantics,
 authentication, lock order, cache formats and existing dependencies.
 Keep both submodule pins unchanged until separately scoped.
 No squash merge without explicit authorisation.

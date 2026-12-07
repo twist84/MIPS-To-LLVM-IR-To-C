@@ -120,3 +120,14 @@ was still in CI at the checkpoint; the combined HEAD must pass BACKEND
 before acceptance. Avoid copies of the patch image, JSON plans and paths
 by moving the local values into the returned result aggregates. Callers
 retain const structured bindings. C1.1–C1.4 acceptance is unchanged.
+
+## C1.9a — Separate cache-miss protocol and discovery journal publication
+
+Extract request parsing, response publication and acknowledged journal
+replacement into private named helpers. Keep request absence detection,
+sequence and PC validation, exact input digest recheck, temporary file
+publication and output order unchanged. Journal replacement retains the
+original staging/cleanup and Windows/Linux rename semantics; the caller
+still owns both locks and acknowledgement ordering. The poll callback
+retains the ordinary/AOT compilation branches. No new public interface,
+cache schema or test expectations. BACKEND validation required.

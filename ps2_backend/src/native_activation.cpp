@@ -235,6 +235,118 @@ namespace ps2_backend
             return data;
         }
 
+        struct s_cache_miss_request
+        {
+            std::string address;
+            std::uint32_t pc;
+            std::string sha256;
+        };
+
+        std::optional<s_cache_miss_request> read_cache_miss_request(
+            const std::filesystem::path& request_path, unsigned sequence)
+        {
+            if (!std::filesystem::exists(request_path) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(request_path)))
+            {
+                return std::nullopt;
+            }
+            const auto request_digest = digest_regular_file(request_path);
+            require(request_digest.size > 0 && request_digest.size <= 128, "invalid cache miss request size");
+            std::ifstream input(request_path, std::ios::binary);
+            std::string number, address, extra;
+            require(static_cast<bool>(std::getline(input, number)) &&
+                static_cast<bool>(std::getline(input, address)) && !std::getline(input, extra),
+                "malformed cache miss request");
+            input.close();
+            if (!number.empty() && number.back() == '\r')
+            {
+                number.pop_back();
+            }
+            if (!address.empty() && address.back() == '\r')
+            {
+                address.pop_back();
+            }
+            require(number == std::to_string(sequence), "cache miss sequence mismatch");
+            auto raw = std::string_view(address);
+            int base = 10;
+            if (raw.starts_with("0x") || raw.starts_with("0X"))
+            {
+                raw.remove_prefix(2);
+                base = 16;
+            }
+            std::uint32_t pc{};
+            const auto parsed = std::from_chars(raw.data(), raw.data() + raw.size(), pc, base);
+            require(!raw.empty() && parsed.ec == std::errc{} &&
+                parsed.ptr == raw.data() + raw.size() && pc != 0 && (pc & 3u) == 0,
+                "invalid cache miss request PC");
+            return s_cache_miss_request{std::move(address), pc, request_digest.sha256};
+        }
+
+        void publish_cache_miss_response(const std::filesystem::path& protocol,
+            const std::string& suffix, unsigned sequence, const std::string& response,
+            const std::filesystem::path& request_path, const std::string& request_hash,
+            bool stream_output)
+        {
+            require(digest_regular_file(request_path).sha256 == request_hash,
+                "cache miss request changed during compilation");
+            const auto final = protocol / ("response-" + suffix);
+            const auto pending = protocol / ("response-" + std::to_string(sequence) + ".tmp");
+            require(!std::filesystem::exists(final) && !std::filesystem::exists(pending) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(final)) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(pending)),
+                "cache miss response already exists");
+            std::ofstream stream(pending, std::ios::binary);
+            stream << sequence << '\n' << response << '\n';
+            stream.close();
+            require(static_cast<bool>(stream), "cache miss response write failed");
+            std::filesystem::rename(pending, final);
+            if (stream_output)
+            {
+                std::cout << "Native backend: Published miss response " << sequence << std::endl;
+            }
+        }
+
+        // Caller holds both generation locks and has validated the runner acknowledgement.
+        void publish_discovery_journal(const std::filesystem::path& cache,
+            const std::filesystem::path& discovery_journal,
+            const std::map<std::uint32_t, t_json>& journal_entries,
+            t_json& journal, t_json& original_journal)
+        {
+            journal["entries"] = t_json::array();
+            for (const auto& [pc, record] : journal_entries)
+            {
+                (void)pc;
+                journal["entries"].push_back(record);
+            }
+            const auto payload = canonical_json(journal) + "\n";
+            require(payload.size() <= 64u * 1024u * 1024u, "original discovery byte budget exceeded");
+            const auto staging = cache / ".jit-discovery-staging";
+            require(std::filesystem::create_directory(staging), "discovery journal staging exists");
+            try
+            {
+                const auto temporary = staging / "journal.json";
+                std::ofstream output(temporary, std::ios::binary);
+                output << payload;
+                output.close();
+                require(static_cast<bool>(output) && read_discovery_journal(discovery_journal) == original_journal,
+                    "discovery journal write or identity differs");
+#ifdef _WIN32
+                require(MoveFileExW(temporary.c_str(), discovery_journal.c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0, "discovery journal replacement failed");
+#else
+                std::filesystem::rename(temporary, discovery_journal);
+#endif
+            }
+            catch (...)
+            {
+                std::error_code ignored;
+                std::filesystem::remove_all(staging, ignored);
+                throw;
+            }
+            std::filesystem::remove_all(staging);
+            original_journal = journal;
+        }
+
         t_json validate_replacement_chain(const std::vector<s_replacement_prefix>& chain,
             const std::filesystem::path& executable_elf, const std::filesystem::path& metadata,
             const std::filesystem::path& recompiler, const std::filesystem::path& source,
@@ -1175,39 +1287,7 @@ namespace ps2_backend
             require(journal_entries.size() <= 4096u, "original discovery entry budget exceeded");
             if (inserted)
             {
-                journal["entries"] = t_json::array();
-                for (const auto& [pc, record] : journal_entries)
-                {
-                    (void)pc;
-                    journal["entries"].push_back(record);
-                }
-                const auto payload = canonical_json(journal) + "\n";
-                require(payload.size() <= 64u * 1024u * 1024u, "original discovery byte budget exceeded");
-                const auto staging = cache / ".jit-discovery-staging";
-                require(std::filesystem::create_directory(staging), "discovery journal staging exists");
-                try
-                {
-                    const auto temporary = staging / "journal.json";
-                    std::ofstream output(temporary, std::ios::binary);
-                    output << payload;
-                    output.close();
-                    require(static_cast<bool>(output) && journal_on_disk() == original_journal,
-                        "discovery journal write or identity differs");
-#ifdef _WIN32
-                    require(MoveFileExW(temporary.c_str(), discovery_journal.c_str(),
-                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0, "discovery journal replacement failed");
-#else
-                    std::filesystem::rename(temporary, discovery_journal);
-#endif
-                }
-                catch (...)
-                {
-                    std::error_code ignored;
-                    std::filesystem::remove_all(staging, ignored);
-                    throw;
-                }
-                std::filesystem::remove_all(staging);
-                original_journal = journal;
+                publish_discovery_journal(cache, discovery_journal, journal_entries, journal, original_journal);
             }
             // Publish only after the runner acknowledgement and durable
             // journal replacement. The journal remains the independent
@@ -1280,40 +1360,12 @@ namespace ps2_backend
                 }
                 const auto suffix = std::to_string(sequence) + ".txt";
                 const auto request_path = protocol / ("request-" + suffix);
-                if (!std::filesystem::exists(request_path) &&
-                    !std::filesystem::is_symlink(std::filesystem::symlink_status(request_path)))
+                const auto miss_request = read_cache_miss_request(request_path, sequence);
+                if (!miss_request)
                 {
                     return;
                 }
-                const auto request_digest = digest_regular_file(request_path);
-                require(request_digest.size > 0 && request_digest.size <= 128, "invalid cache miss request size");
-                std::ifstream input(request_path, std::ios::binary);
-                std::string number, address, extra;
-                require(static_cast<bool>(std::getline(input, number)) &&
-                    static_cast<bool>(std::getline(input, address)) && !std::getline(input, extra),
-                    "malformed cache miss request");
-                input.close();
-                if (!number.empty() && number.back() == '\r')
-                {
-                    number.pop_back();
-                }
-                if (!address.empty() && address.back() == '\r')
-                {
-                    address.pop_back();
-                }
-                require(number == std::to_string(sequence), "cache miss sequence mismatch");
-                auto raw = std::string_view(address);
-                int base = 10;
-                if (raw.starts_with("0x") || raw.starts_with("0X"))
-                {
-                    raw.remove_prefix(2);
-                    base = 16;
-                }
-                std::uint32_t pc{};
-                const auto parsed = std::from_chars(raw.data(), raw.data() + raw.size(), pc, base);
-                require(!raw.empty() && parsed.ec == std::errc{} &&
-                    parsed.ptr == raw.data() + raw.size() && pc != 0 && (pc & 3u) == 0,
-                    "invalid cache miss request PC");
+                const auto& [address, pc, request_hash] = *miss_request;
                 std::string response = "STOP";
                 if (expanded_functions < miss_budget && ordinary_discovery)
                 {
@@ -1527,23 +1579,8 @@ namespace ps2_backend
                 {
                     budget_reached = true;
                 }
-                require(digest_regular_file(request_path).sha256 == request_digest.sha256,
-                    "cache miss request changed during compilation");
-                const auto final = protocol / ("response-" + suffix);
-                const auto pending = protocol / ("response-" + std::to_string(sequence) + ".tmp");
-                require(!std::filesystem::exists(final) && !std::filesystem::exists(pending) &&
-                    !std::filesystem::is_symlink(std::filesystem::symlink_status(final)) &&
-                    !std::filesystem::is_symlink(std::filesystem::symlink_status(pending)),
-                    "cache miss response already exists");
-                std::ofstream stream(pending, std::ios::binary);
-                stream << sequence << '\n' << response << '\n';
-                stream.close();
-                require(static_cast<bool>(stream), "cache miss response write failed");
-                std::filesystem::rename(pending, final);
-                if (stream_output)
-                {
-                    std::cout << "Native backend: Published miss response " << sequence << std::endl;
-                }
+                publish_cache_miss_response(protocol, suffix, sequence, response,
+                    request_path, request_hash, stream_output);
                 ++sequence;
             };
         }
