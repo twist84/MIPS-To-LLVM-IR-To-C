@@ -156,3 +156,49 @@ Use the launcher **Close game** button (graceful renderer exit), not
 finish validation. Return the session folder with final session.json,
 runner-report.json and logs. If live patch discovery is refused with zero
 budget, preserve the evidence rather than bypassing restrictions.
+
+## 4. Validation performance qualification (V6)
+
+Supersedes the earlier no-rebuild instruction after the validation changes.
+All 15 BACKEND jobs passed at 655431b (47806067933). Close the launcher,
+repeat section 1 with the same static VU1 selection, then recover profile 5
+once. Use a fresh evidence parent (rename if it already exists). Do not
+remove the discovery journal, native objects, retained IR or old generations.
+
+```bat
+mkdir runtime\cpp23-retail-v6
+echo {"runtime":{"session_mode":"Recover translation cache"}}>runtime\cpp23-retail-v6\recover.json
+call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-v6\recover.json runtime\cpp23-retail-v6\recovery 5 8 0 >runtime\cpp23-retail-v6\recovery-console.log 2>&1
+```
+
+Stop on recovery failure. Use the same P40 configuration as the earlier
+40M retail pair, explicitly retaining 1x and no Scale2x. Card writes are
+discarded. Run both arms separately with the same gameplay inputs as
+closely as practical; allow bounded completion. Exit 4 is the expected
+bounded stop. Do not run the second arm on a failed first admission.
+
+```bat
+set "ORC_HASH="
+for /f %H in ('powershell -NoProfile -Command "(Get-FileHash -LiteralPath 'build-ps2-native\ee_orc\ee_orc_native.dll' -Algorithm SHA256).Hash.ToLowerInvariant()"') do set "ORC_HASH=%H"
+echo %ORC_HASH%
+echo {"p40":{},"scale":"1","texture_upscale":"0","discard_card_writes":true,"orc_bridge":"build-ps2-native/ee_orc/ee_orc_native.dll","orc_bridge_sha256":"%ORC_HASH%","runtime":{"runtime_idle_skip":"1","unpatched_orc":"1"}}>runtime\cpp23-retail-v6\p40.json
+call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-v6\p40.json runtime\cpp23-retail-v6\first auto 8 128 >runtime\cpp23-retail-v6\first-console.log 2>&1
+```
+
+```bat
+call scripts_r5900\run_ps2_game_cpp23.bat runtime\cpp23-retail-v6\p40.json runtime\cpp23-retail-v6\warm auto 8 128 >runtime\cpp23-retail-v6\warm-console.log 2>&1
+```
+
+Return both console logs, session receipts, runner logs and reports (and
+hot-expand evidence), recovery evidence and settings. Measure full
+preparation/selection phase durations, ordinary guard count, fresh versus
+retained lift preparation and acknowledgement timings for repeated PCs,
+object-cache counts, closing generation milliseconds and final receipt
+publication time. Historical P40 mean plan readiness 2.913/2.8403 s;
+acknowledgement plus journal mean 3.212/3.1168 s. These are observed wall
+latencies, not exact exclusive guest pause time. Different guest paths or
+cache populations preclude a controlled overall FPS comparison. Do not
+claim warm lift reuse if no repeated PCs were encountered. The subsequent
+Hybrid JIT/live-control exercise uses the same recovered build, 1x/no
+Scale2x, compatible non-restart-only groups and zero discovery budget.
+Use graceful Close game. No default change or merge without approval.

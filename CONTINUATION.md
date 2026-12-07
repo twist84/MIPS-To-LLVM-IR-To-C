@@ -290,3 +290,20 @@ finalization duration after receipt rename. Existing live discovery and
 stream fixtures assert timing/receipt presence. New BACKEND CI pending.
 No local test/rebuild until CI passes. V6 retail comparison still pending;
 V3 persistent incremental cache deferred. No default switch or merge.
+
+V4/V5 repair 655431b passed all 15 actual BACKEND jobs (47806067933),
+including Windows standalone artifact guard, both LLVM builds, all eight
+integration shards and aggregates. V1/V2/V4/V5 implementation validated.
+V3 persistent cross-process incremental digest caching remains deliberately
+deferred: no weakening authentication. V6 now needs retail timing. Rebuild
+unified host once with prior static VU1 selection, recover profile 5 once,
+then two graphical 40M P40 ORC runs at 1x/no Scale2x using identical settings
+and similar input path. Preserve prior generations, journal, object caches
+and memory cards. First encounters without retained IR still lift; repeated
+entries on second run should reuse acknowledged IR. Compare phase timing
+and repeated PCs, not overall gameplay speed on different guest paths.
+Historical first/warm P40 mean plan 2.913/2.8403 s and ack 3.212/3.1168 s;
+new guard counts, lift hits/misses and closing/finalization timings required.
+Follow section 4 of docs/native-retail-qualification.md. Remaining live
+patch control test still required after timing; same build/recovery. No
+merge or default switch without explicit approval.
