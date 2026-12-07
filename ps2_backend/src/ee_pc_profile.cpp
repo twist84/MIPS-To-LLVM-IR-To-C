@@ -340,4 +340,88 @@ namespace ps2_backend
             {"ambiguous_pcs", ambiguous}, {"ambiguous_native_ns", ambiguous_native},
             {"top_entries", top_entries}, {"owners", owner_rows}, {"ownership_is_lookup_candidate", true}};
     }
+
+    namespace
+    {
+        // Keep the exact integral and half-unit parts for sorting without
+        // overflowing a uint64 sum or losing ordering in floating point.
+        using t_mean = std::pair<std::uint64_t, bool>;
+        using t_pair = std::array<std::uint64_t, 2>;
+
+        t_mean mean_parts(const t_pair& values)
+        {
+            const auto remainder = (values[0] % 2) + (values[1] % 2);
+            return {values[0] / 2 + values[1] / 2 + remainder / 2, remainder % 2 != 0};
+        }
+
+        t_json mean_json(const t_mean& mean)
+        {
+            return mean.second ? t_json(static_cast<double>(mean.first) + 0.5) : t_json(mean.first);
+        }
+
+        struct s_pair_row
+        {
+            t_owner owner;
+            t_pair times{}, nested{}, attempts{}, remaining{};
+            t_mean mean_native{};
+        };
+    }
+
+    t_json inspect_ee_pc_profile_pair(const std::filesystem::path& csv_a,
+        const std::filesystem::path& log_a, const std::filesystem::path& csv_b,
+        const std::filesystem::path& log_b, const std::filesystem::path& metadata,
+        bool nested_enabled, std::uint64_t first, std::uint64_t last)
+    {
+        const std::array<t_json, 2> profiles{
+            inspect_ee_pc_profile(csv_a, log_a, metadata, nested_enabled, first, last),
+            inspect_ee_pc_profile(csv_b, log_b, metadata, nested_enabled, first, last)};
+        require(profiles[0].at("metadata_sha256") == profiles[1].at("metadata_sha256"),
+            "paired profile metadata differs");
+        std::map<t_owner, s_pair_row> joined;
+        for (std::size_t i = 0; i < profiles.size(); ++i)
+        {
+            for (const auto& row : json_array(profiles[i].at("owners")))
+            {
+                const t_owner key{patch_pc(row.at("owner")), json_text(row.at("module"))};
+                auto& group = joined[key];
+                group.owner = key;
+                group.times[i] = json_unsigned(row.at("native_boundary_ns"));
+                group.nested[i] = json_unsigned(row.at("nested_ns"));
+                group.attempts[i] = json_unsigned(row.at("instructions")) - json_unsigned(row.at("idle_charged"));
+                group.remaining[i] = group.times[i] - group.nested[i];
+            }
+        }
+        std::vector<s_pair_row> ranked;
+        ranked.reserve(joined.size());
+        for (auto& [key, row] : joined)
+        {
+            (void)key;
+            row.mean_native = mean_parts(row.times);
+            ranked.push_back(std::move(row));
+        }
+        std::sort(ranked.begin(), ranked.end(), [](const s_pair_row& left, const s_pair_row& right)
+        {
+            return left.mean_native != right.mean_native ? left.mean_native > right.mean_native : left.owner < right.owner;
+        });
+        auto owners = t_json::array();
+        for (const auto& row : ranked)
+        {
+            owners.push_back(t_json{{"owner", row.owner.first}, {"module", row.owner.second},
+                {"native_ns", row.times}, {"nested_ns", row.nested},
+                {"remaining_ns", row.remaining}, {"non_idle_instructions", row.attempts},
+                {"mean_nested_ns", mean_json(mean_parts(row.nested))},
+                {"mean_remaining_ns", mean_json(mean_parts(row.remaining))},
+                {"mean_native_ns", mean_json(row.mean_native)}});
+        }
+        require(digest_regular_file(csv_a).sha256 == json_text(profiles[0].at("sha256")) &&
+            digest_regular_file(log_a).sha256 == json_text(profiles[0].at("log_sha256")) &&
+            digest_regular_file(csv_b).sha256 == json_text(profiles[1].at("sha256")) &&
+            digest_regular_file(log_b).sha256 == json_text(profiles[1].at("log_sha256")) &&
+            digest_regular_file(metadata).sha256 == json_text(profiles[0].at("metadata_sha256")),
+            "paired PC profile input changed");
+        return t_json{{"schema", "ps2-ee-pc-profile-pair-v1"}, {"runtime_launch_allowed", false},
+            {"ownership_is_lookup_candidate", true}, {"matched_execution_proven", false},
+            {"count_identity_match", profiles[0].at("count_identity") == profiles[1].at("count_identity")},
+            {"profiles", profiles}, {"owners", owners}};
+    }
 }

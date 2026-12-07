@@ -557,3 +557,20 @@ No matched workload/runner authentication, new runtime execution,
 full ownership claim or performance improvement claim. CI pending.
 Retain historical experiment orchestration; paired aggregation and
 worker/trace readers remain to be migrated.
+
+### R4.4 — paired profile aggregation
+
+R4.4 first increment accepted at 485ab02 ([47911467902](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47911467902)), all 15 BACKEND jobs passed.
+
+`ee-pc-profile-pair CSV_A LOG_A CSV_B LOG_B METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]`
+reuses two fully validated raw profile observations with shared metadata,
+window and mode. Recheck all five input hashes, join historical candidate
+owners including one-sided owners, and preserve per-run native, nested,
+remaining and non-idle counts. Sort means using exact integer/half-unit
+parts without overflowing a uint64 sum; integral means retain uint64,
+fractional means use floating-point JSON and may round at large values.
+Report both profiles and count identity agreement, not a matched execution
+or verified owner claim. Independent original Python aggregate fixtures
+cover reordered and missing owners, unequal counts, fractional means,
+large counters and malformed evidence. CI pending. R4.5 worker profile
+comparison next; retain historical replay authentication and orchestration.

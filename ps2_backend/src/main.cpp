@@ -63,6 +63,7 @@ namespace
             "       ps2_backend_cli runtime-timing REPORT PROVENANCE LOG [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli runtime-capture REPORT PROVENANCE LOG RAW_PPM|- DISPLAY_PPM|- [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli ee-pc-profile CSV LOG METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
+            "       ps2_backend_cli ee-pc-profile-pair CSV_A LOG_A CSV_B LOG_B METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
@@ -130,6 +131,7 @@ namespace
               (command == "runtime-timing" && (argc == 5 || argc == 7)) ||
               (command == "runtime-capture" && (argc == 7 || argc == 9)) ||
               (command == "ee-pc-profile" && (argc == 6 || argc == 8)) ||
+              (command == "ee-pc-profile-pair" && (argc == 8 || argc == 10)) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
               (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
@@ -338,9 +340,11 @@ namespace
                 std::cout << ps2_backend::inspect_ee_ir(argv[2]).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
-            if (command == "ee-pc-profile")
+            if (command == "ee-pc-profile" || command == "ee-pc-profile-pair")
             {
-                const auto mode = utf8_argument(argv[5]);
+                const bool paired = command == "ee-pc-profile-pair";
+                const int mode_index = paired ? 7 : 5;
+                const auto mode = utf8_argument(argv[mode_index]);
                 if (mode != "nested" && mode != "flat")
                 {
                     throw std::runtime_error("invalid EE PC profile mode");
@@ -355,10 +359,18 @@ namespace
                     }
                     return result;
                 };
-                const auto first = argc == 8 ? parse(utf8_argument(argv[6])) : 35000000u;
-                const auto last = argc == 8 ? parse(utf8_argument(argv[7])) : 39500000u;
-                std::cout << ps2_backend::inspect_ee_pc_profile(argv[2], argv[3], argv[4],
-                    mode == "nested", first, last).dump() << '\n';
+                const auto first = argc > mode_index + 1 ? parse(utf8_argument(argv[mode_index + 1])) : 35000000u;
+                const auto last = argc > mode_index + 1 ? parse(utf8_argument(argv[mode_index + 2])) : 39500000u;
+                if (paired)
+                {
+                    std::cout << ps2_backend::inspect_ee_pc_profile_pair(argv[2], argv[3], argv[4], argv[5],
+                        argv[6], mode == "nested", first, last).dump() << '\n';
+                }
+                else
+                {
+                    std::cout << ps2_backend::inspect_ee_pc_profile(argv[2], argv[3], argv[4],
+                        mode == "nested", first, last).dump() << '\n';
+                }
                 return std::cout ? 0 : 1;
             }
             if (command == "function-ownership")

@@ -122,3 +122,10 @@ attribution, count identity and ranked rows; flags ambiguous/unresolved
 ownership. Independent Python pure-analysis differential fixtures. CI
 pending. Next R4.4 paired aggregation or R4.5 worker profile audit; retain
 experiment orchestration and provenance gates.
+
+R4.4 first increment accepted at 485ab02 (47911467902), all 15 BACKEND
+jobs passed. R4.4 paired aggregation reuses checked raw profiles, joins
+candidate owners with zero for missing arms, ranks overflow-safe means,
+reports count identity agreement and retains both evidence summaries.
+Independent aggregate differential fixtures. CI pending. Next R4.5
+packed VU1 worker comparison; preserve experiment authentication.

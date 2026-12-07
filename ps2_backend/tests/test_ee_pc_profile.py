@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -18,14 +19,14 @@ def oracle_functions():
     # absent in standalone backend CI.
     path = ROOT / "tools_r5900" / "ee_late_profile.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    names = {"parse_u32", "owner_index", "parse_profile", "count_identity"}
+    names = {"parse_u32", "owner_index", "parse_profile", "count_identity", "aggregate"}
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
     assert len(nodes) == len(names)
     from types import SimpleNamespace
     def require(ok, message):
         if not ok:
             raise ValueError(message)
-    scope = dict(csv=csv, hashlib=hashlib, json=json, Path=Path, re=re,
+    scope = dict(csv=csv, hashlib=hashlib, json=json, Path=Path, re=re, statistics=statistics,
                  FIRST=35000000, LAST=39500000,
                  HEADER="pc,calls,dispatches,instructions,idle_charged,native_boundary_ns,nested_ns".split(","),
                  require=require, feedback=SimpleNamespace(
@@ -120,6 +121,48 @@ def main():
                                          capture_output=True, check=True).stdout)
         assert old["count_identity"] == new["count_identity"]
         assert old["totals"]["native_boundary_ns"] != new["totals"]["native_boundary_ns"]
+        # Reuse the original aggregate oracle on independently validated
+        # profiles, including one-sided owners and fractional means.
+        other_profile, other_log = root / "other.csv", root / "other.log"
+        other_profile.write_bytes(profile.read_bytes())
+        other_log.write_bytes(log.read_bytes())
+        write_rows(data)
+        log.write_bytes(summary(data, False).encode())
+        pair = [str(cli), "ee-pc-profile-pair", str(profile), str(log),
+                str(other_profile), str(other_log), str(meta), "flat", "100", "105"]
+
+        def check_pair(identity_match):
+            before = {p: p.read_bytes() for p in root.iterdir()}
+            result = json.loads(subprocess.run(pair, capture_output=True, check=True).stdout)
+            expected = [oracle["parse_profile"](p, l.read_text(), oracle["owner_index"](metadata),
+                        100, 105, nested_enabled=False)
+                        for p, l in ((profile, log), (other_profile, other_log))]
+            assert result["schema"] == "ps2-ee-pc-profile-pair-v1"
+            assert not result["runtime_launch_allowed"] and not result["matched_execution_proven"]
+            assert result["count_identity_match"] == identity_match
+            for actual, reference in zip(result["profiles"], expected, strict=True):
+                for key, value in reference.items():
+                    assert actual[key] == value, key
+            assert result["owners"] == oracle["aggregate"](expected)
+            assert {p: p.read_bytes() for p in root.iterdir()} == before
+
+        check_pair(True)
+        # A missing owner is not a missing profile: preserve the other arm
+        # and mark the deterministic count mismatch explicitly.
+        changed = [list(r) for r in data if r[0] != "0x4000"]
+        changed[0][5] += 1
+        write_rows(changed)
+        log.write_bytes(summary(changed, False).encode())
+        check_pair(False)
+        refuse(other_log, b"missing profile summary", pair)
+        # Exercise the overflow-safe mean with integer times close to uint64 max.
+        huge = (1 << 64) - 1
+        large = [["0x1000", 1, 1, 1, 0, huge, 0]]
+        write_rows(large)
+        log.write_bytes(summary(large, False).encode())
+        other_profile.write_bytes(profile.read_bytes())
+        other_log.write_bytes(log.read_bytes())
+        check_pair(True)
     print("EE PC profile differential passed")
 
 

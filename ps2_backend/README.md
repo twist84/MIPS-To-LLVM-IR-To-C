@@ -2162,3 +2162,11 @@ runtime ownership); reports ambiguous PCs/time and unresolved time. Outputs
 ranked owners, top 100 PCs, count-only identity and exact input digests.
 Default window 35,000,000–39,500,000; same -1024/+1025 tolerance as the
 Python reference. Does not authenticate the runner, runtime or experiment.
+
+`ps2_backend_cli ee-pc-profile-pair CSV_A LOG_A CSV_B LOG_B METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]`
+validates two raw profile/log pairs using the same metadata and window,
+then joins candidate owners, including owners present in only one run.
+Returns both profiles and mean inclusive, nested and residual native times,
+non-idle instruction counts and a count_identity_match flag. Exact integer
+and half-unit mean ranking avoids uint64 addition overflow; fractional
+means are serialized as floating-point JSON. No matched execution claim.
