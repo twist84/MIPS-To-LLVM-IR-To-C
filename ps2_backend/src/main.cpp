@@ -22,6 +22,7 @@
 #include "ps2_backend/runtime_timing.h"
 #include "ps2_backend/runtime_capture.h"
 #include "ps2_backend/ee_pc_profile.h"
+#include "ps2_backend/vu1_worker_profile.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -64,6 +65,7 @@ namespace
             "       ps2_backend_cli runtime-capture REPORT PROVENANCE LOG RAW_PPM|- DISPLAY_PPM|- [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli ee-pc-profile CSV LOG METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli ee-pc-profile-pair CSV_A LOG_A CSV_B LOG_B METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
+            "       ps2_backend_cli vu1-worker-compare CONTROL EXPANDED slots|packed-p8\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
@@ -132,6 +134,7 @@ namespace
               (command == "runtime-capture" && (argc == 7 || argc == 9)) ||
               (command == "ee-pc-profile" && (argc == 6 || argc == 8)) ||
               (command == "ee-pc-profile-pair" && (argc == 8 || argc == 10)) ||
+              (command == "vu1-worker-compare" && argc == 5) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
               (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
@@ -338,6 +341,17 @@ namespace
             if (command == "ir-diagnostics")
             {
                 std::cout << ps2_backend::inspect_ee_ir(argv[2]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "vu1-worker-compare")
+            {
+                const auto mode = utf8_argument(argv[4]);
+                if (mode != "slots" && mode != "packed-p8")
+                {
+                    throw std::runtime_error("invalid VU1 worker comparison mode");
+                }
+                std::cout << ps2_backend::compare_vu1_worker_profiles(argv[2], argv[3],
+                    mode == "packed-p8").dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "ee-pc-profile" || command == "ee-pc-profile-pair")

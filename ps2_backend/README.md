@@ -2170,3 +2170,16 @@ Returns both profiles and mean inclusive, nested and residual native times,
 non-idle instruction counts and a count_identity_match flag. Exact integer
 and half-unit mean ranking avoids uint64 addition overflow; fractional
 means are serialized as floating-point JSON. No matched execution claim.
+
+`ps2_backend_cli vu1-worker-compare CONTROL EXPANDED slots|packed-p8`
+compares explicit historical worker delta JSON objects containing
+program_deltas and checkpoints. Join by registration index, verify exact
+PC/code identity and unsigned counters, preserve repeated non-target
+identities, and calculate exclusive nanoseconds per profiled pair and
+relative change (null for undefined rates). slots is the general policy;
+packed-p8 additionally requires the five original hot identities to be
+unique and measured in both runs, and flags the three additional
+transforms. Checkpoints are retained and compared descriptively, not
+independently authenticated. Input SHA-256s are bound to parsed bytes.
+No runner or matched workload verification, replay admission or runtime
+changes. Retain historical Python experiment checks and oracle.

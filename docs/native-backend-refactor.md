@@ -574,3 +574,23 @@ or verified owner claim. Independent original Python aggregate fixtures
 cover reordered and missing owners, unequal counts, fractional means,
 large counters and malformed evidence. CI pending. R4.5 worker profile
 comparison next; retain historical replay authentication and orchestration.
+
+## R4.5 — VU1 worker profile comparison
+
+R4.4 paired aggregation accepted at 37cfde9 ([47914145699](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47914145699)), all 15 BACKEND jobs passed.
+
+`vu1-worker-compare CONTROL EXPANDED slots|packed-p8` reads explicit
+worker delta JSON objects, checks unique uint64 registration indices,
+exact corresponding PC/opaque code identity and unsigned measured counts,
+retains duplicate non-target identities, and reports exclusive ns/pair
+and relative rates (undefined values null). Preserve checkpoints as raw
+arrays and report equality without treating it as workload proof. The
+general slots mode is independent of the SDBZ experiment; packed-p8 mode
+preserves the original five PC/FNV identity gates, positive measurements
+and three additional-transform flags. The 1,000,000 row and 256 MiB
+per-input bounds apply. Strict input types, exact-byte SHA-256 and closing
+rechecks; no authentication of code bytes, runner, checkpoint identity or
+matched execution. Compare shared outputs with original Python
+packed_profile_compare.py and fixture, cover duplicate slots, identity
+mismatch, missing/unmeasured targets, null rates and generic mode. CI
+pending. R4.6 trace analysis next; retain experiment orchestration.

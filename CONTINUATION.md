@@ -129,3 +129,10 @@ candidate owners with zero for missing arms, ranks overflow-safe means,
 reports count identity agreement and retains both evidence summaries.
 Independent aggregate differential fixtures. CI pending. Next R4.5
 packed VU1 worker comparison; preserve experiment authentication.
+
+R4.4 paired aggregation accepted at 37cfde9 (47914145699), all 15
+BACKEND jobs passed. R4.5 worker comparison ports registration-slot
+accounting, rates and original P8 target gates (explicit packed-p8 mode),
+with general slots mode for unrelated profiles and independent Python
+fixtures. CI pending. Next R4.6 trace comparisons; retain matched replay
+and experiment authentication.
