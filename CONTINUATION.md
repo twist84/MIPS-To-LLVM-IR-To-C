@@ -34,3 +34,8 @@ R2.2 first increment: configuration-aware prepare-disc-config shares the
 native build selector and prepare-disc policy path, with no runner
 requirement. See roadmap for remaining caller audit and legacy boundaries.
 R2.2 CI required; do not remove historical callers or provenance inputs.
+
+R2.2 capture inspection increment: extract the VU1 builder's capture
+validation into the standalone backend and expose vu1-capture-plan.
+Keep the same sorted filename/entry/FNV/full SHA-256 inventory, with
+builder closing revalidation unchanged. Standalone and SDK CI required.

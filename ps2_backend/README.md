@@ -2050,3 +2050,8 @@ The native selector resolves BUILD relative to WORKSPACE, selects the
 single/multi-config recompiler, and shares the exact prepare-disc mode
 handling. No guest runner is required or launched. This does not migrate
 historical llvmlite caches or permit changed-source IR replacement.
+
+`ps2_backend_cli vu1-capture-plan CAPTURE_DIRECTORY` checks captured VU1
+microcode names, FNV identities, aligned entry PCs and full SHA-256s,
+using the same typed reader as build-vu1-static. Read-only, no LLVM
+required, and no runtime admission. Non-.bin evidence is ignored.

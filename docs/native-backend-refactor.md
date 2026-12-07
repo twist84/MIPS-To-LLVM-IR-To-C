@@ -268,3 +268,20 @@ replay to the native CLI, and matched neutral/Cross has a native path.
 run_known_replays.py retains historical archive/trace comparison and
 llvmlite semantics; refresh_known_ir.py permits intentional lowering-source
 changes and is not equivalent to native exact reconstruction.
+
+### R2.2 — VU1 capture inspection consolidation
+
+`ps2_backend_cli vu1-capture-plan CAPTURE_DIRECTORY` exposes the existing
+static VU1 builder's typed capture inventory without LLVM or a compiler.
+Validate the 16 KiB microcode images, aligned in-range entry PCs, filename
+FNV-1a64 identity and full SHA-256; retain the existing filename order,
+slot bounds and maximum record count. Non-.bin evidence is ignored as
+before. The static builder reuses the same reader for its opening and
+closing inventories; no runtime admission, compilation or output writes
+are performed by the standalone command. The report does not authorize
+execution. Independent Python fixtures cover exact inventory, invalid
+names/ranges/slots, changed or shortened bytes, redirected files where
+supported, and read-only operation. Existing runtime VU1 tests retained.
+Legacy build_vu1_aot.py also supports profiled/shared/diagnostic builds and
+receipt-selected subsets; these are not replaced by the native static
+builder or inspection command. CI pending.
