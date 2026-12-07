@@ -136,3 +136,10 @@ accounting, rates and original P8 target gates (explicit packed-p8 mode),
 with general slots mode for unrelated profiles and independent Python
 fixtures. CI pending. Next R4.6 trace comparisons; retain matched replay
 and experiment authentication.
+
+R4.5 accepted at 1be0b19 (47916090785), all 15 BACKEND jobs passed.
+R4.6 first increment adds m2-dispatch-trace: native last-record-per-
+ordinal accounting, bounded PC/edge ranks, historical phases and event
+annotations, optional catalogue evidence and exact input hashes. Python
+differential fixtures. R4.6 CI pending. Next audit EE/VU0 trace comparators and
+retain independent acceptance oracles.

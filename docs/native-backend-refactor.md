@@ -594,3 +594,26 @@ matched execution. Compare shared outputs with original Python
 packed_profile_compare.py and fixture, cover duplicate slots, identity
 mismatch, missing/unmeasured targets, null rates and generic mode. CI
 pending. R4.6 trace analysis next; retain experiment orchestration.
+
+## R4.6 — M2 dispatch trace analysis
+
+R4.5 accepted at 1be0b19 ([47916090785](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47916090785)), all 15 BACKEND jobs passed.
+
+First increment: `m2-dispatch-trace LOG REPORT [TOP MAX_RECORDS [CATALOG|- [REVISION]]]`
+ports analyze_m2_dispatch_trace.py's host boundary accounting, final
+record per retained index, repeat and coverage counters, fixed phase
+boundaries, stable hot PC/transition ranking, final invocation flags,
+first/last IRQ and committed RPC annotations and optional catalogue
+count comparison. Preserve historical retained-index limit behavior;
+new indices beyond the limit are not retained, and repeat counts refer
+to retained indices. Limit top 1..64 and retained indices 1..1,000,000
+(default 12 and 200,000). Canonical ASCII tokens, unrelated/unrecognized
+lines ignored; refuse overflowing matched dispatch/PC values, invalid
+JSON and explicit non-stopped snapshots. Log strings emitted in JSON
+must be valid UTF-8. Retain historical reports without snapshot_kind.
+Exact-byte digests for all explicit inputs and closing rechecks; revision
+and catalogue ELF identity are descriptive only. Python differential
+fixtures cover deduplication, out-of-range records, truncated coverage,
+phases, event context, flags, catalogue, empty trace and refusal cases.
+No runtime admission or instruction/cycle attribution. R4.6 CI pending. Audit EE/VU0
+trace comparators next, retaining independent validation tools.

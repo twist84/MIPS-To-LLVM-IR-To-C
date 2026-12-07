@@ -23,6 +23,7 @@
 #include "ps2_backend/runtime_capture.h"
 #include "ps2_backend/ee_pc_profile.h"
 #include "ps2_backend/vu1_worker_profile.h"
+#include "ps2_backend/m2_dispatch_trace.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -66,6 +67,7 @@ namespace
             "       ps2_backend_cli ee-pc-profile CSV LOG METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli ee-pc-profile-pair CSV_A LOG_A CSV_B LOG_B METADATA nested|flat [FIRST_DISPATCH LAST_DISPATCH]\n"
             "       ps2_backend_cli vu1-worker-compare CONTROL EXPANDED slots|packed-p8\n"
+            "       ps2_backend_cli m2-dispatch-trace LOG REPORT [TOP MAX_RECORDS [CATALOG|- [REVISION]]]\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
             "       ps2_backend_cli ir-diagnostics FILE | ir-overlap [--top=N] DIRECTORY\n"
             "       ps2_backend_cli ir-object-audit [--top=N] DIRECTORY OBJECTS_JSON [ELF|- LIBRARY|-]\n"
@@ -135,6 +137,7 @@ namespace
               (command == "ee-pc-profile" && (argc == 6 || argc == 8)) ||
               (command == "ee-pc-profile-pair" && (argc == 8 || argc == 10)) ||
               (command == "vu1-worker-compare" && argc == 5) ||
+              (command == "m2-dispatch-trace" && (argc == 4 || (argc >= 6 && argc <= 8))) ||
               (command == "function-ownership" && argc >= 3) ||
               (command == "ir-diagnostics" && argc == 3) ||
               (command == "ir-object-audit" && (argc == 4 || argc == 6 || argc >= 9)) ||
@@ -341,6 +344,28 @@ namespace
             if (command == "ir-diagnostics")
             {
                 std::cout << ps2_backend::inspect_ee_ir(argv[2]).dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "m2-dispatch-trace")
+            {
+                const auto parse = [](std::string_view value)
+                {
+                    std::uint64_t result{};
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
+                    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+                    {
+                        throw std::runtime_error("invalid M2 trace limit");
+                    }
+                    return result;
+                };
+                const auto top = argc >= 6 ? parse(utf8_argument(argv[4])) : 12u;
+                const auto maximum = argc >= 6 ? parse(utf8_argument(argv[5])) : 200000u;
+                const auto catalog = argc >= 7 && std::filesystem::path(argv[6]) != "-" ?
+                    std::filesystem::path(argv[6]) : std::filesystem::path{};
+                const auto revision = argc == 8 ? ps2_backend::t_json(utf8_argument(argv[7])) :
+                    ps2_backend::t_json(nullptr);
+                std::cout << ps2_backend::inspect_m2_dispatch_trace(argv[2], argv[3],
+                    top, maximum, catalog, revision).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "vu1-worker-compare")

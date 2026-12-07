@@ -2183,3 +2183,15 @@ transforms. Checkpoints are retained and compared descriptively, not
 independently authenticated. Input SHA-256s are bound to parsed bytes.
 No runner or matched workload verification, replay admission or runtime
 changes. Retain historical Python experiment checks and oracle.
+
+`ps2_backend_cli m2-dispatch-trace LOG REPORT [TOP MAX_RECORDS [CATALOG|- [REVISION]]]`
+ports historical M2 offline host-dispatch accounting: final record per
+ordinal, repeated/missing indices, bounded hot PC/edge rankings and phase
+histograms, nearest preceding trace-dispatch annotations for IRQ/RPC
+log events, final runner flag observations and optional descriptive IOP
+catalogue count comparison. Defaults 12 ranked rows and 200,000 retained
+indices; maximum 64 and 1,000,000 respectively. Input hashes are bound to
+parsed bytes. Canonical ASCII trace tokens; unrelated/unrecognized lines
+ignored, overflowing matched counters refused, JSON text must be valid
+UTF-8. Historical reports may omit snapshot_kind, but explicit snapshots
+must be stopped. No cycle, instruction, ELF or matched execution proof.
