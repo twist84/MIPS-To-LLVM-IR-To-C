@@ -1773,3 +1773,14 @@ a generation. False availability/reuse is a legitimate full-hash fallback;
 do not infer a speedup from successful exit. The probe measures only one
 file and does not predict bulk-inventory timing. The P40 fixture exercises
 the host opt-in through actual admission and finalization on both platforms.
+
+The read-only `probe-ntfs-inventory DIRECTORY` measures a flat existing IR
+or object directory using the same parallel full hash and incremental batch
+verifier as generation selection. It reports file/byte counts, cold/warm
+hashed/reused/checkpointed counts and wall timings. It uses an explicitly
+in-memory inventory, never loads or publishes a persistent proof and does
+not authorize generation selection. Use a representative complete inventory,
+not only the largest file. Successful single-file retail observation uses
+GUID root attributes (USN V3), now preferred; other read-only acquisition
+methods remain fallbacks. Persistent proof costs and end-to-end startup/
+closing latency require separate retail measurement.

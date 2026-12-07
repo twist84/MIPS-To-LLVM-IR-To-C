@@ -381,10 +381,12 @@ namespace ps2_backend
                 bool root_directory;
             };
             const std::array candidates{
-                s_volume_candidate{name, FILE_READ_ATTRIBUTES, 0, "guid-attributes", false},
-                s_volume_candidate{drive_device, FILE_READ_ATTRIBUTES, 0, "drive-attributes", false},
+                // Retail NTFS qualification established that this least
+                // privileged root-directory handle reaches the journal.
                 s_volume_candidate{volume_root, FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS,
                     "guid-root-attributes", true},
+                s_volume_candidate{name, FILE_READ_ATTRIBUTES, 0, "guid-attributes", false},
+                s_volume_candidate{drive_device, FILE_READ_ATTRIBUTES, 0, "drive-attributes", false},
                 s_volume_candidate{name, 0, 0, "guid-zero", false},
                 s_volume_candidate{drive_device, 0, 0, "drive-zero", false},
                 s_volume_candidate{name, GENERIC_READ, 0, "guid-read", false},
@@ -902,8 +904,13 @@ namespace ps2_backend
         : m_impl(std::make_unique<s_impl>())
     {
         require(valid_sha256(scope), "invalid incremental inventory scope");
-        m_impl->store = std::filesystem::absolute(store).lexically_normal();
         m_impl->scope = scope;
+        if (store.empty())
+        {
+            // Explicit in-memory diagnostic inventory; no proof I/O.
+            return;
+        }
+        m_impl->store = std::filesystem::absolute(store).lexically_normal();
 #ifdef _WIN32
         try
         {
@@ -1027,7 +1034,7 @@ namespace ps2_backend
 
     bool c_incremental_inventory::publish()
     {
-        if (m_impl->failed)
+        if (m_impl->failed || m_impl->store.empty())
         {
             return false;
         }

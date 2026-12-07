@@ -414,3 +414,13 @@ uses V2-sized journal query output with validated common V0 prefix, and
 reports each failed acquisition method. No write access or elevation,
 no change to expected digest or continuity gates. CI pending; repeat only
 read-only probe after SDK build passes. No performance claim.
+
+V3.6 retail checkpoint PASS at 9f2d75f (all 15 BACKEND jobs passed,
+47820494783). User normal CMD probe on 6,449,771-byte canonical/retained
+IR: V3 record, guid-root-attributes, no Win32 errors, cold checkpoint true,
+warm reused true; full/cold/warm 13/11/4 ms. Successful method prioritized
+first; all fallbacks retained. Added read-only probe-ntfs-inventory DIRECTORY
+using real parallel full and in-memory cold/warm verification on flat IR/
+object inventory; no proof publication or cache activation. Single large
+file timing does not qualify bulk performance or persistent cross-process
+reuse. CI pending. Measure bulk before full retail replay/recovery.

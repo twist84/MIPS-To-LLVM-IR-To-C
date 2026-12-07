@@ -1760,6 +1760,18 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
         if sys.platform != "win32":
             assert not probe["checkpoint_available"] and not probe["warm_reused"]
         print("NTFS read-only diagnostic:", probe, flush=True)
+        # In-memory bulk probe must leave the selected directory unchanged.
+        inventory_before = sorted(p.name for p in retained.parent.iterdir())
+        bulk = json.loads(run([cli, "probe-ntfs-inventory", retained.parent]))
+        assert bulk["schema"] == "ps2-ntfs-inventory-probe-v1"
+        assert bulk["files"] >= 1 and bulk["bytes"] >= retained.stat().st_size
+        assert bulk["cold"]["hashed"] == bulk["files"] and bulk["cold"]["reused"] == 0
+        assert bulk["warm"]["reused"] + bulk["warm"]["hashed"] == bulk["files"]
+        assert bulk["warm"]["reused"] <= bulk["warm"]["checkpointed"]
+        assert sorted(p.name for p in retained.parent.iterdir()) == inventory_before
+        if sys.platform != "win32":
+            assert bulk["warm"]["reused"] == 0 and bulk["warm"]["checkpointed"] == 0
+        print("NTFS inventory diagnostic:", bulk, flush=True)
         for index in range(2):
             dest = discovery_root / f"p40-orc-{index}"
             command_p40 = [cli, "run-disc-session", discovery_root, discovery_root,

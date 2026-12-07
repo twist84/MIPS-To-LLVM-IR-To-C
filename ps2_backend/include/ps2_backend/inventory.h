@@ -118,6 +118,7 @@ namespace ps2_backend
     class c_incremental_inventory
     {
     public:
+        // Empty store selects a strictly in-memory inventory (no load/save).
         c_incremental_inventory(const std::filesystem::path& store, std::string_view scope);
         ~c_incremental_inventory();
         c_incremental_inventory(const c_incremental_inventory&) = delete;
