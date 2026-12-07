@@ -248,3 +248,18 @@ protected write/delete refusal, digest mismatch, fallback mutation, release,
 plus real patched/unpatched discovery integration and guard accounting.
 CI pending, no measured retail gain. V3 persistent cross-session reuse still
 requires a safe mechanism; no mtime-only trust.
+
+V2 guard batch 7b7a9f6 CI 47802274095: standalone Linux/Windows builds,
+LLVM builds, all Linux fixtures and Windows initial-preparation/generation/
+remaining shards passed; Windows live-discovery still running when checked.
+Additional warm launch optimization: reuse the initial full IR authentication
+within prepare_disc_generation under the same IR lock, bind current metadata
+and provenance hashes, keep full closing verification and all object hashes.
+Warm preparation now reads canonical IR twice rather than three times,
+excluding the subsequent independent runtime admission. No cross-process
+trust. Added same-size restored-mtime IR/object corruption refusal tests on
+warm prepare-disc; active pointer remains unchanged. New CI pending.
+V3 persistent digest reuse deferred pending reliable authenticated change
+tracking (mtime/size, even saved file IDs alone, are insufficient). Continue
+with safe warm preparation and acknowledged ORC evidence reuse; no retail
+speedup claim until measured. No default switch or merge.

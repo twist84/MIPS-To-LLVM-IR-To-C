@@ -217,7 +217,7 @@ namespace ps2_backend
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& directory, unsigned profile,
         const std::optional<s_previous_batch>& candidate, bool stream_output = false,
-        t_json* authenticated_inputs = nullptr)
+        t_json* authenticated_inputs = nullptr, const t_json* verified_preparation = nullptr)
     {
         auto phase_start = std::chrono::steady_clock::now();
         const auto phase = [&](const char* name)
@@ -267,8 +267,17 @@ namespace ps2_backend
             return verify_shared_source(elf, meta, translation_sources(elf, recompiler, root, tools, false));
         };
         phase("receipt");
-        const auto inputs = current();
-        phase("shared IR and source fingerprints");
+        // A warm preparation may already have authenticated this exact
+        // canonical inventory under the still-held IR lock. Bind it to
+        // the current metadata/provenance before use, and retain the full
+        // closing source scan below. No persisted digest shortcut.
+        require(!verified_preparation || (!candidate &&
+            verified_preparation->at("metadata_sha256") == digest_regular_file(meta).sha256 &&
+            verified_preparation->at("provenance_sha256") ==
+                digest_regular_file(meta.parent_path() / ".shared-ir-provenance.json").sha256),
+            "verified preparation source changed");
+        const auto inputs = verified_preparation ? *verified_preparation : current();
+        phase(verified_preparation ? "reuse verified preparation inventory" : "shared IR and source fingerprints");
         const auto emitter_hash = digest_regular_file(emitter).sha256;
         const auto compiler_hash = digest_regular_file(std::filesystem::canonical(compiler)).sha256;
         const auto target = native_target_identity();
@@ -611,6 +620,7 @@ namespace ps2_backend
             return completed;
         };
         t_json reconstruction = nullptr;
+        t_json verified_preparation = nullptr;
         bool verified = false;
         if (pending_promotion)
         {
@@ -626,7 +636,7 @@ namespace ps2_backend
             check_directory(ir);
             try
             {
-                (void)verify_shared_source(elf, metadata, inputs);
+                verified_preparation = verify_shared_source(elf, metadata, inputs);
                 verified = true;
             }
             catch (const std::exception&)
@@ -755,7 +765,8 @@ namespace ps2_backend
         {
             progress("Authenticating native generation");
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
-                compiler, emitter, cache, profile, {}, stream_output, &authenticated_inputs);
+                compiler, emitter, cache, profile, {}, stream_output, &authenticated_inputs,
+                verified_preparation.is_null() ? nullptr : &verified_preparation);
         }
         else
         {

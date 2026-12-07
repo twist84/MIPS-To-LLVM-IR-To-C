@@ -1691,3 +1691,11 @@ that artifact on every check. No persistent trust or timestamp-only reuse.
 Mutable pointer, journal, patch plans, new IR and acknowledgements still
 receive their existing independent checks. Closing full generation checks
 remain. Streaming output and session receipt report guarded/full-hash counts.
+
+Warm preparation also reuses its own opening shared-source verification
+when selecting an existing native generation, while the same canonical IR
+lock remains held. Current metadata and provenance hashes are checked
+before reuse, and closing source verification and native-object hashing
+remain mandatory. Standalone selection, cold generation and explicit
+recovery retain their existing authentication paths. Each new process
+still authenticates content; no persistent timestamp-based cache is used.

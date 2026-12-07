@@ -1955,6 +1955,23 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert warm["ir_hit"] and warm["generation_hit"] and warm["selection"] == cold["selection"]
         assert before == {path.relative_to(work).as_posix(): digest(path)
                           for path in work.rglob("*") if path.is_file()}
+        # Warm preparation may reuse its own opening IR authentication,
+        # but never a previous process's content hashes. Preserve the
+        # timestamp and length while corrupting both IR and native object.
+        active = cache / "native-active.json"
+        generation = cache / warm["selection"]["pointer"]["generation"]
+        row = json.loads((generation / "batch/native-batch.json").read_text())["modules"][0]
+        for path in (ir / actual["functions"][0]["ir_path"],
+                     generation / "batch" / row["name"] / row["receipt"]["object"]):
+            old = path.read_bytes()
+            stamp = path.stat()
+            path.write_bytes(bytes([old[0] ^ 1]) + old[1:])
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            denied = subprocess.run([str(x) for x in args], capture_output=True)
+            assert denied.returncode != 0, denied
+            assert digest(active) == before[active.relative_to(work).as_posix()]
+            path.write_bytes(old)
+        assert json.loads(run(args))["selection"] == warm["selection"]
         auto_command[12] = root / "automatic-warm"
         auto = json.loads(run(auto_command))
         assert auto["automatic_selection"] == "Quick probe"
