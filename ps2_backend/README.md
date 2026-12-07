@@ -2026,3 +2026,11 @@ complete inventory comparison before publishing it inside a fresh external
 directory. Source files are retained. The stdout report contains the archive
 SHA-256 and size; preserve it separately for later staging. No cache restore
 or automatic source cleanup is performed.
+
+The SDK CLI also accepts an explicitly selected recovery manifest from
+a verified unpacked archive/backup:
+`reconstruct-ir-backup ELF RECOMP SOURCE TOOLS BACKUP INVENTORY_SHA256 MANIFEST_RELATIVE FRESH_DIRECTORY TIMEOUT_MS`.
+Provide the expected backup-inventory.json digest and an exact relative
+translation-cache.json path. This runs the existing source-bound known-IR
+reconstruction in isolation and records backup evidence; no automatic
+cache publication or execution occurs.

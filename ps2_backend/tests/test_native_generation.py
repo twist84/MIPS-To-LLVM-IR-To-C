@@ -1170,6 +1170,67 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         reconstruct[8] = root / "unordered-history-denied"
         denied = subprocess.run([str(x) for x in reconstruct], capture_output=True)
         assert denied.returncode != 0 and not reconstruct[8].exists()
+        # A verified IR-only archive (or unpacked displaced backup) can now
+        # feed the same reconstruction engine. Historical receipt paths are
+        # selected explicitly; never install backed-up IR or native objects.
+        backup_root = root / "historical-backup"
+        backup_ir = backup_root / "ir"
+        backup_ir.mkdir(parents=True)
+        for name in known:
+            shutil.copyfile(multi_oracle_meta.parent / name, backup_ir / name)
+        selected = backup_root / "O2/translation-cache.json"
+        selected.parent.mkdir()
+        shutil.copyfile(legacy, selected)
+        backup_inventory = backup_root / "backup-inventory.json"
+
+        def publish_backup_inventory():
+            files = {p.relative_to(backup_root).as_posix(): {
+                "sha256": digest(p), "size": p.stat().st_size}
+                for p in backup_root.rglob("*") if p.is_file() and p != backup_inventory}
+            backup_inventory.write_text(json.dumps({
+                "schema": "ee-recovery-ir-backup-v1", "files": files}), encoding="utf-8")
+            return digest(backup_inventory)
+
+        backup_hash = publish_backup_inventory()
+        backup_output = root / "backup-reconstructed"
+        backup_command = [cli, "reconstruct-ir-backup", multi, recomp, source, tools,
+                          backup_root, backup_hash, "O2/translation-cache.json",
+                          backup_output, 120000]
+        backup_receipt = json.loads(run(backup_command))
+        assert backup_receipt == json.loads((backup_output / "backup-reconstruction.json").read_text())
+        assert backup_receipt["schema"] == "ps2-native-backup-reconstruction-v1"
+        assert not backup_receipt["runtime_launch_allowed"]
+        assert backup_receipt["backup_inventory_sha256"] == backup_hash
+        assert backup_receipt["manifest_sha256"] == digest(selected)
+        assert backup_receipt["reconstruction_sha256"] == digest(backup_output / "reconstruction.json")
+        assert backup_receipt["reconstruction"]["inputs"]["ir_hashes"] == receipt["inputs"]["ir_hashes"]
+        assert backup_receipt["reconstruction"]["inputs"]["map_sha256"] == receipt["inputs"]["map_sha256"]
+        assert digest(backup_inventory) == backup_hash
+        refused_backup = root / "backup-refused"
+
+        def refuse_backup(hash_value=backup_hash, manifest_name="O2/translation-cache.json",
+                          output=refused_backup):
+            command = backup_command[:7] + [hash_value, manifest_name, output, 120000]
+            denied = subprocess.run([str(x) for x in command], capture_output=True)
+            assert denied.returncode != 0 and not output.exists(), denied
+
+        refuse_backup("0" * 64)
+        refuse_backup(manifest_name="../translation-cache.json")
+        refuse_backup(manifest_name="ir/" + known[0])
+        refuse_backup(output=backup_root / "nested")
+        original_manifest = selected.read_bytes()
+        selected.write_bytes(original_manifest + b" ")
+        refuse_backup()
+        # Even with a freshly self-consistent backup inventory, source
+        # identity is still checked against the actual ELF.
+        wrong = json.loads(original_manifest)
+        wrong["inputs"]["ELF"] = "0" * 64
+        selected.write_text(json.dumps(wrong), encoding="utf-8")
+        refuse_backup(publish_backup_inventory())
+        selected.write_bytes(original_manifest)
+        assert publish_backup_inventory() == backup_hash
+        assert (multi_cache / "native-active.json").read_bytes() == multi_pointer
+        assert {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()} == multi_original
         multi_full = root / "multi-full"
         full_receipt = json.loads(run([cli, "prepare-generation", multi, multi_oracle_meta, recomp,
                                        source, tools, compiler, multi_full, 2, 2]))

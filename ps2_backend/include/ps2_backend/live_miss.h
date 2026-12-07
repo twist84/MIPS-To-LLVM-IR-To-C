@@ -39,6 +39,15 @@ namespace ps2_backend
         std::string_view manifest_sha256, const std::filesystem::path& output,
         std::uint32_t timeout_ms);
 
+    // Reconstruct from an explicitly selected legacy receipt in an unpacked
+    // verified backup. The independently supplied digest binds the backup
+    // inventory. No cached native objects, publication or guest execution.
+    t_json reconstruct_ir_backup(const std::filesystem::path& elf,
+        const std::filesystem::path& recompiler, const std::filesystem::path& source,
+        const std::filesystem::path& tools, const std::filesystem::path& backup,
+        std::string_view inventory_sha256, std::string_view manifest_name,
+        const std::filesystem::path& output, std::uint32_t timeout_ms);
+
     // Stage a guest-proven cache miss and optional bounded table siblings;
     // the caller holds the actual IR lock. The first entry is mandatory.
     // Never modifies the authoritative shared IR or publishes a response.

@@ -576,6 +576,72 @@ namespace ps2_backend
         return receipt;
     }
 
+    t_json reconstruct_ir_backup(const std::filesystem::path& elf,
+        const std::filesystem::path& recompiler, const std::filesystem::path& source,
+        const std::filesystem::path& tools, const std::filesystem::path& raw_backup,
+        std::string_view inventory_sha256, std::string_view manifest_name,
+        const std::filesystem::path& output, std::uint32_t timeout_ms)
+    {
+        const auto backup = std::filesystem::absolute(raw_backup).lexically_normal();
+        const auto dest = std::filesystem::absolute(output).lexically_normal();
+        const auto inventory_path = backup / "backup-inventory.json";
+        require(valid_sha256(inventory_sha256) &&
+            digest_regular_file(inventory_path).sha256 == inventory_sha256,
+            "backup inventory identity differs");
+        const auto inventory = verify_ir_backup(backup);
+        const auto& files = json_object(inventory.at("files"));
+        const std::string name(manifest_name);
+        require(files.contains(name), "selected recovery manifest is not in backup");
+        const auto relative = from_utf8(name);
+        require(!relative.has_root_path() && relative == relative.lexically_normal() &&
+            relative.filename() == "translation-cache.json" &&
+            is_ir_backup_file(relative), "invalid backup recovery manifest path");
+        const auto generic = relative.generic_u8string();
+        require(std::string(generic.begin(), generic.end()) == name,
+            "noncanonical backup recovery manifest path");
+        const auto manifest = backup / relative;
+        const auto& record = files.at(name);
+        const auto& hash = json_text(record.at("sha256"));
+        const auto saved = read_known_manifest(manifest, hash, true);
+        require(saved.at("schema") == "ee-translation-cache-v1",
+            "backup recovery requires a legacy translation receipt");
+        // Do not accept stale or unsupported profile pipelines if present.
+        // Older explicit known-entry receipts may omit an emission profile.
+        if (saved.contains("emit_opt"))
+        {
+            const auto profile = json_unsigned(saved.at("emit_opt"));
+            const auto pipeline = saved.value("ir_pipeline", t_json(nullptr));
+            require((profile == 4u && pipeline == "llvm-default-O2-v1") ||
+                (profile == 5u && (pipeline.is_null() || pipeline == "llvm-vu0-fmac-selective-O2-v1")) ||
+                (profile < 4u && pipeline.is_null()), "historical IR pipeline differs");
+        }
+        else
+        {
+            require(!saved.contains("ir_pipeline") || saved.at("ir_pipeline").is_null(),
+                "historical IR pipeline has no profile");
+        }
+        require_fresh_ir_backup_directory(dest);
+        const auto outside = dest.parent_path().lexically_relative(backup);
+        require(outside.empty() || *outside.begin() == "..",
+            "reconstruction destination must be outside backup");
+        require(digest_regular_file(inventory_path).sha256 == inventory_sha256,
+            "backup inventory changed before reconstruction");
+        // Re-lower from the current ELF. The backup is evidence, not a
+        // replacement for the existing source or ownership admission gates.
+        const auto reconstructed = reconstruct_known_ir(elf, recompiler, source, tools,
+            manifest, hash, dest, timeout_ms);
+        require(verify_ir_backup(backup) == inventory &&
+            digest_regular_file(inventory_path).sha256 == inventory_sha256,
+            "backup changed during reconstruction");
+        const t_json receipt{{"schema", "ps2-native-backup-reconstruction-v1"},
+            {"backup_inventory_sha256", inventory_sha256},
+            {"selected_manifest", name}, {"manifest_sha256", hash},
+            {"reconstruction_sha256", digest_regular_file(dest / "reconstruction.json").sha256},
+            {"reconstruction", reconstructed}, {"runtime_launch_allowed", false}};
+        write_json(dest / "backup-reconstruction.json", receipt);
+        return receipt;
+    }
+
     t_json stage_live_miss(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,

@@ -175,3 +175,36 @@ refusals, invalid format/level and corrupted source. The archive package
 is optional; no extra runtime dependency for the launcher. Combined CI
 pending. Next: integrate verified backup inputs with existing known-IR
 recovery, preserving all source and generation admission checks.
+
+## R1.6 — authenticated backup reconstruction input
+
+R1.5 passed all 15 BACKEND jobs at d0718e3
+([47863082445](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47863082445)),
+including independent ZIP/7-Zip readers of native-written archives.
+
+```
+ps2_backend_llvm_cli reconstruct-ir-backup ELF RECOMP SOURCE TOOLS BACKUP INVENTORY_SHA256 MANIFEST_RELATIVE FRESH_DIRECTORY TIMEOUT_MS
+```
+
+Select one legacy translation-cache.json by its exact relative path from
+an unpacked, verified IR backup (including archive staging output).
+Independently provide its backup-inventory.json SHA-256. Verify the entire
+backup and selected manifest record, enforce the recovery layout and
+historical profile/pipeline where present, refuse an output inside the
+backup, and call the existing exact-known-entry reconstruction. It lowers
+from the current ELF and verifies current lowering source, executable
+entry ownership, ordered entries and reproduced IR hashes. Reverify the
+backup before emitting backup-reconstruction.json, which binds the backup
+inventory, selected receipt and existing reconstruction receipt. Neither
+receipt authorizes runtime execution. Private reconstruction evidence may
+remain on a failed reconstruction, matching the existing engine; no
+canonical IR, native generation, history or active pointer is changed.
+Do not automatically select an archive or trust its stored IR/object bytes
+as executable authority. The existing automatic repair path remains
+unchanged; explicit reconstruction is the integration boundary for R1.
+
+Combined CI pending. Added fixture with a nested historical profile
+receipt, exact reconstruction parity, wrong inventory digest, wrong
+manifest selection, nested destination, changed backup bytes and a
+self-consistent receipt with the wrong ELF. Next R2 maintenance and CLI
+consolidation after acceptance unless further R1 requirements are found.
