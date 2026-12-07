@@ -102,3 +102,12 @@ ordered log acknowledgement checks, artifact copies, guest-only append,
 known-inventory snapshot, receipt write and authenticated activation order.
 Keep the log lifetime inside publication and both locks in the caller.
 No new public API or validation policy. BACKEND after C1.6 acceptance.
+
+## C1.8 — Separate session admission and patch selection
+
+Extract pre-lock request validation (bridge/runner authentication, bounded
+limits and fresh session paths), typed Direct/replay plan checks, and
+combined patch/toggle selection into private functions returning typed
+aggregates. Keep shared IR and active pointer locks in the caller, and
+preserve deferred preparation and fresh generation authentication between
+the original stages. No admission policy changes. BACKEND required after C1.7.

@@ -57,3 +57,10 @@ verification and locked persistent append publication as named functions.
 The original guards, acknowledgement parsing, receipt and selection steps
 remain unchanged. The caller continues owning both locks. C1.4 CI was
 active at preparation time; validate queued revisions in order.
+
+C1.4 accepted at 0860c50 (BACKEND 47938520222, 15/15).
+C1.5 beb478c advanced. C1.8 queued after C1.7: separate pre-lock request
+validation, locked typed plan validation and patch selection/certification
+into named functions with explicit result aggregates. Preserve lock
+acquisition points, check order and deferred admission. Validate each
+queued revision in order.
