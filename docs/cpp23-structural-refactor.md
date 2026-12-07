@@ -1,0 +1,39 @@
+# C++23 structural cleanup
+
+Baseline: main 6cb1b5f after PR #206. Prior native Python migration is accepted.
+This is behaviour-preserving cleanup of parent-owned C++ code, not changes
+to guest execution or a blanket rewrite. Keep C++23, Allman, snake_case,
+c_/s_/m_ naming, warnings as errors, and existing dependencies.
+
+## Roadmap
+
+| Stage | Scope |
+| --- | --- |
+| C1 | Split oversized backend translation units by responsibility |
+| C2 | Consolidate duplicated utilities and private interfaces without changing semantics |
+| C3 | Simplify CLI dispatch and typed argument handling; preserve protocol/output |
+| C4 | Separate launcher UI, session state, platform/process and viewport concerns |
+| C5 | Review common IR lifting and LLVM-to-C structure independently |
+| C6 | Audit R5900 and R3000A at pinned revisions; separate submodule changes/PRs |
+| C7 | Remove only demonstrably unused interfaces/dead code and redundant dependencies |
+| C8 | Final validation, docs and acceptance |
+
+Parent inventory at baseline: native_activation.cpp 309324 bytes / about 5498
+lines; launcher/main.cpp 119189 bytes; direct.cpp 84387 bytes;
+c_backend.cpp 81594 bytes; inventory.cpp 72480 bytes;
+native_emit_main.cpp 55547 bytes; session.cpp 51090 bytes.
+File sizes are triage, not a complexity or quality metric. Preserve existing
+public signatures, JSON schemas, CLI output, error behaviour, source identities,
+locks, authentication and guest ABI/order; no guest IR or cache format changes.
+
+## C1.1 — Separate generation selection and disc preparation
+
+Move selection/authentication and active pointer publication into
+native_selection.cpp. Move disc preparation/recovery and historical
+inventory publication into native_preparation.cpp. Keep session execution,
+patch handling and staged replacement in native_activation.cpp for now.
+A source-private header provides common helper definitions and explicitly
+documents internal cross-TU lock preconditions. No public header changes.
+Function bodies are mechanically moved, not redesigned; CMake lists the
+new translation units. Validate existing BACKEND Linux/Windows builds,
+all native fixture shards and differential tests. No new performance claim.
