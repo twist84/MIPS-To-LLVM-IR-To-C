@@ -18,8 +18,11 @@ Direct Boot/Game/raw runner, and native IOP/VU1 builders. Historical
 retained optimized pairs are deferred. The current checkpoint and
 validation status are maintained in [CONTINUATION.md](../CONTINUATION.md)
 and [retail qualification](../docs/native-retail-qualification.md).
-The B1–B11 sections below record incremental implementation and validation;
-earlier pending/opt-in statements describe their historical milestone.
+The B1–B11 and R1–R6 sections below record incremental implementation and
+validation; earlier pending/opt-in statements describe their historical
+milestone. [Refactor acceptance](../docs/native-backend-refactor.md#final-acceptance)
+records the validated recovery, maintenance, diagnostic and developer
+commands. These are separate from guest execution and retail qualification.
 
 For standalone inspection and backend development:
 
@@ -2241,3 +2244,12 @@ Store the receipt outside the observed directory and provide its exact
 SHA-256 independently. The strict complete comparison refuses changed
 selected files, counts, hashes or schema; the receipt is limited to 256 MiB.
 No cache admission or compiler/source authentication is implied.
+
+## Refactor acceptance
+
+R1–R5 accepted at tested source a1b417c (15/15 BACKEND jobs,
+[47929550545](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47929550545)).
+R6 caller audit complete; no legacy or reference implementation removed.
+See the [refactor roadmap](../docs/native-backend-refactor.md) for bounds,
+acceptance history and retirement rationale. No new retail or throughput
+claim follows from these diagnostic and maintenance migrations.

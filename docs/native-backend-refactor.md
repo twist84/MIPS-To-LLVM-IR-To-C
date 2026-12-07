@@ -5,6 +5,22 @@ Python execution dependency. This refactor removes remaining useful Python
 production/maintenance logic, consolidates native interfaces, and avoids
 rewriting independent reference implementations solely to reduce file counts.
 
+## Final acceptance
+
+All R1–R5 implementation milestones are accepted; R6's scoped caller
+audit is complete without deletions. Final tested source revision
+`a1b417c80ac0cfc876ff60ab76f11b69dd256889` passed all 15 actual jobs in
+[BACKEND 47929550545](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47929550545).
+R5.1 and R5.2 separately passed all 15 jobs in
+[47925947720](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47925947720)
+and [47927838031](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47927838031).
+The original Python references remain independent, and no legacy default
+or provenance identity changed. No new retail or performance claims.
+See [current checkpoint](../CONTINUATION.md) and
+[historical checkpoints](native-backend-refactor-history.md).
+The following milestone entries describe implementation and validation
+chronologically; earlier pending statements are historical.
+
 ## Audit scope
 
 The parent tree has 374 tracked Python files, 192 in tools_r5900 (including
@@ -754,3 +770,11 @@ boundary; no candidate deletion is justified by this audit. Recheck R5 CI
 and document final scope before declaring R6 complete. Separate retirement
 of legacy defaults and historical cache formats requires explicit scope and
 qualification; do not silently switch defaults.
+
+## R5/R6 final acceptance
+
+R5.3 at a1b417c passed all 15 BACKEND jobs. R5's bounded read-only
+verification and inventory tools are accepted. R6 is complete within the
+agreed retirement scope: no qualifying deletion identified. Retain the
+legacy, reference, provenance and CI paths described above. No extra
+implementation or local retail test required for this PR's acceptance.
