@@ -382,7 +382,7 @@ namespace ps2_backend
                 file.ftLastWriteTime.dwLowDateTime;
             return s_ntfs_file_stamp{{volume_id, after.UsnJournalID, after.FirstUsn,
                 after.LowestValidUsn, after.NextUsn}, file_id, size, written,
-                static_cast<std::uint64_t>(basic.ChangeTime.QuadPart), record.Usn};
+                static_cast<std::uint64_t>(basic.ChangeTime.QuadPart), record.Usn, {}};
         }
 
         std::string hash_contents() const
@@ -485,12 +485,14 @@ namespace ps2_backend
         {
             guard.verify_path(path);
             const auto before = guard.observe(path);
-            if (previous && before && ntfs_stamp_reusable(*previous, *before))
+            if (previous && previous->authenticated_sha256 == expected_sha256 &&
+                before && ntfs_stamp_reusable(*previous, *before))
             {
                 guard.verify_path(path);
-                const auto after = guard.observe(path);
+                auto after = guard.observe(path);
                 if (after && ntfs_stamp_reusable(*before, *after))
                 {
+                    after->authenticated_sha256 = std::string(expected_sha256);
                     return {{std::string(expected_sha256), after->size}, after, true};
                 }
             }
@@ -503,6 +505,10 @@ namespace ps2_backend
             if (!before || !after || !ntfs_stamp_reusable(*before, *after))
             {
                 after.reset();
+            }
+            else
+            {
+                after->authenticated_sha256 = hash;
             }
             const auto size = (static_cast<std::uint64_t>(guard.identity.nFileSizeHigh) << 32) |
                 guard.identity.nFileSizeLow;

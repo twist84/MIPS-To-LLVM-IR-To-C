@@ -52,7 +52,7 @@ int main(int argc, char** argv)
         // Synthetic continuity checks run on every platform, including
         // hosts that cannot open an NTFS volume journal.
         using ps2_backend::ntfs_stamp_reusable;
-        const ps2_backend::s_ntfs_file_stamp prior{{"volume", 42, 10, 5, 100}, 123, 8, 1, 2, 40};
+        const ps2_backend::s_ntfs_file_stamp prior{{"volume", 42, 10, 5, 100}, 123, 8, 1, 2, 40, {}};
         auto now = prior;
         now.checkpoint.next = 120;
         require(ntfs_stamp_reusable(prior, now), "unchanged journal record refused");
@@ -80,6 +80,7 @@ int main(int argc, char** argv)
         const auto expected = ps2_backend::digest_regular_file(path).sha256;
         const auto cold = ps2_backend::verify_incremental_file(path, expected);
         require(!cold.reused && cold.digest.sha256 == expected, "cold incremental verification differs");
+        refused([&]() { (void)ps2_backend::verify_incremental_file(path, std::string(64, '0'), cold.stamp); });
         const auto warm = ps2_backend::verify_incremental_file(path, expected, cold.stamp);
         require(warm.digest.sha256 == expected && (!cold.stamp || warm.reused),
             "unchanged incremental verification differs");

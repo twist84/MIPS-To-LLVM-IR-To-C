@@ -26,8 +26,29 @@ namespace ps2_backend
     // NTFS, retain a read handle denying writes/deletion; on other systems
     // or when protection is unavailable, verify full bytes on every check.
     // No persistent cache and no timestamp-only trust.
-    struct s_ntfs_file_stamp;
-    struct s_incremental_digest;
+    // The USN checkpoint is an observation, not digest authority. Only a
+    // previously authenticated record may be supplied for reuse.
+    struct s_ntfs_checkpoint
+    {
+        std::string volume;
+        std::uint64_t journal{};
+        std::int64_t first{}, lowest{}, next{};
+    };
+
+    struct s_ntfs_file_stamp
+    {
+        s_ntfs_checkpoint checkpoint;
+        std::uint64_t file_id{}, size{}, last_write{}, change_time{};
+        std::int64_t usn{};
+        std::string authenticated_sha256;
+    };
+
+    struct s_incremental_digest
+    {
+        s_file_digest digest;
+        std::optional<s_ntfs_file_stamp> stamp;
+        bool reused{};
+    };
 
     class c_authenticated_file
     {
@@ -46,29 +67,6 @@ namespace ps2_backend
         std::filesystem::path m_path;
         std::string m_expected;
         std::unique_ptr<s_guard> m_guard;
-    };
-
-    // The USN checkpoint is an observation, not digest authority. Only a
-    // previously authenticated record may be supplied for reuse.
-    struct s_ntfs_checkpoint
-    {
-        std::string volume;
-        std::uint64_t journal{};
-        std::int64_t first{}, lowest{}, next{};
-    };
-
-    struct s_ntfs_file_stamp
-    {
-        s_ntfs_checkpoint checkpoint;
-        std::uint64_t file_id{}, size{}, last_write{}, change_time{};
-        std::int64_t usn{};
-    };
-
-    struct s_incremental_digest
-    {
-        s_file_digest digest;
-        std::optional<s_ntfs_file_stamp> stamp;
-        bool reused{};
     };
 
     bool ntfs_stamp_reusable(const s_ntfs_file_stamp& previous, const s_ntfs_file_stamp& current);
