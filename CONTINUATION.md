@@ -276,3 +276,17 @@ fixtures assert lift hit/miss counts and no relift folder on hit; corrupt
 same-size/restored-mtime retained IR refusal before admission. CI pending.
 No measured retail gain yet. Persistent cross-process digest cache remains
 deferred; V5 finalization reduction next after validation. No default/merge.
+
+V4 21c14e1 CI 47805256728: standalone builds passed; both SDK builds
+failed on two std::string-to-JSON comparisons in ordinary lift publication.
+Fixed via explicit json_text extraction; no fixture execution had occurred.
+V5 batch also reuses the opening session source inventory for the closing
+link-plan comparison under both existing locks after the runner stops.
+Current metadata/provenance, all objects and the final complete shared
+source/toolchain/library verification remain mandatory. One fewer full IR
+scan at shutdown; no persisted hash cache or relaxed publication gate.
+Session receipt records closing generation milliseconds; stream reports
+finalization duration after receipt rename. Existing live discovery and
+stream fixtures assert timing/receipt presence. New BACKEND CI pending.
+No local test/rebuild until CI passes. V6 retail comparison still pending;
+V3 persistent incremental cache deferred. No default switch or merge.

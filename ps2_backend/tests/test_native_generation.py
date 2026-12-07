@@ -1670,6 +1670,8 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
                 discovery_patches, digest(discovery_pnach), bridge, digest(bridge), 1, "Code"]))
             assert discovery["patch_stage_cache"]["hit"] == (index == 1)
             assert discovery["ordinary_lift_cache"] == {"hits": index, "misses": 1 - index}
+            assert isinstance(discovery["closing_generation_validation_ms"], int)
+            assert discovery["closing_generation_validation_ms"] >= 0
             assert (discovery_session / "hot-expand/jit-1/lift").is_dir() == (index == 0)
             assert discovery["replacement_responses"] == 0 and not discovery["timed_out"]
             assert discovery["exit_code"] not in (1, 2)
@@ -1701,6 +1703,8 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
             assert session["exit_code"] not in (1, 2) and not session["timed_out"]
             assert session["code_patch"] is None and session["projected_link"] is None
             assert session["ordinary_lift_cache"] == {"hits": 1, "misses": 0}
+            assert isinstance(session["closing_generation_validation_ms"], int)
+            assert session["closing_generation_validation_ms"] >= 0
             assert not (dest / "hot-expand/jit-1/lift").exists()
             assert session["replacement_responses"] == 0
             assert len(session["ordinary_discovery_admissions"]) == 1
@@ -2099,7 +2103,7 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         raw_output = streamed.stdout.replace(b"\r\n", b"\n")
         for stage in (b"Inspecting disc and shared IR", b"Authenticating existing guest IR",
                       b"Authenticating native generation", b"Native library ready",
-                      b"Executing guest", b"Finishing session"):
+                      b"Executing guest", b"Finishing session", b"Session receipt published"):
             assert b"Native backend: " + stage in raw_output, raw_output[-4096:]
         assert (stream_session / "runner.log").read_bytes().replace(b"\r\n", b"\n") in raw_output
         streamed_receipt = json.loads((stream_session / "session.json").read_text())

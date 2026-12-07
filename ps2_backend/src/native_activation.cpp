@@ -217,7 +217,7 @@ namespace ps2_backend
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& directory, unsigned profile,
         const std::optional<s_previous_batch>& candidate, bool stream_output = false,
-        t_json* authenticated_inputs = nullptr, const t_json* verified_preparation = nullptr)
+        t_json* authenticated_inputs = nullptr, const t_json* verified_source = nullptr)
     {
         auto phase_start = std::chrono::steady_clock::now();
         const auto phase = [&](const char* name)
@@ -267,17 +267,17 @@ namespace ps2_backend
             return verify_shared_source(elf, meta, translation_sources(elf, recompiler, root, tools, false));
         };
         phase("receipt");
-        // A warm preparation may already have authenticated this exact
-        // canonical inventory under the still-held IR lock. Bind it to
-        // the current metadata/provenance before use, and retain the full
-        // closing source scan below. No persisted digest shortcut.
-        require(!verified_preparation || (!candidate &&
-            verified_preparation->at("metadata_sha256") == digest_regular_file(meta).sha256 &&
-            verified_preparation->at("provenance_sha256") ==
+        // Warm preparation and stopped-session validation can reuse
+        // an earlier verified source inventory under the same IR lock.
+        // Bind the current metadata/provenance and repeat the complete
+        // source scan before returning. No persisted digest shortcut.
+        require(!verified_source || (!candidate &&
+            verified_source->at("metadata_sha256") == digest_regular_file(meta).sha256 &&
+            verified_source->at("provenance_sha256") ==
                 digest_regular_file(meta.parent_path() / ".shared-ir-provenance.json").sha256),
-            "verified preparation source changed");
-        const auto inputs = verified_preparation ? *verified_preparation : current();
-        phase(verified_preparation ? "reuse verified preparation inventory" : "shared IR and source fingerprints");
+            "previously verified source changed");
+        const auto inputs = verified_source ? *verified_source : current();
+        phase(verified_source ? "reuse verified source inventory" : "shared IR and source fingerprints");
         const auto emitter_hash = digest_regular_file(emitter).sha256;
         const auto compiler_hash = digest_regular_file(std::filesystem::canonical(compiler)).sha256;
         const auto target = native_target_identity();
@@ -4538,7 +4538,7 @@ namespace ps2_backend
                     require(std::filesystem::copy_file(pending_folder / "module.ll", staging / "module.ll"),
                         "ordinary lift publication copy failed");
                     const auto digest = digest_regular_file(staging / "module.ll");
-                    require(digest.sha256 == pending.at("record").at("ir_sha256"),
+                    require(digest.sha256 == json_text(pending.at("record").at("ir_sha256")),
                         "ordinary lift publication digest differs");
                     std::filesystem::rename(staging, retained);
                 }
@@ -4550,7 +4550,7 @@ namespace ps2_backend
                 }
             }
             require_patch_cache_directory(retained);
-            require(digest_regular_file(retained / "module.ll").sha256 == pending.at("record").at("ir_sha256"),
+            require(digest_regular_file(retained / "module.ll").sha256 == json_text(pending.at("record").at("ir_sha256")),
                 "retained ordinary lift differs");
             for (const auto& value : json_array(pending.at("blocks")))
             {
@@ -4882,6 +4882,7 @@ namespace ps2_backend
             std::cout << "Native backend: Executing guest" << std::endl;
         }
         const auto result = supervise_process(request);
+        const auto finishing_started = std::chrono::steady_clock::now();
         if (stream_output)
         {
             std::cout << "\nNative backend: Finishing session" << std::endl;
@@ -4969,14 +4970,20 @@ namespace ps2_backend
                 raw_cache.lowering.at("backend") == digest_regular_file(emitter).sha256,
                 "raw lift source identity changed");
         }
-        // These consumers share the same baseline selection and both locks.
-        // Authenticate it once, after all consumer checks and before either
-        // cache publication. Neither publisher changes the baseline.
+        // The runner has stopped. The opening inventory was fully
+        // authenticated under the same two locks, and neither publisher
+        // changes the baseline. Use that inventory for the link-plan
+        // comparison; selection still hashes every object and performs
+        // a fresh complete closing source/toolchain/library verification.
+        t_json closing_generation_ms = nullptr;
         if (ordinary_discovery || stage_validation || publish_raw)
         {
+            const auto started = std::chrono::steady_clock::now();
             require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
-                compiler, emitter, cache, profile, {}, stream_output) == selection,
+                compiler, emitter, cache, profile, {}, stream_output, nullptr, &session_inputs) == selection,
                 "closing native generation changed");
+            closing_generation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - started).count();
         }
         if (stage_validation && successful_stop && !stage_cache_hit)
         {
@@ -5118,6 +5125,7 @@ namespace ps2_backend
             {"selection", selection}, {"runner_sha256", runner_sha256}, {"elf_sha256", elf_hash},
             {"exit_code", result.exit_code}, {"timed_out", result.timed_out},
             {"report", stopped}, {"log_sha256", log_hash},
+            {"closing_generation_validation_ms", closing_generation_ms},
             {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
             {"miss_budget", miss_budget}, {"replacement_responses", ordinary_discovery ? 0u : responses},
             {"expanded_functions", expanded_functions},
@@ -5155,6 +5163,13 @@ namespace ps2_backend
         stream.close();
         require(static_cast<bool>(stream), "session receipt write failed");
         std::filesystem::rename(temporary, dest / "session.json");
+        if (stream_output)
+        {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - finishing_started).count();
+            std::cout << "Native backend: Session receipt published (finalization "
+                << elapsed << " ms)" << std::endl;
+        }
         return receipt;
     }
 

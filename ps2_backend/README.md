@@ -1712,3 +1712,12 @@ after verified acknowledgement and journal update. Older journals are
 supported without cache bytes. The recompiler is now a fifth immutable
 artifact guard candidate. Receipts report lift hits/misses separately from
 ORC native object cache counts. Full generation validation is unchanged.
+
+Stopped-session generation validation reuses the opening authenticated
+source inventory only within the same locked session. It still binds current
+metadata/provenance, hashes all native objects and checks full current shared
+IR/source/toolchain/library content before any cache publication. This removes
+one full IR scan at shutdown, not the final integrity check. The session
+receipt records closing_generation_validation_ms (null when that check is
+not required), and streaming output reports total finalization wall time
+only after atomic receipt publication.
