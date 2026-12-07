@@ -51,7 +51,7 @@ if(MINGW)
     target_link_options(ps2_backend_cli PRIVATE -municode)
 endif()
 
-if(BUILD_TESTING)
+if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
     add_executable(ps2_backend_artifact_guard_test tests/artifact_guard.cpp)
     target_link_libraries(ps2_backend_artifact_guard_test PRIVATE ps2_backend)
     set_target_properties(ps2_backend_artifact_guard_test PROPERTIES

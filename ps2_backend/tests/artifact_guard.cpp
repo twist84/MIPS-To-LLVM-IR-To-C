@@ -53,21 +53,27 @@ int main(int argc, char** argv)
         write(path, "original");
         const auto expected = ps2_backend::digest_regular_file(path).sha256;
         refused([&]() { ps2_backend::c_authenticated_file invalid(path, std::string(64, '0')); });
+        const auto alias = root / "alias.bin";
+#ifdef _WIN32
+        wchar_t filesystem[32]{};
+        const bool local_ntfs = GetDriveTypeW(path.root_path().c_str()) == DRIVE_FIXED &&
+            GetVolumeInformationW(path.root_path().c_str(), nullptr, 0, nullptr, nullptr, nullptr,
+                filesystem, static_cast<DWORD>(std::size(filesystem))) != 0 &&
+            std::wstring_view(filesystem) == L"NTFS";
+        if (local_ntfs)
+        {
+            std::filesystem::create_hard_link(path, alias);
+        }
+#endif
         {
             ps2_backend::c_authenticated_file artifact(path, expected);
             artifact.verify();
 #ifdef _WIN32
-            wchar_t filesystem[32]{};
-            const bool local_ntfs = GetDriveTypeW(path.root_path().c_str()) == DRIVE_FIXED &&
-                GetVolumeInformationW(path.root_path().c_str(), nullptr, 0, nullptr, nullptr, nullptr,
-                    filesystem, static_cast<DWORD>(std::size(filesystem))) != 0 &&
-                std::wstring_view(filesystem) == L"NTFS";
             require(!local_ntfs || artifact.guarded(), "local NTFS fixture should be protected");
 #endif
             if (artifact.guarded())
             {
-                const auto alias = root / "alias.bin";
-                std::filesystem::create_hard_link(path, alias);
+                require(std::filesystem::exists(alias), "guarded fixture alias missing");
                 refused([&]() { write(path, "modified"); });
                 refused([&]() { write(alias, "modified"); });
                 std::error_code error;
@@ -77,7 +83,6 @@ int main(int argc, char** argv)
                 std::filesystem::remove(path, error);
                 require(static_cast<bool>(error), "guarded deletion succeeded");
                 artifact.verify();
-                std::filesystem::remove(alias);
             }
             else
             {
@@ -89,7 +94,8 @@ int main(int argc, char** argv)
                 artifact.verify();
             }
         }
-        // Release must restore ordinary write access.
+        // Release must restore ordinary write and delete access.
+        std::filesystem::remove(alias);
         write(path, "modified");
         refused([&]() { ps2_backend::c_authenticated_file invalid(path, expected); });
         write(path, "original");
