@@ -188,3 +188,13 @@ validate sources and closing generation, publish caches, verify replacement
 chain and report, publish append, hash log and publish the final receipt.
 The existing locks, guard lifetime, stage flags, stop classification and
 callback invocation remain unchanged. No receipt changes. BACKEND required.
+
+## C1.9g — Separate native session admission translation unit
+
+Move the three existing typed admission helpers and result aggregates into
+source-private native_session_admission.h/.cpp. The request validation,
+Direct/replay plan authentication and patch selection bodies remain unchanged.
+Call sites and lock acquisition order stay in native_activation.cpp. The
+new translation unit is part of ps2_backend_llvm; no installed headers,
+public API, guest behaviour, dependencies or test expectations change.
+BACKEND validation required.
