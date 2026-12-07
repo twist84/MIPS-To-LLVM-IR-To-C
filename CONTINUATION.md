@@ -47,7 +47,8 @@ Pinned R3000A: `b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c`.
 | B9j: production dependency boundary and cold/warm synthetic replay | Passed |
 | B10a: first retail P40 ORC run and SDK recovery | Passed |
 | B10b: warm retail replay and persistent ORC reuse | Passed |
-| B10c: embedded launcher and active patch/live controls | Awaiting user |
+| B10c: embedded launcher and overlapping CFG retail admission | Passed (forced stop, no final receipt) |
+| B10d: retail active patch/live controls and graceful session completion | Awaiting user |
 | B11: native production default | Awaiting qualification and explicit approval |
 
 Passed denotes synthetic/hosted CI validation, not retail qualification.
@@ -198,3 +199,17 @@ profile-5 recovery from authenticated IR after rebuild. GUI used 4x+Scale2x,
 no P40 preset; do not compare speed with standalone P40.
 
 `87b2d97`: all 15 actual BACKEND jobs passed ([47701707499](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47701707499)). Both SDK builds and all fixture shards passed, including the compile-time observed overlap count regression and existing live discovery tests. The exact retail function 0x0031bd1c has not yet been admitted in a repaired retail session. Next: rebuild unified host with the same static VU1 manifest, explicitly recover profile 5, launch GUI from the same x64 developer prompt and retry embedded Full replay with unpatched ORC. Preserve earlier session evidence and do not repeat standalone P40 runs. Patch/live controls remain pending. No default switch/merge.
+
+Embedded retry (15976.7z, 87b2d97 code): 150,800,420 dispatches,
+32/32 ORC admissions including formerly refused 0x0031bd1c as request 12,
+4,513/4,513 successful presentation attempts, 1x scale and Scale2x off.
+Runner stopped report RETURN (0); supervisor log ends at Finishing session,
+exit 1 without session.json. User confirms they used the force-close button.
+Launcher Hold to stop calls TerminateJobObject(job, 1), terminating the
+supervisor as well as the runner. This is intentional forced interruption,
+not evidence of a finalization defect. No backend code repair required.
+Embedded execution and retail overlap admission accepted; graceful GUI
+completion still needs a receipt. Combine that check with the remaining
+Hybrid JIT/live patch exercise, using Close game rather than Hold to stop
+and allowing final validation to complete. No rebuild, SDK recovery or
+repeat of extended unpatched gameplay necessary. No default switch/merge.

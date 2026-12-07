@@ -141,3 +141,18 @@ installed. Hosted tests already cover cold/warm synthetic preparation,
 recovery, static VU1 and IOP builders, patch admission and discovery. Further
 retail tests should address only actual findings or uncovered acceptance
 requirements. The native default remains unchanged pending approval.
+
+### Latest embedded result and remaining exercise
+
+The 15976.7z retry passed embedded execution and the exact overlapping CFG
+entry: 150,800,420 dispatches, 32/32 admissions, 4,513/4,513 successful
+presentation attempts. The user used forced stop, which terminates the
+whole launcher job and can interrupt native receipt publication. The
+missing final session receipt is not evidence of a backend defect.
+Do not repeat the extended unpatched run or rebuild/recover. Complete the
+remaining compatible Hybrid JIT/live-group exercise at 1x/Scale2x off.
+Use the launcher **Close game** button (graceful renderer exit), not
+**Hold to stop** (forced job termination), and allow the supervisor to
+finish validation. Return the session folder with final session.json,
+runner-report.json and logs. If live patch discovery is refused with zero
+budget, preserve the evidence rather than bypassing restrictions.
