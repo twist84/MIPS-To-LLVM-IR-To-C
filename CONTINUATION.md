@@ -36,3 +36,9 @@ state/return types and argument defaults. Body-token comparison passed.
 Activation retains run_active_generation and run_direct_preparation.
 Both C1.3 and C1.4 require their own BACKEND validation; do not bypass
 C1.2 or C1.3 acceptance to advance C1.4.
+
+C1.5 prepared after C1.4: move run_direct_preparation to
+native_direct_session.cpp, retaining the exact public signature and body.
+Direct Boot expansion and final replay orchestration remain independent
+of active-generation session supervision. C1.3 BACKEND 47936426459 pending
+at preparation time; validate queued revisions in order.

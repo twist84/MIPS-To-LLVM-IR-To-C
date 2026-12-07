@@ -71,3 +71,14 @@ Verify body tokens unchanged aside from linkage/default argument placement.
 Keep every path check, cache identity, receipt, progress message, lock
 lifetime and certification call intact. No new public interfaces. Queued
 behind C1.3, with BACKEND validation required.
+
+## C1.5 — Separate Direct Boot/Game orchestration
+
+Move run_direct_preparation verbatim into native_direct_session.cpp.
+The existing public API remains unchanged. Keep Direct planning and build
+selection, preparation, link-only output, expansion passes, replay,
+IOP catalogue evidence, session receipts and publication order identical.
+The remaining activation translation unit owns run_active_generation only.
+Further decomposition of that function requires explicit lifetime and
+state-boundary review, not merely relocating its captured lambdas.
+BACKEND validation required after C1.4 acceptance.
