@@ -178,3 +178,13 @@ state; keep the ELF image and mapping in the caller and hold the guards
 through final receipt publication under the existing locks. Preserve all
 checks, initialisation order, cache keys, counters and receipt fields.
 BACKEND validation required.
+
+## C1.9f — Separate stopped-session patch/cache finalisation
+
+Extract closing patch reauthentication, generation revalidation and cache
+publication, and final receipt writing. Keep the same stopped-run sequence:
+collect acknowledgements, authenticate patch and overlay/object-cache state,
+validate sources and closing generation, publish caches, verify replacement
+chain and report, publish append, hash log and publish the final receipt.
+The existing locks, guard lifetime, stage flags, stop classification and
+callback invocation remain unchanged. No receipt changes. BACKEND required.

@@ -28,7 +28,8 @@ C1.9d: ordinary ORC acknowledgement collection. Combined C1.9a–d requires
 BACKEND validation; no candidate tests claimed yet.
 
 C1.9e separates ordinary discovery guards, ownership and journal setup.
-Next: session finalisation and remaining C1 translation-unit responsibilities. Preserve public APIs,
+C1.9f separates closing patch/cache validation and session receipt publication.
+Next: remaining C1 translation-unit responsibilities. Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.
 No squash merge without explicit authorisation.
