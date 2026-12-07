@@ -237,6 +237,141 @@ namespace ps2_backend
         return {hash.finish(), total};
     }
 
+    struct c_authenticated_file::s_guard
+    {
+#ifdef _WIN32
+        HANDLE handle = INVALID_HANDLE_VALUE;
+        BY_HANDLE_FILE_INFORMATION identity{};
+
+        ~s_guard()
+        {
+            if (handle != INVALID_HANDLE_VALUE)
+            {
+                CloseHandle(handle);
+            }
+        }
+
+        static HANDLE open_read(const std::filesystem::path& path)
+        {
+            return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        }
+
+        static bool same_file(const BY_HANDLE_FILE_INFORMATION& a, const BY_HANDLE_FILE_INFORMATION& b)
+        {
+            return a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+                a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow &&
+                a.nFileSizeHigh == b.nFileSizeHigh && a.nFileSizeLow == b.nFileSizeLow &&
+                CompareFileTime(&a.ftLastWriteTime, &b.ftLastWriteTime) == 0 &&
+                (b.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
+        }
+
+        bool acquire(const std::filesystem::path& path)
+        {
+            // Restrict the optimization to local NTFS, where Windows file
+            // sharing enforces denial of writes and deletion, including
+            // aliases. No remote or unsupported filesystem assumptions.
+            if (GetDriveTypeW(path.root_path().c_str()) != DRIVE_FIXED)
+            {
+                return false;
+            }
+            handle = open_read(path);
+            if (handle == INVALID_HANDLE_VALUE)
+            {
+                return false;
+            }
+            wchar_t filesystem[32]{};
+            return GetFileType(handle) == FILE_TYPE_DISK &&
+                GetVolumeInformationByHandleW(handle, nullptr, 0, nullptr, nullptr, nullptr,
+                    filesystem, static_cast<DWORD>(std::size(filesystem))) != 0 &&
+                std::wstring_view(filesystem) == L"NTFS" &&
+                GetFileInformationByHandle(handle, &identity) != 0 &&
+                (identity.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0 &&
+                (identity.nFileIndexHigh != 0 || identity.nFileIndexLow != 0);
+        }
+
+        void verify_path(const std::filesystem::path& path) const
+        {
+            ordinary_file(path);
+            BY_HANDLE_FILE_INFORMATION held{}, current{};
+            require(GetFileInformationByHandle(handle, &held) != 0 &&
+                same_file(identity, held), "guarded artifact identity changed");
+            // Reopen the path to catch ancestor/path substitution rather
+            // than trusting the held handle to still name the same file.
+            s_guard reopened;
+            reopened.handle = open_read(path);
+            require(reopened.handle != INVALID_HANDLE_VALUE &&
+                GetFileInformationByHandle(reopened.handle, &current) != 0 &&
+                same_file(identity, current), "guarded artifact path changed");
+        }
+
+        std::string hash_contents() const
+        {
+            c_file_sha256 hash;
+            std::array<std::uint8_t, 65536> buffer{};
+            const auto size = (static_cast<std::uint64_t>(identity.nFileSizeHigh) << 32) |
+                identity.nFileSizeLow;
+            std::uint64_t total = 0;
+            for (;;)
+            {
+                DWORD count{};
+                require(ReadFile(handle, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr) != 0 &&
+                    count <= size - total, "guarded artifact read failed");
+                if (count == 0)
+                {
+                    break;
+                }
+                hash.update(std::span<std::uint8_t>(buffer.data(), count));
+                total += count;
+            }
+            require(total == size, "guarded artifact size changed");
+            return hash.finish();
+        }
+#endif
+    };
+
+    c_authenticated_file::c_authenticated_file(const std::filesystem::path& path,
+        std::string_view expected_sha256)
+        : m_path(std::filesystem::absolute(path).lexically_normal()), m_expected(expected_sha256)
+    {
+        require(valid_sha256(m_expected), "invalid expected artifact digest");
+        ordinary_file(m_path);
+#ifdef _WIN32
+        auto guard = std::make_unique<s_guard>();
+        if (guard->acquire(m_path))
+        {
+            guard->verify_path(m_path);
+            require(guard->hash_contents() == m_expected, "guarded artifact digest differs");
+            guard->verify_path(m_path);
+            m_guard = std::move(guard);
+        }
+        else
+        {
+            guard.reset();
+        }
+#endif
+        verify();
+    }
+
+    c_authenticated_file::~c_authenticated_file() = default;
+
+    bool c_authenticated_file::guarded() const
+    {
+        return static_cast<bool>(m_guard);
+    }
+
+    void c_authenticated_file::verify() const
+    {
+#ifdef _WIN32
+        if (m_guard)
+        {
+            m_guard->verify_path(m_path);
+            return;
+        }
+#endif
+        require(digest_regular_file(m_path).sha256 == m_expected, "artifact digest differs");
+    }
+
     std::vector<s_file_digest> digest_regular_files(const std::vector<std::filesystem::path>& paths)
     {
         std::vector<s_file_digest> digests(paths.size());

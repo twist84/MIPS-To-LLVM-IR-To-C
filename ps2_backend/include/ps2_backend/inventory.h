@@ -4,6 +4,7 @@
 #include "ps2_backend/options.h"
 
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 namespace ps2_backend
@@ -20,6 +21,27 @@ namespace ps2_backend
     // Full content digests, in input order. Bounded parallel reads for large
     // inventories; all workers join and any read failure is propagated.
     std::vector<s_file_digest> digest_regular_files(const std::vector<std::filesystem::path>& paths);
+    // Session-local immutable artifact authentication. On local Windows
+    // NTFS, retain a read handle denying writes/deletion; on other systems
+    // or when protection is unavailable, verify full bytes on every check.
+    // No persistent cache and no timestamp-only trust.
+    class c_authenticated_file
+    {
+    public:
+        c_authenticated_file(const std::filesystem::path& path, std::string_view expected_sha256);
+        ~c_authenticated_file();
+        c_authenticated_file(const c_authenticated_file&) = delete;
+        c_authenticated_file& operator=(const c_authenticated_file&) = delete;
+        bool guarded() const;
+        void verify() const;
+
+    private:
+        struct s_guard;
+        std::filesystem::path m_path;
+        std::string m_expected;
+        std::unique_ptr<s_guard> m_guard;
+    };
+
     t_json read_manifest(const std::filesystem::path& path);
     bool valid_sha256(std::string_view value);
 

@@ -1702,6 +1702,10 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
             assert len(session["ordinary_discovery_admissions"]) == 1
             assert session["ordinary_discovery_admissions"][0]["record"] == discovery["ordinary_discovery_admissions"][0]["record"]
             assert session["orc_bridge_sha256"] == digest(bridge)
+            guards = session["ordinary_discovery_artifact_guards"]
+            assert guards["guarded"] + guards["full_hash"] == 4
+            if sys.platform != "win32":
+                assert guards["guarded"] == 0
             assert (dest / "hot-expand/jit-1/accepted.txt").read_bytes() == b"1048624\n"
             assert (discovery_cache / "jit-discovery.json").read_bytes() == reference_journal.path.read_bytes()
             unpatched_reports.append(json.loads((dest / "runner-report.json").read_text()))

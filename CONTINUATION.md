@@ -237,3 +237,14 @@ real generation fixture. CI pending. No measured retail gain yet. Remaining
 V2 per-miss repeated large artifact digests, V3 cross-session incremental
 validation, V4 discovery evidence reuse, V5 lightweight finalization and
 V6 retail timing. Do not skip content checks merely based on mtime/size.
+
+V2 be7e269: all 15 BACKEND jobs passed (47800351966). Next V2 batch
+uses local Windows NTFS session read handles denying writes/deletion for
+four immutable ordinary ORC artifacts. Authenticate held bytes and path
+identity, then check current path identity on each admission phase. Other
+platforms/filesystems or unavailable guards fall back to full SHA-256.
+Full checks on mutable inputs and closing generation remain. Tests cover
+protected write/delete refusal, digest mismatch, fallback mutation, release,
+plus real patched/unpatched discovery integration and guard accounting.
+CI pending, no measured retail gain. V3 persistent cross-session reuse still
+requires a safe mechanism; no mtime-only trust.

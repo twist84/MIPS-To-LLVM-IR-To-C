@@ -4265,6 +4265,26 @@ namespace ps2_backend
             request.on_poll = collect_live_acks;
         }
         const bool ordinary_discovery = (orc_bridge.has_value() || unpatched_orc) && miss_budget != 0;
+        std::vector<std::unique_ptr<c_authenticated_file>> ordinary_artifacts;
+        std::size_t guarded_artifacts = 0;
+        if (ordinary_discovery)
+        {
+            const auto protect = [&](const std::filesystem::path& path, std::string_view expected)
+            {
+                auto artifact = std::make_unique<c_authenticated_file>(path, expected);
+                guarded_artifacts += artifact->guarded() ? 1u : 0u;
+                ordinary_artifacts.push_back(std::move(artifact));
+            };
+            protect(executable_elf, elf_hash);
+            protect(executable, runner_sha256);
+            protect(library, json_text(selection.at("library_sha256")));
+            protect(effective_bridge, effective_bridge_hash);
+            if (stream_output)
+            {
+                std::cout << "Native backend: ORC immutable artifacts guarded " << guarded_artifacts
+                    << "/" << ordinary_artifacts.size() << "; remaining use full hashes" << std::endl;
+            }
+        }
         std::set<std::uint32_t> ordinary_reserved, ordinary_blocks;
         const auto original_image = ordinary_discovery ? read_elf_bytes(executable_elf) : std::vector<std::uint8_t>{};
         const auto original_mapping = ordinary_discovery ? load_segments(original_image) : s_elf_mapping{};
@@ -4387,11 +4407,13 @@ namespace ps2_backend
         }
         const auto validate_ordinary_inputs = [&]()
         {
-            require(ordinary_discovery && digest_regular_file(executable_elf).sha256 == elf_hash &&
-                digest_regular_file(executable).sha256 == runner_sha256 &&
-                digest_regular_file(library).sha256 == json_text(selection.at("library_sha256")) &&
-                digest_regular_file(cache / "native-active.json").sha256 == active_hash &&
-                digest_regular_file(effective_bridge).sha256 == effective_bridge_hash &&
+            require(ordinary_discovery && ordinary_artifacts.size() == 4u,
+                "ordinary discovery artifact authentication missing");
+            for (const auto& artifact : ordinary_artifacts)
+            {
+                artifact->verify();
+            }
+            require(digest_regular_file(cache / "native-active.json").sha256 == active_hash &&
                 journal_on_disk() == original_journal, "ordinary discovery inputs changed");
             if (code)
             {
@@ -4994,6 +5016,9 @@ namespace ps2_backend
             {"miss_budget", miss_budget}, {"replacement_responses", ordinary_discovery ? 0u : responses},
             {"expanded_functions", expanded_functions},
             {"ordinary_discovery_admissions", ordinary_admissions},
+            {"ordinary_discovery_artifact_guards", ordinary_discovery ?
+                t_json{{"guarded", guarded_artifacts}, {"full_hash", ordinary_artifacts.size() - guarded_artifacts}} :
+                t_json(nullptr)},
             {"ordinary_discovery_journal", ordinary_discovery ? original_journal : t_json(nullptr)},
             {"live_groups", live_groups ? t_json{{"status", live_status}, {"plan_sha256", group_plan_hash},
                 {"acknowledgements", live_acks}, {"active_mask", live_mask ? t_json(*live_mask) : t_json(nullptr)}} :

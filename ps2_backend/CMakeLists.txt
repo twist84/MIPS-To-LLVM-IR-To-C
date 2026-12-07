@@ -51,6 +51,23 @@ if(MINGW)
     target_link_options(ps2_backend_cli PRIVATE -municode)
 endif()
 
+if(BUILD_TESTING)
+    add_executable(ps2_backend_artifact_guard_test tests/artifact_guard.cpp)
+    target_link_libraries(ps2_backend_artifact_guard_test PRIVATE ps2_backend)
+    set_target_properties(ps2_backend_artifact_guard_test PROPERTIES
+        CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
+    if(WIN32)
+        target_compile_definitions(ps2_backend_artifact_guard_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    if(MSVC)
+        target_compile_options(ps2_backend_artifact_guard_test PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(ps2_backend_artifact_guard_test PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ps2_backend_artifact_guard
+        COMMAND ps2_backend_artifact_guard_test "${CMAKE_CURRENT_BINARY_DIR}/artifact-guard-fixture")
+endif()
+
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_boot_differential

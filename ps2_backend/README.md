@@ -1680,3 +1680,14 @@ source receipt under the same locks; cold/recovery archival still uses a
 fresh scan. Closing ordinary discovery, patch stage and raw-lift consumers
 share one full baseline check before cache publication. No persistent digest
 cache or timestamp-only trust is introduced by this batch.
+
+Ordinary ORC discovery now authenticates four fixed session artifacts (ELF,
+runner, baseline library and ORC bridge) using session-local read guards
+on supported local Windows NTFS. The guard hashes the held file, denies
+write/delete sharing, checks file identity against a newly opened path at
+each use and stays alive through finalization. If a guard cannot be obtained
+or the platform/filesystem is unsupported, full SHA-256 is retained for
+that artifact on every check. No persistent trust or timestamp-only reuse.
+Mutable pointer, journal, patch plans, new IR and acknowledgements still
+receive their existing independent checks. Closing full generation checks
+remain. Streaming output and session receipt report guarded/full-hash counts.
