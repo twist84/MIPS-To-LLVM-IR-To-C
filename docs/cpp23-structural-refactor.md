@@ -82,3 +82,14 @@ The remaining activation translation unit owns run_active_generation only.
 Further decomposition of that function requires explicit lifetime and
 state-boundary review, not merely relocating its captured lambdas.
 BACKEND validation required after C1.4 acceptance.
+
+## C1.6 — Decompose active-session validation helpers
+
+Extract five local lambda bodies as private named functions with explicit
+inputs: overlay validation, fresh live-control file publication, live
+acknowledgement collection, original ELF discovery record validation and
+journal reading. Keep callback adapters at the original invocation sites
+and preserve reference lifetimes; only acknowledgement collection mutates
+caller-provided acknowledgement state. No runner or lock ownership moves.
+Preserve exact validation conditions, refusal messages and write sequence.
+Validate BACKEND after C1.5.

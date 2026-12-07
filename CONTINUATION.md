@@ -42,3 +42,12 @@ native_direct_session.cpp, retaining the exact public signature and body.
 Direct Boot expansion and final replay orchestration remain independent
 of active-generation session supervision. C1.3 BACKEND 47936426459 pending
 at preparation time; validate queued revisions in order.
+
+C1.3 accepted at a105f81 (BACKEND 47936426459, 15/15 jobs).
+C1.4 at 0860c50 pushed; C1.5 remains queued. C1.6 prepared behind
+C1.5: extract named private supervisor functions for overlay admission
+validation, live-control writes/acks and original discovery evidence/journal
+reads. Explicit const inputs and mutable acknowledgement references;
+callbacks retain original invocation points and capture lifetimes. No
+changes to validation ordering, lock scope or receipts. Validate each
+queued revision in order.

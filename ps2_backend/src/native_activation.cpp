@@ -73,6 +73,166 @@ namespace ps2_backend
         using native_patch_detail::restore_patch_stage;
         using native_patch_detail::publish_patch_stage;
         using native_patch_detail::link_code_patch;
+
+        void validate_session_overlay(bool acknowledged, bool overlay_patch,
+            const std::optional<s_orc_bridge>& orc_bridge, const t_json& projected_link,
+            const std::filesystem::path& dest, const std::filesystem::path& bridge,
+            const std::filesystem::path& object_cache)
+        {
+            if (overlay_patch || orc_bridge)
+            {
+                const auto& admission = projected_link.at("admission");
+                const auto stage = dest / "projected/admission";
+                require(admission.at("inventory_sha256") == digest_regular_file(stage / "inventory.txt").sha256,
+                    "overlay inventory changed");
+                if (overlay_patch)
+                {
+                    verify_digest(from_utf8(json_text(admission.at("library"))),
+                        projected_link.at("library_sha256"), projected_link.at("library_size"));
+                    if (admission.contains("original_library"))
+                    {
+                        verify_digest(from_utf8(json_text(admission.at("original_library"))),
+                            admission.at("original_library_sha256"), admission.at("original_library_size"));
+                        const auto folder = dest / "projected/original-partition";
+                        require(admission.at("original_metadata_sha256") == digest_regular_file(folder / "metadata.json").sha256 &&
+                            admission.at("original_batch_sha256") == digest_regular_file(folder / "batch/native-batch.json").sha256 &&
+                            admission.at("original_link_sha256") == digest_regular_file(folder / "link/native-link.json").sha256,
+                            "original overlay receipts changed");
+                    }
+                }
+                else
+                {
+                    require(digest_regular_file(bridge).sha256 == orc_bridge->sha256,
+                        "ORC bridge changed");
+                    require_patch_cache_directory(object_cache);
+                }
+                for (const auto& [name, record] : json_object(admission.at("plans")))
+                {
+                    const auto folder = stage / from_utf8(name);
+                    require(record.at("sha256") == digest_regular_file(folder / "plan.txt").sha256,
+                        "overlay admission plan changed");
+                    if (orc_bridge)
+                    {
+                        verify_digest(folder / "module.ll", record.at("ir_sha256"), record.at("ir_size"));
+                    }
+                    if (acknowledged)
+                    {
+                        const auto accepted = folder / "accepted.txt";
+                        const auto expected = std::to_string(json_unsigned(record.at("entry"))) + "\n";
+                        const auto bytes = std::span<const std::uint8_t>(
+                            reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size());
+                        require(digest_regular_file(accepted).sha256 == hash_bytes(bytes),
+                            "overlay acknowledgement differs");
+                    }
+                }
+            }
+        }
+
+        void write_control(const std::filesystem::path& path, std::string_view bytes)
+        {
+            auto temporary = path;
+            temporary += ".tmp";
+            require(!std::filesystem::exists(path) && !std::filesystem::is_symlink(std::filesystem::symlink_status(path)) &&
+                !std::filesystem::exists(temporary) && !std::filesystem::is_symlink(std::filesystem::symlink_status(temporary)),
+                "live control output already exists");
+            std::ofstream output(temporary, std::ios::binary);
+            output << bytes;
+            output.close();
+            require(static_cast<bool>(output), "live control output failed");
+            std::filesystem::rename(temporary, path);
+        }
+
+        void collect_session_live_acks(bool live_groups, const std::filesystem::path& control,
+            const std::filesystem::path& live_path, const std::string& group_plan_hash,
+            const std::string& group_status_hash, const std::string& group_catalogue_hash,
+            const t_json& live_status, t_json& live_acks, std::optional<std::uint32_t>& live_mask)
+        {
+            if (!live_groups)
+            {
+                return;
+            }
+            require_patch_cache_directory(control);
+            require(digest_regular_file(control / "group-plan.txt").sha256 == group_plan_hash &&
+                digest_regular_file(control / "groups.json").sha256 == group_status_hash &&
+                digest_regular_file(live_path / "native-groups.txt").sha256 == group_catalogue_hash,
+                "live group plan or catalogue changed");
+            const auto allowed = json_unsigned(live_status.at("allowed"));
+            for (unsigned i = 0; i < 4096u; ++i)
+            {
+                const auto sequence = live_acks.size();
+                const auto ack = control / ("ack-" + std::to_string(sequence) + ".txt");
+                if (!std::filesystem::exists(ack) && !std::filesystem::is_symlink(std::filesystem::symlink_status(ack)))
+                {
+                    break;
+                }
+                const auto digest = digest_regular_file(ack);
+                require(digest.size >= 2 && digest.size <= 11, "invalid live group acknowledgement size");
+                std::ifstream input(ack, std::ios::binary);
+                std::string line;
+                std::getline(input, line);
+                std::uint32_t mask{};
+                const auto parsed = std::from_chars(line.data(), line.data() + line.size(), mask);
+                require(!line.empty() && parsed.ec == std::errc{} && parsed.ptr == line.data() + line.size() &&
+                    !input.eof() && input.peek() == std::char_traits<char>::eof() &&
+                    (mask & ~allowed) == 0 && digest_regular_file(ack).sha256 == digest.sha256,
+                    "invalid live group acknowledgement");
+                if (sequence == 0)
+                {
+                    require(mask == allowed, "initial live group acknowledgement differs");
+                }
+                else
+                {
+                    const auto path = control / ("request-" + std::to_string(sequence) + ".txt");
+                    const auto expected = std::to_string(mask) + "\n";
+                    require(digest_regular_file(path).sha256 == hash_bytes(std::span<const std::uint8_t>(
+                        reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size())),
+                        "live group acknowledgement differs from requested mask");
+                }
+                live_mask = mask;
+                live_acks.push_back(t_json{{"sequence", sequence}, {"mask", mask}, {"sha256", digest.sha256}});
+            }
+        }
+
+        std::uint32_t validate_session_discovery_record(const t_json& record,
+            const std::vector<std::uint8_t>& original_image, const s_elf_mapping& original_mapping)
+        {
+            require(json_object(record).size() == 3 && valid_sha256(json_text(record.at("ir_sha256"))),
+                "invalid original discovery record");
+            const auto entry = patch_pc(record.at("entry"));
+            const auto& words = json_array(record.at("words"));
+            require(entry != 0 && !words.empty() && words.size() <= 65536u,
+                "invalid original discovery evidence");
+            std::uint32_t previous_pc = 0;
+            bool includes_entry = false;
+            for (const auto& pair : words)
+            {
+                require(json_array(pair).size() == 2, "invalid discovery word pair");
+                const auto pc = patch_pc(pair.at(0));
+                const auto word = json_unsigned(pair.at(1));
+                const auto actual = mapped_word(original_image, original_mapping, pc, true);
+                require(pc > previous_pc && actual && word == *actual,
+                    "discovery word differs from original ELF");
+                previous_pc = pc;
+                includes_entry = includes_entry || pc == entry;
+            }
+            require(includes_entry, "discovery evidence lacks entry");
+            return entry;
+        }
+
+        t_json read_discovery_journal(const std::filesystem::path& discovery_journal)
+        {
+            if (!std::filesystem::exists(discovery_journal) &&
+                !std::filesystem::is_symlink(std::filesystem::symlink_status(discovery_journal)))
+            {
+                return nullptr;
+            }
+            const auto digest = digest_regular_file(discovery_journal);
+            require(digest.size <= 64u * 1024u * 1024u, "discovery journal exceeds size limit");
+            const auto data = read_manifest(discovery_journal);
+            require(digest_regular_file(discovery_journal).sha256 == digest.sha256,
+                "discovery journal changed during read");
+            return data;
+        }
     }
 
     t_json run_active_generation(const std::filesystem::path& elf,
@@ -550,53 +710,8 @@ namespace ps2_backend
         }
         const auto validate_overlay = [&](bool acknowledged)
         {
-            if (overlay_patch || orc_bridge)
-            {
-                const auto& admission = projected_link.at("admission");
-                const auto stage = dest / "projected/admission";
-                require(admission.at("inventory_sha256") == digest_regular_file(stage / "inventory.txt").sha256,
-                    "overlay inventory changed");
-                if (overlay_patch)
-                {
-                    verify_digest(from_utf8(json_text(admission.at("library"))),
-                        projected_link.at("library_sha256"), projected_link.at("library_size"));
-                    if (admission.contains("original_library"))
-                    {
-                        verify_digest(from_utf8(json_text(admission.at("original_library"))),
-                            admission.at("original_library_sha256"), admission.at("original_library_size"));
-                        const auto folder = dest / "projected/original-partition";
-                        require(admission.at("original_metadata_sha256") == digest_regular_file(folder / "metadata.json").sha256 &&
-                            admission.at("original_batch_sha256") == digest_regular_file(folder / "batch/native-batch.json").sha256 &&
-                            admission.at("original_link_sha256") == digest_regular_file(folder / "link/native-link.json").sha256,
-                            "original overlay receipts changed");
-                    }
-                }
-                else
-                {
-                    require(digest_regular_file(bridge).sha256 == orc_bridge->sha256,
-                        "ORC bridge changed");
-                    require_patch_cache_directory(object_cache);
-                }
-                for (const auto& [name, record] : json_object(admission.at("plans")))
-                {
-                    const auto folder = stage / from_utf8(name);
-                    require(record.at("sha256") == digest_regular_file(folder / "plan.txt").sha256,
-                        "overlay admission plan changed");
-                    if (orc_bridge)
-                    {
-                        verify_digest(folder / "module.ll", record.at("ir_sha256"), record.at("ir_size"));
-                    }
-                    if (acknowledged)
-                    {
-                        const auto accepted = folder / "accepted.txt";
-                        const auto expected = std::to_string(json_unsigned(record.at("entry"))) + "\n";
-                        const auto bytes = std::span<const std::uint8_t>(
-                            reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size());
-                        require(digest_regular_file(accepted).sha256 == hash_bytes(bytes),
-                            "overlay acknowledgement differs");
-                    }
-                }
-            }
+            validate_session_overlay(acknowledged, overlay_patch, orc_bridge,
+                projected_link, dest, bridge, object_cache);
         };
         validate_overlay(false);
         if (!scheduled_code.empty())
@@ -628,19 +743,7 @@ namespace ps2_backend
         std::string group_plan_hash, group_status_hash, group_catalogue_hash;
         const auto live_path = dest / "live";
         const auto control = live_path / "control";
-        const auto write_control = [](const std::filesystem::path& path, std::string_view bytes)
-        {
-            auto temporary = path;
-            temporary += ".tmp";
-            require(!std::filesystem::exists(path) && !std::filesystem::is_symlink(std::filesystem::symlink_status(path)) &&
-                !std::filesystem::exists(temporary) && !std::filesystem::is_symlink(std::filesystem::symlink_status(temporary)),
-                "live control output already exists");
-            std::ofstream output(temporary, std::ios::binary);
-            output << bytes;
-            output.close();
-            require(static_cast<bool>(output), "live control output failed");
-            std::filesystem::rename(temporary, path);
-        };
+
         if (live_groups)
         {
             const auto prepared = prepare_live_group_plan(executable_elf, *code, *data_patch, combined_ram,
@@ -685,50 +788,8 @@ namespace ps2_backend
         }
         const auto collect_live_acks = [&]()
         {
-            if (!live_groups)
-            {
-                return;
-            }
-            require_patch_cache_directory(control);
-            require(digest_regular_file(control / "group-plan.txt").sha256 == group_plan_hash &&
-                digest_regular_file(control / "groups.json").sha256 == group_status_hash &&
-                digest_regular_file(live_path / "native-groups.txt").sha256 == group_catalogue_hash,
-                "live group plan or catalogue changed");
-            const auto allowed = json_unsigned(live_status.at("allowed"));
-            for (unsigned i = 0; i < 4096u; ++i)
-            {
-                const auto sequence = live_acks.size();
-                const auto ack = control / ("ack-" + std::to_string(sequence) + ".txt");
-                if (!std::filesystem::exists(ack) && !std::filesystem::is_symlink(std::filesystem::symlink_status(ack)))
-                {
-                    break;
-                }
-                const auto digest = digest_regular_file(ack);
-                require(digest.size >= 2 && digest.size <= 11, "invalid live group acknowledgement size");
-                std::ifstream input(ack, std::ios::binary);
-                std::string line;
-                std::getline(input, line);
-                std::uint32_t mask{};
-                const auto parsed = std::from_chars(line.data(), line.data() + line.size(), mask);
-                require(!line.empty() && parsed.ec == std::errc{} && parsed.ptr == line.data() + line.size() &&
-                    !input.eof() && input.peek() == std::char_traits<char>::eof() &&
-                    (mask & ~allowed) == 0 && digest_regular_file(ack).sha256 == digest.sha256,
-                    "invalid live group acknowledgement");
-                if (sequence == 0)
-                {
-                    require(mask == allowed, "initial live group acknowledgement differs");
-                }
-                else
-                {
-                    const auto path = control / ("request-" + std::to_string(sequence) + ".txt");
-                    const auto expected = std::to_string(mask) + "\n";
-                    require(digest_regular_file(path).sha256 == hash_bytes(std::span<const std::uint8_t>(
-                        reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size())),
-                        "live group acknowledgement differs from requested mask");
-                }
-                live_mask = mask;
-                live_acks.push_back(t_json{{"sequence", sequence}, {"mask", mask}, {"sha256", digest.sha256}});
-            }
+            collect_session_live_acks(live_groups, control, live_path, group_plan_hash,
+                group_status_hash, group_catalogue_hash, live_status, live_acks, live_mask);
         };
         if (live_groups)
         {
@@ -771,41 +832,11 @@ namespace ps2_backend
         std::chrono::steady_clock::time_point ordinary_started{};
         const auto validate_discovery_record = [&](const t_json& record)
         {
-            require(json_object(record).size() == 3 && valid_sha256(json_text(record.at("ir_sha256"))),
-                "invalid original discovery record");
-            const auto entry = patch_pc(record.at("entry"));
-            const auto& words = json_array(record.at("words"));
-            require(entry != 0 && !words.empty() && words.size() <= 65536u,
-                "invalid original discovery evidence");
-            std::uint32_t previous_pc = 0;
-            bool includes_entry = false;
-            for (const auto& pair : words)
-            {
-                require(json_array(pair).size() == 2, "invalid discovery word pair");
-                const auto pc = patch_pc(pair.at(0));
-                const auto word = json_unsigned(pair.at(1));
-                const auto actual = mapped_word(original_image, original_mapping, pc, true);
-                require(pc > previous_pc && actual && word == *actual,
-                    "discovery word differs from original ELF");
-                previous_pc = pc;
-                includes_entry = includes_entry || pc == entry;
-            }
-            require(includes_entry, "discovery evidence lacks entry");
-            return entry;
+            return validate_session_discovery_record(record, original_image, original_mapping);
         };
-        const auto journal_on_disk = [&]() -> t_json
+        const auto journal_on_disk = [&]()
         {
-            if (!std::filesystem::exists(discovery_journal) &&
-                !std::filesystem::is_symlink(std::filesystem::symlink_status(discovery_journal)))
-            {
-                return nullptr;
-            }
-            const auto digest = digest_regular_file(discovery_journal);
-            require(digest.size <= 64u * 1024u * 1024u, "discovery journal exceeds size limit");
-            const auto data = read_manifest(discovery_journal);
-            require(digest_regular_file(discovery_journal).sha256 == digest.sha256,
-                "discovery journal changed during read");
-            return data;
+            return read_discovery_journal(discovery_journal);
         };
         t_json original_journal = nullptr;
         if (ordinary_discovery)
