@@ -9,6 +9,7 @@
 #include <exception>
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -46,6 +47,29 @@ namespace
         try
         {
             const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
+            if (command == "probe-ntfs" && argc == 3)
+            {
+                // Read-only diagnostic, independent of any persistent
+                // proof, generation activation or guest execution.
+                const auto started = std::chrono::steady_clock::now();
+                const auto baseline = ps2_backend::digest_regular_file(argv[2]);
+                const auto hashed = std::chrono::steady_clock::now();
+                const auto cold = ps2_backend::verify_incremental_file(argv[2], baseline.sha256);
+                const auto checkpointed = std::chrono::steady_clock::now();
+                const auto warm = ps2_backend::verify_incremental_file(argv[2], baseline.sha256, cold.stamp);
+                const auto finished = std::chrono::steady_clock::now();
+                const auto ms = [](auto duration)
+                {
+                    return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
+                };
+                std::cout << ps2_backend::t_json{
+                    {"schema", "ps2-ntfs-probe-v1"}, {"size", baseline.size},
+                    {"sha256", baseline.sha256}, {"checkpoint_available", cold.stamp.has_value()},
+                    {"warm_reused", warm.reused}, {"full_hash_ms", ms(hashed - started)},
+                    {"checkpoint_ms", ms(checkpointed - hashed)}, {"warm_check_ms", ms(finished - checkpointed)}
+                }.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
             if (command == "build-vu1-static" && argc == 6)
             {
                 std::cout << ps2_backend::build_native_vu1_static(argv[2], argv[3], argv[4], argv[5]).dump() << '\n';
@@ -714,6 +738,7 @@ namespace
                 return std::cout ? 0 : 1;
             }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
+                "       ps2_backend_llvm_cli probe-ntfs FILE\n"
                 "       ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY\n"
                 "       ps2_backend_llvm_cli build-iop-aot CAPTURE IOP_RECOMP COMPILER OUTPUT\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"

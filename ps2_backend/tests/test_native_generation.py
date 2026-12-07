@@ -1751,15 +1751,33 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
         settings.write_text(json.dumps(p40_config), encoding="utf-8")
         p40_cache = generated / "ee/native-sdk/profile-5"
         p40_reports = []
+        incremental_env = dict(os.environ, PS2_CPP23_INCREMENTAL_VALIDATION="1")
+        probe = json.loads(run([cli, "probe-ntfs", retained]))
+        assert probe["schema"] == "ps2-ntfs-probe-v1"
+        assert probe["sha256"] == digest(retained)
+        assert probe["size"] == retained.stat().st_size
+        assert not probe["warm_reused"] or probe["checkpoint_available"]
+        if sys.platform != "win32":
+            assert not probe["checkpoint_available"] and not probe["warm_reused"]
+        print("NTFS read-only diagnostic:", probe, flush=True)
         for index in range(2):
             dest = discovery_root / f"p40-orc-{index}"
-            result = json.loads(run([cli, "run-disc-session", discovery_root, discovery_root,
-                recomp, source, tools, compiler, "auto", 2, runner, digest(runner), dest, settings, 1]))
+            command_p40 = [cli, "run-disc-session", discovery_root, discovery_root,
+                recomp, source, tools, compiler, "auto", 2, runner, digest(runner), dest, settings, 1]
+            checked = subprocess.run([str(x) for x in command_p40], env=incremental_env,
+                capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+            assert checked.returncode == 0, checked
+            result = json.loads(checked.stdout)
             session = result["session"]
             assert Path(result["preparation"]["cache"]) == p40_cache
             assert result["preparation"]["generation_hit"] == (index == 1)
             assert session["max_dispatches"] == 16 and not session["timed_out"], session
             assert session["ordinary_lift_cache"] == {"hits": index, "misses": 1 - index}
+            assert isinstance(session["closing_generation_validation_ms"], int)
+            assert session["closing_generation_validation_ms"] >= 0
+            assert "PS2_CPP23_INCREMENTAL_VALIDATION" not in session["runner_environment"]
+            if sys.platform != "win32":
+                assert not list(p40_cache.glob(".ntfs-proof-*.bin"))
             # Preserve the real runner error in CI instead of discarding it
             # when TemporaryDirectory unwinds on a failed admission.
             assert session["report"] is not None and session["exit_code"] not in (1, 2), (

@@ -36,7 +36,7 @@ jobs:
       - name: Build
         run: cmake --build build-ps2-backend --parallel 2
       - name: Differential tests
-        run: ctest --test-dir build-ps2-backend --output-on-failure --no-tests=error
+        run: ctest --test-dir build-ps2-backend --verbose --output-on-failure --no-tests=error
 
   llvm-linux-build:
     needs: opt-in

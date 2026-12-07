@@ -74,6 +74,18 @@ int main(int argc, char** argv)
         changed = now;
         changed.change_time++;
         require(!ntfs_stamp_reusable(prior, changed), "changed metadata reused");
+        changed = now;
+        changed.checkpoint.volume = "other";
+        require(!ntfs_stamp_reusable(prior, changed), "foreign volume reused");
+        changed = now;
+        changed.checkpoint.lowest = 101;
+        require(!ntfs_stamp_reusable(prior, changed), "invalidated checkpoint reused");
+        changed = now;
+        changed.size++;
+        require(!ntfs_stamp_reusable(prior, changed), "changed size reused");
+        changed = now;
+        changed.usn = 0;
+        require(!ntfs_stamp_reusable(prior, changed), "missing file USN reused");
 
         const auto path = root / "artifact.bin";
         write(path, "original");
@@ -92,6 +104,15 @@ int main(int argc, char** argv)
         write(path, "original");
         const auto restored = ps2_backend::verify_incremental_file(path, expected, cold.stamp);
         require(!restored.reused, "changed file reused after restore");
+        // Preserve old inode through replacement so a reused file ID
+        // cannot make the replacement fixture ambiguous.
+        const auto replacement_stamp = std::filesystem::last_write_time(path);
+        std::filesystem::rename(path, root / "original.bin");
+        write(path, "modified");
+        std::filesystem::last_write_time(path, replacement_stamp);
+        refused([&]() { (void)ps2_backend::verify_incremental_file(path, expected, restored.stamp); });
+        std::filesystem::remove(path);
+        std::filesystem::rename(root / "original.bin", path);
         refused([&]() { ps2_backend::c_authenticated_file invalid(path, std::string(64, '0')); });
         // The sealed store accepts only independently verified file
         // results. A modified or foreign-scope store cannot supply proof.

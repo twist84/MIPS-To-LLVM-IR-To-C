@@ -1763,3 +1763,13 @@ fully hashed and checkpointed, plus proof publication time. Counts include
 both opening and closing scans where applicable; they are checks, not unique
 file counts. A failure to publish does not imply no in-memory reuse; use
 the actual counters to determine the effective path.
+
+Use `ps2_backend_llvm_cli probe-ntfs FILE` as a read-only preflight on an
+existing ordinary file on the same volume (prefer an actual retained IR or
+native object). It reports baseline SHA-256, checkpoint availability,
+whether a second observation actually reused the digest, and full-hash,
+checkpoint and warm-check milliseconds. It never writes a proof or modifies
+a generation. False availability/reuse is a legitimate full-hash fallback;
+do not infer a speedup from successful exit. The probe measures only one
+file and does not predict bulk-inventory timing. The P40 fixture exercises
+the host opt-in through actual admission and finalization on both platforms.

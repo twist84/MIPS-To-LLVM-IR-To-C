@@ -384,3 +384,13 @@ check counts and separate proof publication milliseconds. Keep default-path
 snapshot assertion exact by removing only the test-created optional proof
 before continuing the pre-existing fixture. New CI pending. Counters are
 per selection, including repeated scans, not unique files. No retail claim.
+
+V3.6 qualification batch: d68e647 completed builds and all eight fixture
+shards successfully; Windows aggregate queued at last check (47814463526).
+Read-only probe-ntfs FILE reports actual cold checkpoint and warm reuse,
+SHA-256 and timing without touching a proof or generation. Added direct
+probe assertions, opted-in cold/warm P40 session fixture including closing
+validation and guest environment exclusion, synthetic additional continuity
+cases, real same-size restored-mtime replacement refusal, and verbose
+standalone CI to make journal availability visible. New CI pending. Need
+actual reuse evidence before retail benchmark; no default switch/merge.
