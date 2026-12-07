@@ -49,3 +49,29 @@ No archive extraction, rename, deletion, cache admission or restoration is
 performed. The legacy Python verifier remains the independent oracle.
 Next R1 increment: audit archive format handling and explicit safe read-only
 staging. No new archive dependency or automatic restoration without review.
+
+## R1.2 — native IR backup inventory planning
+
+R1.1 CI at 24bd673: 14/15 passed; Windows standalone fixture was refused
+because the hosted TEMP path used an 8.3 alias. Canonicalize the fixture
+path and retain existing ordinary-directory checks. Explicit UTF-8 decoding
+also avoids Windows locale-dependent JSON comparisons.
+
+`plan-ir-backup DIRECTORY` produces the same legacy inventory schema on
+stdout for an already isolated IR-only tree. It shares the verification
+allowlist and redirected-entry checks, fully hashes the files in parallel,
+and checks for changed path inventory or an appearing receipt. It refuses
+an existing backup-inventory.json. No writes, moves or cleanup. Redirect
+stdout to a file **outside** the input tree, then verify a separately
+published receipt before any later recovery use. Do not point it at a
+live canonical cache containing native artifacts. The differential fixture
+checks exact size/hash records, read-only operation and refusal of extra
+payloads, existing receipts and links.
+
+The legacy backup code uses external 7-Zip for compression, test and
+selective historical object extraction. The compressed object format and
+old llvmlite object identity are not native SDK admission evidence. A
+textual 7-Zip listing alone is not sufficient to establish safe extraction
+paths, reparse/link behavior or resource bounds; retain compressed archive
+handling as a separate design step. No new dependency, extraction or
+restoration in this commit. Combined CI pending.

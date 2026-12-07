@@ -1085,18 +1085,11 @@ namespace ps2_backend
         return parse_json(bytes);
     }
 
-    t_json verify_ir_backup(const std::filesystem::path& raw)
+    namespace
     {
-        const auto root = std::filesystem::absolute(raw).lexically_normal();
-        ordinary_directory(root);
-        const auto receipt = root / "backup-inventory.json";
-        const auto receipt_hash = digest_regular_file(receipt).sha256;
-        const auto inventory = read_manifest(receipt);
-        require(json_text(inventory.at("schema")) == "ee-recovery-ir-backup-v1",
-            "unsupported IR backup inventory");
-        const auto& expected = json_object(inventory.at("files"));
+        using t_backup_files = std::map<std::string, std::filesystem::path>;
 
-        const auto recovery_file = [](const std::filesystem::path& relative)
+        bool recovery_backup_file(const std::filesystem::path& relative)
         {
             auto part = relative.begin();
             for (; part != relative.end(); ++part)
@@ -1124,11 +1117,12 @@ namespace ps2_backend
                 ((first == u8"ir" && (second.ends_with(u8".ll") ||
                     second == u8"ee_functions.json" || second == u8".shared-ir-provenance.json")) ||
                     (first == u8"objects" && second == u8"objects.json"));
-        };
+        }
 
-        const auto enumerate = [&]()
+        t_backup_files enumerate_backup_files(const std::filesystem::path& root)
         {
-            std::map<std::string, std::filesystem::path> files;
+            t_backup_files files;
+            const auto receipt = root / "backup-inventory.json";
             ordinary_directory(root);
             for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
             {
@@ -1144,7 +1138,7 @@ namespace ps2_backend
                     if (path != receipt)
                     {
                         const auto relative = path.lexically_relative(root);
-                        require(recovery_file(relative), "unexpected IR backup file");
+                        require(recovery_backup_file(relative), "unexpected IR backup file");
                         const auto name = relative.generic_u8string();
                         require(files.emplace(std::string(name.begin(), name.end()), path).second,
                             "duplicate IR backup path");
@@ -1152,8 +1146,54 @@ namespace ps2_backend
                 }
             }
             return files;
-        };
-        const auto files = enumerate();
+        }
+
+        std::vector<std::filesystem::path> backup_paths(const t_backup_files& files)
+        {
+            std::vector<std::filesystem::path> paths;
+            paths.reserve(files.size());
+            for (const auto& [name, path] : files)
+            {
+                (void)name;
+                paths.push_back(path);
+            }
+            return paths;
+        }
+    }
+
+    t_json plan_ir_backup(const std::filesystem::path& raw)
+    {
+        const auto root = std::filesystem::absolute(raw).lexically_normal();
+        ordinary_directory(root);
+        const auto receipt = root / "backup-inventory.json";
+        require(!present(receipt), "IR backup inventory already exists");
+        const auto files = enumerate_backup_files(root);
+        const auto digests = digest_regular_files(backup_paths(files));
+        t_json records = t_json::object();
+        std::size_t index = 0;
+        for (const auto& [name, path] : files)
+        {
+            (void)path;
+            const auto& digest = digests.at(index++);
+            records[name] = {{"size", digest.size}, {"sha256", digest.sha256}};
+        }
+        require(enumerate_backup_files(root) == files && !present(receipt),
+            "IR backup inventory changed during planning");
+        return {{"schema", "ee-recovery-ir-backup-v1"}, {"files", records}};
+    }
+
+    t_json verify_ir_backup(const std::filesystem::path& raw)
+    {
+        const auto root = std::filesystem::absolute(raw).lexically_normal();
+        ordinary_directory(root);
+        const auto receipt = root / "backup-inventory.json";
+        const auto receipt_hash = digest_regular_file(receipt).sha256;
+        const auto inventory = read_manifest(receipt);
+        require(json_text(inventory.at("schema")) == "ee-recovery-ir-backup-v1",
+            "unsupported IR backup inventory");
+        const auto& expected = json_object(inventory.at("files"));
+
+        const auto files = enumerate_backup_files(root);
         require(files.size() == expected.size(), "IR backup inventory/hash mismatch");
         std::vector<std::filesystem::path> paths;
         paths.reserve(files.size());
@@ -1176,7 +1216,7 @@ namespace ps2_backend
             require(digest.size == json_unsigned(record.at("size")) &&
                 digest.sha256 == json_text(record.at("sha256")), "IR backup inventory/hash mismatch");
         }
-        require(enumerate() == files && digest_regular_file(receipt).sha256 == receipt_hash,
+        require(enumerate_backup_files(root) == files && digest_regular_file(receipt).sha256 == receipt_hash,
             "IR backup inventory changed during verification");
         return inventory;
     }

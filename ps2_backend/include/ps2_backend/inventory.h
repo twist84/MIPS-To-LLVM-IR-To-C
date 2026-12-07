@@ -144,6 +144,11 @@ namespace ps2_backend
     // native cache admission, archive extraction or restoration authority.
     t_json verify_ir_backup(const std::filesystem::path& root);
 
+    // Produce a historical backup inventory for an already isolated,
+    // allowlisted IR-only tree without writing a receipt or moving files.
+    // Existing receipts are refused; stdout must be saved outside root.
+    t_json plan_ir_backup(const std::filesystem::path& root);
+
     // Verify a matched patch inventory against an independently supplied
     // hash map. Both ordinary and content-addressed shared modules are supported.
     // This does not authenticate the generation receipt or authorize linking.

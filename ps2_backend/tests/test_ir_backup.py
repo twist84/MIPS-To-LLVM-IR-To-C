@@ -16,7 +16,7 @@ CLI = Path(sys.argv[1]).resolve()
 
 def run(root, ok):
     result = subprocess.run([str(CLI), "verify-ir-backup", str(root)],
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, encoding="utf-8", timeout=60)
     assert (result.returncode == 0) == ok, result
     if ok:
         assert json.loads(result.stdout) == verify_ir_backup(root)
@@ -26,7 +26,9 @@ def run(root, ok):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="ir-backup-") as temp:
-        root = Path(temp) / "backup"
+        # Windows hosted TEMP may contain an 8.3 alias. Supply the actual
+        # canonical path as required by the native ordinary-directory guard.
+        root = Path(temp).resolve() / "backup"
         root.mkdir()
         receipt = root / "backup-inventory.json"
         paths = ("ir/00000000.ll", "ir/ee_functions.json", "ir/.shared-ir-provenance.json",
@@ -44,7 +46,24 @@ def main():
         def publish():
             receipt.write_text(json.dumps(inventory), encoding="utf-8")
 
+        def plan(ok):
+            result = subprocess.run([str(CLI), "plan-ir-backup", str(root)],
+                                    capture_output=True, encoding="utf-8", timeout=60)
+            assert (result.returncode == 0) == ok, result
+            if ok:
+                assert json.loads(result.stdout) == inventory
+            else:
+                assert not result.stdout, result
+
+        plan(True)
+        assert not receipt.exists()
+        unexpected = root / "native.dll"
+        unexpected.write_bytes(b"not a recovery artifact")
+        plan(False)
+        unexpected.unlink()
+        plan(True)
         publish()
+        plan(False)
         run(root, True)
         target = root / paths[0]
         original = target.read_bytes()
@@ -87,8 +106,14 @@ def main():
             pass  # Windows symlink creation may require developer mode.
         else:
             run(root, False)
+            receipt.unlink()
+            plan(False)
             link.unlink()
+            receipt.write_bytes(valid)
         run(root, True)
+        receipt.unlink()
+        plan(True)
+        receipt.write_bytes(valid)
         assert receipt.read_bytes() == valid
         assert target.read_bytes() == original
     print("Native IR backup inventory differential passed")

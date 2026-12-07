@@ -1996,3 +1996,8 @@ See [roadmap](../docs/native-backend-refactor.md). The standalone CLI
 inventories using the existing strict JSON and full parallel content
 digests. It is read-only and does not authorize runtime admission or
 restore the archive. Legacy archive handling is not yet replaced.
+
+`plan-ir-backup DIRECTORY` produces the legacy recovery inventory on
+stdout for an already isolated IR-only tree with no existing receipt.
+Save the output outside the input directory; no cache files are changed.
+See the refactor roadmap for archive-ingestion limitations.

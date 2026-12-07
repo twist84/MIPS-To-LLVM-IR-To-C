@@ -71,7 +71,7 @@ namespace
             "       ps2_backend_cli direct-runner-launch WORKSPACE RUNNER SESSION_ROOT [OPTIONS...]\n"
             "       ps2_backend_cli projection-report ELF PNACH MODE [GROUP ...]\n"
             "       ps2_backend_cli partition ELF PNACH [CODE ...] -- [RAM ...]\n"
-            "       ps2_backend_cli verify-ir-backup DIRECTORY\n"
+            "       ps2_backend_cli plan-ir-backup|verify-ir-backup DIRECTORY\n"
             "       ps2_backend_cli verify-inventory DIRECTORY EXPECTED_HASHES_JSON\n"
             "       ps2_backend_cli verify-matched GENERATION\n"
             "       ps2_backend_cli source-fingerprints ELF RECOMP SOURCE TOOLS CERTIFICATES\n"
@@ -97,7 +97,7 @@ namespace
               (command == "find-pnach" && argc == 4) ||
               ((command == "projection" || command == "normalize" || command == "catalogue-preview") && argc >= 4) ||
               ((command == "catalogue" || command == "launcher-catalogue") && argc == 4) ||
-              (command == "verify-ir-backup" && argc == 3) ||
+              ((command == "plan-ir-backup" || command == "verify-ir-backup") && argc == 3) ||
               (command == "verify-inventory" && argc == 4) ||
               (command == "verify-matched" && argc == 3) ||
               (command == "source-fingerprints" && argc == 7) ||
@@ -118,9 +118,11 @@ namespace
         }
         try
         {
-            if (command == "verify-ir-backup")
+            if (command == "plan-ir-backup" || command == "verify-ir-backup")
             {
-                std::cout << ps2_backend::verify_ir_backup(argv[2]).dump() << '\n';
+                const auto inventory = command == "plan-ir-backup" ?
+                    ps2_backend::plan_ir_backup(argv[2]) : ps2_backend::verify_ir_backup(argv[2]);
+                std::cout << inventory.dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "migrate-settings" || command == "launcher-import-settings")
