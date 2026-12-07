@@ -2067,3 +2067,9 @@ instruction and dispatch-block ownership counts and sorted owner entries
 for selected PCs, using the same strict reader as patch validation.
 Requires complete owned_instruction_pcs metadata. Read-only diagnostic;
 metadata SHA-256 is evidence, not source provenance or runtime admission.
+
+`ps2_backend_cli ir-overlap DIRECTORY` compares one flat IR cache's
+observed guest PC/block coverage and closed shared-tail candidates.
+Includes per-file SHA-256 and per-module counts. Diagnostic only; not
+native code equivalence, proof of removable duplication or runtime
+admission. Historical discovery and object-size joins remain in Python.

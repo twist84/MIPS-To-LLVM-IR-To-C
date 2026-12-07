@@ -340,3 +340,25 @@ cases, repeated annotations and empty inputs. This is a textual convention
 reader, not a general LLVM parser, architectural CFG proof or runtime
 admission. Cross-module overlap and shared-tail aggregation remain next.
 CI pending.
+
+## R3.4 — cross-module IR coverage and shared tails
+
+R3.3 accepted at 94e9f15 ([47878063643](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47878063643)), all 15 BACKEND jobs passed.
+
+`ir-overlap DIRECTORY` scans one flat, quiescent IR directory using the
+shared emitted-IR reader. Report unique/module-scoped instruction and
+block counts, duplicate annotations, exact coverage/strict containment/
+partial/PC-only pair classes, terminal candidates, per-module summaries
+and closed multi-block shared-tail candidates. Tail equality requires
+observed membership and both internal and external edges; eliminate
+nonclosed regions and terminal-free cycles, and exclude components with
+edges into such cycles. Candidate evidence is not execution equivalence.
+Hash every .ll input and recheck the directory inventory and file hashes
+before reporting. Limit to 65,536 files and existing 256 MiB per-file read
+bound; do not use against a live changing cache. All tail regions are
+reported with numeric PCs, not Python's top-N hex display. This first
+increment does not replace discovery provenance, object-size joins,
+ranked reports or the historical full audit. No performance claim yet;
+large-cache memory/time measurement is still required. Independent Python
+oracle fixtures cover containment, shared/partial/PC-only coverage,
+closed tails, cycles and mixed exit/cycle exclusion. CI pending.

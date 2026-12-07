@@ -57,3 +57,9 @@ R3.2 shared function ownership accepted at c5b012d (47875655794), all 15
 BACKEND jobs passed. R3.3 ports per-module emitted EE IR textual scan and
 graph diagnostics from audit_ee_function_overlap.py; retain Python oracle
 and higher-level audit until validated. No runtime semantics inferred.
+
+R3.3 emitted IR diagnostics accepted at 94e9f15 (47878063643), 15/15
+BACKEND jobs passed. R3.4 adds standalone ir-overlap coverage accounting
+and closed shared-tail candidate enumeration using the shared scanner.
+Keep the Python audit for discovery provenance, native object sizes,
+ranked reports and independent differential testing. CI pending.

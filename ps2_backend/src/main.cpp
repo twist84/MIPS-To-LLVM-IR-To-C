@@ -16,6 +16,7 @@
 #include "ps2_backend/binary_accounting.h"
 #include "ps2_backend/function_ownership.h"
 #include "ps2_backend/ir_diagnostics.h"
+#include "ps2_backend/ir_overlap.h"
 #include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
@@ -53,7 +54,7 @@ namespace
             "       ps2_backend_cli identity ELF\n"
             "       ps2_backend_cli binary-accounting guest|native|coff-payload FILE\n"
             "       ps2_backend_cli function-ownership METADATA [PC ...]\n"
-            "       ps2_backend_cli ir-diagnostics FILE\n"
+            "       ps2_backend_cli ir-diagnostics FILE | ir-overlap DIRECTORY\n"
             "       ps2_backend_cli table-siblings ELF PC LIMIT\n"
             "       ps2_backend_cli iop-irx-imports IRX | iop-disc-catalogue ELF DISC\n"
             "       ps2_backend_cli iop-bootstrap ELF DISC NAME [NAME ...]\n"
@@ -94,7 +95,7 @@ namespace
               (command == "table-siblings" && argc == 5) ||
               (command == "binary-accounting" && argc == 4) ||
               (command == "function-ownership" && argc >= 3) ||
-              (command == "ir-diagnostics" && argc == 3) ||
+              ((command == "ir-diagnostics" || command == "ir-overlap") && argc == 3) ||
               (command == "iop-irx-imports" && argc == 3) ||
               (command == "iop-disc-catalogue" && argc == 4) ||
               (command == "iop-bootstrap" && argc >= 5) ||
@@ -183,6 +184,11 @@ namespace
                 const ps2_backend::c_sibling_tables tables(image);
                 std::cout << ps2_backend::t_json{{"pointer", tables.pointers(pc, limit)},
                     {"guarded", tables.guarded(pc, limit)}}.dump() << '\n';
+                return std::cout ? 0 : 1;
+            }
+            if (command == "ir-overlap")
+            {
+                std::cout << ps2_backend::inspect_ir_overlap(argv[2]).dump() << '\n';
                 return std::cout ? 0 : 1;
             }
             if (command == "ir-diagnostics")
