@@ -60,3 +60,14 @@ native_patch_detail.h. Keep patch cache/lowering/linking and execution
 supervision in activation for the next independent split. No changes to
 certificate rules, patch eligibility, receipt or guest ABI. C1.3 requires
 BACKEND validation after C1.2 acceptance.
+
+## C1.4 — Separate patch compilation and stage management
+
+Move raw lift cache and paired lowering, live ownership/plan construction,
+patch stage cache receipt/restore/publication and code linking into
+native_patch_compilation.cpp. Keep internal helpers private and declare
+only existing cross-TU dependencies in native_patch_compilation.h.
+Verify body tokens unchanged aside from linkage/default argument placement.
+Keep every path check, cache identity, receipt, progress message, lock
+lifetime and certification call intact. No new public interfaces. Queued
+behind C1.3, with BACKEND validation required.

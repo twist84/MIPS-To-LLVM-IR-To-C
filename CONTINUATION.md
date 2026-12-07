@@ -28,3 +28,11 @@ projection and certification, guarded tables, wrapper/trampoline and
 structural ownership checks into native_patch_certification.cpp, with a
 source-private native_patch_detail.h. All helper bodies retained; no
 certification policy, guest code or public header change. Queue behind C1.2.
+
+C1.4 prepared after C1.3: isolate patch raw lift caching, paired lowering,
+live-group plan construction, stage cache authentication and code linking
+into native_patch_compilation.cpp. Source-private header preserves required
+state/return types and argument defaults. Body-token comparison passed.
+Activation retains run_active_generation and run_direct_preparation.
+Both C1.3 and C1.4 require their own BACKEND validation; do not bypass
+C1.2 or C1.3 acceptance to advance C1.4.
