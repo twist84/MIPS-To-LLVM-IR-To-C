@@ -375,3 +375,26 @@ and two closing source/library checks, retaining guest effect and ORC cache
 assertions. Estimated additional saving is one full source scan (~11 s on
 the user's screenshot), not yet measured. Keep standalone, shutdown and
 NTFS policies unchanged. Combined BACKEND CI required before local smoke.
+
+### Combined startup consolidation — CI accepted
+
+All 15 BACKEND jobs at ae137f8 passed (47845034627), including both standalone
+and LLVM SDK builds, all eight fixture shards and both aggregates. The
+warm Full replay single-admission regression, restored-mtime corruption
+refusals, and streamed Hybrid post-patch scan-count regression passed.
+The prior 13332.7z session.log directly confirms 27,003 ms preparation and
+38,562 ms runtime validation, with a separate unreported post-patch pass
+and initial IR authentication. The estimated saving is ~38 s in the
+previously timed/redundant passes (27 s + ~11 s), plus the initial source
+authentication avoided; no measured retail speedup is yet claimed.
+Next: rebuild the unified host once, explicitly recover profile 5 once,
+and run one short warm Hybrid JIT graphical session using the same isolated
+camera diagnostic selection and stable developer environment. Do not repeat
+live toggles or visual qualification; the user has deferred that behaviour.
+Close game gracefully and return the recovery evidence and new session
+folder. Expect one initial full admission and one post-patch admission
+reusing the source inventory, both with object checks and closing source
+verification. Preserve production PNACH, all previous generations and
+journals; incremental validation remains unset. B10 accepted with the
+visual limitation. B11 default switch and merge still require explicit
+approval. No further speculative optimisation or repeated retail tests.
