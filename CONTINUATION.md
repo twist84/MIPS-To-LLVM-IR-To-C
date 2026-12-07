@@ -613,3 +613,40 @@ verification. Preserve production PNACH, all previous generations and
 journals; incremental validation remains unset. B10 accepted with the
 visual limitation. B11 default switch and merge still require explicit
 approval. No further speculative optimisation or repeated retail tests.
+
+### Startup consolidation — retail acceptance (2860.7z)
+
+PASS: profile 5 generation-6, same ELF, original metadata, code-patch
+plan, runner and bridge identities and effective user settings as
+13332.7z (session paths and parent HWND differ). New session log
+shows deferred warm preparation, one full initial runtime validation
+37,970 ms and one post-patch validation reusing the opening inventory
+26,944 ms. Total timed startup generation validation 64,914 ms.
+Old session logged 27,003 ms preparation and 38,562 ms runtime
+admission, excluding initial IR authentication and the silent post-patch
+pass. Estimating those two old phases from the old 11,023 ms source
+scan and 38,562 ms full admission yields ~115,150 ms total and ~50,236
+ms saved (~43.6%); this is an estimate, not measured end-to-end startup
+time or an exact matched timing comparison. New closing generation
+validation 27,028 ms and finalization 30,298 ms (old 27,407/30,746).
+New patch stage is cold because the generation changed; no assertion
+about warm patch-stage-cache latency.
+
+3,956,737 guest dispatches, 58/58 presentations, exit 0, no timeout.
+Short startup smoke did not reach native VU1 work (zero runs/fallbacks);
+prior gameplay qualification remains the evidence for VU1. Four
+timing-1 camera words and twelve projected owners with nine original
+paired plans; all 21 plan digests, patch inventory, code VSync plan,
+group plan, initial ack mask 1, runner log and final report SHA-256s
+match receipt. No ordinary discovery or replacement/publication, no full
+projected native library. No new toggles or claims of visual camera
+correctness. The archive contains the session evidence, not the separate
+recovery receipt; generation-6 admission and successful execution
+establish the new generation was usable, not the independent recovery
+procedure's timing or provenance history.
+
+Startup consolidation accepted; all 15 BACKEND jobs passed at ae137f8.
+No more local validation required for current scope. B11 native default
+switch and squash merge of PR #205 still require explicit approval.
+Preserve Python as an explicit legacy/reference path and retain existing
+cache/provenance refusal gates. NTFS incremental validation remains off.
