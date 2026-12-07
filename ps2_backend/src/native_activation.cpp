@@ -216,7 +216,8 @@ namespace ps2_backend
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& directory, unsigned profile,
-        const std::optional<s_previous_batch>& candidate, bool stream_output = false)
+        const std::optional<s_previous_batch>& candidate, bool stream_output = false,
+        t_json* authenticated_inputs = nullptr)
     {
         auto phase_start = std::chrono::steady_clock::now();
         const auto phase = [&](const char* name)
@@ -306,9 +307,12 @@ namespace ps2_backend
             linked.at("library_size") == receipt.at("library_size"), "linked identity differs");
         verify_digest(library, receipt.at("library_sha256"), receipt.at("library_size"));
         phase("toolchain and linked library");
-        const auto plan = plan_data_link(meta, batch_dir, batch_hash, root, compiler,
-            generation / "link" / "validation-only");
-        phase("IR/object inventory and link plan");
+        // The two enclosing full source scans authenticate every canonical
+        // IR module. Use their exact metadata-bound hashes for the middle
+        // link-plan comparison, rather than reading every IR file a third time.
+        const auto plan = plan_data_link_verified_source(meta, batch_dir, batch_hash, root, compiler,
+            generation / "link" / "validation-only", inputs);
+        phase("native object inventory and link plan");
         require(linked.at("source_sha256") == plan.at("source_sha256") &&
             linked.at("function_count") == plan.at("objects").size() &&
             linked.at("header_sha256") == header_hashes(root) &&
@@ -339,6 +343,10 @@ namespace ps2_backend
         if (candidate)
         {
             replace_pointer(cache, pointer);
+        }
+        if (authenticated_inputs)
+        {
+            *authenticated_inputs = inputs;
         }
         return t_json{{"pointer", pointer}, {"library", utf8(library)},
             {"library_sha256", receipt.at("library_sha256")}, {"runtime_launch_allowed", false}};
@@ -741,12 +749,13 @@ namespace ps2_backend
         const bool generation_hit = present(active);
         require(!reuse_only || generation_hit, "reuse-only native generation disappeared");
         t_json selection;
+        t_json authenticated_inputs;
         t_json recovery = nullptr;
         if (generation_hit && !rebuild_native)
         {
             progress("Authenticating native generation");
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
-                compiler, emitter, cache, profile, {}, stream_output);
+                compiler, emitter, cache, profile, {}, stream_output, &authenticated_inputs);
         }
         else
         {
@@ -807,8 +816,13 @@ namespace ps2_backend
         verify_boot();
         preflight(layout.generated);
         preflight(layout.runtime);
+        // Warm preparation still owns both locks and has just finished the
+        // closing full source scan. Archiving only reads metadata and writes
+        // the content-addressed receipt, never modifies the verified IR.
         const auto known_manifest = archive_native_inventory(layout, metadata,
-            verify_shared_source(elf, metadata, translation_sources(elf, executable, source, tools, false)));
+            authenticated_inputs.is_null() ?
+                verify_shared_source(elf, metadata, translation_sources(elf, executable, source, tools, false)) :
+                authenticated_inputs);
         progress("Native library ready");
         return t_json{{"schema", "ps2-native-disc-preparation-v1"}, {"elf", utf8(elf)},
             {"elf_identity", expected_identity}, {"game", layout.identity.key},
@@ -4766,9 +4780,8 @@ namespace ps2_backend
             require(!pending_ordinary, "unacknowledged ordinary discovery admission");
             require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash &&
                 journal_on_disk() == original_journal, "ordinary discovery bridge or journal changed");
-            require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
-                compiler, emitter, cache, profile, {}, stream_output) == selection,
-                "original discovery generation changed");
+            // The common closing generation check below also covers discovery.
+            // Do not rescan the same immutable baseline for each consumer.
         }
         if (data_patch)
         {
@@ -4810,26 +4823,39 @@ namespace ps2_backend
             require(digest_regular_file(marker).sha256 == object_cache_marker_hash &&
                 read_manifest(marker) == object_cache_identity, "ORC object cache namespace changed");
         }
-        if (orc_bridge || overlay_patch || full_stage)
+        const bool stage_validation = orc_bridge || overlay_patch || full_stage;
+        const bool successful_stop = !result.timed_out && result.exit_code != 1 && result.exit_code != 2;
+        const bool publish_raw = !raw_cache.pending.empty() && successful_stop;
+        if (stage_validation)
         {
             const auto policy = tools.parent_path() / "common";
             require(stage_inputs.at("recompiler") == digest_regular_file(recompiler).sha256 &&
                 stage_inputs.at("emitter") == digest_regular_file(emitter).sha256 &&
                 stage_inputs.at("data_policy") == digest_regular_file(policy / "ps2_patch_data_words.json").sha256 &&
-                stage_inputs.at("structure_policy") == digest_regular_file(policy / "ps2_patch_structural_rewrites.json").sha256 &&
-                select_native_generation_locked(elf, metadata, recompiler, source, tools,
-                    compiler, emitter, cache, profile, {}, stream_output) == selection, "patch stage inputs changed");
-            if (!result.timed_out && result.exit_code != 1 && result.exit_code != 2 && !stage_cache_hit)
-            {
-                publish_patch_stage(stage_cache, dest / "projected", stage_inputs, projected_link);
-            }
+                stage_inputs.at("structure_policy") == digest_regular_file(policy / "ps2_patch_structural_rewrites.json").sha256,
+                "patch stage inputs changed");
         }
-        if (!raw_cache.pending.empty() && !result.timed_out && result.exit_code != 1 && result.exit_code != 2)
+        if (publish_raw)
         {
             require(raw_cache.lowering.at("recompiler") == digest_regular_file(recompiler).sha256 &&
-                raw_cache.lowering.at("backend") == digest_regular_file(emitter).sha256 &&
-                select_native_generation_locked(elf, metadata, recompiler, source, tools,
-                    compiler, emitter, cache, profile, {}, stream_output) == selection, "raw lift source identity changed");
+                raw_cache.lowering.at("backend") == digest_regular_file(emitter).sha256,
+                "raw lift source identity changed");
+        }
+        // These consumers share the same baseline selection and both locks.
+        // Authenticate it once, after all consumer checks and before either
+        // cache publication. Neither publisher changes the baseline.
+        if (ordinary_discovery || stage_validation || publish_raw)
+        {
+            require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
+                compiler, emitter, cache, profile, {}, stream_output) == selection,
+                "closing native generation changed");
+        }
+        if (stage_validation && successful_stop && !stage_cache_hit)
+        {
+            publish_patch_stage(stage_cache, dest / "projected", stage_inputs, projected_link);
+        }
+        if (publish_raw)
+        {
             publish_raw_lifts(raw_cache);
         }
         t_json replacement_chain = t_json::array();

@@ -139,6 +139,22 @@ def generation(cli, recomp, compiler, runner, bridge):
         library.write_bytes(original)
         select("activate-generation", 0, first.name, digest(first / "generation.json"))
         assert select("check-active", 0)["pointer"]["generation"] == first.name
+        # The middle link plan reuses freshly authenticated canonical IR
+        # hashes; both closing source verification and independent object
+        # verification must remain effective even for same-size edits.
+        active_before = active.read_bytes()
+        module = ir / metadata["functions"][0]["ir_path"]
+        row = json.loads((first / "batch/native-batch.json").read_text())["modules"][0]
+        obj = first / "batch" / row["name"] / row["receipt"]["object"]
+        for path in (module, obj):
+            old = path.read_bytes()
+            stamp = path.stat()
+            path.write_bytes(bytes([old[0] ^ 1]) + old[1:])
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            select("check-active", 0, ok=False)
+            assert active.read_bytes() == active_before
+            path.write_bytes(old)
+        assert select("check-active", 0)["pointer"]["generation"] == first.name
         # Exercise the existing runner, not just the ABI driver.
         session = root / "supervised session"
         direct = root / "direct session"

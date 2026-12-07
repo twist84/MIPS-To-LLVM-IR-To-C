@@ -98,10 +98,11 @@ namespace ps2_backend
         }
     }
 
-    t_json plan_data_link(const std::filesystem::path& metadata,
+    static t_json plan_data_link_impl(const std::filesystem::path& metadata,
         const std::filesystem::path& batch, std::string_view receipt_sha256,
         const std::filesystem::path& source, const std::filesystem::path& compiler,
-        const std::filesystem::path& output, const t_ir_paths& ir_paths)
+        const std::filesystem::path& output, const t_ir_paths& ir_paths,
+        const t_json* verified_source)
     {
         const auto meta_path = std::filesystem::absolute(metadata).lexically_normal();
         const auto batch_path = std::filesystem::absolute(batch).lexically_normal();
@@ -119,6 +120,12 @@ namespace ps2_backend
         require(!functions.empty() && functions.size() <= 100000 && functions.size() == rows.size() &&
             json_unsigned(receipt.at("object_count")) == rows.size(), "function/object inventory count differs");
         require(ir_paths.empty() || ir_paths.size() == functions.size(), "explicit IR inventory count differs");
+        if (verified_source)
+        {
+            require(ir_paths.empty() && verified_source->at("metadata_sha256") == meta_hash &&
+                json_object(verified_source->at("ir_hashes")).size() == functions.size(),
+                "verified source inventory differs");
+        }
         const auto count = static_cast<std::uint32_t>(functions.size());
         require(number(meta.value("function_count", t_json(count))) == count, "function count differs");
 
@@ -175,7 +182,18 @@ namespace ps2_backend
             require(std::find(definitions.begin(), definitions.end(), t_json(symbol)) != definitions.end(),
                 "object receipt does not define function symbol");
             const auto object = batch_path / from_utf8(name) / from_utf8(name + ".o");
-            digest_paths.push_back(ir);
+            if (verified_source)
+            {
+                const auto& hashes = verified_source->at("ir_hashes");
+                const auto key = utf8(ir.filename());
+                require(raw == raw.filename() && hashes.contains(key) &&
+                    valid_sha256(json_text(hashes.at(key))) &&
+                    item.at("ir_sha256") == hashes.at(key), "module provenance differs");
+            }
+            else
+            {
+                digest_paths.push_back(ir);
+            }
             digest_paths.push_back(object);
             digest_receipts.push_back(&item);
             objects.push_back(utf8(object));
@@ -200,9 +218,11 @@ namespace ps2_backend
         for (std::size_t i = 0; i < digest_receipts.size(); ++i)
         {
             const auto& item = *digest_receipts[i];
-            const auto& ir_digest = digests[i * 2u];
-            const auto& object_digest = digests[i * 2u + 1u];
-            require(item.at("ir_sha256") == ir_digest.sha256, "module provenance differs");
+            if (!verified_source)
+            {
+                require(item.at("ir_sha256") == digests[i * 2u].sha256, "module provenance differs");
+            }
+            const auto& object_digest = digests[verified_source ? i : i * 2u + 1u];
             require(item.at("sha256") == object_digest.sha256 &&
                 json_unsigned(item.at("size_bytes")) == object_digest.size && object_digest.size != 0,
                 "object digest or size differs");
@@ -289,5 +309,21 @@ namespace ps2_backend
             {"objects", objects}, {"dispatch_source", dispatch}, {"dispatch_source_path", utf8(data_source)},
             {"response_file", response}, {"response_path", utf8(response_path)}, {"compile_commands", commands},
             {"link_command", link}, {"runtime_launch_allowed", false}};
+    }
+
+    t_json plan_data_link(const std::filesystem::path& metadata,
+        const std::filesystem::path& batch, std::string_view receipt_sha256,
+        const std::filesystem::path& source, const std::filesystem::path& compiler,
+        const std::filesystem::path& output, const t_ir_paths& ir_paths)
+    {
+        return plan_data_link_impl(metadata, batch, receipt_sha256, source, compiler, output, ir_paths, nullptr);
+    }
+
+    t_json plan_data_link_verified_source(const std::filesystem::path& metadata,
+        const std::filesystem::path& batch, std::string_view receipt_sha256,
+        const std::filesystem::path& source, const std::filesystem::path& compiler,
+        const std::filesystem::path& output, const t_json& verified_source)
+    {
+        return plan_data_link_impl(metadata, batch, receipt_sha256, source, compiler, output, {}, &verified_source);
     }
 }

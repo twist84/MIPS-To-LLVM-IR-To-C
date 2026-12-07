@@ -1670,3 +1670,13 @@ Ordinary ORC misses additionally report precheck, lift, plan and recheck
 wall-clock durations; session termination logs the final log digest time.
 This first optimization does not trust timestamps or skip content checks;
 measure phase attribution before introducing incremental cache reuse.
+
+The V2 generation selection transaction compares the middle link plan's
+IR receipts to the freshly authenticated, metadata-bound source inventory.
+Opening and closing full source scans remain, and native objects are still
+independently hashed. Direct link planning and actual compilation/linking
+retain their full IR scans. Warm preparation archives the already verified
+source receipt under the same locks; cold/recovery archival still uses a
+fresh scan. Closing ordinary discovery, patch stage and raw-lift consumers
+share one full baseline check before cache publication. No persistent digest
+cache or timestamp-only trust is introduced by this batch.

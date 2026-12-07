@@ -224,3 +224,16 @@ and session-log hashing timing added. CI pending. No claimed speedup before
 measurement. Further incremental reuse must retain reliable change detection
 and full explicit recovery; no timestamp-only authentication. The changed
 backend identity will require recovery before the next retail exercise.
+
+V1 34bade0: all 15 BACKEND jobs passed (47798765255). V2 first batch:
+selection uses already authenticated canonical IR hashes for the middle
+link plan, with both full outer source scans retained; native objects
+still hashed. Warm preparation removes a redundant source scan for the
+known-inventory archive (both locks remain held). Consolidate up to three
+closing baseline selections into one before patch/raw cache publications.
+Standalone link planning/actual linking and explicit recovery retain full
+verification. New same-size, restored-mtime IR/object tamper refusals in
+real generation fixture. CI pending. No measured retail gain yet. Remaining
+V2 per-miss repeated large artifact digests, V3 cross-session incremental
+validation, V4 discovery evidence reuse, V5 lightweight finalization and
+V6 retail timing. Do not skip content checks merely based on mtime/size.
