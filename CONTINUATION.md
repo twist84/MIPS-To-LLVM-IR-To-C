@@ -508,3 +508,37 @@ controller acknowledges both directions. This is a diagnostic camera
 patch, not a complete widescreen mode. Use the same recovered host and
 stable PATH; do not rebuild/recover solely for this test. No default
 switch or merge without explicit approval.
+
+## B10 interactive live retail acceptance (13332.7z)
+
+PASS using the same recovered profile-5 generation-5 and 79a4911 implementation
+as the progressive acceptance. The separate diagnostic PNACH contains only
+four timing-1 LUI replacements: 002b1034 3c033f40->3c033f10, 002b12d4
+3c023f40->3c023f10, 0040e360 and 0040e644 3c023f40->3c023f10.
+Certified executable group bit 1, twelve sparse ORC replacement owners and
+nine original paired plans; all 21 plan digests and inventory digest match.
+No full projected native library. Zero ordinary discovery, no replacement
+publication. Initial activation at dispatch 10730; seven interactive changes
+at dispatches 22854797, 24901662, 27403330, 29544270, 30884962, 33168546,
+35043178. Actual ack masks 1,0,1,0,1,0,1,0; all requests, ack files and
+receipt digests match. Final mask 0 (VSync summary active=1 denotes the
+scheduler, not the individual live group). Continuous 42188797 dispatches,
+2602/2602 successful window presentations, 420991 native VU1 runs and no
+fallbacks. Graceful renderer disconnect, exit 0, no timeout; final report,
+log, executable and group plan hashes verified against receipt. Closing
+validation 27407 ms, finalization 30746 ms. User confirmed slot1.ps2 is
+empty/disposable; writes enabled. No separate card copy required. Visual
+camera correctness is not independently established by the receipt; this
+is an isolated toggle diagnostic, not a full widescreen qualification.
+
+B10 complete; B11 production default and merge remain explicitly gated.
+The user identified duplicate startup generation validation: 27003 ms in
+preparation and 38562 ms on runtime admission, excluding the additional
+unreported post-patch revalidation. Source audit: prepare_disc_generation
+releases both locks before run_active_generation reacquires them. Proposed
+follow-up before B11: carry an internal authenticated context under both
+continuous locks, preserve standalone admission, actual mutation checks,
+patch certification, closing verification and all provenance. Do not simply
+trust the earlier JSON receipt across an unlocked interval. No measured
+speedup yet; do not reopen NTFS V3. No rebuild or repeat B10 solely for
+this documentation checkpoint. Implementation pending authorization.
