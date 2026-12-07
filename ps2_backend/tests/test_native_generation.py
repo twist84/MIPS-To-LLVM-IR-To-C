@@ -1995,6 +1995,34 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
             assert digest(active) == before[active.relative_to(work).as_posix()]
             path.write_bytes(old)
         assert json.loads(run(args))["selection"] == warm["selection"]
+        # Opted-in warm preparation must preserve the selection and reject
+        # same-size restored-mtime mutations, even after a proof is saved.
+        incremental_env = dict(os.environ, PS2_CPP23_INCREMENTAL_VALIDATION="1")
+        def incremental_prepare():
+            return subprocess.run([str(x) for x in args], env=incremental_env,
+                                  capture_output=True, timeout=120)
+        for _ in range(2):
+            checked = incremental_prepare()
+            assert checked.returncode == 0, checked.stderr
+            assert json.loads(checked.stdout)["selection"] == warm["selection"]
+        proof = cache / (".ntfs-proof-" + generation.name + ".bin")
+        if sys.platform != "win32":
+            assert not proof.exists()
+        for path in (ir / actual["functions"][0]["ir_path"],
+                     generation / "batch" / row["name"] / row["receipt"]["object"]):
+            old = path.read_bytes()
+            stamp = path.stat()
+            path.write_bytes(bytes([old[0] ^ 1]) + old[1:])
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            denied = incremental_prepare()
+            assert denied.returncode != 0, denied
+            assert digest(active) == before[active.relative_to(work).as_posix()]
+            path.write_bytes(old)
+        if proof.exists():
+            proof.write_bytes(b"corrupt proof")
+            checked = incremental_prepare()
+            assert checked.returncode == 0, checked.stderr
+            assert json.loads(checked.stdout)["selection"] == warm["selection"]
         auto_command[12] = root / "automatic-warm"
         auto = json.loads(run(auto_command))
         assert auto["automatic_selection"] == "Quick probe"

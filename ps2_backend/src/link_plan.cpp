@@ -102,7 +102,7 @@ namespace ps2_backend
         const std::filesystem::path& batch, std::string_view receipt_sha256,
         const std::filesystem::path& source, const std::filesystem::path& compiler,
         const std::filesystem::path& output, const t_ir_paths& ir_paths,
-        const t_json* verified_source)
+        const t_json* verified_source, c_incremental_inventory* inventory)
     {
         const auto meta_path = std::filesystem::absolute(metadata).lexically_normal();
         const auto batch_path = std::filesystem::absolute(batch).lexically_normal();
@@ -214,7 +214,23 @@ namespace ps2_backend
             entries.push_back(symbol);
             dispatch += "extern unsigned int " + symbol + "(void*, void*);\n";
         }
-        const auto digests = digest_regular_files(digest_paths);
+        std::vector<s_file_digest> digests;
+        if (inventory)
+        {
+            require(verified_source && digest_paths.size() == digest_receipts.size(),
+                "incremental object verification requires authenticated source");
+            std::vector<s_expected_file> files;
+            files.reserve(digest_paths.size());
+            for (std::size_t i = 0; i < digest_paths.size(); ++i)
+            {
+                files.push_back({digest_paths[i], json_text(digest_receipts[i]->at("sha256"))});
+            }
+            digests = inventory->verify(files).digests;
+        }
+        else
+        {
+            digests = digest_regular_files(digest_paths);
+        }
         for (std::size_t i = 0; i < digest_receipts.size(); ++i)
         {
             const auto& item = *digest_receipts[i];
@@ -316,14 +332,15 @@ namespace ps2_backend
         const std::filesystem::path& source, const std::filesystem::path& compiler,
         const std::filesystem::path& output, const t_ir_paths& ir_paths)
     {
-        return plan_data_link_impl(metadata, batch, receipt_sha256, source, compiler, output, ir_paths, nullptr);
+        return plan_data_link_impl(metadata, batch, receipt_sha256, source, compiler, output, ir_paths, nullptr, nullptr);
     }
 
     t_json plan_data_link_verified_source(const std::filesystem::path& metadata,
         const std::filesystem::path& batch, std::string_view receipt_sha256,
         const std::filesystem::path& source, const std::filesystem::path& compiler,
-        const std::filesystem::path& output, const t_json& verified_source)
+        const std::filesystem::path& output, const t_json& verified_source,
+        c_incremental_inventory* inventory)
     {
-        return plan_data_link_impl(metadata, batch, receipt_sha256, source, compiler, output, {}, &verified_source);
+        return plan_data_link_impl(metadata, batch, receipt_sha256, source, compiler, output, {}, &verified_source, inventory);
     }
 }

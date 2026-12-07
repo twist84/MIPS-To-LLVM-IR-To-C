@@ -121,7 +121,8 @@ namespace ps2_backend
             }
         }
 
-        t_options hash_ir(const std::filesystem::path& metadata, const t_json& meta)
+        t_options hash_ir(const std::filesystem::path& metadata, const t_json& meta,
+            c_incremental_inventory* inventory = nullptr, const t_json* expected = nullptr)
         {
             const auto directory = std::filesystem::absolute(metadata).lexically_normal().parent_path();
             const auto& functions = json_array(meta.at("functions"));
@@ -154,7 +155,23 @@ namespace ps2_backend
                 hashes.emplace(filename, std::string{});
                 modules.push_back(module);
             }
-            const auto digests = digest_regular_files(modules);
+            std::vector<s_file_digest> digests;
+            if (inventory)
+            {
+                require(expected && json_object(*expected).size() == modules.size(),
+                    "incremental IR inventory differs");
+                std::vector<s_expected_file> files;
+                files.reserve(modules.size());
+                for (const auto& module : modules)
+                {
+                    files.push_back({module, json_text(expected->at(utf8(module.filename())))});
+                }
+                digests = inventory->verify(files).digests;
+            }
+            else
+            {
+                digests = digest_regular_files(modules);
+            }
             for (std::size_t i = 0; i < modules.size(); ++i)
             {
                 hashes.at(utf8(modules[i].filename())) = digests[i].sha256;
@@ -229,7 +246,8 @@ namespace ps2_backend
     }
 
     t_json verify_shared_source(const std::filesystem::path& elf,
-        const std::filesystem::path& metadata, const s_translation_sources& sources)
+        const std::filesystem::path& metadata, const s_translation_sources& sources,
+        c_incremental_inventory* inventory, const t_json* generation_inputs)
     {
         const auto executable = std::filesystem::canonical(elf);
         const auto path = std::filesystem::absolute(metadata).lexically_normal();
@@ -275,7 +293,19 @@ namespace ps2_backend
             return static_cast<std::uint32_t>(result);
         };
         require(parse_pc(meta.at("entry_point")) == entry, "metadata entry differs from ELF");
-        const auto hashes = hash_ir(path, meta);
+        const auto provenance = path.parent_path() / ".shared-ir-provenance.json";
+        const auto provenance_hash = digest_regular_file(provenance).sha256;
+        const auto state = read_manifest(provenance);
+        // The sealed proof store is not an authority for expected hashes.
+        // Bind current metadata and provenance to the independently read
+        // generation receipt before passing its expected IR digest map.
+        require(!inventory || (generation_inputs &&
+            generation_inputs->at("metadata_sha256") == meta_hash &&
+            generation_inputs->at("provenance_sha256") == provenance_hash &&
+            generation_inputs->at("ir_hashes") == state.at("ir_hashes")),
+            "incremental generation source identity differs");
+        const auto hashes = hash_ir(path, meta, inventory,
+            inventory ? &generation_inputs->at("ir_hashes") : nullptr);
         auto& functions = meta.at("functions");
         require(json_unsigned(meta.at("function_count")) == functions.size(), "function count differs");
         bool covered = false;
@@ -290,9 +320,6 @@ namespace ps2_backend
             }
         }
         require(covered, "ELF entry has no dispatch owner");
-        const auto provenance = path.parent_path() / ".shared-ir-provenance.json";
-        const auto provenance_hash = digest_regular_file(provenance).sha256;
-        const auto state = read_manifest(provenance);
         const auto map_hash = hash_text(canonical_json(meta));
         const auto& history = state.at("history").at(meta_hash);
         require(state.at("schema") == "ee-shared-ir-v1" &&

@@ -1742,3 +1742,18 @@ failed batch cannot publish. Explicit atomic replacement occurs under the
 caller's enclosing locks after validation. Non-Windows uses full hashes
 and never publishes a proof. Production integration remains opt-in and is
 not wired in yet; recovery must continue to use full authentication.
+
+Opt in on Windows with host environment variable
+`PS2_CPP23_INCREMENTAL_VALIDATION=1` before launching the native CLI or
+launcher. Normal warm preparation, runtime selection and closing selection
+can reuse sealed NTFS proof records for canonical IR and native function
+objects only. Expected IR hashes come from the generation receipt after
+binding current metadata and provenance; object hashes come from the
+receipt-authenticated native batch. All source, metadata, toolchain, header,
+runtime-object, linked-library and receipt checks remain full. Proof storage
+is profile-local, outside immutable generation directories. A missing or
+invalid proof or unavailable journal falls back to full content hashing.
+Standalone check-active, actual compilation/linking, new candidate activation,
+explicit recovery and relink use the full verification path. Unset the
+variable to disable this pilot. Linux ignores the opt-in. No speedup claimed
+until actual journal availability and retail timings are measured.

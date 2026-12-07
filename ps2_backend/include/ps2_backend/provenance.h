@@ -25,7 +25,8 @@ namespace ps2_backend
     // Require canonical, owned shared IR and current source provenance.
     // Returns immutable input identity, including the normalized function map.
     t_json verify_shared_source(const std::filesystem::path& elf,
-        const std::filesystem::path& metadata, const s_translation_sources& sources);
+        const std::filesystem::path& metadata, const s_translation_sources& sources,
+        c_incremental_inventory* inventory = nullptr, const t_json* generation_inputs = nullptr);
 
     // Normalize and certify a freshly lowered, unpublished local IR directory.
     // The caller owns the original-generation lock and the private directory.

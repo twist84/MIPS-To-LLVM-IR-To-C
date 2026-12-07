@@ -365,3 +365,16 @@ foreign scope, corrupt proof and no publication after failed verification.
 CI pending; no production call sites or measured speedup yet. Next V3.5:
 wire expected IR/object hashes into locked selection with explicit opt-in,
 retain full metadata/source/toolchain checks and test bypass/refusal paths.
+
+V3.1–4 90ab22b passed all 15 BACKEND jobs (47812790747). V3.5 first
+production integration: Windows opt-in PS2_CPP23_INCREMENTAL_VALIDATION=1,
+normal warm prepare/runtime/closing selection only. Independently authenticate
+metadata/provenance and generation IR hashes, authenticate batch receipt
+before object checks; reuse sealed per-generation profile-local inventory.
+Keep all other source/toolchain/receipt/library/runtime object checks full.
+Warm initial IR scan deferred to locked generation selection when enabled;
+explicit recovery/relink, candidate activation, standalone checks and actual
+linking remain full. Existing real preparation fixture covers opted-in
+cold/warm, same-size restored-mtime IR/object mutation and corrupt proof
+fallback; CI pending. Next expose phase hit/hash counters and qualify actual
+Windows journal availability/performance. No default switch or merge.

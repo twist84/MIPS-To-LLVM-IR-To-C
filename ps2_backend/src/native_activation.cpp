@@ -211,13 +211,25 @@ namespace ps2_backend
         }
     }
 
+    static bool incremental_validation_requested()
+    {
+#ifdef _WIN32
+        // Host-only explicit opt-in; never forwarded as a guest setting.
+        const auto* value = std::getenv("PS2_CPP23_INCREMENTAL_VALIDATION");
+        return value && std::string_view(value) == "1";
+#else
+        return false;
+#endif
+    }
+
     static t_json select_native_generation_locked(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& directory, unsigned profile,
         const std::optional<s_previous_batch>& candidate, bool stream_output = false,
-        t_json* authenticated_inputs = nullptr, const t_json* verified_source = nullptr)
+        t_json* authenticated_inputs = nullptr, const t_json* verified_source = nullptr,
+        bool allow_incremental = false)
     {
         auto phase_start = std::chrono::steady_clock::now();
         const auto phase = [&](const char* name)
@@ -262,9 +274,16 @@ namespace ps2_backend
         const auto marker = generation / "generation.json";
         require(digest_regular_file(marker).sha256 == expected_hash, "generation receipt digest differs");
         const auto receipt = read_manifest(marker);
+        std::unique_ptr<c_incremental_inventory> inventory;
+        if (!candidate && allow_incremental && incremental_validation_requested())
+        {
+            inventory = std::make_unique<c_incremental_inventory>(
+                cache / from_utf8(".ntfs-proof-" + name + ".bin"), expected_hash);
+        }
         const auto current = [&]()
         {
-            return verify_shared_source(elf, meta, translation_sources(elf, recompiler, root, tools, false));
+            return verify_shared_source(elf, meta, translation_sources(elf, recompiler, root, tools, false),
+                inventory.get(), inventory ? &receipt.at("inputs") : nullptr);
         };
         phase("receipt");
         // Warm preparation and stopped-session validation can reuse
@@ -320,7 +339,7 @@ namespace ps2_backend
         // IR module. Use their exact metadata-bound hashes for the middle
         // link-plan comparison, rather than reading every IR file a third time.
         const auto plan = plan_data_link_verified_source(meta, batch_dir, batch_hash, root, compiler,
-            generation / "link" / "validation-only", inputs);
+            generation / "link" / "validation-only", inputs, inventory.get());
         phase("native object inventory and link plan");
         require(linked.at("source_sha256") == plan.at("source_sha256") &&
             linked.at("function_count") == plan.at("objects").size() &&
@@ -356,6 +375,15 @@ namespace ps2_backend
         if (authenticated_inputs)
         {
             *authenticated_inputs = inputs;
+        }
+        if (inventory)
+        {
+            const bool published = inventory->publish();
+            if (stream_output)
+            {
+                std::cout << "Native backend: NTFS incremental inventory "
+                    << (published ? "published" : "unavailable; full hashing fallback") << std::endl;
+            }
         }
         return t_json{{"pointer", pointer}, {"library", utf8(library)},
             {"library_sha256", receipt.at("library_sha256")}, {"runtime_launch_allowed", false}};
@@ -621,6 +649,11 @@ namespace ps2_backend
         };
         t_json reconstruction = nullptr;
         t_json verified_preparation = nullptr;
+        // Defer warm IR authentication into the generation transaction
+        // only when the explicitly opted-in profile already has a pointer.
+        // The IR lock is held here; the pointer lock is acquired below.
+        const bool deferred_ir = ir_hit && !rebuild_native && incremental_validation_requested() &&
+            present(layout.ee / "native-sdk" / ("profile-" + std::to_string(profile)) / "native-active.json");
         bool verified = false;
         if (pending_promotion)
         {
@@ -636,7 +669,10 @@ namespace ps2_backend
             check_directory(ir);
             try
             {
-                verified_preparation = verify_shared_source(elf, metadata, inputs);
+                if (!deferred_ir)
+                {
+                    verified_preparation = verify_shared_source(elf, metadata, inputs);
+                }
                 verified = true;
             }
             catch (const std::exception&)
@@ -758,6 +794,7 @@ namespace ps2_backend
         const auto active = cache / "native-active.json";
         const bool generation_hit = present(active);
         require(!reuse_only || generation_hit, "reuse-only native generation disappeared");
+        require(!deferred_ir || generation_hit, "incremental preparation generation disappeared");
         t_json selection;
         t_json authenticated_inputs;
         t_json recovery = nullptr;
@@ -766,7 +803,7 @@ namespace ps2_backend
             progress("Authenticating native generation");
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
                 compiler, emitter, cache, profile, {}, stream_output, &authenticated_inputs,
-                verified_preparation.is_null() ? nullptr : &verified_preparation);
+                verified_preparation.is_null() ? nullptr : &verified_preparation, true);
         }
         else
         {
@@ -3724,7 +3761,7 @@ namespace ps2_backend
         const c_file_lock pointer_lock(cache / ".native-active.lock");
         t_json session_inputs;
         const auto selection = select_native_generation_locked(elf, metadata, recompiler,
-            source, tools, compiler, emitter, cache, profile, {}, stream_output, &session_inputs);
+            source, tools, compiler, emitter, cache, profile, {}, stream_output, &session_inputs, nullptr, true);
         require(!expected_selection || selection == *expected_selection,
             "active generation differs from previous probe publication");
         const auto library = from_utf8(json_text(selection.at("library")));
@@ -4980,7 +5017,7 @@ namespace ps2_backend
         {
             const auto started = std::chrono::steady_clock::now();
             require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
-                compiler, emitter, cache, profile, {}, stream_output, nullptr, &session_inputs) == selection,
+                compiler, emitter, cache, profile, {}, stream_output, nullptr, &session_inputs, true) == selection,
                 "closing native generation changed");
             closing_generation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started).count();
