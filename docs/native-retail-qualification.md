@@ -264,3 +264,32 @@ Resume the outstanding B10 Hybrid JIT/live group retail acceptance using
 the previously V6-qualified recovered host, without rebuilding/recovering
 solely for the deferred V3 pilot. Native default switch and merge remain
 subject to explicit approval.
+
+## B10 progressive retail acceptance (18200.7z)
+
+PASS at 79a4911, all 15 BACKEND jobs (47834235404). Recovered profile-5
+generation-5, selected Native progressive 512x448 - 4:3, 1x/no Scale2x,
+Hybrid JIT, zero discovery. All nine actual original/projected words match
+the documented boot replacements; five affected owner plans accepted
+(00104f20, 00105670, 001062f0, 001067e0, 00199b40), zero full projected
+native links. Boot activation at dispatch zero; final patch active=1,
+9 words, 2213 fields. Final SMODE2=0 and native GPU snapshot 512x448.
+31,645,543 dispatches, 2,213/2,213 presentations, 282,998 native VU1 runs,
+zero VU1 fallbacks/captures, no ordinary discovery or replacement.
+Exit 0, no timeout, normal renderer disconnect and supervisor shutdown.
+Session log/report and patch plan/inventory/all five owner-plan SHA-256s
+match receipt. Closing validation 27,329 ms, finalization 29,212 ms.
+ORC materialization 0.207946 s, five misses/writes. This is not a timing
+comparison with the previous P40 workload. Settings identify slot1.ps2
+and discard_card_writes=false, so disposable card use is not established.
+No further progressive or ORC retry is needed. All eight groups in the
+current PNACH are restart-only. Remaining B10 interactive live-group
+exercise requires a separate timing-1-only eligible PNACH, no boot or
+injected code and zero ordinary discovery. Use a disposable card copy.
+Candidate: isolate the four original repository 16:9 camera LUI changes
+from tests_r5900/fixtures/patches/DE2DF62D.pnach (no other writes or aspect
+metadata); no claim of retail live admission until the actual certified
+controller acknowledges both directions. This is a diagnostic camera
+patch, not a complete widescreen mode. Use the same recovered host and
+stable PATH; do not rebuild/recover solely for this test. No default
+switch or merge without explicit approval.
