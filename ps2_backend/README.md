@@ -1657,3 +1657,16 @@ function-scoped coverage, retaining unique mapped executable words and block
 ownership. This does not relax the paired patch or cached raw-lift checks.
 Retail regression: 0x0031bd1c has 425 occurrences, 420 unique PCs and 87
 blocks. The legacy Python discovery reference still uses strict equality.
+
+### Validation performance
+
+Full authenticated IR and link-object inventory scans use up to four
+bounded digest workers for inventories of at least 16 paths. Each file
+still receives full content hashing and ordinary-path checks, with ordered
+results and propagated read failures. Streaming generation validation logs
+phase durations for shared IR/source fingerprints, toolchain/library,
+IR/object inventory/link plan, headers/runtime objects and closing verification.
+Ordinary ORC misses additionally report precheck, lift, plan and recheck
+wall-clock durations; session termination logs the final log digest time.
+This first optimization does not trust timestamps or skip content checks;
+measure phase attribution before introducing incremental cache reuse.

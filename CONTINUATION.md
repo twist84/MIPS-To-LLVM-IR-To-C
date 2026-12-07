@@ -213,3 +213,14 @@ completion still needs a receipt. Combine that check with the remaining
 Hybrid JIT/live patch exercise, using Close game rather than Hold to stop
 and allowing final validation to complete. No rebuild, SDK recovery or
 repeat of extended unpatched gameplay necessary. No default switch/merge.
+
+Validation performance follow-up authorized before native default switch.
+First batch: bounded four-worker full digest scans for shared IR and data-link
+IR/object inventories, preserving input order, exceptions, content and path
+checks. New 34-function link-plan fixture compares deterministic dispatch
+with Python and rejects modified same-size IR/object and missing object.
+Streaming validation phase timing, ORC precheck/lift/plan/recheck timing,
+and session-log hashing timing added. CI pending. No claimed speedup before
+measurement. Further incremental reuse must retain reliable change detection
+and full explicit recovery; no timestamp-only authentication. The changed
+backend identity will require recovery before the next retail exercise.

@@ -132,6 +132,8 @@ namespace ps2_backend
                     "function inventory count mismatch");
             }
             t_options hashes;
+            std::vector<std::filesystem::path> modules;
+            modules.reserve(functions.size());
             for (const auto& function : functions)
             {
                 const auto& name = json_text(function.at("ir_path"));
@@ -149,7 +151,13 @@ namespace ps2_backend
                     !name.empty() && name.find('\0') == name.npos, "unexpected IR module path");
                 const auto filename = utf8(module.filename());
                 require(!hashes.contains(filename), "duplicate cached IR filename");
-                hashes.emplace(filename, digest_regular_file(module).sha256);
+                hashes.emplace(filename, std::string{});
+                modules.push_back(module);
+            }
+            const auto digests = digest_regular_files(modules);
+            for (std::size_t i = 0; i < modules.size(); ++i)
+            {
+                hashes.at(utf8(modules[i].filename())) = digests[i].sha256;
             }
             for (const auto& entry : std::filesystem::directory_iterator(directory))
             {

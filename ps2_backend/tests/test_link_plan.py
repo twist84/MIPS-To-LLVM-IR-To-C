@@ -85,6 +85,43 @@ def main():
         meta.write_text(json.dumps(metadata))
         invoke(False)
         assert not output.exists()
+        # Large inventory exercises the bounded parallel digest path. Output
+        # ordering and dispatch text remain identical to the serial reference.
+        functions[1]["host_symbol"] = "second"
+        for index in range(32):
+            name = f"extra_{index}"
+            addr = 0x3000 + 4 * index
+            module = ir / (name + ".ll")
+            module.write_bytes(name.encode())
+            obj = batch / name / (name + ".o")
+            obj.parent.mkdir()
+            obj.write_bytes(name.encode() + b"object")
+            functions.append({"name": name, "host_symbol": name, "vaddr": addr,
+                              "block_pcs": [addr], "ir_path": module.name})
+            row = dict(rows[0]["receipt"], object=obj.name,
+                       ir_sha256=hashlib.sha256(module.read_bytes()).hexdigest(),
+                       sha256=hashlib.sha256(obj.read_bytes()).hexdigest(),
+                       size_bytes=obj.stat().st_size, defined_symbols=[name])
+            rows.append({"name": name, "receipt": row})
+        metadata["function_count"] = len(functions)
+        meta.write_text(json.dumps(metadata))
+        document = json.loads(receipt.read_text())
+        document["object_count"] = len(rows)
+        document["modules"] = rows[::-1]
+        receipt.write_text(json.dumps(document))
+        parallel = invoke()
+        assert parallel["dispatch_source"] == build_dispatch_data_source(metadata, functions)
+        assert [Path(p).stem for p in parallel["objects"]] == [fn["host_symbol"] for fn in functions]
+        for path in (module, obj):
+            old = path.read_bytes()
+            path.write_bytes(bytes([old[0] ^ 1]) + old[1:])
+            invoke(False)
+            path.write_bytes(old)
+        old = obj.read_bytes()
+        obj.unlink()
+        invoke(False)
+        obj.write_bytes(old)
+        assert invoke() == parallel
     print("native data-dispatch/link planning passed")
 
 

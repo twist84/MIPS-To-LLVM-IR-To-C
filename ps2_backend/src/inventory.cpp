@@ -2,6 +2,9 @@
 #include "ps2_backend/sha256.h"
 
 #include <algorithm>
+#include <atomic>
+#include <exception>
+#include <thread>
 #include <array>
 #include <fstream>
 #include <limits>
@@ -232,6 +235,59 @@ namespace ps2_backend
         require(total == size && std::filesystem::file_size(path) == size &&
             std::filesystem::last_write_time(path) == stamp, "cache file changed during digest");
         return {hash.finish(), total};
+    }
+
+    std::vector<s_file_digest> digest_regular_files(const std::vector<std::filesystem::path>& paths)
+    {
+        std::vector<s_file_digest> digests(paths.size());
+        const auto workers = paths.size() < 16u ? 1u :
+            std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+        if (workers == 1u)
+        {
+            for (std::size_t i = 0; i < paths.size(); ++i)
+            {
+                digests[i] = digest_regular_file(paths[i]);
+            }
+        }
+        else
+        {
+            std::atomic_size_t next{0};
+            std::vector<std::exception_ptr> failures(paths.size());
+            {
+                std::vector<std::jthread> threads;
+                threads.reserve(workers);
+                for (unsigned i = 0; i < workers; ++i)
+                {
+                    threads.emplace_back([&]()
+                    {
+                        for (;;)
+                        {
+                            const auto index = next.fetch_add(1, std::memory_order_relaxed);
+                            if (index >= paths.size())
+                            {
+                                break;
+                            }
+                            try
+                            {
+                                digests[index] = digest_regular_file(paths[index]);
+                            }
+                            catch (...)
+                            {
+                                failures[index] = std::current_exception();
+                            }
+                        }
+                    });
+                }
+            }
+            for (const auto& failure : failures)
+            {
+                if (failure)
+                {
+                    std::rethrow_exception(failure);
+                }
+            }
+        }
+        return digests;
     }
 
     t_json read_manifest(const std::filesystem::path& raw)

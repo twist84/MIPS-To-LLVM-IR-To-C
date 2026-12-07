@@ -216,8 +216,20 @@ namespace ps2_backend
         const std::filesystem::path& source, const std::filesystem::path& tools,
         const std::filesystem::path& compiler, const std::filesystem::path& emitter,
         const std::filesystem::path& directory, unsigned profile,
-        const std::optional<s_previous_batch>& candidate)
+        const std::optional<s_previous_batch>& candidate, bool stream_output = false)
     {
+        auto phase_start = std::chrono::steady_clock::now();
+        const auto phase = [&](const char* name)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (stream_output)
+            {
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - phase_start).count();
+                std::cout << "Native backend: Generation validation " << name
+                    << " (" << elapsed << " ms)" << std::endl;
+            }
+            phase_start = now;
+        };
         const auto cache = std::filesystem::absolute(directory).lexically_normal();
         require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
             "native generation cache must be an ordinary existing directory");
@@ -253,7 +265,9 @@ namespace ps2_backend
         {
             return verify_shared_source(elf, meta, translation_sources(elf, recompiler, root, tools, false));
         };
+        phase("receipt");
         const auto inputs = current();
+        phase("shared IR and source fingerprints");
         const auto emitter_hash = digest_regular_file(emitter).sha256;
         const auto compiler_hash = digest_regular_file(std::filesystem::canonical(compiler)).sha256;
         const auto target = native_target_identity();
@@ -291,8 +305,10 @@ namespace ps2_backend
             linked.at("library_sha256") == receipt.at("library_sha256") &&
             linked.at("library_size") == receipt.at("library_size"), "linked identity differs");
         verify_digest(library, receipt.at("library_sha256"), receipt.at("library_size"));
+        phase("toolchain and linked library");
         const auto plan = plan_data_link(meta, batch_dir, batch_hash, root, compiler,
             generation / "link" / "validation-only");
+        phase("IR/object inventory and link plan");
         require(linked.at("source_sha256") == plan.at("source_sha256") &&
             linked.at("function_count") == plan.at("objects").size() &&
             linked.at("header_sha256") == header_hashes(root) &&
@@ -308,6 +324,7 @@ namespace ps2_backend
             require(row.at("object") == filename, "invalid runtime object name");
             verify_digest(generation / "link" / filename, row.at("sha256"), row.at("size_bytes"));
         }
+        phase("headers and runtime objects");
         require(current() == inputs && digest_regular_file(marker).sha256 == expected_hash &&
             digest_regular_file(batch_path).sha256 == batch_hash &&
             digest_regular_file(linked_path).sha256 == linked_hash &&
@@ -315,6 +332,7 @@ namespace ps2_backend
             digest_regular_file(std::filesystem::canonical(compiler)).sha256 == compiler_hash,
             "generation inputs changed before selection");
         verify_digest(library, receipt.at("library_sha256"), receipt.at("library_size"));
+        phase("closing source and library verification");
         const t_json pointer{{"schema", "ps2-native-active-v1"}, {"generation", name},
             {"generation_sha256", expected_hash}, {"metadata", utf8(meta)}, {"profile", profile},
             {"runtime_launch_allowed", false}};
@@ -728,7 +746,7 @@ namespace ps2_backend
         {
             progress("Authenticating native generation");
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
-                compiler, emitter, cache, profile, {});
+                compiler, emitter, cache, profile, {}, stream_output);
         }
         else
         {
@@ -784,7 +802,7 @@ namespace ps2_backend
             }
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
                 compiler, emitter, cache, profile, s_previous_batch{candidate.filename(),
-                    digest_regular_file(candidate / "generation.json").sha256});
+                    digest_regular_file(candidate / "generation.json").sha256}, stream_output);
         }
         verify_boot();
         preflight(layout.generated);
@@ -3680,7 +3698,7 @@ namespace ps2_backend
             "native generation cache must be an ordinary existing directory");
         const c_file_lock pointer_lock(cache / ".native-active.lock");
         const auto selection = select_native_generation_locked(elf, metadata, recompiler,
-            source, tools, compiler, emitter, cache, profile, {});
+            source, tools, compiler, emitter, cache, profile, {}, stream_output);
         require(!expected_selection || selection == *expected_selection,
             "active generation differs from previous probe publication");
         const auto library = from_utf8(json_text(selection.at("library")));
@@ -4528,9 +4546,11 @@ namespace ps2_backend
                         mapped_word(original_image, original_mapping, pc, true).has_value(),
                         "ordinary discovery request overlaps existing or reserved ownership");
                     validate_ordinary_inputs();
+                    const auto validated_at = std::chrono::steady_clock::now();
                     const auto folder = protocol / ("jit-" + std::to_string(sequence));
                     require(std::filesystem::create_directory(folder), "ordinary discovery folder exists");
                     const auto lifted = lift_pair_arm(recompiler, executable_elf, folder / "lift", pc, nullptr, true);
+                    const auto lifted_at = std::chrono::steady_clock::now();
                     const auto words = instruction_set(lifted.function, "owned_instruction_pcs");
                     auto blocks = instruction_set(lifted.function, "block_pcs");
                     t_json evidence = t_json::array();
@@ -4573,7 +4593,9 @@ namespace ps2_backend
                     }
                     output.close();
                     require(static_cast<bool>(output), "ordinary discovery plan write failed");
+                    const auto plan_written_at = std::chrono::steady_clock::now();
                     validate_ordinary_inputs();
+                    const auto revalidated_at = std::chrono::steady_clock::now();
                     pending_ordinary = t_json{{"sequence", sequence}, {"blocks", blocks},
                         {"plan_sha256", digest_regular_file(plan).sha256}, {"record",
                             {{"entry", pc}, {"words", evidence}, {"ir_sha256", digest.sha256}}}};
@@ -4584,6 +4606,15 @@ namespace ps2_backend
                     {
                         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - ordinary_started).count();
+                        const auto ms = [](auto duration)
+                        {
+                            return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
+                        };
+                        std::cout << "Native backend: ORC miss phases (ms): precheck="
+                            << ms(validated_at - ordinary_started)
+                            << ", lift=" << ms(lifted_at - validated_at)
+                            << ", plan=" << ms(plan_written_at - lifted_at)
+                            << ", recheck=" << ms(revalidated_at - plan_written_at) << std::endl;
                         std::cout << "Native backend: ORC miss plan ready (" << elapsed
                             << " ms); awaiting runner admission" << std::endl;
                     }
@@ -4736,7 +4767,7 @@ namespace ps2_backend
             require(digest_regular_file(effective_bridge).sha256 == effective_bridge_hash &&
                 journal_on_disk() == original_journal, "ordinary discovery bridge or journal changed");
             require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
-                compiler, emitter, cache, profile, {}) == selection,
+                compiler, emitter, cache, profile, {}, stream_output) == selection,
                 "original discovery generation changed");
         }
         if (data_patch)
@@ -4787,7 +4818,7 @@ namespace ps2_backend
                 stage_inputs.at("data_policy") == digest_regular_file(policy / "ps2_patch_data_words.json").sha256 &&
                 stage_inputs.at("structure_policy") == digest_regular_file(policy / "ps2_patch_structural_rewrites.json").sha256 &&
                 select_native_generation_locked(elf, metadata, recompiler, source, tools,
-                    compiler, emitter, cache, profile, {}) == selection, "patch stage inputs changed");
+                    compiler, emitter, cache, profile, {}, stream_output) == selection, "patch stage inputs changed");
             if (!result.timed_out && result.exit_code != 1 && result.exit_code != 2 && !stage_cache_hit)
             {
                 publish_patch_stage(stage_cache, dest / "projected", stage_inputs, projected_link);
@@ -4798,7 +4829,7 @@ namespace ps2_backend
             require(raw_cache.lowering.at("recompiler") == digest_regular_file(recompiler).sha256 &&
                 raw_cache.lowering.at("backend") == digest_regular_file(emitter).sha256 &&
                 select_native_generation_locked(elf, metadata, recompiler, source, tools,
-                    compiler, emitter, cache, profile, {}) == selection, "raw lift source identity changed");
+                    compiler, emitter, cache, profile, {}, stream_output) == selection, "raw lift source identity changed");
             publish_raw_lifts(raw_cache);
         }
         t_json replacement_chain = t_json::array();
@@ -4916,6 +4947,14 @@ namespace ps2_backend
                 source, tools, compiler, emitter, cache, profile,
                 s_previous_batch{std::filesystem::path(name), digest_regular_file(marker).sha256});
         }
+        const auto log_started = std::chrono::steady_clock::now();
+        const auto log_hash = digest_regular_file(request.log).sha256;
+        if (stream_output)
+        {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - log_started).count();
+            std::cout << "Native backend: Session log authenticated (" << elapsed << " ms)" << std::endl;
+        }
         t_json receipt{{"schema", direct_plan ?
             (direct->phase == e_direct_phase::game ? "ps2-native-direct-game-session-v1" :
                 "ps2-native-direct-boot-pass-v1") :
@@ -4924,7 +4963,7 @@ namespace ps2_backend
             {"runner_arguments", request.arguments}, {"runner_environment", request.environment},
             {"selection", selection}, {"runner_sha256", runner_sha256}, {"elf_sha256", elf_hash},
             {"exit_code", result.exit_code}, {"timed_out", result.timed_out},
-            {"report", stopped}, {"log_sha256", digest_regular_file(request.log).sha256},
+            {"report", stopped}, {"log_sha256", log_hash},
             {"max_dispatches", max_dispatches}, {"timeout_ms", timeout_ms},
             {"miss_budget", miss_budget}, {"replacement_responses", ordinary_discovery ? 0u : responses},
             {"expanded_functions", expanded_functions},
