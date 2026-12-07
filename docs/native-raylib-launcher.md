@@ -1,29 +1,54 @@
-# Native raylib launcher — migration stage 1
+# Native raylib launcher
 
-The optional C++23 launcher is a separate executable. The existing Tk launcher remains the default and is not removed. No new GUI library or dependency pin is introduced. When explicitly enabled, the existing raylib configuration enables basic shapes, TrueType support and the built-in fallback font. It loads Segoe UI for controls and Consolas for logs from the local Windows Fonts directory (Arial and the raylib default are fallbacks). No font files are distributed.
+The Windows C++23 frontend uses the native PS2 backend exclusively. The
+standalone legacy Tk launcher and Python scripts remain separate tools.
+The launcher uses the existing pinned raylib/GLFW and WebGPU dependencies,
+with local Segoe UI/Consolas fonts and system/default fallbacks. No fonts
+are distributed.
 
-From the workspace root in a Windows developer command prompt, reconfigure the existing WebGPU/raylib build:
+## Build and run
+
+From an x64 Visual Studio developer command prompt at the workspace root:
 
 ```bat
-cmake -S . -B build -DMIPS_BUILD_RAYLIB_LAUNCHER=ON -DEE_ENABLE_WEBGPU=ON -DEE_ENABLE_RAYLIB_WINDOW=ON
-cmake --build build --config Release --target ps2_launcher ps2_launcher_protocol_test
-ctest --test-dir build -C Release -R ps2_launcher_protocol --output-on-failure
-build\launcher\ps2_launcher.exe
+set "PS2_CPP23_SDK=C:\Dev\llvm-sdk-22"
+call scripts_r5900\build_ps2_cpp23.bat
+build-ps2-native\launcher\ps2_launcher.exe
 ```
 
-Multi-config generators place the executable under `build\launcher\Release\`. Run from the repository root. LLVM and native runtime prerequisites still apply. Python is needed only for
-legacy execution and development/differential testing when the native backend
-is configured.
+An installed LLVM 22 development SDK, CMake and Ninja are required.
+The unified build enables both native backend options, the ORC bridge
+and WebGPU/raylib, disables Python discovery, and binds the actual built
+CLI/runner paths and compiler. The launcher cannot be configured without
+the native SDK emitter. Pass a verified static VU1 manifest to the
+bootstrap if using static VU1. Use the same toolchain environment when
+launching existing authenticated generations. See
+[backend build and commands](../ps2_backend/README.md).
 
-Stage 1 provides editable disc/PNACH/runner/ORC/memory-card paths, a scrollable one-row-per-group catalogue with a responsive description column, resolution scale, Scale2x, aspect, automatic/off deinterlacing, unpatched full replay, and single-group authenticated Hybrid JIT launch. The existing Python patch catalogue and supervisors still own all authentication, projection, selection, staging and runtime admission. The frontend never parses PNACH itself. Child output goes to separate per-launcher-process logs under `runtime/raylib-launcher/<pid>/`, and the Windows job object owns the process tree. Game presentation remains in a separate window for this stage. Close the game normally before exiting; Force stop terminates the process tree.
+The Game tab exposes disc, PNACH, runner, ORC bridge and memory-card paths,
+presentation controls, embedding and profiles 0–5. There is no Python
+executable setting or C++23 On/Off control. Old saved Python/backend
+selection keys are ignored; other supported saved settings remain.
 
-The build check uses the existing GPU CI opt-in. The native protocol test checks malformed/truncated catalogues, duplicate names and Windows argument quoting. The transport test checks the catalogue wire format.
+The Patches tab supports Hybrid JIT, Sparse AOT and Authenticated launch
+modes with the existing eligibility rules. Historical retained optimized
+pairs are not a selectable native mode. A saved retained mode is refused
+until the user selects a supported mode. The Direct tab has native Boot
+session, Game runner and raw Native runner choices. Legacy settings import
+uses the native catalogue CLI to read the existing JSON without executing
+Python. See [retail evidence](native-retail-qualification.md) for accepted
+execution and limitations. The B11 native-only UI change is implemented;
+consult the current PR/CI checkpoint for validation.
 
-Remaining migration: full settings persistence/migration, path picker and text editing polish, multiple compatible groups and live group controls, embedded WebGPU child window and fullscreen transitions, all diagnostic/performance controls, all launch/direct-command modes, progress reporting, and Windows visual validation. Do not remove the existing launcher until parity is demonstrated.
+## Frontend design and migration record
 
-## Stage 2 — settings, navigation and paths
+The sections below preserve design decisions and earlier validation
+observations. Historical stage descriptions are not outstanding tasks.
+The current build and execution instructions above take precedence.
 
-The native launcher now has Game, Patches, Performance and Output tabs, native Windows file/folder pickers, and a compact patch table with a separate description area. The log fills the remaining space. Settings are stored independently in `runtime/raylib-launcher-settings.txt` with atomic replacement. First startup imports supported values from the legacy JSON if present; the Game tab can explicitly repeat the import. Only an exact verified single-group Hybrid JIT selection is migrated. Other previous modes or multi-group selections must be reselected. The legacy JSON is never rewritten. Native settings are saved explicitly, before launch and on normal exit. The performance tab exposes unpatched speed, Hybrid JIT discovery budget and idle skip; Hybrid JIT remains unlimited. All ten deinterlace choices are available at launch. Embedded game presentation and full runtime/diagnostic parity are still pending.
+### Settings, navigation and paths
+
+The native launcher has Game, Game view, Patches, Performance, Runtime, Diagnostics, Direct and Output tabs, native Windows file/folder pickers, and a compact patch table with a separate description area. The log fills the remaining space. Settings are stored independently in `runtime/raylib-launcher-settings.txt` with atomic replacement. First startup imports supported values from the legacy JSON if present; the Game tab can explicitly repeat the import. Supported legacy selections are imported through the native validator; incompatible or unverifiable selections must be reselected. The legacy JSON is never rewritten. Native settings are saved explicitly, before launch and on normal exit. The performance tab exposes unpatched speed, Hybrid JIT discovery budget and idle skip; Hybrid JIT remains unlimited. All ten deinterlace choices are available at launch. Embedded game presentation and native runtime/diagnostic controls are implemented as described below.
 
 ## Stage 3 — native game viewport
 
@@ -49,21 +74,23 @@ Runtime output is displayed only in Output. Logs are read incrementally even whi
 
 The Patches tab accepts multiple checked groups. Selecting an incompatible video
 preset clears the conflicting selection using the catalogue's existing rules.
-Cycle the launch-mode button to select Hybrid JIT, Sparse AOT, Authenticated, or
-Optimized (retained). Authenticated mode optionally prepares a missing full pair.
+Cycle the launch-mode button to select Hybrid JIT, Sparse AOT or Authenticated.
+Authenticated mode optionally prepares a missing full pair.
 Unpatched clears the selection. All patched sessions re-inspect the exact ELF and
 PNACH, validate the complete selection, and use the existing authenticated
-supervisor. Optimized mode still requires its retained evidence and memory card.
+supervisor. Historical optimized pairs remain standalone legacy-only.
 When ordinary discovery is zero and the selection is eligible for Hybrid JIT or
 Sparse AOT live control, a fresh session directory is created. The Patches tab
 shows the certified group capability and acknowledged active mask. Mixed groups
 and consolidated video presets remain restart-only. Only one mask request is
 outstanding; checkboxes do not change until the runner acknowledges the exact
-requested mask at VBlank. Live toggles never change the saved boot selection.
+requested mask at VBlank. Live toggles never change the saved boot selection. Retail acknowledgement
+and continuous execution were verified, but visual camera effect was not;
+the maintainer deferred that qualification.
 
 ### Runtime and diagnostic settings
 
-The scrollable Runtime and Diagnostics tabs expose the legacy unpatched session,
+The scrollable Runtime and Diagnostics tabs expose the native unpatched session,
 input, cache expansion, execution limit, IOP AOT/capture, tracing and dump controls.
 The same headless option validator is shared by both frontends. The native default
 remains full replay with the existing long dispatch and timeout limits. Unpatched
@@ -74,7 +101,7 @@ Performance tab and are incompatible with acknowledged live control.
 
 ### Direct command and live presentation
 
-The Direct tab runs the existing Boot session, Python game runner or native runner
+The Direct tab runs native Boot session, Game preparation or raw Native runner
 using an editable literal argument vector. Load defaults derives the same batch
 paths and options used by the legacy launcher. Each tool retains its own argument
 list; Preview returns the actual Windows command line and Copy copies it intact.
@@ -140,11 +167,13 @@ Windows visual test.
 
 ### Native backend startup and command-line alternative
 
-A launcher built with `MIPS_BUILD_PS2_BACKEND=ON` no longer checks for the
-legacy Python launcher script at startup. The Python path field is only for
-legacy mode. Enable C++23 replay to use native preparation and supervision,
-including preparation-backed Direct Boot/Game choices. The opt-in typed
-command-line entry point is documented in [the backend README](../ps2_backend/README.md).
+The native catalogue CLI is mandatory for inspection and settings import.
+The LLVM backend CLI is mandatory for typed replay and preparation-backed
+Direct Boot/Game. The raw Native runner uses the existing C++ process
+supervisor with literal arguments; it is distinct from the authenticated
+generation-preparation path. Historical Direct tool identifiers are
+preserved internally. The typed command-line entry point is documented in
+[the backend README](../ps2_backend/README.md).
 
 ### Python-independent WebGPU configuration (native backend)
 
@@ -152,20 +181,17 @@ The pinned R5900 CMake configuration can provision the existing Windows WebGPU
 SDK without executing Python. Configure with `-DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE`
 to explicitly exclude interpreter-dependent test registration. Existing complete
 SDK layouts are reused; incomplete nonempty installs must be repaired explicitly.
-This does not change legacy launcher execution or the production default.
+Standalone legacy launcher execution remains separate.
 
 ### Unified native host build
 
-Set `PS2_CPP23_SDK` to the installed LLVM 22 SDK root and run
-`scripts_r5900\build_ps2_cpp23.bat` from the x64 developer command prompt.
-Run `build-ps2-native\launcher\ps2_launcher.exe` from the workspace root.
-The integrated build binds the native backend CLI, runner, compiler and ORC
-bridge paths; saved settings can override runner and bridge. Native replay
-remains opt-in in the UI. For Direct tools select the `build-ps2-native/r5900`
-build directory. See the backend README for static inventory selection.
+Follow the build instructions at the beginning of this guide. For Direct
+Boot/Game select the `build-ps2-native/r5900` build directory. Saved runner
+and bridge paths can override the compiled defaults; verify them after
+switching build directories. See the backend README for static inventory
+selection.
 
-The Direct `Native runner` entry is a legacy Python-supervised wrapper around
-an existing native library/runner, distinct from the native preparation-backed
-Direct `Boot session (C++23)` and `Game runner (C++23)` entries. Use the latter
-or typed native replay for the Python-independent workflow. The legacy wrapper
-remains available explicitly; it is not evidence of native backend parity.
+The Direct raw Native runner also uses the C++ supervisor; no Python
+wrapper is invoked. Tool help, preview, execution, presentation and
+embedding retain their native transport paths. Unsupported legacy
+requests refuse without an automatic fallback.

@@ -1,9 +1,27 @@
 # Native PS2 backend (C++23)
 
-The parent-owned, opt-in backend is a library shared by future native CLI and
-launcher consumers. It is separate from the LLVM-to-C converter and from the
-guest execution runtime. No Python or LLVM SDK is required to build its current
-native targets; Python is used solely for optional differential testing.
+The parent-owned C++23 backend is shared by the native CLI and Windows
+raylib launcher. It is separate from the LLVM-to-C converter and guest
+execution runtime. The standalone inspection/configuration CLI builds
+without an LLVM SDK; native compilation and the launcher require LLVM 22.
+The native launcher has no Python execution path. Five historical Python
+sources remain provenance inputs (hashed, never executed). Standalone
+legacy scripts and differential test tooling remain available.
+
+For production Windows use the
+[unified host bootstrap](#unified-windows-production-host-bootstrap)
+and [launcher guide](../docs/native-raylib-launcher.md).
+Supported native operations include disc/catalogue/settings, all five
+typed replay modes, immutable SDK generations and explicit recovery,
+Hybrid JIT/Sparse AOT/Authenticated patch modes within admission gates,
+Direct Boot/Game/raw runner, and native IOP/VU1 builders. Historical
+retained optimized pairs are deferred. The current checkpoint and
+validation status are maintained in [CONTINUATION.md](../CONTINUATION.md)
+and [retail qualification](../docs/native-retail-qualification.md).
+The B1–B11 sections below record incremental implementation and validation;
+earlier pending/opt-in statements describe their historical milestone.
+
+For standalone inspection and backend development:
 
 ```bat
 cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON
@@ -1425,18 +1443,17 @@ append against the Python reference and a subsequent warm replay.
 
 ### Native preparation-backed Direct launcher routing
 
-With the existing C++23 replay setting enabled, Boot session and Game runner
-now route to the streaming native SDK preparation supervisor, not the Python
-launcher backend. Their saved tool names/argument metadata remain compatible.
+Boot session and Game runner route to the streaming native SDK preparation
+supervisor, not the Python launcher backend. Their saved tool names/argument metadata remain compatible.
 The UI displays the native mode, provides native help and a read-only preview
 of the resolved command, and uses the selected Direct build directory/config
 rather than the separate explicit Native runner field. Preview does not reserve
 a session; a launch reserves a fresh folder and revalidates the plan and tools.
 Live presentation files and embedded HWND are passed through the existing
-supervision path. Unsupported requests refuse without falling back to Python;
-the legacy setting remains available until full qualification.
+supervision path. Unsupported requests refuse without falling back to Python.
+The raw Native runner uses the native catalogue CLI process supervisor.
 
-## Python-independent command-line replay (opt-in)
+## Python-independent command-line replay
 
 The native-configured raylib launcher no longer requires the legacy Python
 launcher script merely to start. Existing source files used in provenance
@@ -1446,7 +1463,7 @@ none of these are executed by the native replay path.
 `run-disc-config[-stream] WORKSPACE DISC BUILD CONFIG SOURCE TOOLS COMPILER SESSION SETTINGS_JSON PROFILE WORKERS MISS_BUDGET`
 resolves the selected single/multi-config recompiler and runner, pins the
 runner digest, and dispatches the same typed `run-disc-session` handler in
-process. The Windows batch opt-in `scripts_r5900\run_ps2_game.bat --cpp23`
+process. The explicit native batch entry `scripts_r5900\run_ps2_game.bat --cpp23`
 (or `run_ps2_game_cpp23.bat`) supplies these paths without Python. It takes
 explicit typed settings, a fresh evidence directory with existing parent,
 and optional profile/workers/miss budget. It does not build host tools during a guest launch.
@@ -1462,7 +1479,7 @@ scripts_r5900\run_ps2_game.bat --cpp23 settings.json runtime\cpp23-sessions\run-
 The settings file follows the existing native replay settings schema. Legacy environment-driven batch presets, ISO/ROM0 diagnostics and changed-IR
 recovery are not silently translated into this mode. A typed P40 pilot is
 described below; captured IOP AOT has its own native builder. The old scripts remain available as legacy/development references.
-Native default selection remains unchanged until retail qualification.
+The standalone legacy batch default remains separate; the native GUI has no backend toggle.
 
 ### Captured IOP AOT bootstrap preparation
 
@@ -1522,8 +1539,8 @@ manifest selection must succeed without fallback. Explicit `off` allows
 capture-only operation, retaining VU1 miss captures, and cannot be combined
 with an alternate manifest. The selected host runner must embed the matching
 inventory identity. No Git pull, automatic host build, arbitrary inherited
-environment or Python fallback is performed. Retail qualification remains
-pending.
+environment or Python fallback is performed. P40 retail ORC execution and
+warm replay are accepted; see the retail qualification record.
 
 ### Python-independent graphical host configuration
 
@@ -1535,7 +1552,8 @@ extraction and locked publication. The archive size check occurs after download;
 no new external package dependency is introduced. The Python installer remains
 as a legacy/development reference. Native graphics CI configures with
 `-DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE`; explicit Python differential tests
-may still be run separately. Cold Windows CI validation is pending.
+may still be run separately. Unified native Windows build validation passed
+at the earlier B9 checkpoint; check the current B11 runs for the latest code.
 
 ### Native P40 static VU1 admission
 
@@ -1610,10 +1628,11 @@ hashed, not imported or executed. A cold/warm synthetic replay fixture in
 unified-host CI replaces those reference files with invalid Python text and
 requires native generation and subsequent reuse to succeed. This is not a
 claim that the entire repository or a hosted runner has no Python installed.
-The explicitly selected legacy launcher backend and legacy Direct Native
-runner wrapper remain Python consumers; native preparation-backed Direct
-Boot/Game is the supported replacement. Retail and Windows visual tests are
-still required before switching defaults.
+The native GUI's catalogue, legacy settings import, typed replay, Direct
+Boot/Game and raw Native runner all use C++ transports. The Python-based
+standalone launcher and batch scripts remain separate legacy tools.
+B10 retail qualification is accepted with deferred visual live-patch effect;
+B11 native-only frontend validation is tracked in the current continuation.
 
 For the integrated Windows SDK/launcher configuration, the parent CMake
 project discovers LLVM before creating the host targets so the SDK-selected
@@ -1961,4 +1980,11 @@ Existing cache and runtime admission guarantees unchanged. Added unified
 production smoke checking absence of fallback wiring and raw Direct
 preview/help with invalid PYTHONHOME. [BACKEND][GPU] CI required; no merge
 authorization implied. Retail startup validation remains accepted at
-ae137f8. B11 implementation pending CI, PR stays open.
+ae137f8. B11 accepted at bef0c51: [BACKEND](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47851172757)
+15/15, [GPU](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47851172872)
+5/5 and [native launcher](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47851173101)
+2/2 passed. The production smoke with invalid Python references and
+PYTHONHOME, raw Direct preview/help, and launcher protocol passed.
+The native-only frontend has hosted validation; prior retail evidence
+applies to the unchanged execution backend. The PR remains open pending
+explicit squash-merge approval.

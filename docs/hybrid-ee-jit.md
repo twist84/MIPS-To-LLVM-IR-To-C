@@ -1,5 +1,13 @@
 # Hybrid EE AOT/JIT execution
 
+For current native launcher use, see [the launcher guide](native-raylib-launcher.md)
+and [C++23 backend reference](../ps2_backend/README.md). This file records the
+original ORC research and legacy experimental commands. Historical opt-in and
+pending-qualification statements apply to their recorded phase, not the
+current mandatory native launcher. Retail progressive Hybrid JIT and unpatched
+ORC evidence is recorded in [retail qualification](native-retail-qualification.md);
+visual live-patch behaviour remains deferred.
+
 The permanent AOT inventory remains the preferred path. Current live expansion
 lifts an ELF-backed miss, emits native objects, links an overlay and consolidates
 the AOT library after the runner exits. The planned path instead admits a

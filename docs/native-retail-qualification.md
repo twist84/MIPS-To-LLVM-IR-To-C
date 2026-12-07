@@ -1,11 +1,20 @@
 # Native C++23 retail qualification
 
 Target: Super Dragon Ball Z (USA), SLUS_214.42 / DE2DF62D.
-Hosted implementation verification passed at 99faafe. This exercise checks
-the remaining real-disc and Windows graphical behavior, not every synthetic
-fixture again. Keep the legacy path available. Use a fresh evidence directory
-for each attempt; do not delete or overwrite existing guest caches, VU1
-inventories or memory cards. Do not continue past a failed host build.
+
+**Current result:** B10 and the startup-consolidation retail smoke are
+accepted. Visual live-patch effect is explicitly deferred: acknowledged
+transitions did not establish a visible camera change. No repeat retail
+exercise is required for the accepted scope. B11 removes the GUI's Python
+backend switch; see [current continuation](../CONTINUATION.md) for its CI
+status. The following commands and results preserve the historical
+qualification procedure, not a new test request.
+
+Always use a fresh evidence directory; preserve guest caches, VU1 inventories,
+discovery journals and cards. Use a stable compiler environment, particularly
+PATH, INCLUDE, LIB and LIBPATH. The reference user's tested slot1.ps2 was
+explicitly disposable; protect other memory cards. Do not continue after a
+failed host build or admission refusal.
 
 ## 1. Prepare the unified host
 
@@ -23,7 +32,7 @@ set "PS2_CPP23_CLI=%PS2_CPP23_HOST_BUILD%\ps2_backend\ps2_backend_llvm_cli.exe"
 set "PS2_CPP23_COMPILER=%PS2_CPP23_SDK%\bin\clang++.exe"
 set "PS2_CPP23_CONFIG=Release"
 set "PS2_DISC_ROOT=%CD%\PS2_GAME"
-set "PATH=%PS2_CPP23_SDK%\bin;%PATH%"
+rem Keep the previously authenticated PATH unchanged on warm runs.
 set "VU1_MANIFEST=%CD%\generated\SLUS_214.42_DE2DF62D\vu1\static\vu1-objects.cmake"
 if exist "%VU1_MANIFEST%" (call scripts_r5900\build_ps2_cpp23.bat "%VU1_MANIFEST%") else (call scripts_r5900\build_ps2_cpp23.bat)
 ```
@@ -113,7 +122,8 @@ matches. Do not delete prior caches or journal records.
 build-ps2-native\launcher\ps2_launcher.exe
 ```
 
-- Enable C++23 replay (still opt-in), select SDK profile 5 and Full replay.
+- Select SDK profile 5 and Full replay. Historical builds had a C++23 toggle;
+  the native-only launcher no longer has one.
   For saved settings, verify disc, runner and ORC bridge paths:
   build-ps2-native/r5900/ee_game_runner.exe and
   build-ps2-native/ee_orc/ee_orc_native.dll.
@@ -140,7 +150,7 @@ is a useful smoke condition, not proof that the computer has no Python
 installed. Hosted tests already cover cold/warm synthetic preparation,
 recovery, static VU1 and IOP builders, patch admission and discovery. Further
 retail tests should address only actual findings or uncovered acceptance
-requirements. The native default remains unchanged pending approval.
+requirements. The historical test results below precede B11's approved native-only implementation.
 
 ### Latest embedded result and remaining exercise
 
@@ -457,4 +467,11 @@ Existing cache and runtime admission guarantees unchanged. Added unified
 production smoke checking absence of fallback wiring and raw Direct
 preview/help with invalid PYTHONHOME. [BACKEND][GPU] CI required; no merge
 authorization implied. Retail startup validation remains accepted at
-ae137f8. B11 implementation pending CI, PR stays open.
+ae137f8. B11 accepted at bef0c51: [BACKEND](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47851172757)
+15/15, [GPU](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47851172872)
+5/5 and [native launcher](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47851173101)
+2/2 passed. The production smoke with invalid Python references and
+PYTHONHOME, raw Direct preview/help, and launcher protocol passed.
+The native-only frontend has hosted validation; prior retail evidence
+applies to the unchanged execution backend. The PR remains open pending
+explicit squash-merge approval.

@@ -1,4 +1,26 @@
-# PS2 patch support — P1/P2/P3
+# PS2 patch support
+
+## Current native launcher usage
+
+The [native launcher](native-raylib-launcher.md) uses the C++23 catalogue and
+authenticated patch supervisor. Select a CRC-matched PNACH, refresh the
+catalogue, select compatible groups, and choose Hybrid JIT, Sparse AOT or
+Authenticated mode. Hybrid JIT supports certified executable/mixed groups;
+Sparse AOT requires executable-only selection; Authenticated supports RAM-only
+or eligible verified full pairs. Boot executable patches require Hybrid JIT
+or Sparse AOT. Retained optimized pairs remain standalone legacy-only.
+Do not install the PCSX2-only consolidated fixture in the native sparse
+patch directory. The original ELF and canonical unpatched IR are preserved.
+The [retail qualification record](native-retail-qualification.md) distinguishes
+successful progressive Hybrid JIT execution from live-control acknowledgements
+whose visual camera effect is unqualified and deferred.
+
+The P-series sections below retain the original research chronology,
+including older fixture variants, legacy Python commands and historical
+pending gates. They are not instructions to use the legacy backend from
+the native launcher.
+
+## Initial fixture and inspection
 
 The maintained DE2DF62D PNACH fixture contains three mutually exclusive widescreen groups: 16:9 (37 timing-1 writes), experimental 21:9 (41), and experimental 32:9 (37), plus independent Native progressive 480p (9 timing-0 writes). Select at most one widescreen group. Widescreen combines the original camera, sprite and text corrections, fullscreen fade geometry (x=-86, width=684 before the sprite squeeze), and two movie destination rectangle writes at 0x00114018 and 0x00114028. The latter inset the 512-wide movie by 64 pixels on both sides without changing vertical geometry or texture coordinates; the maintainer confirmed the opening movie displays with black pillarboxes. All existing camera, UI, overlay and progressive write values are unchanged. The former No Interlacing group is superseded by progressive mode and remains absent. Historical P6 results below refer to older patch files. The fixture is not automatically installed or enabled. Only this retail revision is the initial regression target.
 

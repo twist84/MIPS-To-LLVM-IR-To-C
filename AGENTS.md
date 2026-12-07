@@ -76,8 +76,10 @@ checkpoints in the active PR or continuation prompt, not in this file.
   commands, architecture, supported features and limitations.
 - Reuse the existing Python PS2 tooling as the development and differential
   reference for native migration. The completed production preparation and
-  supervision backend must not require Python. Keep the legacy path
-  available until native parity and retail validation are established.
+  supervision backend and native launcher must not execute Python or require
+  llvmlite. Retain standalone legacy scripts and differential references;
+  do not restore a Python fallback inside the native launcher. Preserve
+  existing reference-source provenance checks.
 - Reuse the existing LLVM SDK, ORC bridge, runner formats and admission
   semantics. Do not invent an incompatible protocol just to migrate an
   implementation. Keep the LLVM-to-C converter separate.
