@@ -404,3 +404,13 @@ FileIdInfo and the legacy ID, refuses wider identities instead of truncating,
 and reports per-observation failure stage/Win32 error/version in probe JSON.
 Existing journal continuity and expected digest rules unchanged. CI pending;
 repeat read-only probe only after build validation. No retail speedup claimed.
+
+V3.6 fc5af97 passed 15/15 BACKEND jobs (47818777536). Retail repeat
+probe fails before file record parsing: journal-query-before Win32 error 1
+on the GUID volume opened with zero access. Same failure in hosted CI;
+fsutil queryjournal succeeds on retail. Next repair tries read-only GUID,
+verified drive-device and GUID root-directory handles, checks mount identity,
+uses V2-sized journal query output with validated common V0 prefix, and
+reports each failed acquisition method. No write access or elevation,
+no change to expected digest or continuity gates. CI pending; repeat only
+read-only probe after SDK build passes. No performance claim.

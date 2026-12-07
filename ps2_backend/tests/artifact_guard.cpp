@@ -114,7 +114,9 @@ int main(int argc, char** argv)
         std::cout << "NTFS journal available: " << (cold.stamp ? "yes" : "no (full hash fallback)") << '\n';
         std::cout << "NTFS observation: " << cold.before.status << " / " << cold.after.status
             << " error " << cold.before.win32_error << " / " << cold.after.win32_error
-            << " record " << cold.before.record_version << " / " << cold.after.record_version << '\n';
+            << " record " << cold.before.record_version << " / " << cold.after.record_version
+            << " method " << cold.before.volume_method << " / " << cold.after.volume_method
+            << " attempts " << cold.before.volume_attempts << " / " << cold.after.volume_attempts << '\n';
         const auto original_time = std::filesystem::last_write_time(path);
         write(path, "modified");
         std::filesystem::last_write_time(path, original_time);

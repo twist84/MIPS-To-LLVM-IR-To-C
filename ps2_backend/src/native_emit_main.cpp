@@ -65,7 +65,8 @@ namespace
                 const auto observation = [](const ps2_backend::s_ntfs_observation& detail)
                 {
                     return ps2_backend::t_json{{"status", detail.status},
-                        {"win32_error", detail.win32_error}, {"record_version", detail.record_version}};
+                        {"win32_error", detail.win32_error}, {"record_version", detail.record_version},
+                        {"volume_method", detail.volume_method}, {"volume_attempts", detail.volume_attempts}};
                 };
                 std::cout << ps2_backend::t_json{
                     {"schema", "ps2-ntfs-probe-v1"}, {"size", baseline.size},

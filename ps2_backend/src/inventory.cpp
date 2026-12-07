@@ -333,31 +333,107 @@ namespace ps2_backend
             {
                 return failure("unsupported-volume");
             }
+            const std::wstring volume_root = name;
             name.pop_back();
-            s_guard volume_handle;
-            volume_handle.handle = CreateFileW(name.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE |
-                FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-            if (volume_handle.handle == INVALID_HANDLE_VALUE)
+            // Resolve the mounted volume once, and do not use the process's
+            // current drive. The documented DOS device spelling is usable
+            // only when this actual mount point is a drive root.
+            const std::wstring mount_root(mount);
+            const bool drive_root = mount_root.size() == 3 && mount_root[1] == L':' &&
+                mount_root[2] == L'\\';
+            const std::wstring drive_device = drive_root ?
+                std::wstring(L"\\\\.\\") + mount_root.substr(0, 2) : std::wstring{};
+            const auto same_mount = [&]()
             {
-                return failure("volume-open", GetLastError());
-            }
+                wchar_t current[MAX_PATH + 1]{};
+                return GetVolumeNameForVolumeMountPointW(mount, current,
+                    static_cast<DWORD>(std::size(current))) != 0 && volume_root == current;
+            };
+            s_guard volume_handle;
             const auto query = [&](USN_JOURNAL_DATA_V0& data)
             {
+                // Request the current documented output size, but only
+                // consume the common V0 prefix after validating its length.
+                USN_JOURNAL_DATA_V2 journal{};
                 DWORD bytes{};
+                diagnostic.win32_error = 0;
                 if (!DeviceIoControl(volume_handle.handle, FSCTL_QUERY_USN_JOURNAL, nullptr, 0,
-                    &data, static_cast<DWORD>(sizeof(data)), &bytes, nullptr))
+                    &journal, static_cast<DWORD>(sizeof(journal)), &bytes, nullptr))
                 {
                     diagnostic.win32_error = GetLastError();
                     return false;
                 }
-                return bytes >= sizeof(data) && data.UsnJournalID != 0 && data.FirstUsn >= 0 &&
+                if (bytes < sizeof(data) || bytes > sizeof(journal))
+                {
+                    return false;
+                }
+                std::memcpy(&data, &journal, sizeof(data));
+                return data.UsnJournalID != 0 && data.FirstUsn >= 0 &&
                     data.LowestValidUsn >= 0 && data.NextUsn > 0 &&
                     data.FirstUsn <= data.NextUsn && data.LowestValidUsn <= data.NextUsn;
             };
             USN_JOURNAL_DATA_V0 before{}, after{};
-            if (!query(before))
+            struct s_volume_candidate
             {
-                return failure("journal-query-before", diagnostic.win32_error);
+                const std::wstring& path;
+                DWORD access, flags;
+                const char* label;
+                bool root_directory;
+            };
+            const std::array candidates{
+                s_volume_candidate{name, FILE_READ_ATTRIBUTES, 0, "guid-attributes", false},
+                s_volume_candidate{drive_device, FILE_READ_ATTRIBUTES, 0, "drive-attributes", false},
+                s_volume_candidate{volume_root, FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS,
+                    "guid-root-attributes", true},
+                s_volume_candidate{name, 0, 0, "guid-zero", false},
+                s_volume_candidate{drive_device, 0, 0, "drive-zero", false},
+                s_volume_candidate{name, GENERIC_READ, 0, "guid-read", false},
+                s_volume_candidate{drive_device, GENERIC_READ, 0, "drive-read", false}};
+            const char* failed_stage = "volume-open";
+            bool acquired = false;
+            for (const auto& candidate : candidates)
+            {
+                if (candidate.path.empty())
+                {
+                    continue;
+                }
+                diagnostic.volume_method = candidate.label;
+                volume_handle.handle = CreateFileW(candidate.path.c_str(), candidate.access,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                    OPEN_EXISTING, candidate.flags, nullptr);
+                if (volume_handle.handle == INVALID_HANDLE_VALUE)
+                {
+                    failed_stage = "volume-open";
+                    diagnostic.win32_error = GetLastError();
+                }
+                else
+                {
+                    BY_HANDLE_FILE_INFORMATION root_info{};
+                    if (!same_mount() || (candidate.root_directory &&
+                        (!GetFileInformationByHandle(volume_handle.handle, &root_info) ||
+                         root_info.dwVolumeSerialNumber != identity.dwVolumeSerialNumber)))
+                    {
+                        failed_stage = "volume-identity";
+                        diagnostic.win32_error = 0;
+                    }
+                    else if (query(before))
+                    {
+                        acquired = true;
+                        break;
+                    }
+                    else
+                    {
+                        failed_stage = "journal-query-before";
+                    }
+                    CloseHandle(volume_handle.handle);
+                    volume_handle.handle = INVALID_HANDLE_VALUE;
+                }
+                diagnostic.volume_attempts += std::string(candidate.label) + ":" +
+                    failed_stage + ":" + std::to_string(diagnostic.win32_error) + ";";
+            }
+            if (!acquired)
+            {
+                return failure(failed_stage, diagnostic.win32_error);
             }
             // Accept both documented file USN record formats. Never accept
             // V4 extent records or silently truncate a wider file identity.
@@ -433,6 +509,10 @@ namespace ps2_backend
             if (!same_file(identity, file))
             {
                 return failure("file-identity-changed");
+            }
+            if (!same_mount())
+            {
+                return failure("volume-identity-changed");
             }
             if (!query(after))
             {

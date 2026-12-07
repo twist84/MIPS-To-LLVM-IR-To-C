@@ -54,6 +54,8 @@ namespace ps2_backend
         const char* status{"unavailable"};
         std::uint32_t win32_error{};
         std::uint16_t record_version{};
+        const char* volume_method{"none"};
+        std::string volume_attempts{};
     };
 
     struct s_incremental_digest
