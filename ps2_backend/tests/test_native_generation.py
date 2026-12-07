@@ -2262,7 +2262,8 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         key = digest(elf) + ":" + digest(pnach)
         patch_config = dict(config, runtime=dict(config["runtime"],
             numeric_max_replay_dispatches="2048", runtime_idle_skip="0", pad_profile="Neutral"))
-        def replay_patch(name, mode, groups, live=False, budget=0, overrides=None, ok=True, toggles=None):
+        def replay_patch(name, mode, groups, live=False, budget=0, overrides=None, ok=True, toggles=None,
+                         stream=False):
             patch = {"directory": str(patches), "catalogue_key": key,
                      "mode": mode, "groups": groups, "live": live}
             if mode == "hybrid-jit":
@@ -2276,13 +2277,26 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
             dest = root / name
             args = list(command)
             args[12], args[14] = dest, budget
+            if stream:
+                args[1] = "run-disc-session-stream"
             process = subprocess.run([str(x) for x in args], capture_output=True,
                                      encoding="utf-8", errors="replace", timeout=180)
             if not ok:
                 assert process.returncode != 0 and not (dest / "runner.log").exists(), process
                 return
-            assert process.returncode == 0, process
-            session = json.loads(process.stdout)["session"]
+            if stream:
+                assert process.returncode == 3, process
+                session = json.loads((dest / "session.json").read_text())
+                startup = process.stdout.split("Native backend: Executing guest", 1)[0]
+                assert "Native backend: Executing guest" in process.stdout, process.stdout
+                assert startup.count("Generation validation receipt (") == 2
+                assert startup.count("Generation validation shared IR and source fingerprints (") == 1
+                assert startup.count("Generation validation reuse verified source inventory (") == 1
+                assert startup.count("Generation validation native object inventory and link plan (") == 2
+                assert startup.count("Generation validation closing source and library verification (") == 2
+            else:
+                assert process.returncode == 0, process
+                session = json.loads(process.stdout)["session"]
             report = json.loads((dest / "runner-report.json").read_text())
             assert session["exit_code"] == 3 and not session["timed_out"], (session, report)
             assert report["gs_fields_started"] >= 2, report
@@ -2309,7 +2323,8 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert [ack["mask"] for ack in hybrid["live_groups"]["acknowledgements"]] == [3]
         assert (root / "replay-hybrid/live/native-groups.txt").is_file()
         assert hybrid["runner_environment"]["PS2_EE_JIT_LIBRARY"] == str(bridge)
-        hybrid_warm, state = replay_patch("replay-hybrid-warm", "hybrid-jit", ["ram", "code"], live=True)
+        hybrid_warm, state = replay_patch("replay-hybrid-warm", "hybrid-jit", ["ram", "code"],
+                                          live=True, stream=True)
         assert state["gpr_lo"][16] == 3 and state["gpr_lo"][3] == 0x12345678
         assert hybrid_warm["patch_stage_cache"] == {"key": hybrid["patch_stage_cache"]["key"], "hit": True}
         assert hybrid_warm["orc_object_cache"] == hybrid["orc_object_cache"]

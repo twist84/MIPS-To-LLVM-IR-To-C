@@ -570,3 +570,23 @@ corruption. No NTFS V3 changes. CI pending; no measured retail speedup yet.
 Changed emitter requires one explicit profile-5 recovery after CI passes
 if doing a local timing smoke. Native default switch/merge still require
 explicit approval.
+
+### Post-patch validation consolidation
+
+The warm Full replay admission consolidation at 10b64bf passed both
+standalone builds, both LLVM builds and all four Linux fixture shards
+(47843499945); Windows fixture shards were still running at review.
+The executable-patch path also performed two full baseline source scans
+after patch preparation, without streaming the validation timings. The
+opening runtime source inventory is now reused for the middle link-plan
+comparison under both continuously held runtime locks. All native objects,
+link receipts, compiler/toolchain, metadata/provenance, fresh closing source
+and library bytes, and the rederived original/projected patch plan are
+still checked before executing the guest. The post-patch pass is now visible
+in streaming output. No persisted hash reuse or skipped patch admission.
+The existing warm Hybrid fixture uses streaming replay to assert two startup
+admissions, one opening full source scan, one reuse, two native object scans
+and two closing source/library checks, retaining guest effect and ORC cache
+assertions. Estimated additional saving is one full source scan (~11 s on
+the user's screenshot), not yet measured. Keep standalone, shutdown and
+NTFS policies unchanged. Combined BACKEND CI required before local smoke.

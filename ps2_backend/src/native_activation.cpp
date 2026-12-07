@@ -286,8 +286,8 @@ namespace ps2_backend
                 inventory.get(), inventory ? &receipt.at("inputs") : nullptr);
         };
         phase("receipt");
-        // Warm preparation and stopped-session validation can reuse
-        // an earlier verified source inventory under the same IR lock.
+        // Warm preparation, post-patch and stopped-session validation can
+        // reuse an earlier verified source inventory under the same IR lock.
         // Bind the current metadata/provenance and repeat the complete
         // source scan before returning. No persisted digest shortcut.
         require(!verified_source || (!candidate &&
@@ -4143,8 +4143,14 @@ namespace ps2_backend
                         base, dest / "projected", profile, workers, sparse_patch, overlay_patch, orc_bridge.has_value(),
                         raw_cache.root.empty() ? nullptr : &raw_cache);
                 }
+                // The opening admission authenticated the baseline under
+                // both locks, which are still held. Patch preparation only
+                // writes private projected artifacts. Reuse the opening
+                // source inventory for the link-plan comparison, but keep
+                // full object hashing and fresh closing source verification
+                // after the external tools, before guest execution.
                 require(select_native_generation_locked(elf, metadata, recompiler, source, tools,
-                    compiler, emitter, cache, profile, {}) == selection &&
+                    compiler, emitter, cache, profile, {}, stream_output, nullptr, &session_inputs) == selection &&
                     prepare_code_patch(executable_elf, metadata, *data_patch, tools,
                         overlay_patch || orc_bridge.has_value(), orc_bridge.has_value(),
                         overlay_patch || orc_bridge.has_value()).receipt == patch,
