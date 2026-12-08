@@ -537,6 +537,26 @@ alias projection 268/64/12, 2064 refusals, six usability controls,
 no tolerance or wildcard. No full local guest/reference execution,
 no new hardware evidence or production changes. Next ER4.5c.3 RSQRT.S.
 
+ER4.5c.3 RSQRT.S: six native modules appended (1152 total).
+Complete pinned signed-digit IR a50c0507889cdf838420d914a1c6a9cd222dcb9f,
+5843 bytes FNV-1a64 7e0f7e1aaf38779f, reconstructed and checked
+against fetched source. Clang17 O0/O3 wrapper execution agrees
+on all 56 ordered pairs. Independent integer mathematical staged
+root/quotient projection and source-reviewed causes classify 25
+full matches, 11 one-ULP differences (eight selected deterministically),
+20 flag-only differences and zero combined differences. All 24
+exponent-zero divisor result words agree: numerator sign determines
+saturation; reference raises D always, production raises I for zero/zero
+and I+D for nonzero numerator and negative exponent-zero divisor.
+Separate exact production/reference cause ledger. Expected six-layout
+four-FCSR-state execution counts: 520 match, 220 precision, 416 flag
+policy, zero combined; production cause subsets none/D/I/I+D =
+536/80/460/80. 1156 RAM refusals, six usability controls, 1156 native
+executions per level. No new hardware evidence or local complete
+guest/reference execution; isolated helper executes results only,
+not FCSR updates. No production edits or dependency pin changes.
+Next ER4.5d ACC operations, split by primitive and MAC.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---
