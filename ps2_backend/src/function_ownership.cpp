@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/function_ownership.h"
 #include "ps2_backend/inventory.h"
 
@@ -8,13 +9,7 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         t_json summarize(const t_pc_owners& owners)
         {

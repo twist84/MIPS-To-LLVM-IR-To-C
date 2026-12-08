@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/provenance.h"
 
@@ -8,13 +9,7 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         void write_json(const std::filesystem::path& path, const t_json& value)
         {

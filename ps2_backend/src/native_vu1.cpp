@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/native_vu1.h"
 #include "ps2_backend/vu1_capture.h"
 #include "ps2_backend/inventory.h"
@@ -14,13 +15,7 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::string utf8(const std::filesystem::path& path)
         {
