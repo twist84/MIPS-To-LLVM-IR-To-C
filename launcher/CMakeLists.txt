@@ -1,4 +1,5 @@
-add_executable(ps2_launcher main.cpp ui_detail.cpp process_win32.cpp viewport_win32.cpp live_resize_win32.cpp)
+add_executable(ps2_launcher main.cpp ui_detail.cpp process_win32.cpp viewport_win32.cpp live_resize_win32.cpp
+    launcher_lifecycle.cpp launcher_settings.cpp launcher_patch.cpp launcher_direct.cpp launcher_view.cpp launcher_output.cpp)
 target_compile_features(ps2_launcher PRIVATE cxx_std_23)
 target_link_libraries(ps2_launcher PRIVATE raylib ole32 shell32 uuid comctl32)
 set_target_properties(ps2_launcher PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
