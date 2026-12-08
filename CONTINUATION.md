@@ -618,3 +618,48 @@ No parent gitlink change; cumulative BACKEND 375/375 before next batch.
 Next C6.5 MMI lowering; audit its file-local formatting helper before
 moving definitions. Keep independent standalone and integrated
 acceptance distinct.
+
+### C6.5 and C6.6 — MMI, scalar and instruction lowering queue
+
+R5900 PR #15 published HEAD remains 4c95ae501a1fa0891a411e079b740aca7fbff0fc.
+Standalone C6.4 run 48056754489 passed. At user direction, prepare two
+unpublished direct-descendant batches without moving the published refs:
+
+- C6.5 `6207ee31912f68959f424ec28d92d7a600fa2bb0`,
+  tree `1ba37af63b280cccad671fe61783a225dd362a5a`.
+  Move 1,511 lines (including section comment and separators) into
+  module_builder_mmi.cpp. Original emitter byte-identical; share u32hex
+  via source-private inline module_builder_detail.h with unchanged body
+  and call sites. Original builder 6,335 -> 4,816 lines.
+- C6.6 `86ec56c0dca1299a97586b83d95278620164cc34`,
+  tree `be89e38ffb3ee366cdba608c2f77c9d39627a89f`.
+  Move try_specialize_scalar (414 lines including comment/separators)
+  into module_builder_scalar.cpp; move emit_guest_instruction_count and
+  emit_insn (1,976 lines including separators) into
+  module_builder_instruction.cpp. Preserve instruction scope restore,
+  exception gates, guest accounting, SSA and memory helper calls.
+  Keep counted ALU run orchestration and CFG/liveness helpers in builder.
+  Original builder 4,816 -> 2,423 lines. Remote retrieval verified all
+  relocated definitions byte-identical. No public declaration changes.
+
+CMake ee_core and legacy direct compiler manifests include all new TUs.
+Recursive source fingerprints already cover the new cpp/h files.
+No additional dependency. Existing MMI, scalar, control-flow, alignment,
+checked arithmetic, COP1/VU0 and runtime fixtures remain required.
+Parent scalar specialization fixture now additionally compares repeated
+whole-module emission and accepts an optional distinct baseline binary
+for exact cross-revision IR comparison. Retain all existing execution,
+resume, accounting and register assertions; exercise default and existing
+pilot variants under identical environment settings.
+`python tests_r5900/smoke/test_scalar_specialize_ir_runtime.py <candidate_fixture> <baseline_fixture>`.
+No new CI or emitted-IR comparisons executed for either queued candidate.
+Legacy direct compiler route remains unverified.
+
+Parent published HEAD f9c6c97ac640c8010ce9746df8bf2d754d490860 remains
+unchanged; queue companion test/docs commit separately. Both gitlinks
+must remain f1766b9ce3851f1471fb4dfb36668c4c5d3600aa and
+b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c. Require standalone build
+after R5900 publication and actual new-pin parent R5900/C23/BACKEND/GPU
+integration; do not reuse unverified cache or profile evidence.
+Next C6.7: audit CFG and block orchestration boundaries, including
+liveness, helper/observation boundaries and guest entry/resume.
