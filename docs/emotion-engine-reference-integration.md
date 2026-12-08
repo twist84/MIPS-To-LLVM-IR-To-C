@@ -68,11 +68,11 @@ source identity before installing.
 `MIPS_BUILD_EE_REFERENCE_TESTS` defaults OFF. Enable [REFERENCE] explicitly
 in a leading PR/commit tag or manually dispatch; [ALL] deliberately does not
 select it. Both platforms use the existing setup actions and a temporary
-installation; no emulator, LLVM SDK, Python runtime or CPU submodule is
-required by the consumer. A disabled configure checks that no reference
+installation; no emulator, LLVM SDK or Python runtime is required; ER1 adds the
+pinned R5900 submodule for standalone production comparisons. A disabled configure checks that no reference
 package is required. The initial C++23 contract exercises scalar/COP2
 selector access, VU literal handling and signed extraction; it is a package
-smoke test, not production differential parity. Hosted ER0.1 execution pending.
+smoke test, not production differential parity. Hosted ER0.1 passed on both platforms at 20332832 (REFERENCE 48090750367).
 
 ### Local Windows developer command prompt
 
@@ -81,12 +81,13 @@ reference source is available at the sibling path. Verify the revision
 before installation:
 
 ```bat
+git submodule update --init r5900
 git -C ..\EmotionEngine-Reference rev-parse HEAD
 cmake -S ..\EmotionEngine-Reference -B build-reference-install -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_REFERENCE_BUILD_TESTS=OFF -DEE_REFERENCE_BUILD_TOOLS=OFF -DEE_REFERENCE_INSTALL=ON
 cmake --install build-reference-install --prefix "%CD%\build-reference-prefix"
 cmake -S . -B build-reference-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON "-DCMAKE_PREFIX_PATH=%CD%\build-reference-prefix"
 cmake --build build-reference-consumer --parallel 2
-ctest --test-dir build-reference-consumer --verbose --output-on-failure --no-tests=error -R "^ee_reference_contract$"
+ctest --test-dir build-reference-consumer --verbose --output-on-failure --no-tests=error -R "^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter)$"
 ```
 
 Require the first command to match revision.txt; do not silently switch a
@@ -253,3 +254,29 @@ two-pair E termination wraps correctly. This checks admission and
 IR metadata, not execution of the emitted LLVM IR, VU1 interpreter
 parity, or native performance. Add fifth test to REFERENCE. No production
 source or pin changes. Candidate not compiled or executed.
+
+## ER1.4a — Accepted VU0 evidence and scoped regression gates
+
+At 77755aad, [REFERENCE 48098675321](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48098675321)
+passed four actual CTests per platform; the Windows C4324 correction
+is validated. The VU decoder TSVs are byte-identical (969758 bytes,
+SHA-256 1382e507ee40b4c1e851c428d3305e1cda52d779c90bf7fafd270d58939f0f4e).
+Per platform: 21115 VU words (9035 name agreements and 12080 both
+unknown), zero raw-field and identity mismatches; 8852/8852 actual
+VU0 fetch/literal/branch cases passed. All 17 workflow conclusions
+successful, including baseline build, three fast CTest shards and
+integration; optional selector-only workflows are not additional tests.
+The 67600-row EE inventories at a2808cd5 were independently rechecked
+against the recorded disposition and matching SHA-256.
+
+Promote the reviewed sample observations to regression gates. EE fails
+on unreviewed name differences, conflicting or reference-absent
+projected coordinates, unreviewed missing projections, or unknown
+reference words newly marked production-valid. Preserve the explicit
+macro coordinate and unsupported contextual dispositions and raw TSVs.
+VU fails on any new identity/recognition disagreement in the current
+sample. A failing gate requires evidence review rather than an automatic
+production change; it is not an architectural legality oracle. No fixed
+coverage-count threshold or timing claim. VU1 admission and these new
+gates require separate hosted acceptance. ER2 follows with ELF bounds,
+strides and relocation fixtures; production changes remain separate PRs.

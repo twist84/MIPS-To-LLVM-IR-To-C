@@ -177,6 +177,7 @@ int main(int argc, char** argv)
     std::size_t field_mismatches = 0;
     std::size_t target_mismatches = 0;
     std::size_t name_differences = 0;
+    std::size_t undisposed_observations = 0;
     std::map<std::string_view, std::size_t> name_counts;
     std::map<std::string_view, std::size_t> selector_counts;
     std::map<std::string_view, std::size_t> support_counts;
@@ -256,6 +257,23 @@ int main(int argc, char** argv)
                 }
             }
             ++support_counts[support_observation];
+            // Pinned sample regression, not an architectural legality rule.
+            // Previously reviewed differences remain visible in the TSV.
+            const bool reviewed_name = name_observation != "unresolved_name_difference" ||
+                (actual.mnemonic == "vu0_macro" &&
+                 selector_observation == "selector_coordinates_agree") ||
+                (actual.mnemonic == "cop0_transfer" &&
+                 expected.status == reference::e_selector_status::outside_observed_support &&
+                 actual_status == "unsupported");
+            const bool reviewed_projection =
+                selector_observation != "selector_coordinates_differ" &&
+                selector_observation != "production_selector_without_reference" &&
+                (selector_observation != "reference_selector_not_projected" ||
+                 (expected.status == reference::e_selector_status::outside_observed_support &&
+                  actual.valid == ee::e_ee_valid::INVALID));
+            const bool reviewed_unknown = expected.instruction != nullptr ||
+                actual.valid != ee::e_ee_valid::VALID;
+            undisposed_observations += reviewed_name && reviewed_projection && reviewed_unknown ? 0u : 1u;
             const bool fields = fields_equal(actual, pc, word);
             const bool targets = targets_equal(expected, actual, pc, word);
             ++counts[{expected_status, actual_status}];
@@ -298,10 +316,12 @@ int main(int argc, char** argv)
     }
     std::cout << "Mnemonic differences (including grouped names): " << name_differences
               << "\nRaw field mismatches: " << field_mismatches
-              << "\nDirect target mismatches: " << target_mismatches << '\n';
-    // Status/name differences are inventory evidence, not automatic defects.
-    // Raw extraction and the scoped direct target invariant are hard checks.
+              << "\nDirect target mismatches: " << target_mismatches
+              << "\nUndisposed regression observations: " << undisposed_observations << '\n';
+    // New discrepancies in the pinned sample require explicit review.
+    // A review failure does not establish a hardware or execution defect.
     const bool passed = report.good() && leaves != 0 && !words.empty() &&
-                        field_mismatches == 0 && target_mismatches == 0;
+                        field_mismatches == 0 && target_mismatches == 0 &&
+                        undisposed_observations == 0;
     return passed ? 0 : 1;
 }

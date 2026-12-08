@@ -8,7 +8,13 @@ C7/C8 deferred by owner. Current branch feature/emotion-engine-reference-integra
 ER0.1 optional installed-package contract and explicit [REFERENCE] gate,
 reference pin `0a19662eda9a8c9a55a13492f6d331290ee9f537`. No runtime or submodule changes,
 no licence selection or vendoring. Verify exact live HEAD and actual CI
-outcomes before advancing; next ER1.1 decoder baseline inventory.
+outcomes before advancing. ER1.1–ER1.3b evidence accepted on both platforms;
+REFERENCE 48098675321 verified Windows correction and 4/4 CTests per platform.
+ER1.3c VU1 lifter admission published at `01cb332006dff3b1610afec3d6f9289717155fa1`;
+ER1.4a scoped decoder regression gates prepared as its descendant.
+Verify current live HEAD and PR queue checkpoint before any publication;
+ER1.3c and ER1.4a require their own hosted results. Next ER2 ELF/relocation
+comparison after ER1 acceptance. No production or dependency pin changes.
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

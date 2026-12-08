@@ -281,7 +281,12 @@ bool compare_domain(std::ostream& report, bool upper)
     {
         std::cout << key << ": " << count << '\n';
     }
-    return !words.empty() && field_mismatches == 0;
+    // The accepted pinned sample has only name agreement or both unknown.
+    // Newly observed disagreements require review, not automatic repair.
+    const auto disagreements = counts["name_difference"] +
+                               counts["reference_only"] + counts["production_only"];
+    std::cout << "VU decoder regression observations=" << disagreements << '\n';
+    return !words.empty() && field_mismatches == 0 && disagreements == 0;
 }
 
 // This tests the actual private little-endian word reader. Pair literal
