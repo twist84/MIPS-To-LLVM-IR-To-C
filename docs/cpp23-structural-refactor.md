@@ -453,3 +453,54 @@ exception messages and check ordering; unchecked callers remain unchecked
 at the conversion boundary. Byte-iteration decoders remain unchanged
 pending independent review. No path normalization or admission changes.
 Combined BACKEND validation required.
+
+C2.3a–b collectively accepted at `446fb7fc35d880cfde5849298da09cd016fd9026`:
+[BACKEND 48024816597](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48024816597),
+15/15 actual jobs passed, including all Windows/Linux fixture shards.
+No separate intermediate acceptance is claimed.
+
+## C2.3c–e — Complete bounded path conversion consolidation
+
+Share one remaining checked decoder and exact native encoder. Reuse the
+existing unsigned-byte loop to construct char8_t objects rather than reading
+char storage through char8_t pointers. Session and provenance byte loops
+delegate to this implementation; provenance continues to check its inputs
+in the original order. Nine iterator-based encoders delegate to the existing
+native/generic helpers: C++23 integral conversion preserves the byte
+representation on supported hosts. Preserve caller-specific validation,
+separator spelling, and existing filesystem conversion exceptions. Leave
+direct char8_t processing, non-owning views and CLI-specific parsing alone.
+
+## C2.4a–b — ASCII trimming and private utility fixtures
+
+Four equivalent trim bodies share exactly the six ASCII whitespace
+characters. Preserve PNACH Unicode trimming, extended SYSTEM.CNF whitespace
+and one-sided timing trimming. The independent C++23 CTest fixture checks
+Unicode, embedded zero, non-terminated views, separator spelling and ASCII
+boundaries. The initial fixture at b1f8960d passed standalone GCC 14 and
+Clang 17 Linux builds/runs with -O2, warnings-as-errors and both signed
+and unsigned char. Source blobs matched the remote commit. This does not
+establish full backend or Windows acceptance.
+
+## C2.5a — Equivalent filesystem predicates
+
+Four lexical containment implementations and five presence/absence check
+sites share private helpers. Preserve short-circuit ordering and exact
+caller arguments. Lexical containment is not a filesystem security proof.
+The ordinary presence predicate includes dangling symlinks; stricter
+inventory reparse-point, ordinary file, and canonical-directory admission
+are intentionally unchanged. Extend the utility fixture with lexical
+equality, descendant, ancestor, sibling-prefix and mixed-path boundaries.
+
+## C2.6a — Equivalent JSON receipt writers
+
+Five existing wrappers delegate to one indented JSON writer. Keep binary
+stream mode, indentation, final newline, explicit close and original error
+messages. Freshness checks remain at their original sites; transaction,
+locking and publication order are unchanged. Inline transactional writers
+remain separate for lifetime review.
+
+The combined C2.3c–e/C2.4a–b/C2.5a/C2.6a batch requires BACKEND validation.
+No public API, guest semantics, new dependencies or submodule changes.
+Membership audit found the existing session membership helper already
+shared, and ordinary container searches need no generic wrapper.

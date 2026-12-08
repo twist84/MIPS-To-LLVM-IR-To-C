@@ -78,9 +78,23 @@ C2.1/C2.2a–b collectively accepted at `4960ee13dd7f5b1a43f0d05d40b0a12afa99640
 C2.3a shares ten exact UTF-8 decoding sites in backend implementation files
 and private headers; C2.3b shares the three equivalent CLI conversion sites.
 Caller-specific empty/NUL rejection, diagnostics and validation order remain.
-Combined C2.3a–b requires fresh BACKEND validation.
-Next: independently review byte-iteration decoders/encoders, equivalent ASCII
-trim and membership, and other private utilities without changing admission.
+C2.3a–b collectively accepted at `446fb7fc35d880cfde5849298da09cd016fd9026`:
+[BACKEND 48024816597](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48024816597),
+15/15 actual jobs passed; no individual intermediate acceptance claimed.
+C2.3c (91eb5c29): two remaining exact path conversion sites.
+C2.4a (4ff802a9): four equivalent ASCII trimming bodies.
+C2.3d (15ed1f61): consolidate byte-wise decoding without typed aliasing.
+C2.3e (d9bf325a): nine iterator-based path encoders.
+C2.4b (b1f8960d): focused UTF-8 and trim regression fixture.
+C2.5a (f8a56a20): equivalent lexical containment and presence predicates.
+C2.6a (431e55d4): five identical indented JSON receipt writers.
+The private utility test also covers lexical boundaries and ordinary presence.
+Combined new batch requires fresh BACKEND validation. The initial utility
+fixture at b1f8960d passed isolated C++23 GCC 14 and Clang 17 builds/runs
+with signed and unsigned char, -O2 and warnings-as-errors; this is not full CI.
+Next: review remaining receipt and digest helpers, private argument lists
+and C2 exit criteria. Keep stricter inventory/reparse and canonical admission
+separate; do not wrap standard membership searches merely to reduce duplication.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

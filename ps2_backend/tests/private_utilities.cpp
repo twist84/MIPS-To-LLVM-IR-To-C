@@ -1,3 +1,4 @@
+#include "../src/backend_filesystem_detail.h"
 #include "../src/backend_path_detail.h"
 #include "../src/backend_text_detail.h"
 
@@ -51,6 +52,19 @@ namespace
         require(path_from_utf8({}).empty(), "default empty view changed path decoding");
     }
 
+    void test_filesystem()
+    {
+        using namespace ps2_backend::backend_detail;
+        const std::filesystem::path parent = "folder/cache";
+        require(lexical_path_contains(parent, parent), "lexical equality refused");
+        require(lexical_path_contains(parent, parent / "nested/file.ll"), "lexical descendant refused");
+        require(!lexical_path_contains(parent, "folder/cache-other/file.ll"), "sibling prefix admitted");
+        require(!lexical_path_contains(parent, "folder"), "lexical ancestor admitted");
+        require(!lexical_path_contains(parent, std::filesystem::current_path()),
+            "absolute and relative paths conflated");
+        require(path_exists_or_symlink(std::filesystem::current_path()), "existing directory refused");
+    }
+
     void test_trim()
     {
         using ps2_backend::backend_detail::trim_ascii;
@@ -75,6 +89,7 @@ int main()
     {
         test_paths();
         test_trim();
+        test_filesystem();
         std::cout << "private backend utility checks passed\n";
         return 0;
     }
