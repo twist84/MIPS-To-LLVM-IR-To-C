@@ -42,12 +42,19 @@ C1.9e–j collectively accepted at 859d367d135ac84444732b47e8a6fdc8e7f068ef:
 15/15 actual jobs passed; no separate intermediate acceptance claimed.
 C1.9k separates authenticated patch-session preparation and combined RAM validation.
 C1.9l separates scheduled/live patch control preparation and acknowledgement collection.
+C1.9k–l collectively accepted at `2241684f13a2d29db349496af5f7ef6d6244e28c`:
+[BACKEND 48018175878](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48018175878),
+15/15 actual jobs passed, including every Windows and Linux fixture shard.
+No separate intermediate acceptance is claimed.
+
 C1.10a separates Direct diagnostic output publication into direct_outputs.cpp.
 C1.10b separates the immutable Direct option catalogue.
 C1.11a separates historical IR backup inventory and staging.
 C1.11b separates matched module and generation inventory verification.
 C1.11c separates incremental proof storage and batch verification.
-Validate C1.9k–l before advancing C1.10a–b/C1.11a–c; next review Direct planning and file-guard responsibilities.
+C1.10c moves Direct argument encoding/defaults/settings adaptation into direct_options.cpp.
+C1.10a–c/C1.11a–c form a combined implementation batch requiring fresh BACKEND validation.
+Next: review Direct planning and file-guard responsibilities, then finish C1 and review C2 priorities.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

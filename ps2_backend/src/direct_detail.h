@@ -21,6 +21,11 @@ namespace ps2_backend::direct_detail
 
     std::span<const s_direct_option> options_for(std::string_view tool);
 
+    std::vector<std::string> lines(std::string_view text);
+    std::string packed_field(std::string_view text);
+    void validate_argument(std::string_view text);
+    std::string transport(std::span<const std::string> arguments);
+
     inline std::string path_text(std::filesystem::path path)
     {
         const auto value = path.make_preferred().u8string();

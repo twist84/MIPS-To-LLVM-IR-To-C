@@ -257,6 +257,11 @@ acknowledgements. Keep callback registration and process lifetime in the
 supervisor; retain existing plan bytes, atomic writes, sequence checks,
 mask checks, runner arguments, order and receipt fields. BACKEND required.
 
+C1.9k–l collectively accepted at `2241684f13a2d29db349496af5f7ef6d6244e28c`:
+[BACKEND 48018175878](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48018175878),
+15/15 actual jobs passed, including every Windows and Linux fixture shard.
+No separate intermediate acceptance is claimed.
+
 ## C1.10a — Separate Direct diagnostic output publication
 
 Move the existing output identity checks, reserved diagnostic policy and
@@ -303,3 +308,12 @@ NTFS journal observation in inventory.cpp. Share filesystem checks via the
 private inventory detail interface. No proof identity, checkpoint policy,
 worker count, exception behaviour, trust or publication change. BACKEND
 validation required on Windows and Linux.
+
+## C1.10c — Separate Direct argument encoding and settings adaptation
+
+Keep option catalogue, defaults, legacy settings adaptation, help and
+argument transport together in direct_options.cpp. Direct execution and
+planning call the same private UTF-8 line splitting, packed-field, control
+validation and transport functions. Preserve Unicode whitespace handling,
+argument byte order, limits, all help text and legacy migration semantics.
+This is a responsibility split, not an argument protocol redesign. BACKEND required.

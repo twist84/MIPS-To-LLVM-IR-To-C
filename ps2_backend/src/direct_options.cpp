@@ -1,4 +1,11 @@
 #include "direct_detail.h"
+#include "ps2_backend/disc.h"
+#include "ps2_backend/layout.h"
+#include "ps2_backend/session.h"
+
+#include <algorithm>
+#include <iterator>
+#include <thread>
 
 #include <stdexcept>
 
@@ -299,5 +306,358 @@ namespace ps2_backend::direct_detail
             return runner_options;
         }
         throw std::runtime_error("unknown Direct tool");
+    }
+
+    // Match Python str.splitlines for UTF-8 preferences, retaining literal
+    // argument whitespace. Other control bytes are rejected on transport.
+    static std::size_t line_break(std::string_view text)
+    {
+        if (text.starts_with("\r\n"))
+        {
+            return 2;
+        }
+        if (!text.empty() && std::string_view("\r\n\v\f\x1c\x1d\x1e").find(text.front()) != text.npos)
+        {
+            return 1;
+        }
+        if (text.starts_with("\xc2\x85"))
+        {
+            return 2;
+        }
+        if (text.starts_with("\xe2\x80\xa8") || text.starts_with("\xe2\x80\xa9"))
+        {
+            return 3;
+        }
+        return 0;
+    }
+
+    static bool blank(std::string_view text)
+    {
+        while (!text.empty())
+        {
+            const auto ch = static_cast<unsigned char>(text.front());
+            if ((ch >= 9 && ch <= 13) || (ch >= 28 && ch <= 32))
+            {
+                text.remove_prefix(1);
+            }
+            else if (text.starts_with("\xc2\x85") || text.starts_with("\xc2\xa0"))
+            {
+                text.remove_prefix(2);
+            }
+            else if (text.starts_with("\xe1\x9a\x80") || text.starts_with("\xe2\x80\xa8") ||
+                     text.starts_with("\xe2\x80\xa9") || text.starts_with("\xe2\x80\xaf") ||
+                     text.starts_with("\xe2\x81\x9f") || text.starts_with("\xe3\x80\x80") ||
+                     (text.size() >= 3 && text.starts_with("\xe2\x80") &&
+                      static_cast<unsigned char>(text[2]) >= 0x80 &&
+                      static_cast<unsigned char>(text[2]) <= 0x8a))
+            {
+                text.remove_prefix(3);
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::vector<std::string> lines(std::string_view text)
+    {
+        std::vector<std::string> result;
+        std::size_t start = 0;
+        for (std::size_t i = 0; i < text.size();)
+        {
+            const auto length = line_break(text.substr(i));
+            if (length != 0)
+            {
+                const auto item = text.substr(start, i - start);
+                if (!blank(item))
+                {
+                    result.emplace_back(item);
+                }
+                i += length;
+                start = i;
+            }
+            else
+            {
+                ++i;
+            }
+        }
+        if (!blank(text.substr(start)))
+        {
+            result.emplace_back(text.substr(start));
+        }
+        return result;
+    }
+
+    std::string packed_field(std::string_view text)
+    {
+        return std::to_string(text.size()) + ":" + std::string(text);
+    }
+
+    void validate_argument(std::string_view text)
+    {
+        if (std::any_of(text.begin(), text.end(),
+            [](unsigned char ch) { return ch < 32 || ch == 127; }))
+        {
+            throw std::runtime_error("Direct arguments must not contain control characters");
+        }
+    }
+
+    std::string transport(std::span<const std::string> arguments)
+    {
+        constexpr char hex[] = "0123456789abcdef";
+        std::string result = "MIPS_DIRECT_ARGV_V1\n";
+        for (const auto& arg : arguments)
+        {
+            validate_argument(arg);
+            for (unsigned char ch : arg)
+            {
+                result.push_back(hex[ch >> 4]);
+                result.push_back(hex[ch & 15]);
+            }
+            result.push_back('\n');
+        }
+        return result + "END\n";
+    }
+
+    static t_json defaults_for(const std::filesystem::path& workspace,
+                        const std::filesystem::path& raw_disc, std::string_view tool)
+    {
+        options_for(tool);
+        const auto disc = expand_current_user_path(path_text(raw_disc));
+        auto work = std::filesystem::path("generated") / "<ELF_ID>" / "ee";
+        auto session = std::filesystem::path("runtime") / "<ELF_ID>";
+        std::filesystem::path elf;
+        try
+        {
+            elf = resolve_boot_elf(workspace / disc);
+            const auto layout = inspect_game_layout(workspace, elf);
+            work = layout.ee;
+            session = layout.runtime;
+        }
+        catch (const std::exception&)
+        {
+            // Preserve legacy placeholder defaults when no title is available.
+        }
+        t_json values{
+            {"--disc-folder", path_text(disc.empty() ? std::filesystem::path(".") : disc)},
+            {"--report", path_text(session / "first-boot.json")},
+            {"--gs-snapshot", path_text(session / "gs-display.ppm")},
+            {"--gs-upload-snapshot", path_text(session / "gs-upload.ppm")},
+            {"--gs-webgpu-snapshot", path_text(session / "gs-webgpu.ppm")},
+            {"--gs-webgpu-window", true}, {"--max-dispatches", "6000000"},
+            {"--loop-budget", "1000000"}, {"--loop-yield-resumes", "16"},
+            {"--sif-poll-limit", "2048"}, {"--hle-startup", true}, {"--kseg-ram", true}};
+        if (!elf.empty())
+        {
+            values["elf"] = path_text(elf);
+        }
+        if (tool == tools[2])
+        {
+            values["library"] = path_text(work / "game-translated.dll");
+            values["--trace"] = true;
+        }
+        else
+        {
+            const auto jobs = std::thread::hardware_concurrency();
+            values.update(t_json{{"--build-dir", "build"}, {"--config", "Release"},
+                {"--work-dir", path_text(work)}, {"--emit-jobs", std::to_string(std::min(32u, jobs ? jobs : 8u))},
+                {"--emit-opt", "0"}, {"--functions", "all"}, {"--timeout-seconds", "600"}});
+            if (tool == tools[0])
+            {
+                values.update(t_json{{"--disc-root", path_text(disc.empty() ? std::filesystem::path(".") : disc)},
+                    {"--expansion-passes", "8"}, {"--expansion-per-pass", "128"}, {"--ll-progress", true}});
+            }
+            else
+            {
+                values.update(t_json{{"--auto-expand", "128"}, {"--trace", true}});
+            }
+        }
+        return values;
+    }
+
+    static std::vector<std::string> arguments_for(std::string_view tool, const t_json& values,
+                                           std::string_view extra)
+    {
+        const auto legacy = lines(extra);
+        std::vector<std::string> args;
+        for (const auto& option : options_for(tool))
+        {
+            const auto& desc = *option.descriptor;
+            const std::string name(desc.name);
+            const auto found = values.find(name);
+            if (desc.kind == "flag")
+            {
+                if (found != values.end() && found->is_boolean() && json_boolean(*found))
+                {
+                    args.push_back(name);
+                }
+                continue;
+            }
+            const auto value = found != values.end() && found->is_string() ?
+                std::string_view(json_text(*found)) : desc.initial;
+            if (blank(value))
+            {
+                if ((desc.kind == "positional" || desc.kind == "required-directory" ||
+                     desc.kind == "required-output") && legacy.empty())
+                {
+                    throw std::runtime_error(name + " is required for Direct tool");
+                }
+                continue;
+            }
+            if (desc.kind == "positional")
+            {
+                args.emplace_back(value);
+            }
+            else if (desc.kind == "repeat")
+            {
+                for (const auto& item : lines(value))
+                {
+                    args.push_back(name + "=" + item);
+                }
+            }
+            else
+            {
+                args.push_back(name + "=" + std::string(value));
+            }
+        }
+        args.insert(args.end(), legacy.begin(), legacy.end());
+        for (const auto& arg : args)
+        {
+            validate_argument(arg);
+        }
+        return args;
+    }
+}
+
+namespace ps2_backend
+{
+    using direct_detail::tools;
+    using direct_detail::options_for;
+    using direct_detail::from_text;
+    using direct_detail::packed_field;
+    using direct_detail::transport;
+    using direct_detail::blank;
+    using direct_detail::defaults_for;
+    using direct_detail::arguments_for;
+
+    std::string direct_preparation_help(std::string_view tool)
+    {
+        if (tool != tools[0] && tool != tools[1])
+        {
+            throw std::runtime_error("unknown native Direct preparation tool");
+        }
+        std::string result = tool == tools[0] ? "Native C++23 Direct Boot session\n" :
+            "Native C++23 Direct Game runner\n";
+        result += "Requires extracted BOOT2, canonical EE work, --functions=all, LLVM SDK and native tools.\n"
+            "Existing-only reuse requires authenticated native cache. Custom driver, entry-only lifts,\n"
+            "PDB, replay-after-expand and live-full-relink are not supported.\n"
+            "Discovery budgets are bounded to 128 new functions per pass.\n\n";
+        for (const auto& option : options_for(tool))
+        {
+            const auto& desc = *option.descriptor;
+            result += std::string(desc.name) + "  " + std::string(desc.help) + "\n";
+        }
+        return result;
+    }
+
+    std::string direct_options_transport(std::string_view tool)
+    {
+        std::vector<std::string> records{"MIPS_DIRECT_OPTIONS_V1"};
+        for (const auto& option : options_for(tool))
+        {
+            const auto& desc = *option.descriptor;
+            records.push_back(packed_field(option.group) + packed_field(desc.name) + packed_field(desc.kind) +
+                packed_field(desc.initial) + packed_field(desc.help) + packed_field(desc.choices));
+        }
+        return transport(records);
+    }
+
+    std::string direct_defaults_transport(const std::filesystem::path& workspace,
+                                          const std::filesystem::path& disc,
+                                          std::string_view tool)
+    {
+        return transport(arguments_for(tool, defaults_for(workspace, disc, tool), ""));
+    }
+
+    void migrate_direct_settings(const t_json& saved, t_options& values,
+                                 const std::filesystem::path& workspace)
+    {
+        const auto selected = saved.find("tool");
+        const auto raw_tools = saved.find("tool_options");
+        const auto extra = saved.find("arguments");
+        for (std::size_t i = 0; i < std::size(tools); ++i)
+        {
+            if (selected != saved.end() && selected->is_string() && json_text(*selected) == tools[i])
+            {
+                values["direct_tool"] = std::to_string(i);
+            }
+        }
+        if ((raw_tools == saved.end() || !raw_tools->is_object() || raw_tools->empty()) &&
+            (extra == saved.end() || !extra->is_string()))
+        {
+            return;
+        }
+        try
+        {
+            const auto disc = from_text(values.contains("disc") ? values.at("disc") : "PS2_GAME");
+            for (std::size_t i = 0; i < std::size(tools); ++i)
+            {
+                const std::string tool(tools[i]);
+                t_json raw;
+                if (raw_tools != saved.end() && raw_tools->is_object() && raw_tools->contains(tool))
+                {
+                    raw = raw_tools->at(tool);
+                }
+                auto options = defaults_for(workspace, disc, tool);
+                if (!raw.is_object())
+                {
+                    if (selected == saved.end() || !selected->is_string() || json_text(*selected) != tool ||
+                        extra == saved.end() || !extra->is_string() || blank(json_text(*extra)))
+                    {
+                        continue;
+                    }
+                    raw = t_json::object();
+                    raw["extra"] = *extra;
+                    // Old literal argv includes its own positional arguments.
+                    for (const auto& option : options_for(tool))
+                    {
+                        const auto& desc = *option.descriptor;
+                        raw[std::string(desc.name)] = desc.kind == "flag" ? t_json(false) : t_json("");
+                    }
+                }
+                for (const auto& option : options_for(tool))
+                {
+                    const auto& desc = *option.descriptor;
+                    const std::string name(desc.name);
+                    const auto found = raw.find(name);
+                    if (found != raw.end() && (desc.kind == "flag" ? found->is_boolean() : found->is_string()))
+                    {
+                        options[name] = *found;
+                    }
+                }
+                const auto additional = raw.find("extra");
+                const auto args = arguments_for(tool, options,
+                    additional != raw.end() && additional->is_string() ? json_text(*additional) : "");
+                std::string packed;
+                for (const auto& arg : args)
+                {
+                    packed += packed_field(arg);
+                }
+                if (args.size() <= 256 && packed.size() <= 8192)
+                {
+                    values["direct_argv_" + std::to_string(i)] = packed;
+                }
+                else
+                {
+                    throw std::runtime_error("Direct settings exceed transport limits");
+                }
+            }
+        }
+        catch (const std::exception&)
+        {
+            values["migration_note"] = "Some saved Direct arguments could not be migrated.";
+        }
     }
 }
