@@ -215,6 +215,16 @@ regeneration and integrated candidate regression pending. No pins
 or production code changed. Next ER4.3b.2 halfword accumulators,
 then bank transfers/permutations and division policies.
 
+ER4.3b.2 adds 60 canonical halfword multiply/MAC encodings, 830
+integrated modules. Local isolated native O0/O3 and callback-only
+passed 76860 cases each (61440 directed, 15360 random, 60 dirty zero).
+Separate 15 historical vector comparisons per native level passed;
+PHMADH/PHMSBH upper words are a scoped implementation policy, not
+hardware guarantees. Reference/callback refuse with state preserved.
+Earlier emission order retained; full integrated CMake and prior IR
+regeneration pending. Production objects reused, no pin or production
+changes. Next ER4.3b.3 packed bank transfers and layouts, then division.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

@@ -1656,3 +1656,35 @@ prior IR byte-regeneration and full integrated regression pending.
 Local production object identities inherited from ER4.3a; transitive
 headers not independently reverified. No pin or production changes.
 Next ER4.3b.2 packed halfword multiplication and accumulation.
+
+## ER4.3b.2 — Packed halfword multiplication and accumulation
+
+Cover PMADDH, PMSUBH, PMULTH, PHMADH and PHMSBH: 60 additional
+canonical words using all 12 existing layouts. The source-inspected
+reference mmi-hilo.json (0aad15bb3150b08b185cf7781a042bf846b76d69)
+describes eight signed halfword products, eight independently wrapping
+32-bit accumulator words ordered LO0, HI0, LO1, HI1, and the four
+even words in rd. For horizontal operations check the low-word sum
+or odd-minus-even difference separately from the deterministic upper
+word policy (odd product or complement); the upper words are not
+architecturally guaranteed for unmeasured operands. Check full GPR
+state, banks, SA, aliases, zero suppression and dispatch boundaries.
+The executable integer candidate and callback refuse these selectors;
+assert zero retirement and preserved state, not execution parity.
+
+Local GCC14.2 C++23 strict isolated emitter and harness built using
+previous production objects. Clang17 compiled all 60 unmodified IR
+modules at O0/O3; callback-only and both native levels passed 61440
+directed, 15360 randomized and 60 dirty-zero cases each (76860 total).
+Separately replayed 15 historical hardware records per native level
+(rows 10,26,29 per operation from pinned mmi_hardware_vectors.py,
+blob 690c18e054a9b081e87411e534b25c4c9bcf749c); all 30 comparisons
+passed. The initial historical replay link omitted the production
+trace helper, corrected by linking existing production objects.
+No new physical measurements or copied vectors committed. Existing
+production source identity inherited from ER4.3a; transitive headers
+not independently reverified. Integrated fixture grows to 830 modules;
+prior emission order retained but full regeneration and integrated
+CMake regression pending. No production changes or pin movement.
+Next ER4.3b.3 packed bank transfers and PMFHL/PMTHL layouts, then
+division separately.
