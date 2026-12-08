@@ -1054,3 +1054,50 @@ hashes. The new optional REFERENCE tests require hosted acceptance.
 Next review frame/leaf residual decoded membership, then cross-build
 evidence and ER3 acceptance; keep the layout discrepancy explicit.
 No private addresses, raw inventories or binaries committed.
+
+## ER3.5c.1 — Decoded membership of frame, leaf and tail-stub residuals
+
+At 1026ce76, all 17 workflows succeeded; REFERENCE 48143424335
+executed eight native CTests and 13 direct-call contracts on each
+platform (Linux 147751004760, Windows 147751004691); recompiler
+integration and R5900 baseline build/three fast shards succeeded.
+ER3.5b hosted validation accepted.
+
+Extend the existing audit-first direct-call review CLI with
+`--residual-membership`. Reuse the unchanged decoded-prefix reader,
+exact provenance membership and full production audit precondition.
+Partition retained reference-only frame/leaf/tail records by exact
+presence mask, pointer corroboration, decoded membership, immediately
+adjacent decoded words, and the existing bounded flow outcome.
+Overlapping evidence masks count each address once. The aggregate
+parser checks each cell partition and the global total, never emits
+private addresses. Membership does not establish ownership, source
+validity, independent entry requirements or runtime reachability.
+The cache prefix does not provide actual function ownership; no
+ownership inference is attempted. Existing direct-call mode is unchanged.
+Synthetic frame, leaf, tail and mixed-pointer fixtures cover decoded/
+absent/adjacent/isolated and production-entry exclusion, wrapper and
+malformed aggregate refusal. The new native membership/flow headers
+were locally compiled using GCC 14.2 with C++23 and warnings-as-errors;
+plain and mixed-pointer synthetic audits passed with all 13 transitive
+reference header blobs matching the exact pin. Full integrated wrapper
+and hosted contracts, and actual four-build membership review, remain
+to be executed before acceptance.
+
+## ER3.5c.4 — Source-derived cache size disposition
+
+The apparent USA size discrepancy is resolved. In the exact pinned
+R5900 `src/ee/ee_recomp.cpp` (blob 2c39604768247ff1606f0d20d1244cd04055d33e)
+and `include/ee/function_analyzer.h` (blob 2e20f860484fbf8defb559377b1b19c87b5382d9),
+both read and write serialize each field using sizeof its actual type.
+The seven fields are six uint32_t fields (caller, PC, register, known,
+target, aligned) and one uint64_t source value, not seven uint32_t fields.
+Each site occupies 32 bytes, not 28. The complete size on the qualified
+little-endian hosts is 36 + 8*instruction_count + 4*(entry_count +
+jalr_target_count + jalr_only_count) + 32*site_count. For 6734 sites
+the correction is 26936 bytes: 7138856 + 26936 = 7165792, exactly the
+observed size. Both source blobs independently matched the earlier
+downloaded production artifact. This explains the accounting discrepancy
+without a format change, defect claim or pin update. Prior full-audit
+acceptance and truncation/extension refusals remain required; this
+source accounting does not replace the validator.

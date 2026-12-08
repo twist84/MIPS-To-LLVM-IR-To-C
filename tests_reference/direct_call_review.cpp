@@ -1,4 +1,5 @@
 #include "discovery_reconciliation.h"
+#include "decoded_residual_membership.h"
 #include <limits>
 #include <string>
 
@@ -64,7 +65,8 @@ std::optional<s_snapshot> read_snapshot(std::span<const std::uint8_t> bytes, std
 
 int main(int argc, char** argv)
 {
-    if (argc != 4)
+    const bool membership = argc == 5 && std::string_view(argv[4]) == "--residual-membership";
+    if (argc != 4 && !membership)
     {
         return 1;
     }
@@ -93,8 +95,21 @@ int main(int argc, char** argv)
         }
     }
     const auto audit = ref::audit_entry_candidates(*file, {}, ref::e_pointer_scan_policy::include_mixed_wax);
+    if (!audit)
+    {
+        return 1;
+    }
+    if (membership)
+    {
+        for (const auto& [key, value] : decoded_residual::review(*file, *audit,
+            snapshot->instructions, snapshot->entries))
+        {
+            std::cout << key << '=' << value << '\n';
+        }
+        return 0;
+    }
     const auto seeds = ref::discover_entries(*file, true);
-    if (!audit || !seeds)
+    if (!seeds)
     {
         return 1;
     }

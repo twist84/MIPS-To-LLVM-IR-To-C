@@ -86,12 +86,21 @@ all 17 workflows). ER3.5b four private cold reruns matched 616/616
 canonical fields; 74 call targets all already decoded, 506 raw JAL
 source observations all absent and neither adjacent word decoded.
 Added optional aggregate-only prefix reviewer and audit-first wrapper,
-13 local synthetic contracts passed; new hosted validation pending.
-An apparent USA artifact trailing JALR-site layout/size inconsistency
-remains unresolved despite full production audit accepting original
-and rejecting one-byte truncation/extension; prefix only reviewed.
-Next frame/leaf residual decoded membership and cross-build review;
-ER3 acceptance before ER4. No ownership changes.
+13 local synthetic contracts passed; 1026ce76 now passed all 17
+workflows, including both actual REFERENCE consumers and baseline/
+integration. ER3.5c.1 extends the existing audit-first tool with exact
+frame/leaf/tail evidence masks, pointer corroboration, decoded and
+adjacent membership and bounded flow partitions. New native headers
+compiled locally against 13/13 verified pinned reference header blobs;
+plain and mixed synthetic cases passed. Integrated wrapper/hosted tests
+and actual four-build membership review remain outstanding.
+ER3.5c.4 cache layout resolved by exact pinned source: m_source_value
+is uint64_t; each site occupies 32 not 28 bytes. 6734*4 = 26936;
+7138856+26936=7165792 exactly matches observed size. Both relevant
+R5900 source blobs match the downloaded production artifact. No format
+or pin changes. Next actual ER3.5c.1 review, pointer-only and
+production-only residuals, ER3.6 cross-build evidence, then ER4.
+No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

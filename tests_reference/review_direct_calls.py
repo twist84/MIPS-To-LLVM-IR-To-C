@@ -1,4 +1,4 @@
-"""Read-only local caller review using the actual production cache-validating audit."""
+"""Read-only residual review using the actual production cache-validating audit."""
 import argparse
 import json
 from pathlib import Path
@@ -13,15 +13,20 @@ KEYS = ('targets', 'site_observations', 'site_decoded_same_word', 'site_decoded_
         'target_has_decoded_source', 'target_no_decoded_source')
 
 
-def read_counts(data):
+def parse_counts(data, keys):
     counts = {}
     for line in data.decode('ascii').splitlines():
         match = re.fullmatch(r'([a-z_]+)=([0-9]{1,7})', line)
-        if not match or match[1] not in KEYS or match[1] in counts or int(match[2]) > 4_000_000:
+        if not match or match[1] not in keys or match[1] in counts or int(match[2]) > 4_000_000:
             raise ValueError('Invalid call review field')
         counts[match[1]] = int(match[2])
     if 'targets' not in counts:
         raise ValueError('Missing call review total')
+    return counts
+
+
+def read_counts(data):
+    counts = parse_counts(data, KEYS)
     result = {key: counts.get(key, 0) for key in KEYS}
     if (result['site_observations'] != sum(result[key] for key in KEYS[2:6])
             or result['targets'] != result['target_decoded'] + result['target_not_decoded']
@@ -32,7 +37,29 @@ def read_counts(data):
     return result
 
 
-def review(elf, cache, audit, reviewer):
+GROUPS = tuple(f'{mask}_{pointer}' for mask in
+               ('frame', 'leaf', 'tail', 'frame_leaf', 'frame_tail', 'leaf_tail', 'frame_leaf_tail')
+               for pointer in ('plain', 'pointer'))
+MEMBERSHIPS = ('decoded_adjacent', 'decoded_isolated', 'absent_adjacent', 'absent_isolated')
+FLOWS = ('return_candidate', 'incomplete_flow', 'node_limit', 'unresolved_transfer', 'no_return')
+MEMBERSHIP_KEYS = ('targets',) + tuple(
+    key for group in GROUPS for key in (f'{group}_total', *(
+        f'{group}_{membership}_{flow}' for membership in MEMBERSHIPS for flow in FLOWS)))
+
+
+def read_membership_counts(data):
+    counts = parse_counts(data, MEMBERSHIP_KEYS)
+    if counts['targets'] != sum(counts.get(f'{group}_total', 0) for group in GROUPS):
+        raise ValueError('Residual membership total mismatch')
+    for group in GROUPS:
+        if counts.get(f'{group}_total', 0) != sum(
+                counts.get(f'{group}_{membership}_{flow}', 0)
+                for membership in MEMBERSHIPS for flow in FLOWS):
+            raise ValueError('Residual membership partition mismatch')
+    return counts
+
+
+def review(elf, cache, audit, reviewer, *, membership=False):
     row = {'elf': elf, 'cache': cache}
     before = rd.identities(row)
     fingerprint = rd.read_cache_fingerprint(cache)
@@ -49,7 +76,9 @@ def review(elf, cache, audit, reviewer):
         if len(data) > rd.MAX_LIST:
             raise ValueError('Provenance export exceeds limit')
         export.write_bytes(data)
-        counts = read_counts(rd.run_tool(reviewer, (elf, cache, export), 'Call review failed'))
+        arguments = (elf, cache, export, '--residual-membership') if membership else (elf, cache, export)
+        parser = read_membership_counts if membership else read_counts
+        counts = parser(rd.run_tool(reviewer, arguments, 'Residual review failed'))
     rd.require_unchanged(row, before)
     return counts
 
@@ -60,11 +89,13 @@ def main():
     parser.add_argument('--cache', type=Path, required=True)
     parser.add_argument('--production-audit', required=True)
     parser.add_argument('--reviewer', required=True)
+    parser.add_argument('--residual-membership', action='store_true')
     args = parser.parse_args()
     try:
-        counts = review(args.elf, args.cache, [args.production_audit], [args.reviewer])
+        counts = review(args.elf, args.cache, [args.production_audit], [args.reviewer],
+                        membership=args.residual_membership)
     except (OSError, ValueError, RecursionError):
-        print('Direct-call review failed', file=sys.stderr)
+        print('Residual review failed', file=sys.stderr)
         return 1
     print(json.dumps(counts, indent=2))
     return 0
