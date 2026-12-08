@@ -1688,3 +1688,38 @@ prior emission order retained but full regeneration and integrated
 CMake regression pending. No production changes or pin movement.
 Next ER4.3b.3 packed bank transfers and PMFHL/PMTHL layouts, then
 division separately.
+
+## ER4.3b.3 — Packed bank transfers and accumulator layouts
+
+ER4.3b.1 accepted at 32a76140: all 17 workflow conclusions passed,
+actual Linux/Windows REFERENCE 48162618440 reproduced 76860 word
+cases per run; baseline 48162618348 and integration 48162618326
+passed. ER4.3b.2 published at f53901b7, qualification pending.
+
+Cover PMFHI/PMFLO, PMTHI/PMTLO, PMFHL.LW/UW/SLW/LH/SH and
+PMTHL.LW. Use 30 canonical words (ten selectors/layouts, three
+register choices r0/r3/r31), including reserved zero fields. Compare
+reference decoder and specified encoding fields. Test full 128-bit
+transfers, independent bank ordering, low/high word extraction,
+signed 64-to-32 saturation and sign extension, eight low-halfword
+or signed 32-to-16 saturated lanes, and PMTHL low-word writes with
+preserved upper words. Mixed edge pairs sweep low/high SLW input
+words; random upper words verify independence. Check all GPR limbs,
+all four banks, SA, zero-register backing controls and dispatch state.
+
+Local GCC14.2 strict C++23 isolated emitter/harness, using previously
+qualified production objects and the actual pinned reference headers;
+Clang17 compiled 30 unmodified generated modules per level. Actual
+callback-only and O0/O3 runs each passed 7680 directed, 7680 random
+and 30 dirty-zero cases (15390 total, 30780 native comparisons).
+Both pinned integer candidate and RAM callback refuse with preserved
+state and zero callback retirement. The native projection follows
+source-inspected mmi-hilo.json semantics, not independent executable
+HI/LO reference parity or fresh hardware observations. No historical
+vectors added for these transfer/layout operations. Source identity
+inherited from previous local pinned-object verification; transitive
+headers not independently reverified. Integrated fixture extends to
+860 modules, prior emission order retained. Full earlier IR byte
+regeneration and integrated CMake acceptance remain outstanding.
+No production changes or pin movement. Next ER4.3b.4 packed division
+and exceptional operand policies.

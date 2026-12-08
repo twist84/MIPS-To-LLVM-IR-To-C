@@ -225,6 +225,18 @@ Earlier emission order retained; full integrated CMake and prior IR
 regeneration pending. Production objects reused, no pin or production
 changes. Next ER4.3b.3 packed bank transfers and layouts, then division.
 
+ER4.3b.1 accepted at 32a76140 (17/17 workflow conclusions, actual
+REFERENCE both platforms, baseline and integration passed). Halfword
+batch published at f53901b7, hosted qualification pending. ER4.3b.3
+adds 30 bank-transfer/layout encodings (860 integrated modules).
+Local isolated GCC14.2 strict harness and actual Clang17 native O0/O3
+plus callback-only runs passed 15390 cases each (7680 directed, 7680
+random, 30 dirty zero). Full transfers, PMFHL five layouts, PMTHL
+preserved upper words. Source-inspected comparator, reference/callback
+refusal, not independent HI/LO execution or new hardware evidence.
+Prior regeneration and integrated qualification pending. No pins or
+production changes. Next ER4.3b.4 packed division and edge policies.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---
