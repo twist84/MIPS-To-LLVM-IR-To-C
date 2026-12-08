@@ -33,7 +33,7 @@ bool compare_cop0(ee::ee_memory& memory)
     using transfer_status = ee_reference::e_cop0_transfer_status;
     using value_status = ee_reference::e_cop0_transfer_value_status;
     using write_status = ee_reference::e_cop0_register_write_status;
-    constexpr std::array<std::uint32_t, 16> edges{0u, 1u, 2u, 3u, 7u, 15u, 31u, 47u,
+    constexpr std::array<std::uint32_t, 16> cop0_edges{0u, 1u, 2u, 3u, 7u, 15u, 31u, 47u,
         0x7fffffffu, 0x80000000u, 0xffffffffu, 0x007ffff0u, 0xff800000u,
         0x00008000u, 0x70000fc0u, 0x00073007u};
     constexpr std::array<std::uint32_t, 4> cache_modes{0u, 2u, 3u, 7u};
@@ -65,7 +65,7 @@ bool compare_cop0(ee::ee_memory& memory)
             initial.m_lo1 = next_value(seed);
             initial.m_sa = static_cast<std::uint32_t>(next_value(seed)) & 127u;
             initial.m_pc = entry_pc;
-            auto value = sample < edges.size() ? edges[sample] : static_cast<std::uint32_t>(next_value(seed));
+            auto value = sample < cop0_edges.size() ? cop0_edges[sample] : static_cast<std::uint32_t>(next_value(seed));
             if (index == 6u)
             {
                 value %= 48u;
