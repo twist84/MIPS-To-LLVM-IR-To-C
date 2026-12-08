@@ -44,6 +44,20 @@ namespace launcher::app_detail
         options
     };
 
+    enum class e_scroll_axis
+    {
+        none,
+        vertical,
+        horizontal
+    };
+
+    struct s_session_launch
+    {
+        bool graphical{};
+        bool direct{};
+        bool prepare{};
+    };
+
     class c_launcher
     {
     public:
@@ -150,13 +164,13 @@ namespace launcher::app_detail
         std::vector<std::string> native_launch(bool graphical);
 
 
-        void start_session(std::vector<std::string> args, bool graphical, bool direct, bool prepare = false);
+        void start_session(std::vector<std::string> args, s_session_launch launch);
 
         void open_log(const std::filesystem::path& path);
 
         void update_log();
 
-        void log_scrollbar(Rectangle track, int total, int page, int& offset, int axis);
+        void log_scrollbar(Rectangle track, int total, int page, int& offset, e_scroll_axis axis);
 
         void draw_log(int x, int y, int width, int height);
 
@@ -196,7 +210,7 @@ namespace launcher::app_detail
         double m_next_log{};
         int m_log_top{};
         int m_log_x{};
-        int m_log_drag{};
+        e_scroll_axis m_log_drag = e_scroll_axis::none;
         float m_log_grab{};
         bool m_log_follow = true;
         int m_focus = -1;

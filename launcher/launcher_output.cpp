@@ -14,7 +14,7 @@ namespace launcher::app_detail
         m_log_top = 0;
         m_log_x = 0;
         m_log_follow = true;
-        m_log_drag = 0;
+        m_log_drag = e_scroll_axis::none;
         m_next_log = 0.0;
     }
 
@@ -73,10 +73,10 @@ namespace launcher::app_detail
         m_log_top -= static_cast<int>(std::min(discarded, static_cast<std::size_t>(std::max(0, m_log_top))));
     }
 
-    void c_launcher::log_scrollbar(Rectangle track, int total, int page, int& offset, int axis)
+    void c_launcher::log_scrollbar(Rectangle track, int total, int page, int& offset, e_scroll_axis axis)
     {
         const int limit = std::max(0, total - page);
-        const bool horizontal = axis == 2;
+        const bool horizontal = axis == e_scroll_axis::horizontal;
         const float length = horizontal ? track.width : track.height;
         const float origin = horizontal ? track.x : track.y;
         if (length <= 0.0f)
@@ -155,7 +155,7 @@ namespace launcher::app_detail
         clipped_text(info, x + 260, y + 7, width - 265, 24, 16, muted);
         if (accept_ui_input && !IsMouseButtonDown(MOUSE_BUTTON_LEFT))
         {
-            m_log_drag = 0;
+            m_log_drag = e_scroll_axis::none;
         }
         y += 40;
         height -= 40;
@@ -201,10 +201,10 @@ namespace launcher::app_detail
         ui_rectangle(x, y, width, height, panel);
         log_scrollbar({static_cast<float>(x + width - bar), static_cast<float>(y),
                        static_cast<float>(bar), static_cast<float>(height - bar)},
-                      total, count, m_log_top, 1);
+                      total, count, m_log_top, e_scroll_axis::vertical);
         log_scrollbar({fx, static_cast<float>(y + height - bar),
                        static_cast<float>(width - bar), static_cast<float>(bar)},
-                      m_log_buffer.width(), text_width, m_log_x, 2);
+                      m_log_buffer.width(), text_width, m_log_x, e_scroll_axis::horizontal);
         ui_scissor(x + 6, y + 5, text_width, height - bar - 10);
         for (int i = m_log_top; i < std::min(total, m_log_top + count); ++i)
         {

@@ -281,7 +281,10 @@ namespace launcher::app_detail
             m_status = "Native patches require Hybrid JIT or Sparse AOT/Authenticated with zero discovery; retained optimized pairs require legacy.";
             return;
         }
-        start_session({}, !quick_probe && !matched && !recover && runtime_enabled("window"), false, true);
+        start_session({}, {
+            .graphical = !quick_probe && !matched && !recover && runtime_enabled("window"),
+            .prepare = true
+        });
     }
 
     void c_launcher::launch_direct(bool help)
@@ -308,11 +311,11 @@ namespace launcher::app_detail
             if (help)
             {
                 start_session({MIPS_NATIVE_CATALOGUE_CLI, "direct-preparation-help",
-                    direct_tools[m_direct_tool]}, false, true);
+                    direct_tools[m_direct_tool]}, {.direct = true});
             }
             else
             {
-                start_session(direct_wrapper_options(), graphical, true, true);
+                start_session(direct_wrapper_options(), {.graphical = graphical, .direct = true, .prepare = true});
             }
             return;
         }
@@ -323,7 +326,7 @@ namespace launcher::app_detail
         {
             args.insert(args.end(), {"--memcard", m_card});
         }
-        start_session(std::move(args), graphical, true);
+        start_session(std::move(args), {.graphical = graphical, .direct = true});
     }
 
     std::vector<std::string> c_launcher::native_launch(bool graphical)
@@ -436,8 +439,9 @@ namespace launcher::app_detail
         return launcher::native_replay_arguments(launch);
     }
 
-    void c_launcher::start_session(std::vector<std::string> args, bool graphical, bool direct, bool prepare)
+    void c_launcher::start_session(std::vector<std::string> args, s_session_launch launch)
     {
+        const auto [graphical, direct, prepare] = launch;
         if (!save_settings())
         {
             m_status = "Could not save settings; launch refused.";
