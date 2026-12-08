@@ -384,13 +384,12 @@ namespace ps2_backend
             const std::filesystem::path& dest, const std::optional<s_data_patch_selection>& data_patch,
             const std::optional<s_data_patch_selection>& combined_ram, const std::optional<s_code_patch>& code,
             bool overlay_patch, const std::optional<s_orc_bridge>& orc_bridge,
-            const std::filesystem::path& patch_plan, const t_json& patch,
-            const std::filesystem::path& ram_plan, const t_json& ram_patch, const t_json& projected_link,
-            const auto& validate_combined)
+            const native_session_patch::s_session_patch_stage& patch_stage,
+            const t_json& patch, const t_json& ram_patch)
         {
             if (data_patch)
             {
-                require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
+                require(patch.at("plan_sha256") == digest_regular_file(patch_stage.patch_plan).sha256 &&
                     (code ? prepare_code_patch(executable_elf, metadata, *data_patch, tools,
                             overlay_patch || orc_bridge.has_value(), orc_bridge.has_value(),
                             overlay_patch || orc_bridge.has_value()).receipt :
@@ -398,22 +397,23 @@ namespace ps2_backend
                     "patch inputs changed during execution");
                 if (combined_ram)
                 {
-                    validate_combined();
-                    require(ram_patch.at("plan_sha256") == digest_regular_file(ram_plan).sha256,
+                    validate_combined_session_patch(executable_elf, metadata, dest,
+                        combined_ram, ram_patch, patch, patch_stage.projected_link);
+                    require(ram_patch.at("plan_sha256") == digest_regular_file(patch_stage.ram_plan).sha256,
                         "combined RAM plan changed");
                 }
                 if (code)
                 {
                     require(patch.at("projected_elf_sha256") == digest_regular_file(dest / "projected/patched.elf").sha256 &&
-                        projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256,
+                        patch_stage.projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256,
                         "projected patch inputs changed");
                     if (!orc_bridge)
                     {
-                        verify_digest(from_utf8(json_text(projected_link.at("library"))),
-                            projected_link.at("library_sha256"), projected_link.at("library_size"));
-                        require(projected_link.at("link_sha256") ==
+                        verify_digest(from_utf8(json_text(patch_stage.projected_link.at("library"))),
+                            patch_stage.projected_link.at("library_sha256"), patch_stage.projected_link.at("library_size"));
+                        require(patch_stage.projected_link.at("link_sha256") ==
                             digest_regular_file(dest / "projected/link/native-link.json").sha256 &&
-                            projected_link.at("batch_sha256") ==
+                            patch_stage.projected_link.at("batch_sha256") ==
                             digest_regular_file(dest / "projected/batch/native-batch.json").sha256,
                             "projected patch receipts changed");
                     }
@@ -717,8 +717,7 @@ namespace ps2_backend
             // Do not rescan the same immutable baseline for each consumer.
         }
         validate_stopped_patch_inputs(executable_elf, metadata, tools, dest, data_patch,
-            combined_ram, code, overlay_patch, orc_bridge, patch_stage.patch_plan, patch, patch_stage.ram_plan,
-            ram_patch, patch_stage.projected_link, validate_combined);
+            combined_ram, code, overlay_patch, orc_bridge, patch_stage, patch, ram_patch);
         validate_overlay(!result.timed_out && result.exit_code != 1 && result.exit_code != 2);
         if (orc_bridge || unpatched_orc)
         {
