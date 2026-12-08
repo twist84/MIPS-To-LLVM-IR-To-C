@@ -260,9 +260,9 @@ int main(int argc, char** argv)
             // Pinned sample regression, not an architectural legality rule.
             // Previously reviewed differences remain visible in the TSV.
             const bool reviewed_name = name_observation != "unresolved_name_difference" ||
-                (actual.mnemonic == "vu0_macro" &&
+                (std::string_view(actual.mnemonic) == "vu0_macro" &&
                  selector_observation == "selector_coordinates_agree") ||
-                (actual.mnemonic == "cop0_transfer" &&
+                (std::string_view(actual.mnemonic) == "cop0_transfer" &&
                  expected.status == reference::e_selector_status::outside_observed_support &&
                  actual_status == "unsupported");
             const bool reviewed_projection =

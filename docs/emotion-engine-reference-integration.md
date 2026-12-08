@@ -292,3 +292,11 @@ apply /wd4456 only to that imported source translation unit; retain
 new execution claim. Remove exception when the separately maintained
 production source is corrected and a qualified pin is adopted. Windows
 and the queued regression gates remain pending validation.
+
+## ER1.4a validation — Mnemonic content comparison correction
+
+At 43f90a07, REFERENCE 48101517184 failed compilation on both platforms:
+two new regression-disposition comparisons used the production mnemonic
+array directly against string literals. Compare std::string_view content
+instead, retaining warnings-as-errors and the existing review predicates.
+No production or dependency changes. Hosted validation pending.
