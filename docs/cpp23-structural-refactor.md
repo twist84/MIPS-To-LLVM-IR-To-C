@@ -326,3 +326,14 @@ into direct_preparation.cpp. Keep runner invocation, session projection and
 process execution in direct.cpp. Preserve the option catalogue, exact plan
 fields, input authentication, argument ordering, defaults and errors.
 BACKEND validation required.
+
+## C1.11d — Separate individual file authentication
+
+Move the existing platform SHA-256 provider, regular-file hashing, immutable
+file handle guard, NTFS journal observations and incremental single-file
+verification into inventory_file.cpp. Keep directory observation, manifest
+reading and ordered batch digest orchestration in inventory.cpp. Use the
+same private filesystem checks and keep file, guarded-handle and receipt
+hashing on the same provider through inventory_hash.h. The inline provider
+constructor retains one process-wide function-local static provider. No changes to handle lifetime, USN fallback, bytes hashed, expected
+identity, error handling or public interfaces. BACKEND validation required.
