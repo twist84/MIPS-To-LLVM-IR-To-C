@@ -83,6 +83,10 @@ target_compile_features(ee_reference_vu1_lifter_test PRIVATE cxx_std_23)
 set_target_properties(ee_reference_vu1_lifter_test PROPERTIES CXX_EXTENSIONS OFF)
 if(MSVC)
     target_compile_options(ee_reference_vu1_lifter_test PRIVATE /W4 /WX /permissive-)
+    # Existing pinned lifter shadows a local at line 617 (C4456).
+    # Scope the compatibility exception to this imported translation unit.
+    set_property(SOURCE "${r5900_decoder_root}/src/runtime/ee_vu1_ir.cpp"
+        APPEND PROPERTY COMPILE_OPTIONS /wd4456)
 else()
     target_compile_options(ee_reference_vu1_lifter_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()

@@ -280,3 +280,15 @@ production change; it is not an architectural legality oracle. No fixed
 coverage-count threshold or timing claim. VU1 admission and these new
 gates require separate hosted acceptance. ER2 follows with ELF bounds,
 strides and relocation fixtures; production changes remain separate PRs.
+
+## ER1.3c validation — Windows lifter warning correction
+
+At 01cb3320, REFERENCE 48100061369 Linux passed five CTests,
+including 56/56 VU1 CFG and 20/20 literal admission cases. Windows
+failed compilation on C4456 in existing ee_vu1_ir.cpp:617 (inner raw
+shadows an outer local). For the optional reference consumer directory,
+apply /wd4456 only to that imported source translation unit; retain
+/W4 /WX and all other diagnostics. No production source change or
+new execution claim. Remove exception when the separately maintained
+production source is corrected and a qualified pin is adopted. Windows
+and the queued regression gates remain pending validation.
