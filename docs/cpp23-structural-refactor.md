@@ -631,3 +631,49 @@ No public interface, guest IR, cache format or dependency changes.
 Combined C3.1–7 requires fresh BACKEND validation. Next: archive CLI audit,
 remaining typed parsing and CLI exit criteria. No new retail or performance
 claim, nor individual intermediate acceptance.
+
+C3.1–7 collectively accepted at `7244969b54ba19941ba7cc1829c73abd5ec91f0c`:
+[BACKEND 48033579046](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48033579046),
+15/15 actual jobs passed.
+
+## C3.8–13 — Archive CLI, shared parsers and named session arguments
+
+Separate archive recovery/create and runtime observation into private
+translation units. Original operation bodies matched byte-for-byte after
+extraction. Keep path registration, size/entry limits, extraction policies,
+transactional cleanup, round-trip authentication, platform archive opening
+and existing usage/exception behaviour. The archive dispatcher retains
+its distinct generic UTF-8 spelling.
+
+Share equivalent unsigned decimal and decimal/hexadecimal PC parsers,
+preserving full-consumption/overflow checks and caller-specific messages.
+Retain distinct native bounded, single-digit emission profile and rank
+admission policies. Eight standalone positional-list collectors retain
+their argument offsets, encoding and ordering. Private utility tests
+exercise numeric limits, overflow, invalid characters, embedded NUL and
+Unicode/empty arguments.
+
+Direct and configured replay now share a source-private named aggregate
+of fourteen borrowed native character arguments. Direct replay borrows
+the original argv storage; the configured adapter borrows its local
+filesystem paths, preserving the previous native spelling and tool
+resolution/hash order. The synchronous handler retains all original
+validation points and output mode choices. No synthetic argv arrays or
+recursive dispatch. Extend the existing configured execution fixture with
+refusal parity for invalid profile, worker and miss-budget inputs through
+both streaming and non-streaming aliases.
+
+## C3 exit criteria
+
+C3 is scoped complete when the combined C3.8–13 batch passes BACKEND,
+including standalone, archive, native CLI and configured replay fixtures.
+Keep exact command names, arity gates, help and refusal distinctions,
+platform entry points, existing protocol bytes and lock/validation order.
+Do not invent a universal argument parser or change public APIs merely to
+remove positional arguments. No new retail or performance claim.
+
+Next C4: inventory launcher/session ownership and separate cohesive UI,
+settings and process lifecycle responsibilities. Preserve embedding,
+input routing, settings persistence and native backend transport. Scope
+implementation and validation independently; do not start C4 acceptance
+until C3 is accepted.

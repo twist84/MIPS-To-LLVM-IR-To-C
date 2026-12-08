@@ -119,10 +119,23 @@ C3.5 (489fe712): seven typed numeric limit domains at 26 call sites.
 C3.6–7 (19efc842, c465fca9): standalone CLI diagnostics, maintenance,
 session and patch handlers. All 46 guards/order and 46 moved bodies checked,
 with original arity/usage preamble unchanged. Default boot resolver moved.
-Combined C3.1–7 requires fresh BACKEND validation. Next: archive CLI audit,
-standalone CLI numeric and argument-list parsing, remaining configured
-session adapter and CLI exit criteria. Preserve CLI spelling, protocol,
-refusal distinctions and platform entry points. Distinct
+C3.1–7 collectively accepted at `7244969b54ba19941ba7cc1829c73abd5ec91f0c`:
+[BACKEND 48033579046](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48033579046),
+15/15 actual jobs passed.
+C3.8 (9d723f07): archive recovery and observation separated from dispatch.
+C3.9–10 (d97d150a, b412f59b): share exact decimal/decimal-or-hex parsing,
+preserve distinct bounded/rank/profile/argument encoding policies.
+C3.11–12 (f4cfc46a, 291caeae): eight argument-list collectors and parser
+boundary/refusal/Unicode regression tests in private utility fixture.
+C3.13 (a71a20f2): direct and configured disc replay share named borrowed
+native arguments; no reconstructed argv or recursive dispatch. Existing
+configured execution fixture extended with direct/configured profile,
+worker and budget refusal parity in both output modes.
+Final scoped C3 batch requires fresh BACKEND validation. On success record
+C3 complete and begin C4: inspect launcher source and runtime/session
+ownership, identify cohesive process, settings and presentation
+responsibilities, preserve public launcher protocols and UI behaviour.
+Keep CLI spelling, protocol, refusal distinctions and platform entry points. Distinct
 filesystem admission, transactional locks, streaming hash policies and public
 long signatures remain deliberately separate. No generic wrapper solely to
 reduce apparent duplication.
