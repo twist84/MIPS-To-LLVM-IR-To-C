@@ -77,7 +77,7 @@ jobs:
       - name: Execute reference consumer tests
         shell: pwsh
         run: |
-          ctest --test-dir "$env:RUNNER_TEMP/ee-reference-consumer" --verbose --output-on-failure --no-tests=error -R '^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime)$'
+          ctest --test-dir "$env:RUNNER_TEMP/ee-reference-consumer" --verbose --output-on-failure --no-tests=error -R '^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter)$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain decoder inventory
         if: always()

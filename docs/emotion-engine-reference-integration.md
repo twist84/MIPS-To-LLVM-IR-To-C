@@ -238,3 +238,18 @@ in the existing alignas(16) s_ee_vu0_state under /W4 /WX. Suppress only
 C4324 for the two standalone VU test targets; retain /W4 /WX, other
 warnings, Linux options, production layout and all tests unchanged.
 Windows results remain pending correction validation.
+
+## ER1.3c — VU1 lifter CFG and literal admission
+
+Separate optional consumer compiles the actual VU1 textual IR emitter
+(ee_vu1_ir.cpp) and calls vu1_lift_program_ir. 56 synthetic unconditional
+branch graphs (four start PCs including 0x3ff8, fourteen displacement
+boundaries), E on the delay pair, expected three reached slots derived
+from the reference 16 KB relative target. Compare both admission and
+emitted reached sets. Self and delay targets are excluded from this
+terminating fixture. 20 I-bit literal/straight-line admission cases
+verify branch-shaped lower words do not create CFG branches and the
+two-pair E termination wraps correctly. This checks admission and
+IR metadata, not execution of the emitted LLVM IR, VU1 interpreter
+parity, or native performance. Add fifth test to REFERENCE. No production
+source or pin changes. Candidate not compiled or executed.

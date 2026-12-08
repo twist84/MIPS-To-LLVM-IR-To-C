@@ -72,3 +72,18 @@ else()
     target_compile_options(ee_reference_vu_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 add_test(NAME ee_reference_vu_runtime COMMAND ee_reference_vu_runtime_test)
+
+# The VU1 lifter emits textual IR without linking LLVM or the runtime.
+add_executable(ee_reference_vu1_lifter_test vu1_lifter_test.cpp
+    "${r5900_decoder_root}/src/runtime/ee_vu1_ir.cpp")
+target_include_directories(ee_reference_vu1_lifter_test PRIVATE
+    "${r5900_decoder_root}/include/ee" "${r5900_decoder_root}/src/runtime")
+target_link_libraries(ee_reference_vu1_lifter_test PRIVATE ee_reference::ee_reference)
+target_compile_features(ee_reference_vu1_lifter_test PRIVATE cxx_std_23)
+set_target_properties(ee_reference_vu1_lifter_test PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(ee_reference_vu1_lifter_test PRIVATE /W4 /WX /permissive-)
+else()
+    target_compile_options(ee_reference_vu1_lifter_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME ee_reference_vu1_lifter COMMAND ee_reference_vu1_lifter_test)
