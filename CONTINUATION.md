@@ -172,8 +172,18 @@ mathematical projection and explicitly scoped edge policies, not a
 new independent reference execution model. Previous 318 emitted IR
 files byte-identical, prior scalar regressions passed. Local exact
 production fixture sources and reused runtime objects; new test
-compiled strict C++23. Hosted integration pending. Next ER4.2b
-accumulator add and transfer coverage, then ER4.3 packed MMI.
+compiled strict C++23. Hosted integration pending. ER4.2b adds 64 canonical MADD/MADDU/
+MADD1/MADDU1 and MFHI/MFLO/MTHI/MTLO (both banks) fixture words.
+Local strict GCC C++23 fixture and comparison, actual previously
+verified production objects, all 382 prior IR modules byte-identical;
+64 new unmodified modules compiled Clang O0/O3. Each native run
+61440 MAC + 4352 transfer cases passed (7730 unsigned carry-out
+observations in modulo-64 projection), all GPR limbs and HI/LO banks
+compared. Reference decoder and specified constraints match; integer
+candidate and RAM callback refuse all 65792 cases with preservation.
+No independent executable HI/LO reference or native timing claims.
+Hosted integration pending. Next ER4.3a packed arithmetic/logic
+against actual pinned integer candidate.
 No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.

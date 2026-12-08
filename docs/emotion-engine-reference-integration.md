@@ -1520,3 +1520,46 @@ CMake native module count increases to 382, no additional workflow
 or runtime dependency. Full integrated hosted validation pending.
 No production changes or pin movement. Next ER4.2b MADD/MADDU and
 bank-transfer evidence; packed accumulators remain ER4.3.
+
+## ER4.2b — Scalar multiply-accumulate and bank transfers
+
+Extend the actual production LLVM fixture with 64 canonical words:
+four MAC selectors with 12 existing alias layouts, and eight
+full-width register transfer selectors with two layouts (r0 and r31).
+The independent pinned decoder and specified encoding constraints
+match all words. Its integer execution candidate and bounded RAM
+callback refuse these selectors; assert unchanged GPR limbs, both
+HI/LO pairs, SA, and zero callback retirement. Do not treat refusal
+as architectural execution parity.
+
+The separate MAC projection computes a widened 32-bit signed or
+unsigned product plus the accumulator modulo 2^64, combines only
+the low 32 bits of the selected HI and LO, and sign-extends the
+result words. Directed inputs use four initial accumulators
+(0, all ones, signed max, signed min), 16x16 existing operand pairs
+and randomized noncanonical high halves of HI and LO. The random
+corpus adds 256 cases per layout. Transfers read/write full low64,
+discard GPR0 writes, preserve the GPR high64 and untouched banks.
+Use existing state comparison and actual native dispatcher boundary.
+Native execution uses null runtime; no timing or sequence-hazard
+claims. The mathematical projections are local test expectations,
+not newly supported reference execution or fresh hardware evidence.
+
+Local GCC C++23 -O2 -Wall -Wextra -Wpedantic -Werror compiled
+the new harness and fixture, linked prior qualified production
+decoder/CFG/lifter and runtime objects. Regenerated 382 previous IR
+modules byte-for-byte identically, reusing their native objects.
+Clang compiled 64 added unmodified modules at both O0 and O3.
+Interpreter-only and both full native regressions succeeded.
+Each native run passed 61440 MAC and 4352 transfer cases (65792
+total), including 7730 unsigned carry-out observations for the
+modulo addition projection; reference/callback refusal and
+preservation controls passed for the same corpus. O0/O3 total
+131584 native comparisons, not unique hardware observations.
+The initial local link command included duplicate prior objects;
+corrected the object selection and successfully linked both runs.
+No production changes, test weakening or dependency changes.
+Existing optional CMake fixture count increases to 446. Hosted
+integration remains pending. Next ER4.3a packed wrap/saturating
+arithmetic and logical operations against the actual pinned
+integer candidate, then packed accumulator cases separately.
