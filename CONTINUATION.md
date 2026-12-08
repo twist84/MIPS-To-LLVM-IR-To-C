@@ -330,6 +330,19 @@ headers not independently reverified. No production or pin changes.
 Integrated acceptance pending. Next ER4.4b.3 mapped lookup/fault
 classification, then exception transitions.
 
+1708de46 accepted (17/17 workflow conclusions, actual REFERENCE
+both platforms, baseline build/three shards and integration passed).
+ER4.4b.3 direct ordinary mapped lookup and legacy translate:
+32256 defined cases pass (7560 translated, 12096 refill, 10080
+invalid, 2520 modified); 28 overlapping legacy-first-slot and 20
+reserved-cache legacy-acceptance policies separately classified.
+Two guards pass. Strict local callback-only/retained O0/O3 each
+passed exact counts. Exact three source/model header hashes verified,
+other transitive headers not independently reverified. No guest
+routing, scratchpad, native TLB execution, hardware or exception
+delivery claim. No pin/production changes, 941 native modules.
+Next ER4.4c defined exception entry/restart/ERET transitions.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

@@ -2048,3 +2048,47 @@ headers not independently reverified. No new modules (941), no
 production edits or pin changes. Full integrated candidate regression
 pending. Next ER4.4b.3 ordinary mapped lookup and fault classification,
 then separately scoped exception transitions.
+
+
+## ER4.4b.3 — Ordinary mapped lookup and fault classification
+
+ER4.4a.2/a.3/b.1 implementation 1708de46 accepted: all 17 workflow
+conclusions passed; actual Linux and Windows REFERENCE 48170930536
+each executed 8 foundation and 3 execution CTests with exact clock,
+special transfer and TLB field counts, including all four native entry
+absence controls. R5900 baseline 48170929832 actual build and all
+three fast shards, integration 48170929692 actual build and smoke
+passed; optional game matrix skipped.
+
+Compare production c_ee_tlb::lookup and legacy translate against
+the pinned specified_ordinary_tlb_lookup API. Use a single ordinary
+entry, all seven masks, all three defined cache modes, independent
+V/D flags on both halves, four raw Global combinations, two ASIDs,
+even/odd selection, three offsets per page, and load/store. Exact
+32256 cases: 7560 translated, 12096 refill, 10080 invalid, 2520
+modified. Detailed lookup agrees in every defined case, including
+physical address and cache mode on success, slot, page size and
+half on match. Legacy translate agrees on success and ordinary
+refusal, and leaves the output untouched on failure.
+
+Separately, 28 overlap cases across the seven masks and two halves
+and access directions: reference and detailed lookup report multiple,
+legacy translate returns the first slot's physical projection.
+Twenty reserved cache mode cases: reference leaves the outcome
+unspecified, detailed lookup reports RESERVED_CACHE_MODE, legacy
+translate returns a physical address without checking cache mode.
+These are explicit policy observations, not defined hardware results.
+Two empty-table/null-output controls pass. No guest access, address
+routing, scratchpad, exception delivery or cache emulation claim.
+
+Actual GCC14.2 strict C++23 isolated callback-only and retained O0/O3
+configurations each passed the exact counts, including -Wshadow.
+These are repeated direct table API tests, not native TLB execution.
+Local ee_tlb.h 7fd4262f9bad3d443b451eb7017097086e4ce38b,
+primary_constraints.hpp 333fba719a788980f712a66f2d0e2e324a164669,
+and cop0_tlb_fields.hpp afa382a9a1aeb9d4776e36faf81add79c4fe20df
+match exact pins. No production changes, no new native modules (941).
+Integrated regression pending; production transitive header identities
+not independently reverified. Next ER4.4c defined exception entry,
+restart state and ERET, with recognized events distinct from detection,
+delivery and timing.
