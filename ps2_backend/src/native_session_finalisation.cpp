@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "native_session_finalisation.h"
 #include "ps2_backend/append_publication.h"
 #include "ps2_backend/provenance.h"
@@ -74,10 +75,7 @@ namespace ps2_backend::native_session_finalisation
         std::chrono::steady_clock::time_point finishing_started, bool stream_output)
     {
         const auto temporary = dest / "session.json.tmp";
-        std::ofstream stream(temporary, std::ios::binary);
-        stream << receipt.dump(2) << '\n';
-        stream.close();
-        require(static_cast<bool>(stream), "session receipt write failed");
+        backend_detail::write_indented_json(temporary, receipt, "session receipt write failed");
         std::filesystem::rename(temporary, dest / "session.json");
         if (stream_output)
         {
@@ -194,10 +192,7 @@ namespace ps2_backend::native_session_finalisation
                 {"library", last.receipt.at("library")}, {"library_sha256", last.receipt.at("library_sha256")},
                 {"library_size", last.receipt.at("library_size")}, {"runtime_launch_allowed", false}};
             const auto marker = generation / "generation.json";
-            std::ofstream generation_output(marker, std::ios::binary);
-            generation_output << generation_receipt.dump(2) << '\n';
-            generation_output.close();
-            require(static_cast<bool>(generation_output), "persistent generation receipt write failed");
+            backend_detail::write_indented_json(marker, generation_receipt, "persistent generation receipt write failed");
             publication["selection"] = select_native_generation_locked(executable_elf, metadata, recompiler,
                 source, tools, compiler, emitter, cache, profile,
                 s_previous_batch{std::filesystem::path(name), digest_regular_file(marker).sha256});

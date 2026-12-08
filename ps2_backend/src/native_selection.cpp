@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "native_activation_detail.h"
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/function_ownership.h"
@@ -101,10 +102,7 @@ namespace ps2_backend
             try
             {
                 const auto file = staging / "pointer.json";
-                std::ofstream stream(file, std::ios::binary);
-                stream << pointer.dump(2) << '\n';
-                stream.close();
-                require(static_cast<bool>(stream), "active pointer write failed");
+                backend_detail::write_indented_json(file, pointer, "active pointer write failed");
 #ifdef _WIN32
                 require(MoveFileExW(file.c_str(), active.c_str(),
                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0, "active pointer replacement failed");

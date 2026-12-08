@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "native_activation_detail.h"
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/function_ownership.h"
@@ -446,10 +447,7 @@ namespace ps2_backend
                     {"receipt_sha256", digest_regular_file(stage / "reconstruction.json").sha256},
                     {"previous", prior}, {"previous_files", previous_files}};
                 const auto record = stage / "promotion.json";
-                std::ofstream output(record, std::ios::binary);
-                output << transaction.dump(2) << '\n';
-                output.close();
-                require(static_cast<bool>(output), "IR promotion journal write failed");
+                backend_detail::write_indented_json(record, transaction, "IR promotion journal write failed");
                 // Publish the complete journal before either directory rename.
                 // Resume accepts only the original, backed-up, or promoted state.
                 std::filesystem::create_hard_link(record, journal);
@@ -574,10 +572,7 @@ namespace ps2_backend
                     {"metadata_sha256", before_ir.at("metadata_sha256")},
                     {"guest_ir_rebuilt", !reconstruction.is_null()}, {"reconstruction", reconstruction},
                     {"generation_sha256", digest_regular_file(candidate / "generation.json").sha256}};
-                std::ofstream receipt(candidate / "recovery.json", std::ios::binary);
-                receipt << recovery.dump(2) << '\n';
-                receipt.close();
-                require(static_cast<bool>(receipt), "recovery evidence write failed");
+                backend_detail::write_indented_json(candidate / "recovery.json", recovery, "recovery evidence write failed");
             }
             selection = select_native_generation_locked(elf, metadata, executable, source, tools,
                 compiler, emitter, cache, profile, s_previous_batch{candidate.filename(),

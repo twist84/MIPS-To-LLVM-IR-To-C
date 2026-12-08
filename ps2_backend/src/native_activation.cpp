@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "native_activation_detail.h"
 #include "native_session_admission.h"
 #include "native_session_discovery.h"
@@ -154,10 +155,7 @@ namespace ps2_backend
                 const auto marker = object_cache.directory / "identity.json";
                 if (created)
                 {
-                    std::ofstream output(marker, std::ios::binary);
-                    output << object_cache.identity.dump(2) << '\n';
-                    output.close();
-                    require(static_cast<bool>(output), "ORC object cache identity write failed");
+                    backend_detail::write_indented_json(marker, object_cache.identity, "ORC object cache identity write failed");
                 }
                 object_cache.marker_hash = digest_regular_file(marker).sha256;
                 require(read_manifest(marker) == object_cache.identity &&

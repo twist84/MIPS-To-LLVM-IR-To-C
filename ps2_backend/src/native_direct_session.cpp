@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "native_activation_detail.h"
 #include "ps2_backend/direct.h"
 #include "ps2_backend/iop_catalogue.h"
@@ -58,10 +59,7 @@ namespace ps2_backend
             require(std::filesystem::create_directory(dest), "Direct link-only session appeared");
             const t_json receipt{{"schema", "ps2-native-direct-link-only-v1"},
                 {"plan", plan}, {"preparation", prepared}, {"exit_code", 0u}, {"timed_out", false}};
-            std::ofstream output(dest / "link-only.json", std::ios::binary);
-            output << receipt.dump(2) << '\n';
-            output.close();
-            require(static_cast<bool>(output), "Direct link-only receipt write failed");
+            backend_detail::write_indented_json(dest / "link-only.json", receipt, "Direct link-only receipt write failed");
             return receipt;
         }
         auto selection = prepared.at("selection");
@@ -107,20 +105,14 @@ namespace ps2_backend
             require(!std::filesystem::exists(temporary) &&
                 !std::filesystem::is_symlink(std::filesystem::symlink_status(temporary)),
                 "Direct IOP catalogue staging appeared");
-            std::ofstream output(temporary, std::ios::binary);
-            output << value.dump(2) << '\n';
-            output.close();
-            require(static_cast<bool>(output), "Direct IOP catalogue write failed");
+            backend_detail::write_indented_json(temporary, value, "Direct IOP catalogue write failed");
             std::filesystem::rename(temporary, target);
         };
         if (!catalogue.is_null())
         {
             // Retain the pre-execution evidence even if the runner fails.
             const auto initial = dest / "iop-static-catalog.json";
-            std::ofstream output(initial, std::ios::binary);
-            output << catalogue.dump(2) << '\n';
-            output.close();
-            require(static_cast<bool>(output), "Direct static IOP catalogue write failed");
+            backend_detail::write_indented_json(initial, catalogue, "Direct static IOP catalogue write failed");
             if (stream_output)
             {
                 std::cout << "IOP disc discovery: " << catalogue.at("resolved_count") << '/'
@@ -236,10 +228,7 @@ namespace ps2_backend
             {"final_replay", final}, {"published_outputs", published},
             {"exit_code", result.at("exit_code")}, {"timed_out", result.at("timed_out")}};
         const auto pending = dest / "boot-summary.json.tmp";
-        std::ofstream output(pending, std::ios::binary);
-        output << summary.dump(2) << '\n';
-        output.close();
-        require(static_cast<bool>(output), "Direct Boot summary write failed");
+        backend_detail::write_indented_json(pending, summary, "Direct Boot summary write failed");
         std::filesystem::rename(pending, dest / "boot-summary.json");
         return summary;
     }

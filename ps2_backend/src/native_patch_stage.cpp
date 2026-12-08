@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "native_activation_detail.h"
 #include "native_patch_compilation.h"
 #include "ps2_backend/inventory.h"
@@ -326,10 +327,7 @@ namespace ps2_backend::native_patch_detail
             const auto schema = patch_stage_schema(inputs);
             const t_json manifest{{"schema", schema},
                 {"key", patch_cache_key(inputs)}, {"inputs", inputs}, {"receipt", receipt}, {"files", files}};
-            std::ofstream output(candidate / "manifest.json", std::ios::binary);
-            output << manifest.dump(2) << '\n';
-            output.close();
-            require(static_cast<bool>(output), "patch stage manifest write failed");
+            backend_detail::write_indented_json(candidate / "manifest.json", manifest, "patch stage manifest write failed");
             std::filesystem::rename(candidate, cache);
         }
         catch (...)

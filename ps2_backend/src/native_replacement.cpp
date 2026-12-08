@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "native_activation_detail.h"
 #include "ps2_backend/file_lock.h"
 #include "ps2_backend/link_plan.h"
@@ -201,10 +202,7 @@ namespace ps2_backend
         try
         {
             const auto inputs = dest / "inputs.json";
-            std::ofstream stream(inputs, std::ios::binary);
-            stream << manifest.dump(2) << '\n';
-            stream.close();
-            require(static_cast<bool>(stream), "replacement input list write failed");
+            backend_detail::write_indented_json(inputs, manifest, "replacement input list write failed");
             progress("reusing baseline objects and compiling appended modules");
             const auto batch_dir = dest / "batch";
             const auto batch = emit_native_batch(inputs, batch_dir, emitter, profile, workers,
@@ -250,10 +248,7 @@ namespace ps2_backend
                 {"reused_runtime_objects", linked.at("reused_runtime_objects")},
                 {"runtime_launch_allowed", false}};
             const auto temporary = dest / "replacement.json.tmp";
-            std::ofstream result(temporary, std::ios::binary);
-            result << receipt.dump(2) << '\n';
-            result.close();
-            require(static_cast<bool>(result), "replacement receipt write failed");
+            backend_detail::write_indented_json(temporary, receipt, "replacement receipt write failed");
             std::filesystem::rename(temporary, dest / "replacement.json");
             progress("replacement ready");
             return receipt;

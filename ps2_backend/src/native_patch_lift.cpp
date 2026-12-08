@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "native_activation_detail.h"
 #include "native_patch_compilation.h"
 #include "ps2_backend/function_ownership.h"
@@ -178,10 +179,7 @@ namespace ps2_backend::native_patch_detail
                 verify_digest(pending / "module.ll", digest.at("sha256"), digest.at("size"));
                 const t_json manifest{{"inputs", candidate.inputs}, {"key", key},
                     {"function", candidate.function}, {"words", candidate.words}, {"module", digest}};
-                std::ofstream output(pending / "manifest.json", std::ios::binary);
-                output << manifest.dump(2) << '\n';
-                output.close();
-                require(static_cast<bool>(output), "raw lift manifest write failed");
+                backend_detail::write_indented_json(pending / "manifest.json", manifest, "raw lift manifest write failed");
                 std::filesystem::rename(pending, directory);
             }
             catch (...)
