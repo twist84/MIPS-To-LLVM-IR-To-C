@@ -1,5 +1,6 @@
 #include <ee_reference/reference.hpp>
 #include "ee_decoder.h"
+#include "decoder_identity.h"
 
 #include <array>
 #include <cstdint>
@@ -120,7 +121,12 @@ int main(int argc, char** argv)
     {
         return 2;
     }
-    report << "word_hex\tpc_hex\treference_identity\treference_name\treference_status\tproduction_mnemonic\tproduction_status\tfields_equal\ttargets_equal\n";
+    if (!decoder_identity::check_grouped_identities())
+    {
+        std::cerr << "Grouped decoder identity fixture failed\n";
+        return 1;
+    }
+    report << "word_hex\tpc_hex\treference_identity\treference_name\treference_status\tproduction_mnemonic\tproduction_status\tfields_equal\ttargets_equal\tproduction_grouped_name\tname_observation\n";
     std::size_t leaves = 0;
     const auto words = make_samples(leaves);
     constexpr std::array<std::uint32_t, 4> pcs{0x00100000u, 0x0ffffffcu, 0x7ffffffcu, 0xfffffffcu};
@@ -128,6 +134,7 @@ int main(int argc, char** argv)
     std::size_t field_mismatches = 0;
     std::size_t target_mismatches = 0;
     std::size_t name_differences = 0;
+    std::map<std::string_view, std::size_t> name_counts;
     for (const auto word : words)
     {
         const auto expected = reference::decode_ee(word);
@@ -138,6 +145,25 @@ int main(int argc, char** argv)
             const auto actual = ee::decode(pc, word);
             const auto actual_status = production_status(actual.valid);
             const auto expected_status = reference_status(expected.status);
+            const auto mapped_name = decoder_identity::grouped_name(actual);
+            std::string_view name_observation = "unresolved_name_difference";
+            if (expected.instruction == nullptr)
+            {
+                name_observation = "no_reference_selector";
+            }
+            else if (actual.valid == ee::e_ee_valid::INVALID)
+            {
+                name_observation = "production_invalid";
+            }
+            else if (!mapped_name.empty() && mapped_name == expected_name)
+            {
+                name_observation = "mapped_group_name_agrees";
+            }
+            else if (mapped_name.empty() && expected_name == actual.mnemonic)
+            {
+                name_observation = "display_name_agrees";
+            }
+            ++name_counts[name_observation];
             const bool fields = fields_equal(actual, pc, word);
             const bool targets = targets_equal(expected, actual, pc, word);
             ++counts[{expected_status, actual_status}];
@@ -146,7 +172,8 @@ int main(int argc, char** argv)
             name_differences += expected.instruction != nullptr && expected_name != actual.mnemonic ? 1u : 0u;
             report << std::hex << word << '\t' << pc << std::dec << '\t'
                    << identity << '\t' << expected_name << '\t' << expected_status << '\t'
-                   << actual.mnemonic << '\t' << actual_status << '\t' << fields << '\t' << targets << '\n';
+                   << actual.mnemonic << '\t' << actual_status << '\t' << fields << '\t' << targets
+                   << '\t' << mapped_name << '\t' << name_observation << '\n';
         }
     }
     report.flush();
@@ -155,6 +182,10 @@ int main(int argc, char** argv)
     for (const auto& [key, count] : counts)
     {
         std::cout << key.first << " / " << key.second << ": " << count << '\n';
+    }
+    for (const auto& [name, count] : name_counts)
+    {
+        std::cout << name << ": " << count << '\n';
     }
     std::cout << "Mnemonic differences (including grouped names): " << name_differences
               << "\nRaw field mismatches: " << field_mismatches

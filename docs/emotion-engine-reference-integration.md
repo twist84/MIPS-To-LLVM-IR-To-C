@@ -120,3 +120,20 @@ pinned R5900 submodule; retain synthetic inventory for seven days.
 Reference and CPU pins unchanged. Source reviewed, not compiled or run.
 Next: classify actual report differences, add focused semantic identity
 mapping rather than treating grouped mnemonics as instruction identities.
+
+## ER1.2a — Scoped grouped identity projection
+
+The test-only decoder_identity.h maps 90 explicit production diagnostic
+group/selector combinations from the pinned R5900 decoder and opcode
+headers. SPECIAL shifts, HI/LO, arithmetic, conditional moves and traps,
+REGIMM immediate traps, COP0/COP1 branches, TLB operations, COP1 transfer,
+control and scalar arithmetic groups are covered. Each mapping has a
+canonical actual-decoder fixture, plus an invalid-status negative check.
+The inventory retains all existing columns and appends the mapped name and
+name observation, with separate aggregate counts. Reference names are not
+used to populate the production map. A mapped-name match is only a
+source-inspected selector/name observation, not execution parity; unknown,
+unmapped and spelling differences remain unresolved. MMI layout and COP2
+macro groups are not inferred here. No production code or pins changed.
+Source reviewed; compilation, execution and actual discrepancy disposition
+remain pending hosted validation.
