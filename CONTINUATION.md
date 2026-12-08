@@ -360,3 +360,68 @@ Do not create CPU branches, modify submodules or move gitlinks until C5
 has been published and accepted. Then audit R5900 responsibilities in
 small independently validated batches; inspect the R3000A public ABI and
 CLI contract before deciding whether any R3000A change is justified.
+
+## C5.3–7a accepted; C5 final validation and C6 audit
+
+At fbbca974f22121e21b2cfebf67d3aa792bf2173c the following workflows
+completed successfully: C23 48046154305 (63/63), BACKEND 48046154299
+(15/15), R5900 48046154370 (5 successful, 1 skipped), R3000A
+48046154239 (2/2), integration 48046154242 (2/2). Total 87 successful
+executed jobs, cumulative BACKEND 330/330 across 22 successful runs.
+C5.7b–9 and AGENTS.md queue policy published by checked fast-forward
+at 7df84e2b395cbcee24597aea13d6c81e363af00a. Fresh validation:
+C23 48048634020, BACKEND 48048634060, R5900 48048634107,
+R3000A 48048634050, integration 48048633944. C5 final acceptance pending.
+
+### C6.0 — Read-only responsibility and dependency audit
+
+Pinned R5900 sources:
+- src/tools/ee_game_runner_main.cpp: 13,770 lines; main starts at
+  line 1974 and spans almost 11,800 lines. Existing separate headers
+  already cover host timers, idle skip, live JIT, patch protocols,
+  pacing and other boundaries. Candidate first extraction: report
+  serialization (write_report, GS/GIF/VIF diagnostic writers and their
+  small dependencies), keeping identical schema, error handling,
+  profiling scope and snapshot cadence. Inspect complete dependencies
+  and call sites first. Do not move the scheduler, IRQ/DMA ordering,
+  VU publication, guest context lifetimes or live cache activation
+  in the initial batch.
+- src/llvm/module_builder.cpp: 7,234 lines. Candidate first extraction:
+  terminal IR text optimisation section (is_pure_binop_def and
+  optimize_ir, approximately 220 lines) into a separate TU of ee_core.
+  No optimiser algorithm, output byte, cache key or ABI change.
+  Later review discrete existing member definitions: header/helper
+  declarations, memory lowering, register tracking, MMI lowering,
+  scalar specialisation, CFG and block orchestration. Keep existing
+  private state and preserve exact IR and temporary numbering.
+- CMake currently builds the runner from ee_game_runner_main.cpp and
+  module_builder.cpp into ee_core. Preserve target names, target-wide
+  options and host PGO/ThinLTO flags. Audit source inventory/provenance
+  and every direct compiler or source-text fixture before splitting.
+- Parent tests_r5900/tools/test_boot_session.py reads runner source to
+  enforce guest RPC snapshot guards and diagnostic strings. If moving
+  those functions, update fixture to check their actual implementation
+  and call site; do not merely weaken/remove assertions.
+- host_native_target.py inventories runtime compiler commands;
+  host_opt_experiment.py and host_target_experiment.py authenticate
+  runner and IOP kernel compile log evidence. Retain runner entry TU,
+  and verify any new TUs have required options/provenance. Matching
+  test_relaxed_runtime.py fixtures must remain meaningful.
+- test_cache_recovery.py uses module_builder.cpp as a synthetic source
+  identity key. Preserve its rejection checks. Actual native and
+  legacy source inventory/provenance paths still require inspection
+  before moving lowering code. Do not bypass invalidation or reuse
+  stale IR because an extraction is intended to be semantic-neutral.
+- R3000A public headers explicitly describe the bootstrap ABI, not a
+  complete PS1 CPU contract. Both implementation files already have
+  small focused responsibilities. No structural change justified
+  presently; retain its public ABI, CLI and pins. Cross-target C5.9
+  tests are not PS1 runtime qualification.
+
+Only audit preparation in this batch. No CPU branch created, no
+submodule source or gitlink changed. C6 implementation remains blocked
+by C5 acceptance. First planned C6 change is the bounded text optimiser
+extraction, after full provenance/build dependency audit, on a separate
+R5900 branch/PR. Then review runner report extraction independently.
+Use appropriate baseline and C23 tests plus host evidence as applicable;
+do not assume all gated suites execute merely because a workflow exists.
