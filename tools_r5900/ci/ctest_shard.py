@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from c6_ctest_evidence import require_executed, require_inventory
+
 GAME_TESTS = tuple(f"game_runner_end_to_end_{i}" for i in range(4))
 SHORT_SHARDS = 3
 SHARDS = tuple(f"game-{i}" for i in range(4)) + (
@@ -44,6 +46,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", default="build")
     parser.add_argument("--shard", required=True, choices=SHARDS)
+    parser.add_argument("--require-c6", action="store_true", help="require executed C6 fixture passes")
     args = parser.parse_args()
 
     build_dir = Path(args.build_dir).resolve()
@@ -60,6 +63,9 @@ def main() -> int:
         print(f"Missing mandatory CTest tests: {sorted(missing_game)}",
               file=sys.stderr)
         return 2
+
+    if args.require_c6:
+        require_inventory(tests)
 
     selected = select_tests(tests, args.shard)
     if not selected:
@@ -81,6 +87,8 @@ def main() -> int:
     exact_names = "^(" + "|".join(re.escape(name) for name in selected) + ")$"
     report = build_dir / "Testing" / f"ctest-{args.shard}.xml"
     report.parent.mkdir(parents=True, exist_ok=True)
+    if args.require_c6:
+        report.unlink(missing_ok=True)
     completed = subprocess.run(
         [
             "ctest", "--test-dir", str(build_dir), "--output-on-failure",
@@ -89,6 +97,9 @@ def main() -> int:
         ],
         check=False,
     )
+    if completed.returncode == 0 and args.require_c6:
+        count = require_executed(report, selected)
+        print(f"C6 executed passing fixtures: {count} ({args.shard})", flush=True)
     return completed.returncode
 
 

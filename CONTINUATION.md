@@ -1021,3 +1021,22 @@ manifest duplication. No actual legacy build or new-pin IR run has
 executed; this is queued preparation. Parent subject [BACKEND] [C23]
 preserves current CI selection; [C6] remains disabled on original pin.
 Do not merge or move either gitlink without maintainer authorization.
+
+### C6.16 — Require executed mandatory CTest results
+
+Parent C6.15 remains unpublished. CTest may report successful exit
+despite skipped or disabled tests. Confirmed with a disposable local
+CTest 3.31.6 fixture: pass status=run, skipped status=notrun with
+skipped element, disabled status=disabled; exit zero.
+Factor the existing 23-test inventory into CI-only c6_ctest_evidence.py.
+On explicit C6 acceptance, each of the seven existing shards requires
+exactly one JUnit entry with status=run and no skipped/failure/error
+element for each mandatory test assigned to that shard. Remove stale
+reports first. Missing/duplicate results fail closed. Unrelated
+permitted skips and ordinary baseline jobs keep existing behavior.
+No extra CTest invocation or production dependency. Add parser unit
+tests to the ordinary refusal-guard step before compilation; cover
+missing inventory/report, duplicate/missing result, skip, disabled,
+failure/error, unknown status and valid passing result with unrelated
+skip. New tests prepared, not yet executed on the repository candidate.
+No additional R5900 work or pin changes. Head retains [BACKEND] [C23].

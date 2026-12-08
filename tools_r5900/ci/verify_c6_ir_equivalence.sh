@@ -41,22 +41,7 @@ grep -Fxq "CMAKE_HOME_DIRECTORY:INTERNAL=$source" "$cache"
 grep -Fxq "FETCHCONTENT_SOURCE_DIR_MIPS_SHARED:PATH=$root" "$cache" ||
     grep -Fxq "FETCHCONTENT_SOURCE_DIR_MIPS_SHARED:UNINITIALIZED=$root" "$cache"
 # Fail if mandatory fixtures silently disappeared from the configured build.
-ctest --test-dir "$build" --show-only=json-v1 | "$python" -c '
-import json, sys
-tests = {entry["name"] for entry in json.load(sys.stdin)["tests"]}
-required = {
-    "ee_runner_gs_capture", "vu0_runtime", "ee_alignment_ir_runtime",
-    "scalar_specialize_ir_runtime", "control_flow_ir_runtime",
-    "ee_trace_helper_optimizer", "ee_vu1_integer_ir_runtime",
-    "ee_p5o_accounting",
-}
-required.update(f"ee_p5o_vu1_registers_{mask}" for mask in (1,2,3,4,8,16,32,64,124,128,256))
-required.update(f"game_runner_end_to_end_{shard}" for shard in range(4))
-missing = sorted(required - tests)
-if missing:
-    raise SystemExit(f"Missing C6 acceptance tests: {missing}")
-print(f"C6 mandatory CTest inventory: {len(required)} registered")
-'
+ctest --test-dir "$build" --show-only=json-v1 | "$python" "$root/tools_r5900/ci/c6_ctest_evidence.py"
 echo "C6 baseline=$baseline candidate=$candidate parent=$(git -C "$root" rev-parse HEAD)"
 echo "C compiler=$cc C++ compiler=$cxx"
 "$cc" --version
