@@ -2392,3 +2392,26 @@ each require 23680 canonical and 11840 storage-policy executions.
 Source reviewed; full local build unavailable, candidate not executed.
 No production edits or pin changes. Next ER4.5a.3 conversions.
 
+
+## ER4.5a.3 — Conversion execution
+
+ER4.5a.3 candidate adds CVT.S.W/CVT.W.S with five canonical layouts
+and one ignored-FT production alias per direction (12 new modules,
+1116 total). Signed integer power boundaries and deterministic words
+(576 observations, duplicates retained); all 256 float exponent
+fields, both signs and eight fractions (4096 words). Four canonical
+and two noncanonical FCSR backing patterns. Expected per configuration:
+11520 CVT.S.W and 81920 CVT.W.S canonical comparisons, 46720 canonical
+encoding/raw storage policies, 18688 ignored-FT aliases on canonical
+storage, 9344 combined alias/raw storage policies, 168192 callback
+refusals and 12 usability controls. Native O0/O3 each require all
+168192 executions. Alias reference refusal explicitly checked for each
+case; canonical result only is used as production alias projection.
+Both conversions preserve raw FCSR while the reference returns
+normalized readback. Reference primary-manual audit records historical
+21 CVT.S.W truncation observations (17/21 nearest-even); not new
+hardware evidence. CVT.W.S saturates by sign for exponent >157.
+No production or dependency changes. Source review and mechanical
+inventory count only; full local compile/native execution unavailable,
+hosted validation pending. Next ER4.5b ADD/SUB/MUL.
+
