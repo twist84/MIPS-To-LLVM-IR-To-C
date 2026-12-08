@@ -704,3 +704,33 @@ and eventual new-pin parent R5900/C23/BACKEND/GPU validation.
 Next audit remaining runner responsibilities and GS/VU ownership
 boundaries; avoid refactoring scheduler or publication ordering without
 specific architectural justification.
+
+### C6.8a — Runner IOP RPC diagnostics
+
+C6.5-C6.7 published after successful prior CI. R5900 HEAD
+f562e5e64204948740c1bd0def968855bc7cf2ec, parent HEAD
+1af02cfb0e76ba6629b46ed90d70e94ab44cbf50. Both gitlinks unchanged.
+Fresh standalone run 48064318650, parent BACKEND 48064328800 and
+C23 48064328811 started; no new acceptance yet.
+
+Unpublished R5900 direct descendant:
+`ae24b9b1f4cdf873fe3eebc8f0f5ef9397cf4909`,
+tree `26a684f01e346e503c85f31155db285ac5788172`.
+Move dump_iop_rpc_wait_threads and dump_pending_iop_guest_rpc into
+src/tools/ee_runner_iop_diagnostics.cpp with a source-private header.
+213 lines relocated exactly; runner 13,150 -> 12,940 lines. Preserve
+all format strings, guest reads, highest-priority selection, two sampled
+windows maximum, 129-word bounds, stack sampling and caller cadence.
+No scheduler, RPC transport, reboot validation or guest state changes.
+CMake ee_game_runner target explicitly adds new TU; same flags and
+runner binary authentication. Parent source guard in test_boot_session.py
+keeps the original cadence assertions against runner main and checks
+diagnostic text/limits in its actual owner, supporting the unchanged
+parent pin as well as future integrated pin. Existing host compiler
+evidence continues to check original runner TU and target inventory.
+
+Remote relocation/source checks passed; queued candidate build and
+runtime fixtures not executed. Require standalone, parent BACKEND,
+R5900 and actual integrated pin validation; do not claim retail parity.
+Next C6.8b: GS PPM and bounded field capture audit, keep GPU readback
+order, presentation ownership and compile-time feature guards intact.
