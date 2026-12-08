@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/object_audit.h"
 #include "ps2_backend/binary_accounting.h"
 #include "ps2_backend/inventory.h"
@@ -15,13 +16,7 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         void add(std::uint64_t& total, std::uint64_t value)
         {

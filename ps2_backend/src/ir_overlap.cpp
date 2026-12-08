@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/ir_overlap.h"
 #include "ps2_backend/ir_diagnostics.h"
 #include "ps2_backend/inventory.h"
@@ -56,13 +57,7 @@ namespace ps2_backend
             t_graph graph;
         };
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         bool subset(const t_pcs& left, const t_pcs& right)
         {

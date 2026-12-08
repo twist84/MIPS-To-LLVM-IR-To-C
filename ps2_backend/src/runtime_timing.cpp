@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/runtime_timing.h"
 #include "ps2_backend/runtime_report.h"
 #include "ps2_backend/inventory.h"
@@ -22,13 +23,7 @@ namespace ps2_backend
             double elapsed{}, native{}, report{}, iop{}, compile_wait{};
         };
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::string_view field(std::string_view& line, std::string_view prefix)
         {

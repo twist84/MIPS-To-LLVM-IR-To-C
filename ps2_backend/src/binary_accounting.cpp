@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/binary_accounting.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/projection.h"
@@ -13,13 +14,7 @@ namespace ps2_backend
     {
         using t_bytes = std::span<const std::uint8_t>;
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         bool in_range(t_bytes data, std::uint64_t offset, std::uint64_t length)
         {
