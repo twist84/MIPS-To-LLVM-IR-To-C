@@ -1423,6 +1423,185 @@ private:
         return;
     }
 
+    void emit_compare(const llvm::Instruction& inst, const llvm::ICmpInst* cmp)
+    {
+        if (is_pointer(cmp->getOperand(0)->getType()))
+        {
+            if (!cmp->isEquality())
+            {
+                reject("ordered pointer comparison is unsupported");
+            }
+            assign(inst, "(uintptr_t)" + value(cmp->getOperand(0)) +
+                (cmp->getPredicate() == llvm::CmpInst::ICMP_EQ ? " == " : " != ") +
+                "(uintptr_t)" + value(cmp->getOperand(1)));
+            return;
+        }
+        const auto* operand_type = cmp->getOperand(0)->getType();
+        const auto* vector = operand_type->isVectorTy() ? vector_type(operand_type) : nullptr;
+        const unsigned bits = width(vector != nullptr ? vector->getElementType() : operand_type);
+        const auto lane = [&](const llvm::Value* operand)
+        {
+            return vector != nullptr ? "(" + value(operand) + ").elements[llvm_to_c_lane]" :
+                value(operand);
+        };
+        std::string a = wide(lane(cmp->getOperand(0)), bits);
+        std::string b = wide(lane(cmp->getOperand(1)), bits);
+        if (cmp->isSigned())
+        {
+            const auto sign = sign_bit(bits);
+            a = "(" + a + " ^ " + sign + ")";
+            b = "(" + b + " ^ " + sign + ")";
+        }
+        const char* op = nullptr;
+        switch (cmp->getPredicate())
+        {
+        case llvm::CmpInst::ICMP_EQ: op = "=="; break;
+        case llvm::CmpInst::ICMP_NE: op = "!="; break;
+        case llvm::CmpInst::ICMP_SLT: case llvm::CmpInst::ICMP_ULT: op = "<"; break;
+        case llvm::CmpInst::ICMP_SLE: case llvm::CmpInst::ICMP_ULE: op = "<="; break;
+        case llvm::CmpInst::ICMP_SGT: case llvm::CmpInst::ICMP_UGT: op = ">"; break;
+        case llvm::CmpInst::ICMP_SGE: case llvm::CmpInst::ICMP_UGE: op = ">="; break;
+        default: reject("unsupported comparison");
+        }
+        if (vector != nullptr)
+        {
+            m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                  << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                  << value(&inst) << ".elements[llvm_to_c_lane] = "
+                  << a << " " << op << " " << b << ";\n    }\n";
+        }
+        else
+        {
+            assign(inst, a + " " + op + " " + b);
+        }
+        return;
+    }
+
+    void emit_select(const llvm::Instruction& inst, const llvm::SelectInst* select)
+    {
+        if (select->getCondition()->getType()->isVectorTy())
+        {
+            const auto* vector = vector_type(inst.getType());
+            const auto lane = [&](const llvm::Value* operand)
+            {
+                return "(" + value(operand) + ").elements[llvm_to_c_lane]";
+            };
+            m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                  << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                  << value(&inst) << ".elements[llvm_to_c_lane] = "
+                  << lane(select->getCondition()) << " ? " << lane(select->getTrueValue())
+                  << " : " << lane(select->getFalseValue()) << ";\n    }\n";
+            return;
+        }
+        assign(inst, value(select->getCondition()) + " ? " +
+                     value(select->getTrueValue()) + " : " +
+                     value(select->getFalseValue()));
+        return;
+    }
+
+    void emit_integer_cast(const llvm::Instruction& inst)
+    {
+        using I = llvm::Instruction;
+        if (inst.getType()->isVectorTy())
+        {
+            const auto* source = vector_type(inst.getOperand(0)->getType());
+            const auto* dest = vector_type(inst.getType());
+            const auto bits = width(source->getElementType());
+            std::string expression = wide("(" + value(inst.getOperand(0)) +
+                                          ").elements[llvm_to_c_lane]");
+            if (inst.getOpcode() == I::SExt)
+            {
+                const auto sign = sign_bit(bits);
+                expression = "(" + expression + " ^ " + sign + ") - " + sign;
+            }
+            m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                  << dest->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                  << value(&inst) << ".elements[llvm_to_c_lane] = "
+                  << narrow(dest->getElementType(), expression) << ";\n    }\n";
+            return;
+        }
+        const unsigned bits = width(inst.getOperand(0)->getType());
+        const auto dest_bits = width(inst.getType());
+        std::string a = wide(value(inst.getOperand(0)), bits > dest_bits ? bits : dest_bits);
+        if (inst.getOpcode() == I::SExt)
+        {
+            const auto sign = sign_bit(bits);
+            a = "(" + a + " ^ " + sign + ") - " + sign;
+        }
+        assign(inst, a);
+        return;
+    }
+
+    void emit_binary(const llvm::Instruction& inst, const llvm::BinaryOperator* binary)
+    {
+        using I = llvm::Instruction;
+        if (binary->getType()->isVectorTy())
+        {
+            const auto* vector = vector_type(binary->getType());
+            const auto* element = vector->getElementType();
+            const unsigned bits = width(element);
+            const auto a = wide("(" + value(binary->getOperand(0)) +
+                                ").elements[llvm_to_c_lane]");
+            const auto b = wide("(" + value(binary->getOperand(1)) +
+                                ").elements[llvm_to_c_lane]");
+            std::string expression;
+            switch (inst.getOpcode())
+            {
+            case I::Add: expression = a + " + " + b; break;
+            case I::Sub: expression = a + " - " + b; break;
+            case I::Mul: expression = a + " * " + b; break;
+            case I::And: expression = a + " & " + b; break;
+            case I::Or: expression = a + " | " + b; break;
+            case I::Xor: expression = a + " ^ " + b; break;
+            case I::Shl: expression = a + " << (" + b + " % " + std::to_string(bits) + "u)"; break;
+            case I::LShr: expression = a + " >> (" + b + " % " + std::to_string(bits) + "u)"; break;
+            case I::AShr:
+                expression = "llvm_to_c_ashr(" + a + ", " + b + ", " +
+                             std::to_string(bits) + "u)";
+                break;
+            default: reject("unsupported vector binary opcode");
+            }
+            m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                  << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                  << value(&inst) << ".elements[llvm_to_c_lane] = "
+                  << narrow(element, expression) << ";\n    }\n";
+            return;
+        }
+        const unsigned bits = width(binary->getType());
+        const auto a = wide(value(binary->getOperand(0)), bits);
+        const auto b = wide(value(binary->getOperand(1)), bits);
+        const char* op = nullptr;
+        switch (inst.getOpcode())
+        {
+        case I::Add: op = "+"; break;
+        case I::Sub: op = "-"; break;
+        case I::Mul: op = "*"; break;
+        case I::And: op = "&"; break;
+        case I::Or: op = "|"; break;
+        case I::Xor: op = "^"; break;
+        case I::Shl: op = "<<"; break;
+        case I::LShr: op = ">>"; break;
+        case I::UDiv: op = "/"; break;
+        case I::URem: op = "%"; break;
+        case I::SDiv:
+        case I::SRem:
+            assign(inst, std::string(bits == 128u ? "llvm_to_c_signed_divrem128(" : "llvm_to_c_signed_divrem(") + a + ", " + b + ", " +
+                         std::to_string(bits) + "u, " +
+                         (inst.getOpcode() == I::SRem ? "1u)" : "0u)"));
+            return;
+        case I::AShr:
+            assign(inst, std::string(bits == 128u ? "llvm_to_c_ashr128(" : "llvm_to_c_ashr(") + a + ", " + b + ", " +
+                         std::to_string(bits) + "u)");
+            return;
+        default: reject(std::string("unsupported opcode: ") + inst.getOpcodeName());
+        }
+        // Widen before arithmetic to avoid C's signed integer promotions.
+        // LLVM poison (e.g. oversized shifts or violated nowrap flags)
+        // is outside this milestone's defined-behaviour contract.
+        assign(inst, a + " " + op + " " + b);
+        return;
+    }
+
     void emit_instruction(const llvm::Instruction& inst)
     {
         using I = llvm::Instruction;
@@ -1537,176 +1716,23 @@ private:
         }
         if (const auto* cmp = llvm::dyn_cast<llvm::ICmpInst>(&inst))
         {
-            if (is_pointer(cmp->getOperand(0)->getType()))
-            {
-                if (!cmp->isEquality())
-                {
-                    reject("ordered pointer comparison is unsupported");
-                }
-                assign(inst, "(uintptr_t)" + value(cmp->getOperand(0)) +
-                    (cmp->getPredicate() == llvm::CmpInst::ICMP_EQ ? " == " : " != ") +
-                    "(uintptr_t)" + value(cmp->getOperand(1)));
-                return;
-            }
-            const auto* operand_type = cmp->getOperand(0)->getType();
-            const auto* vector = operand_type->isVectorTy() ? vector_type(operand_type) : nullptr;
-            const unsigned bits = width(vector != nullptr ? vector->getElementType() : operand_type);
-            const auto lane = [&](const llvm::Value* operand)
-            {
-                return vector != nullptr ? "(" + value(operand) + ").elements[llvm_to_c_lane]" :
-                    value(operand);
-            };
-            std::string a = wide(lane(cmp->getOperand(0)), bits);
-            std::string b = wide(lane(cmp->getOperand(1)), bits);
-            if (cmp->isSigned())
-            {
-                const auto sign = sign_bit(bits);
-                a = "(" + a + " ^ " + sign + ")";
-                b = "(" + b + " ^ " + sign + ")";
-            }
-            const char* op = nullptr;
-            switch (cmp->getPredicate())
-            {
-            case llvm::CmpInst::ICMP_EQ: op = "=="; break;
-            case llvm::CmpInst::ICMP_NE: op = "!="; break;
-            case llvm::CmpInst::ICMP_SLT: case llvm::CmpInst::ICMP_ULT: op = "<"; break;
-            case llvm::CmpInst::ICMP_SLE: case llvm::CmpInst::ICMP_ULE: op = "<="; break;
-            case llvm::CmpInst::ICMP_SGT: case llvm::CmpInst::ICMP_UGT: op = ">"; break;
-            case llvm::CmpInst::ICMP_SGE: case llvm::CmpInst::ICMP_UGE: op = ">="; break;
-            default: reject("unsupported comparison");
-            }
-            if (vector != nullptr)
-            {
-                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
-                      << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
-                      << value(&inst) << ".elements[llvm_to_c_lane] = "
-                      << a << " " << op << " " << b << ";\n    }\n";
-            }
-            else
-            {
-                assign(inst, a + " " + op + " " + b);
-            }
+            emit_compare(inst, cmp);
             return;
         }
         if (const auto* select = llvm::dyn_cast<llvm::SelectInst>(&inst))
         {
-            if (select->getCondition()->getType()->isVectorTy())
-            {
-                const auto* vector = vector_type(inst.getType());
-                const auto lane = [&](const llvm::Value* operand)
-                {
-                    return "(" + value(operand) + ").elements[llvm_to_c_lane]";
-                };
-                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
-                      << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
-                      << value(&inst) << ".elements[llvm_to_c_lane] = "
-                      << lane(select->getCondition()) << " ? " << lane(select->getTrueValue())
-                      << " : " << lane(select->getFalseValue()) << ";\n    }\n";
-                return;
-            }
-            assign(inst, value(select->getCondition()) + " ? " +
-                         value(select->getTrueValue()) + " : " +
-                         value(select->getFalseValue()));
+            emit_select(inst, select);
             return;
         }
         if (inst.getOpcode() == I::Trunc || inst.getOpcode() == I::ZExt ||
             inst.getOpcode() == I::SExt)
         {
-            if (inst.getType()->isVectorTy())
-            {
-                const auto* source = vector_type(inst.getOperand(0)->getType());
-                const auto* dest = vector_type(inst.getType());
-                const auto bits = width(source->getElementType());
-                std::string expression = wide("(" + value(inst.getOperand(0)) +
-                                              ").elements[llvm_to_c_lane]");
-                if (inst.getOpcode() == I::SExt)
-                {
-                    const auto sign = sign_bit(bits);
-                    expression = "(" + expression + " ^ " + sign + ") - " + sign;
-                }
-                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
-                      << dest->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
-                      << value(&inst) << ".elements[llvm_to_c_lane] = "
-                      << narrow(dest->getElementType(), expression) << ";\n    }\n";
-                return;
-            }
-            const unsigned bits = width(inst.getOperand(0)->getType());
-            const auto dest_bits = width(inst.getType());
-            std::string a = wide(value(inst.getOperand(0)), bits > dest_bits ? bits : dest_bits);
-            if (inst.getOpcode() == I::SExt)
-            {
-                const auto sign = sign_bit(bits);
-                a = "(" + a + " ^ " + sign + ") - " + sign;
-            }
-            assign(inst, a);
+            emit_integer_cast(inst);
             return;
         }
         if (const auto* binary = llvm::dyn_cast<llvm::BinaryOperator>(&inst))
         {
-            if (binary->getType()->isVectorTy())
-            {
-                const auto* vector = vector_type(binary->getType());
-                const auto* element = vector->getElementType();
-                const unsigned bits = width(element);
-                const auto a = wide("(" + value(binary->getOperand(0)) +
-                                    ").elements[llvm_to_c_lane]");
-                const auto b = wide("(" + value(binary->getOperand(1)) +
-                                    ").elements[llvm_to_c_lane]");
-                std::string expression;
-                switch (inst.getOpcode())
-                {
-                case I::Add: expression = a + " + " + b; break;
-                case I::Sub: expression = a + " - " + b; break;
-                case I::Mul: expression = a + " * " + b; break;
-                case I::And: expression = a + " & " + b; break;
-                case I::Or: expression = a + " | " + b; break;
-                case I::Xor: expression = a + " ^ " + b; break;
-                case I::Shl: expression = a + " << (" + b + " % " + std::to_string(bits) + "u)"; break;
-                case I::LShr: expression = a + " >> (" + b + " % " + std::to_string(bits) + "u)"; break;
-                case I::AShr:
-                    expression = "llvm_to_c_ashr(" + a + ", " + b + ", " +
-                                 std::to_string(bits) + "u)";
-                    break;
-                default: reject("unsupported vector binary opcode");
-                }
-                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
-                      << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
-                      << value(&inst) << ".elements[llvm_to_c_lane] = "
-                      << narrow(element, expression) << ";\n    }\n";
-                return;
-            }
-            const unsigned bits = width(binary->getType());
-            const auto a = wide(value(binary->getOperand(0)), bits);
-            const auto b = wide(value(binary->getOperand(1)), bits);
-            const char* op = nullptr;
-            switch (inst.getOpcode())
-            {
-            case I::Add: op = "+"; break;
-            case I::Sub: op = "-"; break;
-            case I::Mul: op = "*"; break;
-            case I::And: op = "&"; break;
-            case I::Or: op = "|"; break;
-            case I::Xor: op = "^"; break;
-            case I::Shl: op = "<<"; break;
-            case I::LShr: op = ">>"; break;
-            case I::UDiv: op = "/"; break;
-            case I::URem: op = "%"; break;
-            case I::SDiv:
-            case I::SRem:
-                assign(inst, std::string(bits == 128u ? "llvm_to_c_signed_divrem128(" : "llvm_to_c_signed_divrem(") + a + ", " + b + ", " +
-                             std::to_string(bits) + "u, " +
-                             (inst.getOpcode() == I::SRem ? "1u)" : "0u)"));
-                return;
-            case I::AShr:
-                assign(inst, std::string(bits == 128u ? "llvm_to_c_ashr128(" : "llvm_to_c_ashr(") + a + ", " + b + ", " +
-                             std::to_string(bits) + "u)");
-                return;
-            default: reject(std::string("unsupported opcode: ") + inst.getOpcodeName());
-            }
-            // Widen before arithmetic to avoid C's signed integer promotions.
-            // LLVM poison (e.g. oversized shifts or violated nowrap flags)
-            // is outside this milestone's defined-behaviour contract.
-            assign(inst, a + " " + op + " " + b);
+            emit_binary(inst, binary);
             return;
         }
         reject(std::string("unsupported opcode: ") + inst.getOpcodeName());

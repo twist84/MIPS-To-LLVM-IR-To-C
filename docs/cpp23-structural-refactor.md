@@ -832,3 +832,14 @@ the integer-to-float helper retains the same local opcode alias.
 No source relocation or manifest/fixture path change. Existing C23
 vector, floating, aggregate and refusal fixtures remain the gate.
 C5.3–4 require fresh hosted validation after publication.
+
+C5.5 separates integer/pointer comparison, select, integer casts and binary
+arithmetic into four private methods. Preserve shared scalar/vector paths,
+width and signedness handling, pointer refusal, opcode alias, narrowing,
+shift/division helper selection and unsupported-opcode diagnostics. All
+four original bodies roundtrip exactly apart from indentation. Dispatch
+order and fallback remain unchanged. Instruction dispatcher is now
+136 lines including trailing separation (previously 289).
+No source relocation or manifest/fixture path change. Existing C23
+arithmetic/vector/cast and refusal differentials remain required.
+C5.3–5 require fresh hosted validation after publication.
