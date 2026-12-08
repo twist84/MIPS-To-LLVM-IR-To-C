@@ -274,3 +274,13 @@ private direct_options.cpp. Share descriptor types and exact legacy tool
 names through direct_detail.h; all parsing, defaults and settings consumers
 use the same ordered tables. No option strings, defaults, ordering, help
 text or public interfaces change. BACKEND required.
+
+## C1.11a — Separate historical IR backup inventory and staging
+
+Move the recovery allowlist, backup enumeration, plan/verify, copy and staging
+transaction into inventory_backup.cpp. The original filesystem authentication
+functions remain implemented once in inventory.cpp, declared in the private
+inventory_detail.h for both consumers. Preserve all reparse-point and ancestor
+checks, freshness, filtering, receipt verification, cleanup and refusal
+messages. No change to public inventory signatures or recovery authority.
+BACKEND validation required.
