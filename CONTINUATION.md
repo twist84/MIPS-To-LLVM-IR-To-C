@@ -31,8 +31,10 @@ ER2.4b/c REFERENCE 48115872228 passed 7/7 per platform at a4f0af3f,
 48 ELF and 110 Sony cases each, zero failures. ER3.1a/b published at 73f39571:
 explicit seed/CFG comparisons and syntactic pattern/CFG fixtures.
 ER3.1a/b REFERENCE 48117343953 passed 8/8 CTests and 20 discovery
-fixtures per platform at 73f39571. ER3.2a/b prepared loaded JALR,
+fixtures per platform at 73f39571; all 17 workflows accepted. ER3.2a/b
+published at d55ac0db, loaded JALR,
 fixed-stride pointer family and guarded table evidence comparisons.
+ER3.3a queued synthetic ET_REL fingerprint and alias comparisons.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

@@ -517,3 +517,23 @@ production decoding, loader bytes and branch successor observations.
 No claim of production switch recognition or inferred CFG edges, no
 ownership promotion, retail input or production/pin changes. Combined
 48 discovery fixtures planned. Source readback only; new execution pending.
+
+## ER3.1 — Integrated acceptance
+
+At 73f39571 all 17 workflow conclusions passed, including actual baseline
+build, all three fast CTest shards, integration and 20 discovery fixtures
+on both REFERENCE platforms. Optional placeholder shard skipped.
+
+## ER3.3a — Relocation-aware cross-object fingerprint comparisons
+
+Add 12 paired synthetic ET_REL comparisons crossing REL/RELA, matching
+or differing named external targets versus local unresolved target,
+and unchanged versus modified non-relocated body words. Preserve two
+same-range aliases on each side; require all four candidate pairs for
+equal shape, never collapse to a unique function identity. Compare raw
+and normalized instruction fields against the actual production decoder;
+require opcode, flow, delay-slot and applicable register preservation.
+Track implicit fields and explicit addend differences separately.
+No linked executable matching, semantic equivalence, retail inputs or
+production ownership changes claimed. 60 discovery fixtures planned,
+compilation and execution pending. All pins unchanged.

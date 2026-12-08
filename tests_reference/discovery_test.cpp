@@ -1,5 +1,6 @@
 #include <ee_reference/discovery.hpp>
 #include <ee_reference/entry_patterns.hpp>
+#include <ee_reference/function_matching.hpp>
 #include <ee_reference/pointer_entries.hpp>
 #include <ee_reference/loaded_transfers.hpp>
 #include "ee_decoder.h"
@@ -670,6 +671,159 @@ bool compare_guarded_table(std::uint32_t base, bool writable, bool post_delay)
     // edge set or production switch recognizer acceptance.
     return true;
 }
+enum class e_target_relation
+{
+    same_name,
+    different_name,
+    local
+};
+
+t_image make_object(bool alternate, bool explicit_addend, e_target_relation relation,
+    bool changed_body)
+{
+    auto bytes = make_image(0u, 40u, 16u);
+    // ET_REL section-relative symbols; no linked program mapping.
+    put(bytes, 16u, 1u, 2u);
+    put(bytes, 28u, 0u);
+    put(bytes, 42u, 0u, 2u);
+    put(bytes, 44u, 0u, 2u);
+    put(bytes, 48u, 5u, 2u);
+    put(bytes, sections_offset + 40u + 20u, 24u);
+    put(bytes, sections_offset + 80u + 20u, 9u);
+    bytes[strings_offset + 7u] = relation == e_target_relation::different_name ? 'b' : 'a';
+    bytes[strings_offset + 8u] = 0u;
+    put(bytes, sections_offset + 120u + 20u, 64u);
+    for (unsigned index = 1u; index < 3u; ++index)
+    {
+        const auto at = symbols_offset + index * 16u;
+        put(bytes, at + 4u, 0u);
+        put(bytes, at + 8u, 24u);
+    }
+    const auto external = symbols_offset + 48u;
+    put(bytes, external, 7u);
+    bytes[external + 12u] = relation == e_target_relation::local ? 0x00u : 0x10u;
+    put(bytes, external + 14u, relation == e_target_relation::local ? 1u : 0u, 2u);
+
+    const std::array<std::uint32_t, 6> words{
+        alternate ? 0x3c081234u : 0x3c080010u,
+        alternate ? 0x25085678u : 0x25080020u,
+        alternate ? 0x0c001234u : 0x0c000040u,
+        changed_body ? 0x24020002u : 0x24020001u,
+        0x03e00008u, 0u
+    };
+    for (std::size_t index = 0u; index < words.size(); ++index)
+    {
+        put(bytes, code_offset + index * 4u, words[index]);
+    }
+    constexpr auto rel_section = sections_offset + 160u;
+    const std::uint32_t stride = explicit_addend ? 12u : 8u;
+    put(bytes, rel_section + 4u, explicit_addend ? 4u : 9u);
+    put(bytes, rel_section + 16u, table_offset);
+    put(bytes, rel_section + 20u, 3u * stride);
+    put(bytes, rel_section + 24u, 3u);
+    put(bytes, rel_section + 28u, 1u);
+    put(bytes, rel_section + 32u, 4u);
+    put(bytes, rel_section + 36u, stride);
+    constexpr std::array<std::uint32_t, 3> kinds{5u, 6u, 4u};
+    for (std::size_t index = 0u; index < kinds.size(); ++index)
+    {
+        const auto at = table_offset + index * stride;
+        put(bytes, at, static_cast<std::uint32_t>(index * 4u));
+        put(bytes, at + 4u, 0x300u | kinds[index]);
+        if (explicit_addend)
+        {
+            put(bytes, at + 8u, alternate ? 4u : 0u);
+        }
+    }
+    return bytes;
+}
+
+bool check_fingerprint_decoder(const reference::s_function_fingerprint& fingerprint)
+{
+    constexpr std::array<std::uint32_t, 6> masks{0xffffu, 0xffffu, 0x03ffffffu, 0u, 0u, 0u};
+    if (fingerprint.words.size() != masks.size())
+    {
+        return false;
+    }
+    for (std::size_t index = 0u; index < masks.size(); ++index)
+    {
+        const auto& word = fingerprint.words[index];
+        const auto pc = 0x00100000u + static_cast<std::uint32_t>(index * 4u);
+        const auto raw = ee::decode(pc, word.raw);
+        const auto normalized = ee::decode(pc, word.normalized);
+        if (word.mask != masks[index] || word.normalized != (word.raw & ~masks[index]) ||
+            word.relocation.has_value() != (masks[index] != 0u) ||
+            raw.valid != ee::e_ee_valid::VALID || normalized.valid != ee::e_ee_valid::VALID ||
+            raw.opcode != normalized.opcode || raw.flow != normalized.flow ||
+            raw.has_delay_slot != normalized.has_delay_slot)
+        {
+            return false;
+        }
+        if (index < 2u && (raw.rs != normalized.rs || raw.rt != normalized.rt))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool compare_object_pair(bool explicit_addend, e_target_relation relation, bool changed_body)
+{
+    const auto left_bytes = make_object(false, explicit_addend, e_target_relation::same_name, false);
+    const auto right_bytes = make_object(true, explicit_addend, relation, changed_body);
+    const auto left = ee_reference::elf::c_file::open(left_bytes);
+    const auto right = ee_reference::elf::c_file::open(right_bytes);
+    if (!left || !right)
+    {
+        return false;
+    }
+    const auto matches = reference::match_declared_functions(*left, *right);
+    if (!matches || matches->left.functions.size() != 2u ||
+        matches->right.functions.size() != 2u ||
+        matches->left.symbols.relations.size() != 1u ||
+        matches->right.symbols.relations.size() != 1u)
+    {
+        return false;
+    }
+    for (const auto* side : {&matches->left, &matches->right})
+    {
+        if (side->symbols.relations.front().kind != reference::e_symbol_range_relation::same_range)
+        {
+            return false;
+        }
+        for (const auto& fn : side->functions)
+        {
+            if (!fn.fingerprint || fn.error || !check_fingerprint_decoder(*fn.fingerprint))
+            {
+                return false;
+            }
+        }
+    }
+    if (changed_body)
+    {
+        return matches->matches.empty() && matches->candidate_pairs == 0u;
+    }
+    const auto expected = relation == e_target_relation::same_name
+        ? reference::e_target_evidence::matching_external_names
+        : relation == e_target_relation::different_name
+            ? reference::e_target_evidence::differing_external_names
+            : reference::e_target_evidence::unresolved;
+    if (matches->matches.size() != 4u || matches->candidate_pairs != 4u)
+    {
+        return false;
+    }
+    for (const auto& row : matches->matches)
+    {
+        if (row.same_raw_words || row.targets.evidence != expected ||
+            row.targets.different_explicit_addends != (explicit_addend ? 3u : 0u) ||
+            row.targets.implicit_fields_differ != (explicit_addend ? 0u : 3u) ||
+            row.targets.mixed_addend_forms != 0u)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 }
 
 int main()
@@ -748,9 +902,27 @@ int main()
             }
         }
     }
+    std::size_t object_cases = 0u;
+    for (const bool explicit_addend : {false, true})
+    {
+        for (const auto relation : {e_target_relation::same_name,
+            e_target_relation::different_name, e_target_relation::local})
+        {
+            for (const bool changed_body : {false, true})
+            {
+                const bool passed = compare_object_pair(explicit_addend, relation, changed_body);
+                ++object_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "Discovery object pair rela=" << explicit_addend
+                          << " target_relation=" << static_cast<unsigned>(relation)
+                          << " changed_body=" << changed_body << " passed=" << passed << '\n';
+            }
+        }
+    }
     std::cout << "Discovery seed/CFG cases=" << cases << " pattern/CFG cases="
               << pattern_cases << " loaded pointer cases=" << pointer_cases
               << " pointer family cases=" << family_cases << " guarded table cases="
-              << table_cases << " failures=" << failures << '\n';
+              << table_cases << " object matching cases=" << object_cases
+              << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }
