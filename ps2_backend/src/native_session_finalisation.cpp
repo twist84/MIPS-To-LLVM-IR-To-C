@@ -25,24 +25,23 @@ namespace ps2_backend::native_session_finalisation
         const std::filesystem::path& cache, const std::filesystem::path& dest,
         unsigned profile, const t_json& session_inputs, const t_json& selection,
         bool ordinary_discovery, bool stage_validation, bool successful_stop,
-        const t_json& stage_inputs, const std::filesystem::path& stage_cache,
-        bool stage_cache_hit, const t_json& projected_link, const s_raw_lift_cache& raw_cache,
+        const s_session_patch_stage& patch_stage,
         bool stream_output)
     {
-        const bool publish_raw = !raw_cache.pending.empty() && successful_stop;
+        const bool publish_raw = !patch_stage.raw_cache.pending.empty() && successful_stop;
         if (stage_validation)
         {
             const auto policy = tools.parent_path() / "common";
-            require(stage_inputs.at("recompiler") == digest_regular_file(recompiler).sha256 &&
-                stage_inputs.at("emitter") == digest_regular_file(emitter).sha256 &&
-                stage_inputs.at("data_policy") == digest_regular_file(policy / "ps2_patch_data_words.json").sha256 &&
-                stage_inputs.at("structure_policy") == digest_regular_file(policy / "ps2_patch_structural_rewrites.json").sha256,
+            require(patch_stage.stage_inputs.at("recompiler") == digest_regular_file(recompiler).sha256 &&
+                patch_stage.stage_inputs.at("emitter") == digest_regular_file(emitter).sha256 &&
+                patch_stage.stage_inputs.at("data_policy") == digest_regular_file(policy / "ps2_patch_data_words.json").sha256 &&
+                patch_stage.stage_inputs.at("structure_policy") == digest_regular_file(policy / "ps2_patch_structural_rewrites.json").sha256,
                 "patch stage inputs changed");
         }
         if (publish_raw)
         {
-            require(raw_cache.lowering.at("recompiler") == digest_regular_file(recompiler).sha256 &&
-                raw_cache.lowering.at("backend") == digest_regular_file(emitter).sha256,
+            require(patch_stage.raw_cache.lowering.at("recompiler") == digest_regular_file(recompiler).sha256 &&
+                patch_stage.raw_cache.lowering.at("backend") == digest_regular_file(emitter).sha256,
                 "raw lift source identity changed");
         }
         // The runner has stopped. The opening inventory was fully
@@ -60,13 +59,13 @@ namespace ps2_backend::native_session_finalisation
             closing_generation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started).count();
         }
-        if (stage_validation && successful_stop && !stage_cache_hit)
+        if (stage_validation && successful_stop && !patch_stage.stage_cache_hit)
         {
-            publish_patch_stage(stage_cache, dest / "projected", stage_inputs, projected_link);
+            publish_patch_stage(patch_stage.stage_cache, dest / "projected", patch_stage.stage_inputs, patch_stage.projected_link);
         }
         if (publish_raw)
         {
-            publish_raw_lifts(raw_cache);
+            publish_raw_lifts(patch_stage.raw_cache);
         }
         return closing_generation_ms;
     }

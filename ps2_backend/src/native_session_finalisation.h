@@ -1,7 +1,7 @@
 #pragma once
 
 #include "native_activation_detail.h"
-#include "native_patch_compilation.h"
+#include "native_session_patch.h"
 #include "ps2_backend/process.h"
 
 #include <chrono>
@@ -9,7 +9,7 @@
 namespace ps2_backend::native_session_finalisation
 {
     using native_activation_detail::s_replacement_prefix;
-    using native_patch_detail::s_raw_lift_cache;
+    using native_session_patch::s_session_patch_stage;
 
     // Caller retains both generation locks through finalisation.
     t_json finalise_session_caches_locked(const std::filesystem::path& elf,
@@ -19,8 +19,7 @@ namespace ps2_backend::native_session_finalisation
         const std::filesystem::path& cache, const std::filesystem::path& dest,
         unsigned profile, const t_json& session_inputs, const t_json& selection,
         bool ordinary_discovery, bool stage_validation, bool successful_stop,
-        const t_json& stage_inputs, const std::filesystem::path& stage_cache,
-        bool stage_cache_hit, const t_json& projected_link, const s_raw_lift_cache& raw_cache,
+        const s_session_patch_stage& patch_stage,
         bool stream_output);
 
     void publish_session_receipt(const std::filesystem::path& dest, const t_json& receipt,

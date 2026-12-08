@@ -516,15 +516,14 @@ namespace ps2_backend
         const auto report = dest / "runner-report.json";
         auto request = prepare_session_process_request(executable, executable_elf, library,
             dest, report, max_dispatches, stream_output, replay_plan, direct_plan, direct);
-        const auto [patch_plan, projected_link, stage_inputs, stage_cache, stage_cache_hit, raw_cache, ram_plan] =
-            prepare_session_patch_locked(elf, executable_elf, metadata, recompiler, source, tools,
+        const auto patch_stage = prepare_session_patch_locked(elf, executable_elf, metadata, recompiler, source, tools,
                 compiler, emitter, cache, dest, profile, workers, runner_sha256, sparse_patch,
                 overlay_patch, full_stage, stream_output, orc_bridge, replay_plan, data_patch,
                 combined_ram, code, patch, ram_patch, selection, session_inputs, request);
         const auto validate_combined = [&]()
         {
             validate_combined_session_patch(executable_elf, metadata, dest,
-                combined_ram, ram_patch, patch, projected_link);
+                combined_ram, ram_patch, patch, patch_stage.projected_link);
         };
         request.environment = replay_plan ? replay_plan->environment : t_options{{"PS2_HOST_AUDIO", "0"}};
         if (direct_plan)
@@ -540,12 +539,12 @@ namespace ps2_backend
         const auto validate_overlay = [&](bool acknowledged)
         {
             validate_session_overlay(acknowledged, overlay_patch, orc_bridge,
-                projected_link, dest, bridge, object_cache.directory);
+                patch_stage.projected_link, dest, bridge, object_cache.directory);
         };
         validate_overlay(false);
-        prepare_scheduled_patch_controls(dest, projected_link, scheduled_code, scheduled_ram, request);
+        prepare_scheduled_patch_controls(dest, patch_stage.projected_link, scheduled_code, scheduled_ram, request);
         auto live_controls = prepare_live_patch_controls(live_groups,
-                executable_elf, dest, code, data_patch, combined_ram, projected_link,
+                executable_elf, dest, code, data_patch, combined_ram, patch_stage.projected_link,
                 diagnostic_masks, replay_plan, request);
         const auto collect_live_acks = [&]()
         {
@@ -570,7 +569,7 @@ namespace ps2_backend
             return read_discovery_journal(discovery_journal);
         };
         auto ordinary_ownership = ordinary_discovery ?
-            read_ordinary_ownership(metadata, code, dest, projected_link) : s_ordinary_ownership{};
+            read_ordinary_ownership(metadata, code, dest, patch_stage.projected_link) : s_ordinary_ownership{};
         auto ordinary_journal = ordinary_discovery ?
             initialise_ordinary_journal(ordinary_lift_root, discovery_journal, session_inputs,
                 elf_hash, original_image, original_mapping) : s_ordinary_journal{};
@@ -586,17 +585,17 @@ namespace ps2_backend
                 journal_on_disk() == ordinary_journal.original, "ordinary discovery inputs changed");
             if (code)
             {
-                require(patch.at("plan_sha256") == digest_regular_file(patch_plan).sha256 &&
+                require(patch.at("plan_sha256") == digest_regular_file(patch_stage.patch_plan).sha256 &&
                     prepare_code_patch(executable_elf, metadata, *data_patch, tools, true, true, true).receipt == patch &&
                     patch.at("projected_elf_sha256") == digest_regular_file(dest / "projected/patched.elf").sha256 &&
-                    projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256,
+                    patch_stage.projected_link.at("metadata_sha256") == digest_regular_file(dest / "projected/ir/matched-metadata.json").sha256,
                     "patched discovery inputs changed");
                 validate_overlay(true);
             }
             if (combined_ram)
             {
                 validate_combined();
-                require(ram_patch.at("plan_sha256") == digest_regular_file(ram_plan).sha256,
+                require(ram_patch.at("plan_sha256") == digest_regular_file(patch_stage.ram_plan).sha256,
                     "patched discovery RAM plan changed");
             }
         };
@@ -718,8 +717,8 @@ namespace ps2_backend
             // Do not rescan the same immutable baseline for each consumer.
         }
         validate_stopped_patch_inputs(executable_elf, metadata, tools, dest, data_patch,
-            combined_ram, code, overlay_patch, orc_bridge, patch_plan, patch, ram_plan,
-            ram_patch, projected_link, validate_combined);
+            combined_ram, code, overlay_patch, orc_bridge, patch_stage.patch_plan, patch, patch_stage.ram_plan,
+            ram_patch, patch_stage.projected_link, validate_combined);
         validate_overlay(!result.timed_out && result.exit_code != 1 && result.exit_code != 2);
         if (orc_bridge || unpatched_orc)
         {
@@ -729,7 +728,7 @@ namespace ps2_backend
             recompiler, source, tools, compiler, emitter, cache, dest, profile, session_inputs,
             selection, ordinary_discovery, orc_bridge || overlay_patch || full_stage,
             !result.timed_out && result.exit_code != 1 && result.exit_code != 2,
-            stage_inputs, stage_cache, stage_cache_hit, projected_link, raw_cache, stream_output);
+            patch_stage, stream_output);
         const auto replacement_chain = validate_replacement_chain(chain, executable_elf,
             metadata, recompiler, source, tools);
         t_json stopped = nullptr;
@@ -779,11 +778,11 @@ namespace ps2_backend
             {"expansion_budget_reached", budget_reached},
             {"replacement", chain.empty() ? t_json(nullptr) : chain.back().receipt},
             {"replacement_chain", replacement_chain}, {"publication", publication}, {"data_patch", code ? ram_patch : patch},
-            {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", projected_link},
+            {"code_patch", code ? patch : t_json(nullptr)}, {"projected_link", patch_stage.projected_link},
             {"orc_bridge_sha256", effective_bridge.empty() ? t_json(nullptr) : t_json(effective_bridge_hash)},
-            {"patch_stage_cache", (orc_bridge || overlay_patch || full_stage) ? t_json{{"key", patch_cache_key(stage_inputs)},
-                {"hit", stage_cache_hit}} : t_json(nullptr)},
-            {"raw_lift_cache", t_json{{"hits", raw_cache.hits}, {"misses", raw_cache.misses}}},
+            {"patch_stage_cache", (orc_bridge || overlay_patch || full_stage) ? t_json{{"key", patch_cache_key(patch_stage.stage_inputs)},
+                {"hit", patch_stage.stage_cache_hit}} : t_json(nullptr)},
+            {"raw_lift_cache", t_json{{"hits", patch_stage.raw_cache.hits}, {"misses", patch_stage.raw_cache.misses}}},
             {"orc_object_cache", (orc_bridge || unpatched_orc) ? t_json(utf8(object_cache.directory)) : t_json(nullptr)},
             {"replacement_sha256", chain.empty() ? t_json(nullptr) : t_json(chain.back().receipt_sha256)},
             {"runtime_launch_allowed", false}};
