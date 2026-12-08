@@ -1341,3 +1341,38 @@ runtime fixtures not executed. Require standalone, parent BACKEND,
 R5900 and actual integrated pin validation; do not claim retail parity.
 Next C6.8b: GS PPM and bounded field capture audit, keep GPU readback
 order, presentation ownership and compile-time feature guards intact.
+
+### C6.8b — Runner GS capture diagnostics
+
+Unpublished R5900 direct descendant of C6.8a:
+`16daf8e226ff5d0ab54ec73080d90f31776706be`,
+tree `44cfad088f3b3d720f64cce392d9e4e0d0aee73d`.
+Move write_gs_ppm and capture_gs_field into
+src/tools/ee_runner_gs_capture.cpp, with s_gs_field_probe and declarations
+in its source-private header. 202 lines relocated; runner 12,940 ->
+12,744 lines. Retrieved definitions, state layout and retained caller
+text verified exactly (apart from new include/using declarations).
+PPM serialization stays unconditional; field capture and GPU headers
+remain EE_ENABLE_WEBGPU guarded. Preserve 64-capture bound, start
+dispatch gating, selected display/frame ordering, readback/digest
+sequence, first/first-nonblack PPM policy, JSON fields and flush/error
+handling. File ownership, scanout clock and GPU submission/synchronization
+stay in the original runner. No GS register or presentation behavior change.
+
+Parent-owned GPU-independent C++ fixture
+tests_r5900/smoke/ee_runner_gs_capture_test.cpp checks exact P6 header
+and RGB bytes, alpha omission, invalid dimensions/count/null path,
+64-bit dimension product, preexisting output preservation and failed
+open. Registered in R5900 CMake only when BUILD_TESTING and the parent
+fixture exists; no GPU or runner runtime dependencies. Old pinned
+R5900 does not register this new fixture. Parent full CTest sharding
+will discover it on the integrated pin. Require native WebGPU runner
+build and existing graphics tests on that same pin; no field-readback
+or retail replay equivalence claim from the PPM fixture alone.
+
+R5900 published f562e5e6 standalone run 48064318650 passed. Keep
+published HEADs and both gitlinks fixed while queueing. Both C6.8
+candidate builds and the new PPM fixture remain unexecuted.
+Next C6.9: audit the remaining host-only runner boundaries and the
+GS/VU0/VU1 ownership map; do not move scheduler/publication code solely
+to reduce line counts.
