@@ -188,6 +188,20 @@ No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 
+ER4.1c correction accepted at fc4174b8 (17/17 workflow conclusions,
+REFERENCE both platforms and actual baseline/integration passed).
+ER4.2a/b published at 53b40083; hosted acceptance remains pending.
+ER4.3a adds 264 packed words covering 22 executable reference selectors;
+actual isolated native O0/O3 and callback-only harness pass 528648
+cases per run (67584 directed, 67584 random, 264 dirty-zero controls,
+393216 exhaustive byte pairs). Native compares both GPR limbs against
+the pinned integer candidate; callback refuses with zero retirement.
+Five reference headers and 16 production TUs match pinned blobs;
+production transitive header identities not separately checked. Prior
+446 module regeneration and integrated CMake/hosted tests pending.
+710 total integrated fixture modules, no production or pin changes.
+Next ER4.3b packed accumulator evidence and execution qualification.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

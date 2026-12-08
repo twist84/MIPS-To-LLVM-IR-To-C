@@ -1563,3 +1563,43 @@ Existing optional CMake fixture count increases to 446. Hosted
 integration remains pending. Next ER4.3a packed wrap/saturating
 arithmetic and logical operations against the actual pinned
 integer candidate, then packed accumulator cases separately.
+
+## ER4.3a — Packed arithmetic and logical reference execution
+
+ER4.1c correction fc4174b8 qualified on both platforms: REFERENCE
+48157443191, R5900 baseline 48157443176 and integration 48157443370;
+all 17 workflow conclusions passed. ER4.2a/b published at 53b40083;
+hosted qualification of that revision remains separate.
+
+Extend the existing native fixture with 264 canonical words (22 packed
+selectors and 12 register layouts), retaining all 446 preceding entries.
+Directly compare the pinned executable integer candidate with actual
+production decoder/CFG/emitter and native code. Mixed-lane edge pairs,
+random operands, aliases and dirty zero storage exercise both 64-bit
+limbs and all lanes. For the six byte arithmetic selectors, all 65536
+operand pairs occur in each of the 16 lanes with distinct source and
+destination registers. All 32 GPRs and both HI/LO banks, SA, PC and
+exit status are checked. The RAM callback refuses every packed case
+with unchanged GPRs and accumulators and zero retirement.
+
+| Packed corpus | Cases per native level |
+| --- | ---: |
+| Directed | 67584 |
+| Randomized | 67584 |
+| Dirty zero controls | 264 |
+| Exhaustive byte pairs | 393216 |
+| Total | 528648 |
+
+Local isolated GCC 14.2 C++23 strict fixture and harness compiled;
+Clang 17 compiled 264 new unmodified emitted modules at O0 and O3.
+The callback-only harness and both native levels passed the full new
+corpus. All five reference header dependencies and sixteen production
+translation units used in this local run matched pinned blob identities;
+production transitive headers were not independently reverified here.
+The two new headers are identical to the locally tested blobs. The
+isolated driver used the same emitter body and appended index range;
+prior 446 module regeneration and complete integrated CMake regression
+remain outstanding, rather than inferred from the isolated test.
+The new integrated inventory is 710 modules. No production changes or
+pin movement. No claim of physical hardware or native timing accuracy.
+Next ER4.3b packed accumulators and related scoped effects.
