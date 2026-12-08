@@ -28,7 +28,7 @@ namespace ps2_backend::native_session_patch
 
     // Caller owns both generation locks and the authenticated opening selection.
     s_session_patch_stage prepare_session_patch_locked(const std::filesystem::path& elf,
-        const std::filesystem::path& executable_elf, const s_session_generation& generation,
+        const std::filesystem::path& executable_elf, const s_session_generation& generation_inputs,
         const std::filesystem::path& dest, unsigned workers,
         std::string_view runner_sha256, bool sparse_patch, bool overlay_patch, bool full_stage,
         bool stream_output, const std::optional<s_orc_bridge>& orc_bridge,

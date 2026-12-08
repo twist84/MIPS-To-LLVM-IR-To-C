@@ -86,7 +86,7 @@ namespace ps2_backend::native_session_discovery
         const s_elf_mapping& original_mapping);
 
     s_aot_miss_response stage_session_aot_miss(
-        const std::filesystem::path& executable_elf, const s_session_generation& generation,
+        const std::filesystem::path& executable_elf, const s_session_generation& generation_inputs,
         const std::filesystem::path& dest, unsigned workers,
         const std::string& elf_hash, unsigned sequence, const s_cache_miss_request& miss_request,
         unsigned table_limit, unsigned miss_budget, unsigned expanded_functions, bool stream_output,

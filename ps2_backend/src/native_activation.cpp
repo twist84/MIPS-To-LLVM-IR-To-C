@@ -450,7 +450,7 @@ namespace ps2_backend
         require(std::filesystem::is_directory(cache) && std::filesystem::canonical(cache) == cache,
             "native generation cache must be an ordinary existing directory");
         const c_file_lock pointer_lock(cache / ".native-active.lock");
-        const native_activation_detail::s_session_generation generation{
+        const native_activation_detail::s_session_generation generation_inputs{
             metadata, recompiler, source, tools, compiler, emitter, cache, profile};
         t_json session_inputs;
         if (deferred_preparation)
@@ -518,7 +518,8 @@ namespace ps2_backend
         const auto report = dest / "runner-report.json";
         auto request = prepare_session_process_request(executable, executable_elf, library,
             dest, report, max_dispatches, stream_output, replay_plan, direct_plan, direct);
-        const auto patch_stage = prepare_session_patch_locked(elf, executable_elf, generation, dest, workers, runner_sha256, sparse_patch,
+        const auto patch_stage = prepare_session_patch_locked(elf, executable_elf,
+            generation_inputs, dest, workers, runner_sha256, sparse_patch,
                 overlay_patch, full_stage, stream_output, orc_bridge, replay_plan, data_patch,
                 combined_ram, code, patch, ram_patch, selection, session_inputs, request);
         const auto validate_combined = [&]()
@@ -650,7 +651,8 @@ namespace ps2_backend
                 }
                 else if (expanded_functions < miss_budget)
                 {
-                    auto staged = stage_session_aot_miss(executable_elf, generation, dest, workers, elf_hash, sequence,
+                    auto staged = stage_session_aot_miss(executable_elf, generation_inputs,
+                        dest, workers, elf_hash, sequence,
                         *miss_request, table_limit, miss_budget, expanded_functions, stream_output,
                         sibling_tables, chain);
                     response = std::move(staged.response);
@@ -723,7 +725,7 @@ namespace ps2_backend
         {
             validate_session_object_cache(effective_bridge, effective_bridge_hash, object_cache);
         }
-        const auto closing_generation_ms = finalise_session_caches_locked(elf, generation, dest, session_inputs,
+        const auto closing_generation_ms = finalise_session_caches_locked(elf, generation_inputs, dest, session_inputs,
             selection, ordinary_discovery, orc_bridge || overlay_patch || full_stage,
             !result.timed_out && result.exit_code != 1 && result.exit_code != 2,
             patch_stage, stream_output);
@@ -740,7 +742,7 @@ namespace ps2_backend
             digest_regular_file(cache / "native-active.json").sha256 == active_hash,
             "session artifacts changed during execution");
         const auto publication = publish_session_append_locked(persist_discovery, chain, result,
-            stopped, request, executable_elf, generation, selection, replay, direct);
+            stopped, request, executable_elf, generation_inputs, selection, replay, direct);
         const auto log_started = std::chrono::steady_clock::now();
         const auto log_hash = digest_regular_file(request.log).sha256;
         if (stream_output)
