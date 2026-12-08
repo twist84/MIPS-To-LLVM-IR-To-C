@@ -940,3 +940,28 @@ direct compiler route and retail replay only where required;
 no claim of runtime/performance equivalence from source relocation.
 Keep both existing published pins and branches stationary now;
 no integration commit or merge authorized in this batch.
+
+### C6.13 — Acceptance guard hardening
+
+Keep C6.12 queued; no published refs or gitlinks moved. Standalone
+C6.11 run 48069187856 passed. Bind C6 acceptance to its exact tree
+55c3c9c89165b61f2de6cc7c05dd639abfe50b22, allowing an identical
+squash tree but not an unqualified revision. Reject tracked changes,
+mismatched CMake source/common roots and mismatched effective
+Release C/C++ flags or relevant GPU/profiling feature toggles.
+Require the configured inventory to contain PPM, VU0 runtime,
+alignment, scalar, CFG, MMI, VU1 and every existing pilot variant
+plus all four game runner shards. Explicit [C6] now also selects
+the existing four game-runner jobs (native boot rejection and
+runner behavior checks); [GAME] need not be separately specified.
+Ordinary non-C6 selection and manual checkbox default unchanged.
+No duplicate CTest execution added. Gate remains disabled until
+the actual qualified integrated tree is pinned.
+
+The legacy scripts/build.sh source manifest includes the extracted
+builder TUs, but its independent compiler route is not demonstrated
+by CMake acceptance. Do not count it as tested. No further code
+extraction or submodule changes needed; prioritize actual acceptance.
+Next publication of the combined parent queue requires prior
+baseline green; retain [BACKEND] [C23] on head. Obtain explicit
+authorization for R5900 merge/integration before selecting [C6].

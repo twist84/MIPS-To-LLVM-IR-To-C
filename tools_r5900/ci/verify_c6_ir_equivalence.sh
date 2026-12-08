@@ -13,6 +13,18 @@ if [[ "$candidate" != "$pin" || "$candidate" == "$baseline" ]]; then
     echo "C6 requires a checked-out integrated candidate gitlink, not the original pin" >&2
     exit 1
 fi
+# The standalone-qualified C6.11 tree is the acceptance candidate.
+# A squash commit is permitted only if its tree is identical.
+expected_tree=55c3c9c89165b61f2de6cc7c05dd639abfe50b22
+actual_tree="$(git -C "$source" rev-parse 'HEAD^{tree}')"
+if [[ "$actual_tree" != "$expected_tree" ]]; then
+    echo "C6 candidate tree differs from standalone-qualified C6.11" >&2
+    exit 1
+fi
+if [[ -n "$(git -C "$source" status --porcelain --untracked-files=no)" ]]; then
+    echo "C6 candidate source has tracked modifications" >&2
+    exit 1
+fi
 for file in src/llvm/module_builder_cfg.cpp src/runtime/ee_vu1_helper_ir.h src/runtime/ee_vu0_micro_decode.h src/tools/ee_runner_gs_capture.cpp; do
     test -f "$source/$file"
 done
@@ -25,6 +37,26 @@ grep -qx 'CMAKE_BUILD_TYPE:STRING=Release' "$cache"
 grep -qx 'CMAKE_GENERATOR:INTERNAL=Ninja' "$cache"
 python="$root/.venv/bin/python"
 test -x "$python"
+grep -Fxq "CMAKE_HOME_DIRECTORY:INTERNAL=$source" "$cache"
+grep -Fxq "FETCHCONTENT_SOURCE_DIR_MIPS_SHARED:PATH=$root" "$cache" ||
+    grep -Fxq "FETCHCONTENT_SOURCE_DIR_MIPS_SHARED:UNINITIALIZED=$root" "$cache"
+# Fail if mandatory fixtures silently disappeared from the configured build.
+ctest --test-dir "$build" --show-only=json-v1 | "$python" -c '
+import json, sys
+tests = {entry["name"] for entry in json.load(sys.stdin)["tests"]}
+required = {
+    "ee_runner_gs_capture", "vu0_runtime", "ee_alignment_ir_runtime",
+    "scalar_specialize_ir_runtime", "control_flow_ir_runtime",
+    "ee_trace_helper_optimizer", "ee_vu1_integer_ir_runtime",
+    "ee_p5o_accounting",
+}
+required.update(f"ee_p5o_vu1_registers_{mask}" for mask in (1,2,3,4,8,16,32,64,124,128,256))
+required.update(f"game_runner_end_to_end_{shard}" for shard in range(4))
+missing = sorted(required - tests)
+if missing:
+    raise SystemExit(f"Missing C6 acceptance tests: {missing}")
+print(f"C6 mandatory CTest inventory: {len(required)} registered")
+'
 echo "C6 baseline=$baseline candidate=$candidate parent=$(git -C "$root" rev-parse HEAD)"
 echo "C compiler=$cc C++ compiler=$cxx"
 "$cc" --version
@@ -54,6 +86,18 @@ cmake -S "$base_source" -B "$base_build" -G Ninja \
     "-DR5900_TESTS_DIR=$root/tests_r5900" \
     "-DR5900_TOOLS_DIR=$root/tools_r5900" \
     "-DR5900_WORKSPACE_DIR=$root" "-DPython3_EXECUTABLE=$python"
+# Match the effective host configuration; do not compare modules
+# from builds configured with different optimization or feature flags.
+cache_value()
+{
+    sed -n "s/^$2:[^=]*=//p" "$1"
+}
+for key in CMAKE_C_FLAGS CMAKE_CXX_FLAGS CMAKE_C_FLAGS_RELEASE CMAKE_CXX_FLAGS_RELEASE EE_ENABLE_WEBGPU EE_ENABLE_RAYLIB_WINDOW EE_ENABLE_PROFILING_SYMBOLS; do
+    if [[ "$(cache_value "$cache" "$key")" != "$(cache_value "$base_build/CMakeCache.txt" "$key")" ]]; then
+        echo "C6 compiler configuration differs: $key" >&2
+        exit 1
+    fi
+done
 cmake --build "$base_build" --parallel 2 --target \
     ee_mmi_ir_fixture ee_vu0_transfer_ir_fixture \
     ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_vu1_ir_fixture

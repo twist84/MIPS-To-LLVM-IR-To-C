@@ -179,8 +179,8 @@ jobs:
 
   game-tests:
     name: "CTest (${{ matrix.shard }})"
-    needs: [build, opt-in]
-    if: needs.opt-in.outputs.enabled == 'true'
+    needs: [build, opt-in, c6-opt-in]
+    if: needs.opt-in.outputs.enabled == 'true' || (github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
