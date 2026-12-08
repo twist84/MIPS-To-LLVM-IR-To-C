@@ -18,6 +18,12 @@ HEAD, exact pins, PR checkpoint and actual executed jobs. Next ER2
 format/relocation coverage and disposition review. No licence selection,
 vendoring or proprietary fixtures.
 
+ER2.3a REFERENCE 48113144889 passed 48 ELF cases on each platform.
+ER2.4a live HEAD 9769791877b1c92af06dc20452ee9f22de8a043f; actual
+IOP relocation/ERX inspection hosted validation pending. ER2.4b
+queued: repeated high groups and reference-only ERX chain projections.
+Re-read current HEAD, queue checkpoint, CI logs before publication.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

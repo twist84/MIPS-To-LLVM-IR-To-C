@@ -392,3 +392,23 @@ complete relocation-format support. Source review only; hosted
 compilation, link closure and execution pending. No production or pin
 changes. At preceding 4473a122 all 17 workflow conclusions passed,
 including actual baseline build and three fast CTest shards.
+
+## ER2.3a — Hosted reference acceptance
+
+At d7a63cdc, REFERENCE 48113144889 passed 6/6 actual CTests per
+platform, including 32/32 valid ELF, 8/8 optional metadata and 8/8
+ordinary relocation guard cases. Zero extended-symbol-stride differences.
+
+## ER2.4b — Sony high-half grouping and ERX record projections
+
+Add 30 actual IRX loader cases: V1 consecutive high records sharing
+one low record, V2 two adjacent high/low pairs, three aligned bases
+and five signed-low boundaries. Compare the loaded words against
+explicit independent field projections with supplied load-base terms.
+Add 12 reference-only ERX cases (both module variants, forward/reverse
+valid two-link MHI16 chains, three addend boundaries). Inspect the
+250/251 and following LO16 grouping and projected high words without
+modifying image bytes. Do not claim production ERX relocation application
+or infer LO16 association from the grouping. Retain the existing 32
+Sony cases (74 total planned). No production changes or pin changes.
+Source-reviewed and readback-verified; new execution pending.

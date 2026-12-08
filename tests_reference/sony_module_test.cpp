@@ -1,6 +1,7 @@
 #include <ee_reference/elf.hpp>
 #include <ee_reference/mips_field_relocations.hpp>
 #include <ee_reference/mips_relocations.hpp>
+#include <ee_reference/sony_relocations.hpp>
 #include "irx_loader.h"
 
 #include <array>
@@ -170,6 +171,111 @@ bool compare_iop(std::uint16_t type, std::uint32_t base, std::uint32_t low)
     std::uint32_t bss = 1u;
     return passed && cpu.read32(base + 0x5cu, &bss) && bss == 0u;
 }
+bool compare_high_group(std::uint16_t type, std::uint32_t base, std::uint32_t low)
+{
+    // V1 groups consecutive highs with a shared low; V2 uses adjacent pairs.
+    const bool v2 = type == 0xff81u;
+    const std::uint32_t lo = 0x25080000u | low;
+    const std::uint32_t hi_a = 0x3c081234u;
+    const std::uint32_t hi_b = 0x3c09fedcu;
+    const std::array<std::uint32_t, 5> raw = v2
+        ? std::array<std::uint32_t, 5>{hi_a, lo, hi_b, lo, 0x11223344u}
+        : std::array<std::uint32_t, 5>{hi_a, hi_b, lo, 0x11223344u, 0x55667788u};
+    const std::array<std::uint32_t, 5> kinds = v2
+        ? std::array<std::uint32_t, 5>{5u, 6u, 5u, 6u, 0u}
+        : std::array<std::uint32_t, 5>{5u, 5u, 6u, 0u, 0u};
+    auto bytes = make_module(type, raw);
+    for (std::size_t index = 0u; index < kinds.size(); ++index)
+    {
+        put32(bytes, reloc_offset + index * 8u + 4u, kinds[index]);
+    }
+    const auto file = reference::c_file::open(bytes);
+    if (!file)
+    {
+        return false;
+    }
+    const auto count = file->relocation_count(2u);
+    bool passed = count.has_value() && *count == kinds.size();
+    for (std::size_t index = 0u; index < kinds.size(); ++index)
+    {
+        const auto rel = file->relocation(2u, index);
+        passed = passed && rel.has_value() && rel->type == kinds[index] &&
+            rel->offset == index * 4u && rel->domain == reference::e_relocation_domain::sony_module;
+    }
+    const auto a = reference::project_mips_halves(hi_a, lo, base);
+    const auto b = reference::project_mips_halves(hi_b, lo, base);
+    const std::array<std::uint32_t, 5> expected = v2
+        ? std::array<std::uint32_t, 5>{a.hi_word, a.lo_word, b.hi_word, b.lo_word, raw[4]}
+        : std::array<std::uint32_t, 5>{a.hi_word, b.hi_word, b.lo_word, raw[3], raw[4]};
+    iop::c_cpu cpu;
+    iop::s_irx_module module{};
+    passed = passed && iop::load_irx(cpu, bytes, base, &module) == iop::e_irx_load_result::success;
+    for (std::size_t index = 0u; index < expected.size(); ++index)
+    {
+        std::uint32_t word = 0u;
+        passed = passed && cpu.read32(base + static_cast<std::uint32_t>(index * 4u), &word) &&
+            word == expected[index];
+    }
+    return passed;
+}
+
+bool compare_erx_chain(std::uint16_t type, bool reverse, std::uint32_t addend)
+{
+    constexpr std::uint32_t base = 0x20000u;
+    const std::uint32_t first = reverse ? 8u : 0u;
+    const std::uint32_t second = reverse ? 0u : 8u;
+    const std::array<std::uint32_t, 5> raw = reverse
+        ? std::array<std::uint32_t, 5>{0x3c080000u, 0u, 0x3c09fffeu, 0u, 0u}
+        : std::array<std::uint32_t, 5>{0x3c080002u, 0u, 0x3c090000u, 0u, 0u};
+    auto bytes = make_module(type, raw);
+    // Sony ADDEND stores the addend in the offset field, not a site.
+    const std::array<std::uint32_t, 5> offsets{first, addend, 12u, 16u, 4u};
+    const std::array<std::uint32_t, 5> kinds{reference::sony_mhi16, reference::sony_addend, 6u, 6u, 0u};
+    for (std::size_t index = 0u; index < offsets.size(); ++index)
+    {
+        put32(bytes, reloc_offset + index * 8u, offsets[index]);
+        put32(bytes, reloc_offset + index * 8u + 4u, kinds[index]);
+    }
+    const auto file = reference::c_file::open(bytes);
+    if (!file)
+    {
+        return false;
+    }
+    const auto count = file->relocation_count(2u);
+    if (!count || *count != kinds.size())
+    {
+        return false;
+    }
+    std::array<reference::s_relocation, 5> records{};
+    for (std::size_t index = 0u; index < records.size(); ++index)
+    {
+        const auto rel = file->relocation(2u, index);
+        if (!rel || rel->offset != offsets[index] || rel->type != kinds[index])
+        {
+            return false;
+        }
+        records[index] = *rel;
+    }
+    const auto group = reference::observe_erx_mhi16_group(records, 0u);
+    const auto words = file->section_bytes(1u);
+    if (!group || !words || group->following_lo16_count != 2u ||
+        group->pair.first_address != first || group->pair.addend_raw != addend)
+    {
+        return false;
+    }
+    const auto before = bytes;
+    const auto projection = reference::project_mhi16_chain(group->pair, 0u, *words, base);
+    const auto high = static_cast<std::uint32_t>(
+        ((static_cast<std::uint64_t>(base) + addend + 0x8000u) >> 16u) & 0xffffu);
+    return projection.has_value() && projection->words.size() == 2u &&
+        projection->relocated_addend == base + addend &&
+        projection->words[0].address == first && projection->words[1].address == second &&
+        projection->words[0].before == raw[first / 4u] &&
+        projection->words[1].before == raw[second / 4u] &&
+        projection->words[0].after == ((raw[first / 4u] & 0xffff0000u) | high) &&
+        projection->words[1].after == ((raw[second / 4u] & 0xffff0000u) | high) &&
+        bytes == before;
+}
 }
 
 int main()
@@ -199,7 +305,38 @@ int main()
         ++erx_cases;
         failures += passed ? 0u : 1u;
     }
-    std::cout << "IRX actual loader cases=" << cases << " ERX metadata-only cases="
-              << erx_cases << " failures=" << failures << '\n';
+    std::size_t high_cases = 0u;
+    for (const auto type : {std::uint16_t{0xff80u}, std::uint16_t{0xff81u}})
+    {
+        for (const auto base : {0x20000u, 0x28000u, 0x2fff0u})
+        {
+            for (const auto low : {0u, 1u, 0x7fffu, 0x8000u, 0xffffu})
+            {
+                const bool passed = compare_high_group(type, base, low);
+                ++high_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "IRX high group type=" << type << " base=" << base
+                          << " low=" << low << " passed=" << passed << '\n';
+            }
+        }
+    }
+    std::size_t chain_cases = 0u;
+    for (const auto type : {std::uint16_t{0xff90u}, std::uint16_t{0xff91u}})
+    {
+        for (const bool reverse : {false, true})
+        {
+            for (const auto addend : {0u, 0x7fffu, 0x8000u})
+            {
+                const bool passed = compare_erx_chain(type, reverse, addend);
+                ++chain_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "ERX chain type=" << type << " reverse=" << reverse
+                          << " addend=" << addend << " passed=" << passed << '\n';
+            }
+        }
+    }
+    std::cout << "IRX actual loader cases=" << cases << " IRX high group cases=" << high_cases
+              << " ERX metadata-only cases=" << erx_cases << " ERX reference chain cases="
+              << chain_cases << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }
