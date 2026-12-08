@@ -626,3 +626,63 @@ and strict address-parser checks are included in the existing CTest.
 92 planned discovery fixtures plus parser checks. No private execution,
 new production dependency, pin change or automatic discovery adoption.
 Candidate compilation and execution pending.
+
+
+## ER3.4b — Identity-consistent production provenance
+
+The optional local mode `--reconcile-provenance ELF provenance.tsv` accepts
+a bounded ASCII TSV export. Its first line is EEIDXC02, a tab and the
+16-hex-digit production cache ELF fingerprint (FNV-1a-64), followed by
+one aligned hexadecimal entry, a tab, and comma-separated source labels
+per line. A single '-' denotes no source evidence. Duplicate addresses
+or labels, unknown labels, malformed rows and identity mismatch fail.
+The original address-only mode remains available, but is not identity-bound.
+This consistency check reuses the production cache fingerprint algorithm;
+it is not cryptographic authentication of the exported rows.
+
+The production audit reconstructs elf_entry, stt_func, direct_call,
+address_taken_heuristic and static_indirect_call. The existing
+tools/ee_discovery_evidence.py in R5900 supplies runtime_cache_miss and
+runtime_table_sibling from an ELF-SHA256-bound historical ledger.
+Do not infer historical evidence from missing static provenance.
+Only merge ledger labels for entries already in the exported inventory;
+a complete expanded inventory comparison remains a separate task.
+
+For a local fingerprint-validated audit report ($report, $elf, $cache and
+$consumer from ER3.4a), export its static evidence as follows in PowerShell:
+
+```powershell
+$stream = [System.IO.File]::OpenRead($cache)
+try {
+    $reader = [System.IO.BinaryReader]::new($stream)
+    if ([System.Text.Encoding]::ASCII.GetString($reader.ReadBytes(8)) -cne 'EEIDXC02') {
+        throw 'Unexpected cache format'
+    }
+    $identity = $reader.ReadUInt64().ToString('x16')
+} finally { $stream.Dispose() }
+$rows = [System.Collections.Generic.List[string]]::new()
+$rows.Add("EEIDXC02`t$identity")
+foreach ($entry in $report.entry_sources.PSObject.Properties) {
+    $labels = @($entry.Value)
+    $value = if ($labels.Count -eq 0) { '-' } else { $labels -join ',' }
+    $rows.Add("$($entry.Name)`t$value")
+}
+$provenance = 'C:\private\provenance.tsv'
+[System.IO.File]::WriteAllLines($provenance, $rows, [System.Text.Encoding]::ASCII)
+& $consumer --reconcile-provenance $elf $provenance
+if ($LASTEXITCODE -ne 0) { throw 'Provenance reconciliation failed' }
+```
+
+Keep the source ELF, cache, and audit report together and immutable during
+export. Historical evidence may be added only after the existing ledger
+identity check; no automatic historical ledger import is implemented here.
+The five disjoint shared-disposition and production-only mapping buckets
+report unique entry counts separately from non-exclusive source counts
+and multi-source entry counts. Reference dispositions remain independent.
+Eight existing reconciliation fixtures now also test multiple labels,
+unattributed entries, mapped/unmapped and conflicting/withheld buckets.
+Parser controls check the known FNV-1a vector, identity mismatch,
+duplicate/malformed/unknown labels and addresses, and empty inventory.
+92 discovery fixtures plus parser controls remain planned. No ownership,
+production, dependency pin or private-input changes. Compilation and
+execution of this candidate pending.

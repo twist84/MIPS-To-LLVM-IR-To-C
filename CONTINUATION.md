@@ -38,9 +38,11 @@ ER3.2a/b REFERENCE 48119024303 passed 8/8 and 48 discovery fixtures
 per platform at d55ac0db; all 17 workflows accepted. ER3.3a/b/c
 published at 9a80cc51: ET_REL fingerprint/alias,
 bounded ET_EXEC linked shape and fixed-anchor incoming call context
-comparisons; hosted validation pending. ER3.4a queued bounded local
-aggregate-only reconciliation of exported production entry inventory
-against the pinned reference audit. No retail run claimed.
+comparisons; all 17 workflows accepted at 9a80cc51. ER3.4a published
+at 504e3928: bounded local aggregate reconciliation; REFERENCE and
+baseline validation pending. ER3.4b queued provenance classification
+with the existing cache fingerprint consistency check and strict
+label parser; no automatic historical ledger import or private run.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

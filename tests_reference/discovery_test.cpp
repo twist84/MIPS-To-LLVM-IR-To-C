@@ -1288,7 +1288,53 @@ bool compare_reconciliation(std::uint32_t base, unsigned mode)
     control.withheld = 1u;
     control.conflicts = 1u;
     const auto dispositions = reconciliation::compare(*file, control, production);
+    if (!dispositions)
+    {
+        return false;
+    }
+    reconciliation::t_inventory inventory;
+    for (const auto entry : production)
+    {
+        reconciliation::t_sources labels{};
+        if (entry == base)
+        {
+            labels[0] = true;
+            labels[2] = true;
+        }
+        else if (entry == base + 0x30u)
+        {
+            labels[3] = true;
+        }
+        else if (entry == base + 0x1000u)
+        {
+            labels[5] = true;
+            labels[6] = true;
+        }
+        else
+        {
+            labels.back() = true;
+        }
+        inventory.emplace(entry, labels);
+    }
+    const auto classified = reconciliation::classify_provenance(*file, *audit, inventory, *summary);
+    const auto classified_control = reconciliation::classify_provenance(*file, control, inventory, *dispositions);
     const std::size_t count = mode == 3u ? 1u : 0u;
+    const std::size_t has_base = mode == 2u ? 0u : 1u;
+    if (!classified || !classified_control ||
+        classified->sources[0][0] != has_base ||
+        classified->sources[0][2] != has_base ||
+        classified->multiple_sources[0] != has_base ||
+        classified->sources[0].back() != shared - has_base ||
+        classified->sources[3][3] != count ||
+        classified->sources[4][5] != count ||
+        classified->sources[4][6] != count ||
+        classified->multiple_sources[4] != count ||
+        classified_control->sources[1][3] != count ||
+        classified_control->sources[2][5] != count ||
+        classified_control->sources[2][6] != count)
+    {
+        return false;
+    }
     return dispositions && dispositions->shared[1] == count &&
         dispositions->shared[2] == count &&
         dispositions->reference_only[1] == 1u - count &&
@@ -1304,7 +1350,11 @@ int main(int argc, char** argv)
         {
             return reconciliation::run(argv[2], argv[3]);
         }
-        std::cerr << "Usage: ee_reference_discovery_test [--reconcile ELF entries.txt]\n";
+        if (argc == 4 && std::string_view(argv[1]) == "--reconcile-provenance")
+        {
+            return reconciliation::run(argv[2], argv[3], true);
+        }
+        std::cerr << "Usage: ee_reference_discovery_test [--reconcile ELF entries.txt | --reconcile-provenance ELF provenance.tsv]\n";
         return 2;
     }
     std::size_t cases = 0u;
@@ -1446,6 +1496,8 @@ int main(int argc, char** argv)
     }
     const bool parser = reconciliation::check_parser();
     failures += parser ? 0u : 1u;
+    const bool provenance_parser = reconciliation::check_provenance_parser();
+    failures += provenance_parser ? 0u : 1u;
     std::cout << "Discovery seed/CFG cases=" << cases << " pattern/CFG cases="
               << pattern_cases << " loaded pointer cases=" << pointer_cases
               << " pointer family cases=" << family_cases << " guarded table cases="
@@ -1453,6 +1505,7 @@ int main(int argc, char** argv)
               << " linked matching cases=" << linked_cases
               << " call context cases=" << context_cases
               << " reconciliation cases=" << reconciliation_cases
-              << " parser passed=" << parser << " failures=" << failures << '\n';
+              << " parser passed=" << parser
+              << " provenance parser passed=" << provenance_parser << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }

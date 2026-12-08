@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -173,7 +174,235 @@ inline std::optional<std::vector<std::uint8_t>> read_bytes(const char* path, std
     return bytes;
 }
 
-inline int run(const char* elf_path, const char* entry_path)
+// Match the existing EEIDXC02 cache fingerprint. This is an identity
+// consistency check, not a cryptographic authentication of the export.
+inline std::uint64_t elf_fingerprint(std::span<const std::uint8_t> bytes)
+{
+    std::uint64_t hash = UINT64_C(14695981039346656037);
+    for (const auto byte : bytes)
+    {
+        hash ^= byte;
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
+constexpr std::array<std::string_view, 8> source_names{
+    "elf_entry", "stt_func", "direct_call", "address_taken_heuristic",
+    "static_indirect_call", "runtime_cache_miss", "runtime_table_sibling",
+    "unattributed"};
+using t_sources = std::array<bool, source_names.size()>;
+using t_inventory = std::map<std::uint32_t, t_sources>;
+
+inline std::string_view take_line(std::string_view& text)
+{
+    const auto end = text.find('\n');
+    auto line = text.substr(0u, end);
+    text = end == text.npos ? std::string_view{} : text.substr(end + 1u);
+    if (line.ends_with('\r'))
+    {
+        line.remove_suffix(1u);
+    }
+    return line;
+}
+
+inline std::optional<t_inventory> parse_provenance(std::string_view text,
+    std::uint64_t expected_fingerprint)
+{
+    if (text.size() > max_list || expected_fingerprint == 0u)
+    {
+        return std::nullopt;
+    }
+    constexpr std::string_view prefix = "EEIDXC02\t";
+    auto header = take_line(text);
+    if (!header.starts_with(prefix) || header.size() != prefix.size() + 16u)
+    {
+        return std::nullopt;
+    }
+    header.remove_prefix(prefix.size());
+    std::uint64_t fingerprint = 0u;
+    const auto converted = std::from_chars(header.data(), header.data() + header.size(),
+        fingerprint, 16);
+    if (converted.ec != std::errc{} || converted.ptr != header.data() + header.size() ||
+        fingerprint != expected_fingerprint)
+    {
+        return std::nullopt;
+    }
+    t_inventory result;
+    while (!text.empty())
+    {
+        const auto line = take_line(text);
+        const auto tab = line.find('\t');
+        if (tab == line.npos || tab < 3u || tab > 10u)
+        {
+            return std::nullopt;
+        }
+        const auto entry = parse_entries(line.substr(0u, tab));
+        if (!entry || entry->size() != 1u || result.size() >= max_entries)
+        {
+            return std::nullopt;
+        }
+        auto labels = line.substr(tab + 1u);
+        t_sources sources{};
+        if (labels == "-")
+        {
+            sources.back() = true;
+        }
+        else
+        {
+            if (labels.empty() || labels.ends_with(','))
+            {
+                return std::nullopt;
+            }
+            while (!labels.empty())
+            {
+                const auto comma = labels.find(',');
+                const auto label = labels.substr(0u, comma);
+                labels = comma == labels.npos ? std::string_view{} : labels.substr(comma + 1u);
+                std::size_t index = 0u;
+                for (; index + 1u < source_names.size(); ++index)
+                {
+                    if (label == source_names[index])
+                    {
+                        break;
+                    }
+                }
+                if (index + 1u == source_names.size() || sources[index])
+                {
+                    return std::nullopt;
+                }
+                sources[index] = true;
+            }
+        }
+        if (!result.emplace(*entry->begin(), sources).second)
+        {
+            return std::nullopt;
+        }
+    }
+    return result;
+}
+
+// Five disjoint membership buckets: the three shared dispositions,
+// mapped production-only, unmapped production-only. Source columns
+// overlap intentionally; unique entries are counted separately.
+struct s_provenance_summary
+{
+    std::array<std::size_t, 5> unique{};
+    std::array<std::array<std::size_t, source_names.size()>, 5> sources{};
+    std::array<std::size_t, 5> multiple_sources{};
+};
+
+inline std::optional<s_provenance_summary> classify_provenance(
+    const ee_reference::elf::c_file& file, const reference::s_entry_audit& audit,
+    const t_inventory& inventory, const s_summary& summary)
+{
+    if (inventory.size() > max_entries || audit.records.size() > max_entries)
+    {
+        return std::nullopt;
+    }
+    std::map<std::uint32_t, std::size_t> dispositions;
+    for (const auto& record : audit.records)
+    {
+        std::size_t bucket = 0u;
+        switch (record.disposition)
+        {
+        case reference::e_entry_disposition::retain_candidate: bucket = 0u; break;
+        case reference::e_entry_disposition::withhold_data_hint: bucket = 1u; break;
+        case reference::e_entry_disposition::conflicting_evidence: bucket = 2u; break;
+        default: return std::nullopt;
+        }
+        if (!dispositions.emplace(record.address, bucket).second)
+        {
+            return std::nullopt;
+        }
+    }
+    s_provenance_summary result;
+    auto budget = max_mapping_work;
+    const auto cost = static_cast<std::size_t>(file.header().phnum);
+    for (const auto& [address, sources] : inventory)
+    {
+        const auto found = dispositions.find(address);
+        std::size_t bucket = 0u;
+        if (found != dispositions.end())
+        {
+            bucket = found->second;
+        }
+        else
+        {
+            if (cost > budget)
+            {
+                return std::nullopt;
+            }
+            budget -= cost;
+            bucket = reference::map_executable(file, address, 4u) ? 3u : 4u;
+        }
+        ++result.unique[bucket];
+        std::size_t labels = 0u;
+        for (std::size_t index = 0u; index < sources.size(); ++index)
+        {
+            if (sources[index])
+            {
+                ++labels;
+                ++result.sources[bucket][index];
+            }
+        }
+        if (labels == 0u || (sources.back() && labels != 1u))
+        {
+            return std::nullopt;
+        }
+        result.multiple_sources[bucket] += labels > 1u ? 1u : 0u;
+    }
+    const std::array<std::size_t, 5> expected{summary.shared[0], summary.shared[1],
+        summary.shared[2], summary.production_only_mapped, summary.production_only_unmapped};
+    if (result.unique != expected)
+    {
+        return std::nullopt;
+    }
+    return result;
+}
+
+inline bool check_provenance_parser()
+{
+    constexpr std::array<std::uint8_t, 1> bytes{'a'};
+    constexpr std::uint64_t expected = UINT64_C(0xaf63dc4c8601ec8c);
+    if (elf_fingerprint(bytes) != expected)
+    {
+        return false;
+    }
+    const auto valid = parse_provenance(
+        "EEIDXC02\taf63dc4c8601ec8c\r\n"
+        "0x1000\telf_entry,stt_func,direct_call\r\n"
+        "0x2000\taddress_taken_heuristic,static_indirect_call\n"
+        "0x3000\truntime_cache_miss,runtime_table_sibling\n"
+        "0x4000\t-\n", expected);
+    if (!valid || valid->size() != 4u ||
+        valid->at(0x1000u) != t_sources{true, true, true, false, false, false, false, false} ||
+        valid->at(0x2000u) != t_sources{false, false, false, true, true, false, false, false} ||
+        valid->at(0x3000u) != t_sources{false, false, false, false, false, true, true, false} ||
+        valid->at(0x4000u) != t_sources{false, false, false, false, false, false, false, true})
+    {
+        return false;
+    }
+    for (const auto invalid : {
+        "EEIDXC02\taf63dc4c8601ec8d\n",
+        "EEIDXC02\taf63dc4c8601ec8c\n0x1001\t-",
+        "EEIDXC02\taf63dc4c8601ec8c\n0x1000\tunknown",
+        "EEIDXC02\taf63dc4c8601ec8c\n0x1000\telf_entry,elf_entry",
+        "EEIDXC02\taf63dc4c8601ec8c\n0x1000\telf_entry,",
+        "EEIDXC02\taf63dc4c8601ec8c\n0x1000\t,elf_entry",
+        "EEIDXC02\taf63dc4c8601ec8c\n0x1000\t",
+        "EEIDXC02\taf63dc4c8601ec8c\n0x1000\tunattributed,elf_entry",
+        "EEIDXC02\taf63dc4c8601ec8c\n0x1000\t-\n0x00001000\t-"})
+    {
+        if (parse_provenance(invalid, expected))
+        {
+            return false;
+        }
+    }
+    return parse_provenance("EEIDXC02\taf63dc4c8601ec8c\n", expected).has_value();
+}
+
+inline int run(const char* elf_path, const char* entry_path, bool with_provenance = false)
 {
     const auto bytes = read_bytes(elf_path, max_input);
     const auto list = read_bytes(entry_path, max_list);
@@ -183,8 +412,27 @@ inline int run(const char* elf_path, const char* entry_path)
         return 1;
     }
     const auto file = ee_reference::elf::c_file::open(*bytes);
-    const auto entries = parse_entries(std::string_view(
-        list->empty() ? "" : reinterpret_cast<const char*>(list->data()), list->size()));
+    const std::string_view input(
+        list->empty() ? "" : reinterpret_cast<const char*>(list->data()), list->size());
+    std::optional<t_inventory> provenance;
+    std::optional<std::set<std::uint32_t>> entries;
+    if (with_provenance)
+    {
+        provenance = parse_provenance(input, elf_fingerprint(*bytes));
+        if (provenance)
+        {
+            entries.emplace();
+            for (const auto& [address, sources] : *provenance)
+            {
+                (void)sources;
+                entries->insert(address);
+            }
+        }
+    }
+    else
+    {
+        entries = parse_entries(input);
+    }
     if (!file || !entries)
     {
         std::cerr << "Invalid ELF or entry inventory\n";
@@ -203,6 +451,16 @@ inline int run(const char* elf_path, const char* entry_path)
         std::cerr << "Reconciliation accounting or mapping budget failed\n";
         return 1;
     }
+    std::optional<s_provenance_summary> classified;
+    if (provenance)
+    {
+        classified = classify_provenance(*file, *audit, *provenance, *summary);
+        if (!classified)
+        {
+            std::cerr << "Provenance accounting failed\n";
+            return 1;
+        }
+    }
     // Aggregate-only stdout. No paths, code, names or guest addresses.
     std::cout << "production_entries=" << entries->size()
               << " reference_records=" << audit->records.size()
@@ -214,6 +472,23 @@ inline int run(const char* elf_path, const char* entry_path)
               << " reference_only_conflicting=" << summary->reference_only[2]
               << " production_only_mapped=" << summary->production_only_mapped
               << " production_only_unmapped=" << summary->production_only_unmapped << '\n';
+    if (classified)
+    {
+        constexpr std::array<std::string_view, 5> buckets{
+            "shared_retained", "shared_withheld", "shared_conflicting",
+            "production_only_mapped", "production_only_unmapped"};
+        for (std::size_t bucket = 0u; bucket < buckets.size(); ++bucket)
+        {
+            std::cout << buckets[bucket] << "_multiple_sources="
+                      << classified->multiple_sources[bucket];
+            for (std::size_t index = 0u; index < source_names.size(); ++index)
+            {
+                std::cout << ' ' << buckets[bucket] << '_' << source_names[index]
+                          << '=' << classified->sources[bucket][index];
+            }
+            std::cout << '\n';
+        }
+    }
     return 0;
 }
 }
