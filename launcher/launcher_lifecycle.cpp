@@ -194,27 +194,27 @@ namespace launcher::app_detail
 
     void c_launcher::update_presentation()
     {
-        if (m_aspect != m_published_aspect)
+        if (m_aspect != m_published_presentation.aspect)
         {
             if (publish_presentation(m_aspect_path, m_aspect))
             {
-                m_published_aspect = m_aspect;
+                m_published_presentation.aspect = m_aspect;
             }
             else
             {
-                m_aspect = m_published_aspect;
+                m_aspect = m_published_presentation.aspect;
                 m_status = "Could not publish aspect change.";
             }
         }
-        if (m_deinterlace != m_published_deinterlace)
+        if (m_deinterlace != m_published_presentation.deinterlace)
         {
             if (publish_presentation(m_deinterlace_path, std::to_string(m_deinterlace)))
             {
-                m_published_deinterlace = m_deinterlace;
+                m_published_presentation.deinterlace = m_deinterlace;
             }
             else
             {
-                m_deinterlace = m_published_deinterlace;
+                m_deinterlace = m_published_presentation.deinterlace;
                 m_status = "Could not publish deinterlace change.";
             }
         }
@@ -458,8 +458,8 @@ namespace launcher::app_detail
                 m_status = "Cannot prepare presentation settings.";
                 return;
             }
-            m_published_aspect = m_aspect;
-            m_published_deinterlace = m_deinterlace;
+            m_published_presentation.aspect = m_aspect;
+            m_published_presentation.deinterlace = m_deinterlace;
             if (direct)
             {
                 args.insert(args.end(), {"--aspect-file", path_utf8(m_aspect_path),
@@ -522,7 +522,7 @@ namespace launcher::app_detail
         }
         open_log(m_session_dir / "session.log");
         trace(m_session_embedded ? "Starting embedded session." : "Starting non-embedded session.");
-        if (m_process.start(args, m_log, m_status))
+        if (m_process.start(args, m_output.path, m_status))
         {
             trace("Supervisor started.");
             m_status = "Session running; see live log.";

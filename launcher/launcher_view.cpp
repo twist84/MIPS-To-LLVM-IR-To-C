@@ -18,10 +18,10 @@ namespace launcher::app_detail
         draw_text("Native frontend  |  raylib / WebGPU", 20, 50, 16, muted);
         if (m_running)
         {
-            const auto speed = m_session_status.speed(GetTime());
-            const std::string stage = "Session: " + m_session_status.stage();
+            const auto speed = m_output.session_status.speed(GetTime());
+            const std::string stage = "Session: " + m_output.session_status.stage();
             const std::string detail = !speed.empty() ? "Guest speed: " + std::string(speed) :
-                !m_session_status.detail().empty() ? m_session_status.detail() : "Guest speed: awaiting sample";
+                !m_output.session_status.detail().empty() ? m_output.session_status.detail() : "Guest speed: awaiting sample";
             clipped_text(stage, 510, 20, width - 530, 24, 18, ink);
             clipped_text(detail, 510, 48, width - 530, 22, 16, muted);
         }

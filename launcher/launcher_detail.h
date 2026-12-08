@@ -58,6 +58,27 @@ namespace launcher::app_detail
         bool prepare{};
     };
 
+    // Retain the original field order and defaults within each state group.
+    struct s_output_state
+    {
+        std::filesystem::path path;
+        launcher::c_log_buffer buffer;
+        launcher::c_session_status session_status;
+        std::streamoff offset{};
+        double next_poll{};
+        int top{};
+        int x{};
+        e_scroll_axis drag = e_scroll_axis::none;
+        float grab{};
+        bool follow = true;
+    };
+
+    struct s_published_presentation
+    {
+        std::string aspect;
+        int deinterlace{};
+    };
+
     class c_launcher
     {
     public:
@@ -203,16 +224,7 @@ namespace launcher::app_detail
         const std::filesystem::path m_direct_path = m_session_dir / "direct.log";
         const std::filesystem::path m_aspect_path = m_session_dir / "aspect.mode";
         const std::filesystem::path m_deinterlace_path = m_session_dir / "deinterlace.mode";
-        std::filesystem::path m_log;
-        launcher::c_log_buffer m_log_buffer;
-        launcher::c_session_status m_session_status;
-        std::streamoff m_log_offset{};
-        double m_next_log{};
-        int m_log_top{};
-        int m_log_x{};
-        e_scroll_axis m_log_drag = e_scroll_axis::none;
-        float m_log_grab{};
-        bool m_log_follow = true;
+        s_output_state m_output;
         int m_focus = -1;
         launcher::c_text_edit m_editor;
         std::size_t m_edit_offset{};
@@ -233,8 +245,7 @@ namespace launcher::app_detail
         bool m_session_embedded{};
         bool m_session_graphical{};
         bool m_session_direct{};
-        std::string m_published_aspect;
-        int m_published_deinterlace{};
+        s_published_presentation m_published_presentation;
         int m_direct_tool{};
         e_direct_request m_direct_pending = e_direct_request::none;
         int m_direct_scroll{};
