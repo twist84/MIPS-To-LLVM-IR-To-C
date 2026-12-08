@@ -75,6 +75,13 @@ checkpoints in the active PR or continuation prompt, not in this file.
   validation. Count only actual executed validation jobs; do not count
   skipped jobs or transfer acceptance from an earlier HEAD to a candidate.
   Continue preparing the next independent batch while the new gates run.
+- Develop submodule changes on separate scoped branches and pull requests
+  based on the exact parent-pinned revision. Run their CI independently;
+  do not move parent gitlinks or restart parent CI simply to expose progress.
+  Record companion PRs and candidate hashes in parent checkpoints, and
+  validate the actual integrated pins before claiming parent acceptance.
+  For stacked PRs, ensure the base excludes unrelated existing commits and
+  standalone validation covers the selected base. Merge only when authorised.
 - Respect explicit hold, publication and merge instructions. A request to
   queue work does not authorise merging or bypassing CI. Audit relocated
   source paths, CMake manifests, CI compiler commands and fixtures in the

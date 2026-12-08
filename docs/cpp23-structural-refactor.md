@@ -1098,3 +1098,19 @@ merge those four commits as part of a new structural PR. Resolve the
 appropriate base branch and ancestry before publishing a separate
 R5900 branch/PR. No CPU branch or gitlink moved in this queued batch;
 both candidate source and parent test changes await validation.
+
+### Submodule PR workflow
+
+User authorised independent submodule PRs while parent pins remain fixed.
+R5900 PR #15: https://github.com/twist84/R5900-LLVM-IR/pull/15
+Base feature/cpp23-backend-wgpu at f1766b9ce3851f1471fb4dfb36668c4c5d3600aa;
+head feature/cpp23-structural-cleanup at 1050efb9abba54df82bd6253a36ec40ac5e857cd,
+tree 7cffc77362611861d4fee00931262eebdc973e22. Three commits:
+533f5dd8 optimiser, 6afe9ea2 report extraction, 1050efb9 standalone
+workflow pull_request branch-filter removal (push remains main-only).
+The stacked PR contains only three new commits, not the four pinned
+commits missing from main. Standalone build is necessary but insufficient
+for parent integration. Track its CI independently; hold parent gitlink
+until relevant acceptance and explicit integration/merge instructions.
+No R3000A PR needed without a justified change. Parent fixture changes
+remain queued, no parent CI restart or published pin change.
