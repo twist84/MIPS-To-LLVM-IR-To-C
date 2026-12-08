@@ -1,43 +1,10 @@
 #include "standalone_cli_detail.h"
-#include "backend_path_detail.h"
-#include "ps2_backend/disc.h"
-#include "ps2_backend/layout.h"
-#include "ps2_backend/options.h"
-#include "ps2_backend/session.h"
-#include "ps2_backend/pnach.h"
-#include "ps2_backend/catalogue.h"
-#include "ps2_backend/inventory.h"
-#include "ps2_backend/provenance.h"
-#include "ps2_backend/link_plan.h"
-#include "ps2_backend/process.h"
-#include "ps2_backend/settings.h"
-#include "ps2_backend/direct.h"
-#include "ps2_backend/iop_catalogue.h"
-#include "ps2_backend/iop_capture.h"
-#include "ps2_backend/vu1_capture.h"
-#include "ps2_backend/binary_accounting.h"
-#include "ps2_backend/function_ownership.h"
-#include "ps2_backend/ir_diagnostics.h"
 #include "ps2_backend/ir_overlap.h"
-#include "ps2_backend/object_audit.h"
-#include "ps2_backend/runtime_report.h"
-#include "ps2_backend/runtime_timing.h"
-#include "ps2_backend/runtime_capture.h"
-#include "ps2_backend/ee_pc_profile.h"
-#include "ps2_backend/vu1_worker_profile.h"
-#include "ps2_backend/m2_dispatch_trace.h"
-#include "ps2_backend/ee_instruction_trace.h"
-#include "ps2_backend/vu0_trace.h"
-#include "ps2_backend/sibling_tables.h"
 
 #include <charconv>
-#include <stdexcept>
-
 #include <exception>
 #include <iostream>
 #include <string_view>
-#include <type_traits>
-#include <utility>
 
 namespace
 {
@@ -177,32 +144,15 @@ namespace
         {
             if (command == "create-ir-backup" || command == "stage-ir-backup")
             {
-                const auto inventory = command == "create-ir-backup" ?
-                    ps2_backend::create_ir_backup(argv[2], argv[3]) :
-                    ps2_backend::stage_ir_backup(argv[2], argv[3]);
-                std::cout << inventory.dump() << '\n';
-                return std::cout ? 0 : 1;
+                return create_backup(command, argv);
             }
             if (command == "plan-ir-backup" || command == "verify-ir-backup")
             {
-                const auto inventory = command == "plan-ir-backup" ?
-                    ps2_backend::plan_ir_backup(argv[2]) : ps2_backend::verify_ir_backup(argv[2]);
-                std::cout << inventory.dump() << '\n';
-                return std::cout ? 0 : 1;
+                return inspect_backup(command, argv);
             }
             if (command == "migrate-settings" || command == "launcher-import-settings")
             {
-                const auto saved = ps2_backend::read_manifest(argv[3]);
-                const auto values = ps2_backend::migrate_legacy_settings(saved, argv[2]);
-                if (command == "migrate-settings")
-                {
-                    std::cout << ps2_backend::options_json(values) << '\n';
-                }
-                else
-                {
-                    std::cout << ps2_backend::settings_transport(values);
-                }
-                return std::cout ? 0 : 1;
+                return migrate_settings(command, argv);
             }
             if (command == "table-siblings")
             {
@@ -278,386 +228,106 @@ namespace
             }
             if (command == "direct-preparation-help")
             {
-                std::cout << ps2_backend::direct_preparation_help(utf8_argument(argv[2]));
-                return std::cout ? 0 : 1;
+                return direct_help(argv);
             }
             if (command == "direct-preparation-preview")
             {
-                std::vector<std::string> args;
-                for (int i = 7; i < argc; ++i)
-                {
-                    args.push_back(utf8_argument(argv[i]));
-                }
-                std::cout << ps2_backend::direct_preparation_preview(argv[2], utf8_argument(argv[3]),
-                    argv[4], argv[5], argv[6], args);
-                return std::cout ? 0 : 1;
+                return direct_preview(argc, argv);
             }
             if (command == "direct-preparation-plan")
             {
-                std::vector<std::string> args;
-                for (int i = 4; i < argc; ++i)
-                {
-                    args.push_back(utf8_argument(argv[i]));
-                }
-                std::cout << ps2_backend::direct_preparation_plan(argv[2], utf8_argument(argv[3]), args).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return direct_plan(argc, argv);
             }
             if (command == "direct-runner-preview" || command == "direct-runner-launch")
             {
-                const bool launch = command == "direct-runner-launch";
-                std::vector<std::string> args;
-                for (int i = launch ? 5 : 4; i < argc; ++i)
-                {
-                    args.push_back(utf8_argument(argv[i]));
-                }
-                if (launch)
-                {
-                    return ps2_backend::direct_runner_launch(argv[2], argv[3], argv[4], args);
-                }
-                std::cout << ps2_backend::direct_runner_preview(argv[2], argv[3], args);
-                return std::cout ? 0 : 1;
+                return direct_runner(command, argc, argv);
             }
             if (command == "direct-options")
             {
-                std::cout << ps2_backend::direct_options_transport(utf8_argument(argv[2]));
-                return std::cout ? 0 : 1;
+                return direct_options(argv);
             }
             if (command == "direct-defaults")
             {
-                std::cout << ps2_backend::direct_defaults_transport(argv[2], argv[3], utf8_argument(argv[4]));
-                return std::cout ? 0 : 1;
+                return direct_defaults(argv);
             }
             if (command == "launcher-catalogue")
             {
-                const auto elf = ps2_backend::resolve_boot_elf(argv[2]);
-                const auto catalogue = ps2_backend::inspect_catalogue(elf,
-                    std::filesystem::absolute(argv[3]).lexically_normal());
-                if (!catalogue)
-                {
-                    throw std::runtime_error("no matching PNACH");
-                }
-                std::cout << ps2_backend::catalogue_transport(*catalogue);
-                return std::cout ? 0 : 1;
+                return launcher_catalogue(argv);
             }
             if (command == "supervise")
             {
-                const auto manifest = ps2_backend::read_manifest(argv[2]);
-                const auto path = [](const ps2_backend::t_json& value)
-                {
-                    const auto& text = ps2_backend::json_text(value);
-                    if (text.empty() || text.find('\0') != text.npos)
-                    {
-                        throw std::runtime_error("invalid process path");
-                    }
-                    return ps2_backend::backend_detail::path_from_utf8(text);
-                };
-                ps2_backend::s_process_request request;
-                request.executable = path(manifest.at("executable"));
-                request.working_directory = path(manifest.at("working_directory"));
-                request.log = path(manifest.at("log"));
-                for (const auto& value : ps2_backend::json_array(manifest.at("arguments")))
-                {
-                    request.arguments.push_back(ps2_backend::json_text(value));
-                }
-                for (const auto& [key, value] : ps2_backend::json_object(manifest.at("environment")))
-                {
-                    request.environment.emplace(key, ps2_backend::json_text(value));
-                }
-                const auto timeout = ps2_backend::json_unsigned(manifest.at("timeout_ms"));
-                if (timeout > 86400000u)
-                {
-                    throw std::runtime_error("process timeout exceeds one day");
-                }
-                request.timeout_ms = static_cast<std::uint32_t>(timeout);
-                if (manifest.contains("shared_metadata"))
-                {
-                    request.shared_metadata = path(manifest.at("shared_metadata"));
-                }
-                if (manifest.contains("relay_output"))
-                {
-                    request.relay_output = ps2_backend::json_boolean(manifest.at("relay_output"));
-                }
-                const auto result = ps2_backend::supervise_process(request);
-                if (request.relay_output)
-                {
-                    std::cerr << ps2_backend::t_json{{"exit_code", result.exit_code},
-                        {"timed_out", result.timed_out}, {"runtime_launch_allowed", false}}.dump() << '\n';
-                    return std::cout && std::cerr ? 0 : 1;
-                }
-                std::cout << ps2_backend::t_json{{"exit_code", result.exit_code},
-                    {"timed_out", result.timed_out}, {"runtime_launch_allowed", false}}.dump() << '\n';
-                return std::cout ? 0 : 1;
+                return supervise(argv);
             }
             if (command == "link-plan")
             {
-                std::cout << ps2_backend::plan_data_link(argv[2], argv[3], utf8_argument(argv[4]),
-                    argv[5], argv[6], argv[7]).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return link_plan(argv);
             }
             if (command == "source-fingerprints" || command == "verify-translation")
             {
-                const auto mode = utf8_argument(argv[6]);
-                if (mode != "0" && mode != "1")
-                {
-                    throw std::runtime_error("certificate mode must be 0 or 1");
-                }
-                const auto sources = ps2_backend::translation_sources(
-                    argv[2], argv[3], argv[4], argv[5], mode == "1");
-                if (command == "source-fingerprints")
-                {
-                    const ps2_backend::t_json result{{"host", sources.host.current},
-                        {"guest", sources.guest.current}, {"host_legacy", sources.host.legacy},
-                        {"guest_legacy", sources.guest.legacy}};
-                    std::cout << result.dump() << '\n';
-                }
-                else
-                {
-                    const auto profile = utf8_argument(argv[10]);
-                    if (profile.size() != 1 || profile.front() < '0' || profile.front() > '5')
-                    {
-                        throw std::runtime_error("invalid emit profile");
-                    }
-                    std::cout << ps2_backend::verify_translation_cache(argv[7], argv[8], argv[9],
-                        sources, static_cast<unsigned>(profile.front() - '0')).dump() << '\n';
-                }
-                return std::cout ? 0 : 1;
+                return translation(command, argv);
             }
             if (command == "verify-matched")
             {
-                std::cout << ps2_backend::matched_inventory_json(
-                    ps2_backend::verify_matched_generation(argv[2])) << '\n';
-                return std::cout ? 0 : 1;
+                return verify_matched(argv);
             }
             if (command == "verify-artifact-inventory")
             {
-                std::cout << ps2_backend::verify_artifact_inventory(argv[2], argv[3],
-                    utf8_argument(argv[4])).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return verify_artifact_inventory(argv);
             }
             if (command == "artifact-inventory")
             {
-                const auto mode = utf8_argument(argv[3]);
-                if (mode != "all" && mode != "ir")
-                {
-                    throw std::runtime_error("expected artifact inventory mode all or ir");
-                }
-                std::cout << ps2_backend::inspect_artifact_inventory(argv[2], mode == "ir").dump() << '\n';
-                return std::cout ? 0 : 1;
+                return artifact_inventory(argv);
             }
             if (command == "verify-inventory")
             {
-                const auto manifest = ps2_backend::read_manifest(argv[3]);
-                ps2_backend::t_options expected;
-                for (const auto& [name, hash] : ps2_backend::json_object(manifest))
-                {
-                    expected.emplace(name, ps2_backend::json_text(hash));
-                }
-                std::cout << ps2_backend::options_json(ps2_backend::verify_module_inventory(argv[2], expected)) << '\n';
-                return std::cout ? 0 : 1;
+                return verify_inventory(argv);
             }
             if (command == "projection-report" || command == "partition")
             {
-                const auto data = ps2_backend::read_elf_bytes(argv[2]);
-                const auto patch = ps2_backend::read_pnach(argv[3]);
-                std::vector<std::string> names;
-                std::vector<std::string> ram;
-                if (command == "projection-report")
-                {
-                    const auto mode = utf8_argument(argv[4]);
-                    if (mode != "audit" && mode != "normalized-audit" &&
-                        mode != "project" && mode != "normalized-project")
-                    {
-                        throw std::runtime_error("invalid projection report mode");
-                    }
-                    for (int i = 5; i < argc; ++i)
-                    {
-                        names.push_back(utf8_argument(argv[i]));
-                    }
-                    std::cout << ps2_backend::projection_report_json(data, patch, names,
-                        mode.starts_with("normalized-"), mode.ends_with("project")) << '\n';
-                }
-                else
-                {
-                    bool separator = false;
-                    for (int i = 4; i < argc; ++i)
-                    {
-                        auto name = utf8_argument(argv[i]);
-                        if (name == "--")
-                        {
-                            if (separator)
-                            {
-                                throw std::runtime_error("duplicate partition separator");
-                            }
-                            separator = true;
-                        }
-                        else
-                        {
-                            (separator ? ram : names).push_back(std::move(name));
-                        }
-                    }
-                    if (!separator)
-                    {
-                        throw std::runtime_error("partition requires -- separator");
-                    }
-                    std::cout << ps2_backend::partition_json(
-                        ps2_backend::partition_mixed_selection(data, patch, names, ram)) << '\n';
-                }
-                return std::cout ? 0 : 1;
+                return projection_report(command, argc, argv);
             }
             if (command == "projection" || command == "normalize" ||
                 command == "catalogue" || command == "catalogue-preview")
             {
-                std::vector<std::string> names;
-                for (int i = 4; i < argc; ++i)
-                {
-                    names.push_back(utf8_argument(argv[i]));
-                }
-                if (command == "catalogue" || command == "catalogue-preview")
-                {
-                    const auto catalogue = ps2_backend::inspect_catalogue(argv[2], argv[3]);
-                    if (command == "catalogue")
-                    {
-                        std::cout << (catalogue ? ps2_backend::catalogue_json(*catalogue) : "null") << '\n';
-                    }
-                    else
-                    {
-                        if (!catalogue)
-                        {
-                            throw std::runtime_error("no matching PNACH");
-                        }
-                        std::cout << ps2_backend::preview_json(ps2_backend::preview_selection(*catalogue, names)) << '\n';
-                    }
-                }
-                else
-                {
-                    const auto data = ps2_backend::read_elf_bytes(argv[2]);
-                    const auto patch = ps2_backend::read_pnach(argv[3]);
-                    const auto writes = ps2_backend::select_groups(patch, names);
-                    std::cout << (command == "projection" ?
-                        ps2_backend::projection_json(ps2_backend::analyze_projection(data, writes)) :
-                        ps2_backend::normalized_json(ps2_backend::normalize_executable_writes(data, writes))) << '\n';
-                }
-                return std::cout ? 0 : 1;
+                return projection(command, argc, argv);
             }
             if (command == "pnach" || command == "pnach-select")
             {
-                const auto patch = ps2_backend::read_pnach(argv[2]);
-                if (command == "pnach")
-                {
-                    std::cout << ps2_backend::patch_json(patch) << '\n';
-                }
-                else
-                {
-                    std::vector<std::string> names;
-                    for (int i = 3; i < argc; ++i)
-                    {
-                        names.push_back(utf8_argument(argv[i]));
-                    }
-                    std::cout << ps2_backend::patch_writes_json(ps2_backend::select_groups(patch, names)) << '\n';
-                }
-                return std::cout ? 0 : 1;
+                return pnach(command, argc, argv);
             }
             if (command == "find-pnach")
             {
-                const auto path = ps2_backend::discover_pnach(argv[2], utf8_argument(argv[3]));
-                if (path)
-                {
-                    const auto value = path->u8string();
-                    std::cout << ps2_backend::json_string(std::string_view(
-                        reinterpret_cast<const char*>(value.data()), value.size())) << '\n';
-                }
-                else
-                {
-                    std::cout << "null\n";
-                }
-                return std::cout ? 0 : 1;
+                return find_pnach(argv);
             }
             if (command == "native-replay-plan")
             {
-                const auto request = ps2_backend::read_native_replay_request(argv[2], argv[3],
-                    ps2_backend::read_manifest(argv[5]));
-                std::cout << ps2_backend::native_replay_plan_json(
-                    ps2_backend::plan_native_replay(request, argv[4])).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return native_replay_plan(argv);
             }
             if (command == "session-plan")
             {
-                ps2_backend::s_session_request request;
-                request.workspace = argv[2];
-                request.disc = argv[3];
-                if (utf8_argument(argv[4]) != "-")
-                {
-                    request.bridge = argv[4];
-                }
-                request.speed = utf8_argument(argv[5]);
-                const auto hwnd = utf8_argument(argv[6]);
-                if (hwnd != "-")
-                {
-                    std::uint64_t value{};
-                    const auto parsed = std::from_chars(hwnd.data(), hwnd.data() + hwnd.size(), value);
-                    if (parsed.ec != std::errc{} || parsed.ptr != hwnd.data() + hwnd.size())
-                    {
-                        throw std::runtime_error("invalid parent HWND");
-                    }
-                    request.parent_hwnd = value;
-                }
-                std::vector<std::string> args;
-                for (int i = 7; i < argc; ++i)
-                {
-                    args.push_back(utf8_argument(argv[i]));
-                }
-                request.runtime = ps2_backend::parse_runtime_options(args);
-                std::cout << ps2_backend::unpatched_plan_json(ps2_backend::plan_unpatched_session(request)) << '\n';
-                return std::cout ? 0 : 1;
+                return session_plan(argc, argv);
             }
             if (command == "runtime-options" || command == "session-core")
             {
-                std::vector<std::string> args;
-                for (int i = 2; i < argc; ++i)
-                {
-                    args.push_back(utf8_argument(argv[i]));
-                }
-                const auto options = ps2_backend::parse_runtime_options(args);
-                std::cout << (command == "runtime-options" ? ps2_backend::options_json(options) :
-                    ps2_backend::session_options_json(ps2_backend::plan_session_core(options))) << '\n';
-                return std::cout ? 0 : 1;
+                return runtime_options(command, argc, argv);
             }
             if (command == "toggle-fields")
             {
-                const auto fields = ps2_backend::parse_hybrid_fields(utf8_argument(argv[2]));
-                std::cout << '[';
-                for (std::size_t i = 0; i < fields.size(); ++i)
-                {
-                    std::cout << (i == 0 ? "" : ",") << fields[i];
-                }
-                std::cout << "]\n";
-                return std::cout ? 0 : 1;
+                return toggle_fields(argv);
             }
             if (command == "pad-script")
             {
-                std::cout << ps2_backend::options_json({{"script", ps2_backend::validate_pad_script(
-                    utf8_argument(argv[2]))}}) << '\n';
-                return std::cout ? 0 : 1;
+                return pad_script(argv);
             }
             if (command == "identity")
             {
-                std::cout << ps2_backend::identity_json(ps2_backend::game_identity(argv[2]));
-                return std::cout ? 0 : 1;
+                return identity(argv);
             }
             if (command == "layout")
             {
-                const auto workspace = argc == 4 ? std::filesystem::path(argv[3]) :
-                    std::filesystem::current_path();
-                std::cout << ps2_backend::inspect_game_layout(workspace, argv[2]).identity.key << '\n';
-                return std::cout ? 0 : 1;
+                return layout(argc, argv);
             }
-            const auto path = ps2_backend::resolve_boot_elf(
-                argc == 3 ? std::filesystem::path(argv[2]) : std::filesystem::path("PS2_GAME"));
-            const auto utf8 = path.u8string();
-            std::cout.write(reinterpret_cast<const char*>(utf8.data()),
-                            static_cast<std::streamsize>(utf8.size()));
-            std::cout << '\n';
-            return std::cout ? 0 : 1;
+            return resolve_boot(argc, argv);
         }
         catch (const std::exception& error)
         {

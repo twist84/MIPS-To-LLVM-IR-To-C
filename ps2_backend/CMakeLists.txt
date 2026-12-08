@@ -33,7 +33,7 @@ if(WIN32)
     target_link_libraries(ps2_backend PRIVATE bcrypt crypt32)
 endif()
 
-add_executable(ps2_backend_cli src/main.cpp src/standalone_cli_diagnostics.cpp)
+add_executable(ps2_backend_cli src/main.cpp src/standalone_cli_diagnostics.cpp src/standalone_cli_maintenance.cpp src/standalone_cli_session.cpp src/standalone_cli_patch.cpp)
 target_link_libraries(ps2_backend_cli PRIVATE ps2_backend)
 
 foreach(target IN ITEMS ps2_backend ps2_backend_cli)

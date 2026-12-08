@@ -47,4 +47,34 @@ namespace ps2_backend::standalone_cli_detail
     int iop_capture_plan(t_cli_char** argv);
     int iop_loadfile(t_cli_char** argv);
     int iop_catalogue(const std::filesystem::path& command, int argc, t_cli_char** argv);
+
+    int create_backup(const std::filesystem::path& command, t_cli_char** argv);
+    int inspect_backup(const std::filesystem::path& command, t_cli_char** argv);
+    int link_plan(t_cli_char** argv);
+    int translation(const std::filesystem::path& command, t_cli_char** argv);
+    int verify_matched(t_cli_char** argv);
+    int verify_artifact_inventory(t_cli_char** argv);
+    int artifact_inventory(t_cli_char** argv);
+    int verify_inventory(t_cli_char** argv);
+    int migrate_settings(const std::filesystem::path& command, t_cli_char** argv);
+    int direct_help(t_cli_char** argv);
+    int direct_preview(int argc, t_cli_char** argv);
+    int direct_plan(int argc, t_cli_char** argv);
+    int direct_runner(const std::filesystem::path& command, int argc, t_cli_char** argv);
+    int direct_options(t_cli_char** argv);
+    int direct_defaults(t_cli_char** argv);
+    int supervise(t_cli_char** argv);
+    int native_replay_plan(t_cli_char** argv);
+    int session_plan(int argc, t_cli_char** argv);
+    int runtime_options(const std::filesystem::path& command, int argc, t_cli_char** argv);
+    int toggle_fields(t_cli_char** argv);
+    int pad_script(t_cli_char** argv);
+    int launcher_catalogue(t_cli_char** argv);
+    int projection_report(const std::filesystem::path& command, int argc, t_cli_char** argv);
+    int projection(const std::filesystem::path& command, int argc, t_cli_char** argv);
+    int pnach(const std::filesystem::path& command, int argc, t_cli_char** argv);
+    int find_pnach(t_cli_char** argv);
+    int identity(t_cli_char** argv);
+    int layout(int argc, t_cli_char** argv);
+    int resolve_boot(int argc, t_cli_char** argv);
 }
