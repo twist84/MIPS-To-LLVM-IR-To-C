@@ -337,3 +337,12 @@ same private filesystem checks and keep file, guarded-handle and receipt
 hashing on the same provider through inventory_hash.h. The inline provider
 constructor retains one process-wide function-local static provider. No changes to handle lifetime, USN fallback, bytes hashed, expected
 identity, error handling or public interfaces. BACKEND validation required.
+
+## C1.12a — Separate authenticated patch-stage cache
+
+Move patch cache keys, directory validation, receipt rebasing, artifact
+inventory checks, staged restore and publication into native_patch_stage.cpp.
+Use the existing private compilation interface and shared certification
+helpers. Keep exactly the same cache schemas, keys, file and provenance
+checks, restoration/publication order and cleanup. Raw lifts and code
+compilation retain their original implementation. BACKEND required.
