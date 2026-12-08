@@ -932,3 +932,56 @@ and existing discrepancies. Keep any production changes separately
 qualified; no automatic adoption or ownership changes. Only aggregate
 counts are recorded publicly; no private binaries, addresses, raw
 inventories, source asset identities or historical ledgers committed.
+
+## ER3.5a — Residual disposition and bounded flow observations
+
+At d68e9d23 the DOCS-gated workflow conclusions succeeded; no new
+native execution is inferred. Re-ran the actual four private cold
+snapshots with the previously qualified local tools and canonical
+reconciliation header; 616/616 aggregate fields exactly reproduce
+the recorded ER3.4c results. The new optional test-only
+ee_reference_residual_review accepts the same image-bound provenance
+TSV as the canonical consumer, independently validates reconciliation
+membership, and emits only aggregate counts. It separates retained
+pointer-only records (the pinned audit's existing flow outcome),
+other retained reference-only records (exact seven-source presence
+mask), and production-only entries (mapping, recognized selector
+and address-taken source observation). For non-pointer-only and
+mapped production-only records use the existing reference's bounded
+64-node intraprocedural candidate walk with the same outcome priority:
+incomplete, unresolved, return candidate, no return; node limit
+separate. This is an observation, not a proof of function ownership,
+valid execution, data or absence of a return. No production changes.
+
+| Flow observation | Pointer-only reference-only retained | Other reference-only retained | Mapped production-only |
+| --- | ---: | ---: | ---: |
+| Return candidate | 4324 | 5023 | 87 |
+| Incomplete flow | 19359 | 48 | 16 |
+| Node limit | 4926 | 710 | 16 |
+| Unresolved transfer | 739 | 18 | 4 |
+| Total | 29348 | 5799 | 123 |
+
+Other retained exact evidence masks: call only 74, frame only 4684,
+frame+pointer 2, leaf only 792, leaf+pointer 226, tail only 21.
+All 123 production-only mapped entries have recognized initial
+selectors and address_taken_heuristic provenance; retain as
+production observations, not certified boundaries. All 2767
+withheld reference-only observations remain withheld. The production
+address-taken admission uses aligned loaded words and constructed
+addresses plus its own function-start and linear return heuristic,
+not the same section-based reference seed policy. No ledger supplied.
+Next prioritize 74 reference-only call candidates (18/19/18/19)
+and investigate their source context against the actual production
+decoded inventory, before interpreting frame/leaf evidence or
+cross-build similarity. No automatic additions/removals.
+
+The exact reviewer compiled locally with GCC 14.2 C++23,
+-Wall -Wextra -Werror; four synthetic contracts passed (mapped
+production-only return, reference-only entry return, mismatched
+fingerprint and duplicate address rejection). Four actual retail
+reviews completed and all partitions were checked against prior
+canonical counts; no private addresses or files committed. New
+REFERENCE step builds this optional tool and runs synthetic tests
+on Linux and Windows. Hosted acceptance of this new target is
+pending. The remaining cross-build/residual review precedes ER3
+overall acceptance and ER4.

@@ -73,8 +73,16 @@ reference-only conflicting and production-only unmapped. Exact pinned
 reference headers (13/13), production audit translation units (5/5) and
 parent reconciliation header verified; locally compiled audit and canonical
 CLI, both parser checks passed; 616/616 fields matched independent driver.
-No ledger supplied or private inputs committed. Next ER3 disposition review
-of residuals and cross-build evidence; then ER3 acceptance before ER4.
+No ledger supplied or private inputs committed. ER3.5a residual review
+reproduced all 616 aggregate fields. Pointer-only retained 29348
+(4324 return, 19359 incomplete, 4926 limit, 739 unresolved); other
+retained 5799 (5023 return, 48 incomplete, 710 limit, 18 unresolved);
+123 mapped production-only (87 return, 16 incomplete, 16 limit,
+4 unresolved; all recognized initial selectors/address-taken).
+Optional aggregate-only reviewer compiled locally; four synthetic
+contracts passed, actual four-image review complete. New REFERENCE
+validation pending. Next investigate 74 direct-call residuals and
+cross-build evidence; ER3 acceptance before ER4.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

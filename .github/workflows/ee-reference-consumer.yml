@@ -90,6 +90,12 @@ jobs:
         run: python -W error tests_reference/test_run_private_reconciliation.py
       - name: Exercise private ZIP staging contracts
         run: python -W error tests_reference/test_private_archive.py
+      - name: Exercise bounded residual review contracts
+        shell: pwsh
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          python -W error tests_reference/test_residual_review.py --reviewer "$env:RUNNER_TEMP/ee-reference-consumer/tests_reference/ee_reference_residual_review$suffix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build pinned production discovery tools for synthetic parity
         shell: pwsh
         run: |
