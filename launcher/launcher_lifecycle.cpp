@@ -183,12 +183,6 @@ namespace launcher::app_detail
         stream << GetTime() << " " << message << '\n';
     }
 
-    std::string c_launcher::path_utf8(const std::filesystem::path& path)
-    {
-        const auto value = path.u8string();
-        return std::string(value.begin(), value.end());
-    }
-
     bool c_launcher::publish_presentation(const std::filesystem::path& destination, const std::string& value)
     {
         auto temporary = destination;
@@ -358,7 +352,7 @@ namespace launcher::app_detail
         {
             if (!std::filesystem::is_regular_file(*path))
             {
-                throw std::runtime_error("Missing native replay tool: " + path_utf8(*path));
+                throw std::runtime_error("Missing native replay tool: " + native_path_utf8(*path));
             }
         }
         launch.runner_hash = ps2_backend::digest_regular_file(launch.runner).sha256;
@@ -385,8 +379,8 @@ namespace launcher::app_detail
             {"memcard", m_card}, {"discard_card_writes", false}};
         if (graphical)
         {
-            settings["aspect_file"] = path_utf8(std::filesystem::absolute(m_aspect_path));
-            settings["deinterlace_file"] = path_utf8(std::filesystem::absolute(m_deinterlace_path));
+            settings["aspect_file"] = native_path_utf8(std::filesystem::absolute(m_aspect_path));
+            settings["deinterlace_file"] = native_path_utf8(std::filesystem::absolute(m_deinterlace_path));
         }
         if (m_session_embedded)
         {
@@ -402,12 +396,12 @@ namespace launcher::app_detail
         if (runtime_enabled("unpatched_orc"))
         {
             const auto bridge = absolute(m_bridge);
-            settings["orc_bridge"] = path_utf8(bridge);
+            settings["orc_bridge"] = native_path_utf8(bridge);
             settings["orc_bridge_sha256"] = ps2_backend::digest_regular_file(bridge).sha256;
         }
         if (!m_saved_groups.empty())
         {
-            ps2_backend::t_json patch{{"directory", path_utf8(absolute(m_patch))},
+            ps2_backend::t_json patch{{"directory", native_path_utf8(absolute(m_patch))},
                 {"catalogue_key", m_catalogue.key}, {"mode", patch_modes[m_patch_mode]},
                 {"groups", m_saved_groups}, {"live", live_eligible()}};
             if (m_patch_mode == 2 && m_prepare_missing)
@@ -421,7 +415,7 @@ namespace launcher::app_detail
             if (m_patch_mode == 0)
             {
                 const auto bridge = absolute(m_bridge);
-                patch["bridge"] = path_utf8(bridge);
+                patch["bridge"] = native_path_utf8(bridge);
                 patch["bridge_sha256"] = ps2_backend::digest_regular_file(bridge).sha256;
             }
             settings["patch"] = std::move(patch);
@@ -442,7 +436,7 @@ namespace launcher::app_detail
         {
             throw std::runtime_error("Cannot attach native live group controller.");
         }
-        trace("Native replay evidence: " + path_utf8(launch.session));
+        trace("Native replay evidence: " + native_path_utf8(launch.session));
         return launcher::native_replay_arguments(launch);
     }
 
@@ -469,8 +463,8 @@ namespace launcher::app_detail
             m_published_presentation.deinterlace = m_deinterlace;
             if (direct)
             {
-                args.insert(args.end(), {"--aspect-file", path_utf8(m_aspect_path),
-                    "--deinterlace-file", path_utf8(m_deinterlace_path)});
+                args.insert(args.end(), {"--aspect-file", native_path_utf8(m_aspect_path),
+                    "--deinterlace-file", native_path_utf8(m_deinterlace_path)});
             }
         }
         if (m_session_embedded)
@@ -509,7 +503,7 @@ namespace launcher::app_detail
                     args = ps2_backend::direct_preparation_invocation(std::filesystem::current_path(),
                         direct_tools[m_direct_tool], MIPS_NATIVE_REPLAY_CLI, MIPS_NATIVE_REPLAY_COMPILER,
                         dest, args);
-                    trace("Native Direct evidence: " + path_utf8(dest));
+                    trace("Native Direct evidence: " + native_path_utf8(dest));
                 }
                 else
                 {

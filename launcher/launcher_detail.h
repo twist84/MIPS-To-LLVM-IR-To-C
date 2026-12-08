@@ -154,8 +154,6 @@ namespace launcher::app_detail
 
         void draw_direct(int width, int footer, bool idle);
 
-        static std::string path_utf8(const std::filesystem::path& path);
-
         bool publish_presentation(const std::filesystem::path& destination, const std::string& value);
 
         void update_presentation();

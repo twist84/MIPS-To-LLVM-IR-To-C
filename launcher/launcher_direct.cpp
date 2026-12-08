@@ -1,4 +1,5 @@
 #include "launcher_detail.h"
+#include "path_text.h"
 #include <exception>
 #include <fstream>
 #include <iterator>
@@ -56,8 +57,8 @@ namespace launcher::app_detail
             m_direct_args[static_cast<std::size_t>(m_direct_tool)], "--gs-webgpu-window");
         if (graphical)
         {
-            options.insert(options.end(), {"--aspect-file", path_utf8(m_aspect_path),
-                "--deinterlace-file", path_utf8(m_deinterlace_path)});
+            options.insert(options.end(), {"--aspect-file", native_path_utf8(m_aspect_path),
+                "--deinterlace-file", native_path_utf8(m_deinterlace_path)});
             if (m_embed && m_viewport.ready())
             {
                 options.insert(options.end(), {"--parent-hwnd", m_viewport.handle_string()});
@@ -65,7 +66,7 @@ namespace launcher::app_detail
         }
         std::vector<std::string> args{MIPS_NATIVE_CATALOGUE_CLI, "direct-preparation-preview",
             ".", direct_tools[m_direct_tool], MIPS_NATIVE_REPLAY_CLI, MIPS_NATIVE_REPLAY_COMPILER,
-            path_utf8(native_folder(false) / "replay")};
+            native_path_utf8(native_folder(false) / "replay")};
         args.insert(args.end(), options.begin(), options.end());
         return args;
     }
@@ -83,7 +84,7 @@ namespace launcher::app_detail
             launch ? "direct-runner-launch" : "direct-runner-preview", ".", m_runner};
         if (launch)
         {
-            args.push_back(path_utf8(m_session_dir));
+            args.push_back(native_path_utf8(m_session_dir));
         }
         if (help)
         {
