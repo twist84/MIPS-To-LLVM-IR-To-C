@@ -1,3 +1,4 @@
+#include "backend_text_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/m2_dispatch_trace.h"
 #include "ps2_backend/runtime_report.h"
@@ -50,9 +51,7 @@ namespace ps2_backend
 
         std::string_view trim(std::string_view line)
         {
-            const auto first = line.find_first_not_of(whitespace);
-            const auto last = line.find_last_not_of(whitespace);
-            return first == line.npos ? std::string_view{} : line.substr(first, last - first + 1);
+            return backend_detail::trim_ascii(line);
         }
 
         bool consume(std::string_view& line, std::string_view prefix)

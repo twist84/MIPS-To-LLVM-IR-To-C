@@ -1,5 +1,7 @@
 #pragma once
 
+#include "backend_text_detail.h"
+
 #include <algorithm>
 #include <filesystem>
 #include <initializer_list>
@@ -21,9 +23,7 @@ namespace ps2_backend::session_detail
 
     inline std::string_view trim(std::string_view value)
     {
-        const auto first = value.find_first_not_of(" \t\r\n\v\f");
-        return first == value.npos ? std::string_view{} :
-            value.substr(first, value.find_last_not_of(" \t\r\n\v\f") - first + 1);
+        return backend_detail::trim_ascii(value);
     }
 
     inline bool in(std::string_view value, std::initializer_list<std::string_view> choices)

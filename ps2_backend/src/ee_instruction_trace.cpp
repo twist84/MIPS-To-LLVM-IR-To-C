@@ -1,3 +1,4 @@
+#include "backend_text_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/ee_instruction_trace.h"
 #include "ps2_backend/inventory.h"
@@ -18,7 +19,6 @@ namespace ps2_backend
     namespace
     {
         constexpr std::size_t max_records = 1000000;
-        constexpr std::string_view whitespace = " \t\r\n\v\f";
 
         using ps2_backend::backend_detail::require;
 
@@ -46,9 +46,7 @@ namespace ps2_backend
 
         std::string_view trim(std::string_view text)
         {
-            const auto first = text.find_first_not_of(whitespace);
-            const auto last = text.find_last_not_of(whitespace);
-            return first == text.npos ? std::string_view{} : text.substr(first, last - first + 1);
+            return backend_detail::trim_ascii(text);
         }
 
         std::string_view read_line(std::string_view text, std::size_t& offset)
