@@ -195,7 +195,7 @@ namespace launcher::app_detail
         constexpr int top = 210;
         const int visible = std::max(1, (footer - 88 - top - 10) / 36);
         const int maximum = std::max(0, static_cast<int>(rows.size()) - visible);
-        if (accept_ui_input && CheckCollisionPointRec(ui_mouse(),
+        if (ui_input_enabled() && CheckCollisionPointRec(ui_mouse(),
             {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(footer - 88 - top)}))
         {
             const int wheel = static_cast<int>(GetMouseWheelMove());
@@ -407,7 +407,7 @@ namespace launcher::app_detail
             const int visible = std::max(1, (preview_y - top - 10) / 36);
             const int count = static_cast<int>(args.size());
             const int maximum = std::max(0, count - visible);
-            if (accept_ui_input && CheckCollisionPointRec(ui_mouse(),
+            if (ui_input_enabled() && CheckCollisionPointRec(ui_mouse(),
                 {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(preview_y - top)}))
             {
                 const int wheel = static_cast<int>(GetMouseWheelMove());

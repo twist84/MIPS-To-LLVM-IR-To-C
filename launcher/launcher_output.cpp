@@ -47,7 +47,7 @@ namespace launcher::app_detail
             {
                 m_output.session_status.observe(line, GetTime());
             }
-            return static_cast<int>(std::ceil(MeasureTextEx(log_font, line.c_str(), 14.0f, 0.0f).x));
+            return static_cast<int>(std::ceil(MeasureTextEx(ui_log_font(), line.c_str(), 14.0f, 0.0f).x));
         };
         const std::size_t discarded_before = m_output.buffer.discarded();
         stream.seekg(m_output.offset);
@@ -96,7 +96,7 @@ namespace launcher::app_detail
             return origin + (limit ? travel * static_cast<float>(offset) /
                                              static_cast<float>(limit) : 0.0f);
         };
-        if (accept_ui_input && limit > 0 && travel > 0.0f)
+        if (ui_input_enabled() && limit > 0 && travel > 0.0f)
         {
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, track))
             {
@@ -154,7 +154,7 @@ namespace launcher::app_detail
                     " older lines on disk";
         }
         clipped_text(info, x + 260, y + 7, width - 265, 24, 16, muted);
-        if (accept_ui_input && !IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+        if (ui_input_enabled() && !IsMouseButtonDown(MOUSE_BUTTON_LEFT))
         {
             m_output.drag = e_scroll_axis::none;
         }
@@ -170,7 +170,7 @@ namespace launcher::app_detail
         m_output.top = m_output.follow ? bottom : std::clamp(m_output.top, 0, bottom);
         m_output.x = std::clamp(m_output.x, 0, max_x);
         const Rectangle area{fx, static_cast<float>(y), static_cast<float>(width), static_cast<float>(height)};
-        if (accept_ui_input && CheckCollisionPointRec(ui_mouse(), area))
+        if (ui_input_enabled() && CheckCollisionPointRec(ui_mouse(), area))
         {
             const auto wheel = GetMouseWheelMoveV();
             const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
@@ -209,7 +209,7 @@ namespace launcher::app_detail
         ui_scissor(x + 6, y + 5, text_width, height - bar - 10);
         for (int i = m_output.top; i < std::min(total, m_output.top + count); ++i)
         {
-            ui_draw_text(log_font, lines[static_cast<std::size_t>(i)].text.c_str(),
+            ui_draw_text(ui_log_font(), lines[static_cast<std::size_t>(i)].text.c_str(),
                        {static_cast<float>(x + 6 - m_output.x),
                         static_cast<float>(y + 5 + (i - m_output.top) * line_height)},
                        14.0f, 0.0f, muted);

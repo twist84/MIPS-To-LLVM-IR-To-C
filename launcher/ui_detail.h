@@ -4,7 +4,6 @@
 #include <raylib.h>
 #undef CloseWindow
 
-#include "hover_tip.h"
 #include "ui_metrics.h"
 
 #include <string>
@@ -19,11 +18,12 @@ namespace launcher::ui_detail
     inline constexpr Color muted{160, 173, 189, 255};
     inline constexpr Color accent{65, 132, 224, 255};
 
-    extern Font ui_font;
-    extern Font log_font;
-    extern s_ui_metrics ui_metrics;
-    extern bool accept_ui_input;
-    extern c_hover_tip hover_tip;
+    Font ui_text_font();
+    Font ui_log_font();
+    bool ui_input_enabled();
+    void begin_ui_frame(bool interactive);
+    void end_ui_frame();
+    void reset_hover_tip();
 
     void initialise_fonts();
     void release_fonts();

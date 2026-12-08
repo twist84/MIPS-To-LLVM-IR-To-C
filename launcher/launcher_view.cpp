@@ -7,9 +7,7 @@ namespace launcher::app_detail
 
     void c_launcher::frame(bool interactive)
     {
-        accept_ui_input = interactive;
-        refresh_ui_metrics();
-        hover_tip.begin_frame();
+        begin_ui_frame(interactive);
         const int width = ui_width();
         const int height = ui_height();
         const bool idle = !m_process.active();
@@ -41,7 +39,7 @@ namespace launcher::app_detail
             if (button({20.0f + static_cast<float>(i) * tab_width, 78, tab_width - 8.0f, 33},
                        tabs[i], true, m_tab == tab_ids[i], tab_help[i]))
             {
-                hover_tip.reset();
+                reset_hover_tip();
                 m_tab = tab_ids[i];
                 m_focus = -1;
                 if (m_tab == e_launcher_tab::direct && idle && m_direct.structured &&
@@ -124,7 +122,7 @@ namespace launcher::app_detail
         }
         clipped_text(m_status, 426, footer + 8, width - 446, 25, 16, ink);
         draw_tip(width, height);
-        accept_ui_input = true;
+        end_ui_frame();
     }
 
     void c_launcher::draw_game(int width, bool idle)
@@ -302,7 +300,7 @@ namespace launcher::app_detail
         const int top = 195;
         const int visible = std::max(1, (footer - top - 6) / 38);
         const int maximum = std::max(0, count - visible);
-        if (accept_ui_input && CheckCollisionPointRec(ui_mouse(),
+        if (ui_input_enabled() && CheckCollisionPointRec(ui_mouse(),
             {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(footer - top)}))
         {
             const int wheel = static_cast<int>(GetMouseWheelMove());
@@ -416,7 +414,7 @@ namespace launcher::app_detail
             {
                 return 0.0f;
             }
-            return MeasureTextEx(ui_font, value.substr(first, last - first).c_str(),
+            return MeasureTextEx(ui_text_font(), value.substr(first, last - first).c_str(),
                                  16.0f, 0.0f).x;
         };
         const auto hit = [&]()
@@ -434,7 +432,7 @@ namespace launcher::app_detail
             }
             return position;
         };
-        if (accept_ui_input && enabled && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+        if (ui_input_enabled() && enabled && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         {
             if (hover)
             {
@@ -460,7 +458,7 @@ namespace launcher::app_detail
         {
             m_editor.clamp(value);
             m_edit_offset = launcher::utf8_boundary(value, m_edit_offset);
-            if (accept_ui_input)
+            if (ui_input_enabled())
             {
                 const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
                 const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);

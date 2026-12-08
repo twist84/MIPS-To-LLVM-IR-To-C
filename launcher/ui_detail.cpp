@@ -1,4 +1,5 @@
 #include "ui_detail.h"
+#include "hover_tip.h"
 #include "process_win32.h"
 
 #include <algorithm>
@@ -10,8 +11,8 @@
 
 namespace launcher::ui_detail
 {
-    Font ui_font{};
-    Font log_font{};
+    static Font ui_font{};
+    static Font log_font{};
 
     static Font load_system_font(const std::filesystem::path& directory,
                           const wchar_t* filename, Font fallback)
@@ -77,7 +78,7 @@ namespace launcher::ui_detail
         }
     }
 
-    launcher::s_ui_metrics ui_metrics;
+    static launcher::s_ui_metrics ui_metrics;
 
     void refresh_ui_metrics()
     {
@@ -167,8 +168,40 @@ namespace launcher::ui_detail
         EndScissorMode();
     }
 
-    bool accept_ui_input = true;
-    launcher::c_hover_tip hover_tip;
+    static bool accept_ui_input = true;
+    static launcher::c_hover_tip hover_tip;
+
+    Font ui_text_font()
+    {
+        return ui_font;
+    }
+
+    Font ui_log_font()
+    {
+        return log_font;
+    }
+
+    bool ui_input_enabled()
+    {
+        return accept_ui_input;
+    }
+
+    void begin_ui_frame(bool interactive)
+    {
+        accept_ui_input = interactive;
+        refresh_ui_metrics();
+        hover_tip.begin_frame();
+    }
+
+    void end_ui_frame()
+    {
+        accept_ui_input = true;
+    }
+
+    void reset_hover_tip()
+    {
+        hover_tip.reset();
+    }
 
     void offer_tip(Rectangle rect, std::string_view identity, std::string_view help)
     {

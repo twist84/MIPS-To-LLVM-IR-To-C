@@ -181,7 +181,7 @@ namespace launcher::app_detail
         const int table_height = std::min(std::max(84, 30 + count * 29),
                                           std::max(84, footer - top - 150));
         const int visible = std::max(1, (table_height - 30) / 29);
-        if (accept_ui_input && CheckCollisionPointRec(ui_mouse(),
+        if (ui_input_enabled() && CheckCollisionPointRec(ui_mouse(),
             {20, static_cast<float>(top), static_cast<float>(width - 40), static_cast<float>(table_height)}))
         {
             m_scroll -= static_cast<int>(GetMouseWheelMove());
@@ -227,7 +227,7 @@ namespace launcher::app_detail
             offer_tip(rect, group.name, group.name + (description.empty() ? "" : ": " + description));
             clipped_text(description, description_x, row_y + 5, width - description_x - 25,
                           24, 16, color);
-            if (accept_ui_input && hover && available && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            if (ui_input_enabled() && hover && available && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
                 m_selected = i;
                 if (idle)
@@ -252,7 +252,7 @@ namespace launcher::app_detail
             for (std::string word; words >> word;)
             {
                 const auto next = line.empty() ? word : line + " " + word;
-                if (!line.empty() && MeasureTextEx(ui_font, next.c_str(), 16.0f, 0.0f).x >
+                if (!line.empty() && MeasureTextEx(ui_text_font(), next.c_str(), 16.0f, 0.0f).x >
                     static_cast<float>(width - 40))
                 {
                     clipped_text(line, 20, y, width - 40, 20, 16, muted);
