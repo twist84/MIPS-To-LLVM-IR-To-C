@@ -32,7 +32,9 @@ namespace launcher::app_detail
             "Execution speed, discovery and idle polling.", "Unpatched session and runtime options.",
             "Optional traces, verification and capture.", "Invoke individual tools with literal arguments.",
             "Session output and diagnostics."};
-        constexpr int tab_ids[] = {0, 1, 2, 3, 5, 6, 7, 4};
+        constexpr e_launcher_tab tab_ids[] = {e_launcher_tab::game, e_launcher_tab::game_view,
+            e_launcher_tab::patches, e_launcher_tab::performance, e_launcher_tab::runtime,
+            e_launcher_tab::diagnostics, e_launcher_tab::direct, e_launcher_tab::output};
         const float tab_width = static_cast<float>(width - 40) / 8.0f;
         for (int i = 0; i < 8; ++i)
         {
@@ -42,7 +44,7 @@ namespace launcher::app_detail
                 hover_tip.reset();
                 m_tab = tab_ids[i];
                 m_focus = -1;
-                if (m_tab == 7 && idle && m_direct_structured &&
+                if (m_tab == e_launcher_tab::direct && idle && m_direct_structured &&
                     m_direct_options[static_cast<std::size_t>(m_direct_tool)].empty())
                 {
                     request_direct(e_direct_request::options);
@@ -51,27 +53,27 @@ namespace launcher::app_detail
         }
 
         const int footer = height - 52;
-        if (m_tab == 0)
+        if (m_tab == e_launcher_tab::game)
         {
             draw_game(width, idle);
         }
-        else if (m_tab == 1)
+        else if (m_tab == e_launcher_tab::game_view)
         {
             draw_game_view(width, footer);
         }
-        else if (m_tab == 2)
+        else if (m_tab == e_launcher_tab::patches)
         {
             draw_patches(width, footer, idle);
         }
-        else if (m_tab == 3)
+        else if (m_tab == e_launcher_tab::performance)
         {
             draw_performance(idle);
         }
-        else if (m_tab == 5 || m_tab == 6)
+        else if (m_tab == e_launcher_tab::runtime || m_tab == e_launcher_tab::diagnostics)
         {
-            draw_runtime_options(width, footer, idle, m_tab - 5);
+            draw_runtime_options(width, footer, idle, m_tab == e_launcher_tab::runtime ? 0 : 1);
         }
-        else if (m_tab == 7)
+        else if (m_tab == e_launcher_tab::direct)
         {
             draw_direct(width, footer, idle && !m_process.active());
         }

@@ -502,7 +502,7 @@ namespace launcher::app_detail
         else
         {
             open_log(m_direct_path);
-            m_tab = 4;
+            m_tab = e_launcher_tab::output;
             m_status = "Direct request refused; see Output.";
             if (m_direct_pending == e_direct_request::options)
             {

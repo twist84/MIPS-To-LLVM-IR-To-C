@@ -115,7 +115,7 @@ namespace launcher::app_detail
         if (m_launch_requested)
         {
             m_launch_requested = false;
-            if (m_tab == 7)
+            if (m_tab == e_launcher_tab::direct)
             {
                 launch_direct(false);
             }
@@ -149,7 +149,7 @@ namespace launcher::app_detail
             return;
         }
         if (!m_viewport.layout(20, 168, width - 40, std::max(1, height - 236),
-                               width, height, m_running && m_session_embedded && m_tab == 1) &&
+                               width, height, m_running && m_session_embedded && m_tab == e_launcher_tab::game_view) &&
             m_running && m_session_embedded && !m_layout_failed)
         {
             trace("Viewport layout failed.");
@@ -528,7 +528,7 @@ namespace launcher::app_detail
             trace("Supervisor started.");
             m_status = "Session running; see live log.";
             m_running = true;
-            m_tab = m_session_embedded ? 1 : 4;
+            m_tab = m_session_embedded ? e_launcher_tab::game_view : e_launcher_tab::output;
         }
         else
         {

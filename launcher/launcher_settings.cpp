@@ -151,7 +151,7 @@ namespace launcher::app_detail
         else
         {
             open_log(m_import_path);
-            m_tab = 4;
+            m_tab = e_launcher_tab::output;
             m_status = "Settings import refused; see output.";
         }
     }

@@ -306,7 +306,7 @@ namespace launcher::app_detail
         if (!result)
         {
             open_log(m_catalogue_path);
-            m_tab = 4;
+            m_tab = e_launcher_tab::output;
         }
         m_refreshing = false;
     }

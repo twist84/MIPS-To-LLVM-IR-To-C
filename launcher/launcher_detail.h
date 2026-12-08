@@ -30,6 +30,18 @@ namespace launcher::app_detail
     inline constexpr const char* patch_modes[] = {"hybrid-jit", "sparse-aot", "authenticated", "optimized"};
     inline constexpr const char* patch_mode_labels[] = {"Hybrid JIT", "Sparse AOT", "Authenticated", "Retained (legacy only)"};
 
+    enum class e_launcher_tab
+    {
+        game,
+        game_view,
+        patches,
+        performance,
+        output,
+        runtime,
+        diagnostics,
+        direct
+    };
+
     enum class e_direct_request
     {
         none,
@@ -227,7 +239,7 @@ namespace launcher::app_detail
         int m_deinterlace{};
         int m_speed = 100;
         int m_discovery = 128;
-        int m_tab{};
+        e_launcher_tab m_tab = e_launcher_tab::game;
         bool m_idle_skip = true;
         bool m_importing{};
         bool m_embed = true;
