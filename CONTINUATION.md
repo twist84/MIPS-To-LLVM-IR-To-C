@@ -62,8 +62,19 @@ passed both platforms (92 discovery fixtures, 8 CTests, 32 Python
 methods, four actual cold snapshot cases, four-build parity and two
 invalid-cache refusals); all 17 workflows passed. Private ZIP staging
 added with six local synthetic tests and successful actual archive
-preflight (four distinct ELF images). Actual retail reconciliation
-still pending; no private inputs committed.
+preflight (four distinct ELF images). Published 9b187384: REFERENCE
+48135553662 passed 8 CTests, 92 discovery fixtures, 38 Python methods,
+7 actual parity/refusal cases on each platform; all 17 workflows passed.
+Actual private four-build cold discovery and reconciliation completed:
+62288 production entries, 100079 reference records, 62165 shared retained,
+35147 reference-only retained, 2767 reference-only withheld, 123 mapped
+production-only (all address-taken); zero shared withheld/conflicting,
+reference-only conflicting and production-only unmapped. Exact pinned
+reference headers (13/13), production audit translation units (5/5) and
+parent reconciliation header verified; locally compiled audit and canonical
+CLI, both parser checks passed; 616/616 fields matched independent driver.
+No ledger supplied or private inputs committed. Next ER3 disposition review
+of residuals and cross-build evidence; then ER3 acceptance before ER4.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

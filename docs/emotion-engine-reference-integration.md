@@ -867,3 +867,68 @@ removed. No private paths, member names, identities or bytes are
 committed. Actual retail discovery/reconciliation remains pending
 because native tools cannot run in this chat environment. New
 REFERENCE test step requires hosted validation; pins unchanged.
+
+## ER3.4c — Actual private four-image reconciliation (accepted aggregate evidence)
+
+The archive support at 9b187384 passed all 17 workflow conclusions.
+REFERENCE 48135553662 actual Windows 147723075468 and Linux
+147723075645 each passed 8/8 native CTests, 92/92 discovery fixtures,
+both parser controls, 38 Python test methods (19 adapter, seven review,
+six private orchestration and six ZIP staging), four real cold snapshot
+comparisons, one four-build parity case and two invalid-cache refusals.
+Baseline 48135553183 build and all three fast shards passed; integration
+48135553362 Linux passed. Optional placeholder not counted as execution.
+
+The previous local native-tool blocker was resolved without uploading
+private inputs. Downloaded the actual Linux ee_recomp from the accepted
+baseline build artifact 16202212739; ran independent cold discovery on
+all four privately staged originals using only --max-functions=1.
+All four exited successfully and each emitted exactly one IR function.
+Compiled the production ee_discovery_audit from the same artifact's
+sources (five translation-unit blobs verified against R5900
+753c30508096dfe64552fef0816338d9b0e0cfe8), using GCC 14.2 C++23 and
+link-time unused-section removal for the audit-only executable.
+The independent reference source artifact 16186771730 is from
+56ddb1ebe4fff83c8b0be95d8f2b2e009fb1625b; all 13 transitive headers
+actually included by the audit match the exact pinned Git blobs at
+0a19662eda9a8c9a55a13492f6d331290ee9f537. No later reference behaviour
+was adopted. Compiled the exact parent discovery_reconciliation.h
+(blob ee16d776981f8f5b11542a623ea927f3456621ad) with a minimal local
+CLI main, not the CI-built consumer executable. Both native parser
+controls passed. Existing Python reconcile_four and aggregate reviewer
+accepted all four reports, including same-image cache fingerprint and
+stable ELF/cache SHA256 checks. A separate local aggregate driver using
+the same pinned reference audit independently matched all 154 fields per
+build (616/616). This is local source-qualified execution, not a hosted
+retail gate or full checkout build. No historical ledger supplied.
+
+| Build | Production | Reference | Shared retained | Reference-only retained | Reference-only withheld | Production-only mapped |
+|---|---:|---:|---:|---:|---:|---:|
+| USA retail | 15601 | 25096 | 15570 | 8703 | 823 | 31 |
+| Europe retail | 15581 | 25277 | 15550 | 8744 | 983 | 31 |
+| Europe beta | 15554 | 24905 | 15523 | 8584 | 798 | 31 |
+| Japan retail | 15552 | 24801 | 15522 | 9116 | 163 | 30 |
+| Total (per-image counts) | 62288 | 100079 | 62165 | 35147 | 2767 | 123 |
+
+All shared entries were retained; zero shared withheld/conflicting,
+reference-only conflicting or production-only unmapped. Shared production
+coverage is 62165/62288 (99.8025%). All 123 mapped production-only entries
+have address_taken_heuristic provenance (31/31/31/30); this is not proof
+of valid function boundaries. Reference-only retained records include
+29348 pointer-only (7250/7294/7136/7668), 4686 frame observations,
+1018 leaf observations and 74 direct-call observations; the evidence
+columns may overlap and must not be added to infer unique functions.
+No historical evidence imported; historical zero counts denote absent
+ledger here, not absence of runtime discovery events. Do not treat
+35147 retained candidates or 2767 withheld data hints as confirmed
+missing functions. Counts are sums across different builds, not a
+cross-image unique function count, semantic equivalence or a recall
+rate against ground truth.
+
+ER3.4c aggregate evidence is recorded. Remaining ER3 acceptance work:
+review the 123 address-taken residuals, pointer-only and positive
+reference-only evidence separately, cross-build shape/alias/CFG context
+and existing discrepancies. Keep any production changes separately
+qualified; no automatic adoption or ownership changes. Only aggregate
+counts are recorded publicly; no private binaries, addresses, raw
+inventories, source asset identities or historical ledgers committed.
