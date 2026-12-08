@@ -237,6 +237,16 @@ refusal, not independent HI/LO execution or new hardware evidence.
 Prior regeneration and integrated qualification pending. No pins or
 production changes. Next ER4.3b.4 packed division and edge policies.
 
+ER4.3b.4 adds 15 packed division encodings, 875 integrated modules.
+Local isolated GCC14.2 strict harness and Clang17 actual native O0/O3
+plus callback-only passed 7695 cases each (3840 directed, 3840 random,
+15 dirty zero). Exact 20520 lane results per native run: 11704
+ordinary, 8788 zero-divisor policy, 28 signed-overflow policy.
+Reference/callback refusals preserve state; no hardware guarantees
+for exceptional operands, no new historical replay. Prior regeneration
+and integrated acceptance pending. No pin or production changes.
+Next ER4.3c packed execution scope and acceptance review.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

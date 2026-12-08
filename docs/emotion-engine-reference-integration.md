@@ -1723,3 +1723,35 @@ headers not independently reverified. Integrated fixture extends to
 regeneration and integrated CMake acceptance remain outstanding.
 No production changes or pin movement. Next ER4.3b.4 packed division
 and exceptional operand policies.
+
+## ER4.3b.4 — Packed division and exceptional operands
+
+Cover PDIVW, PDIVUW and PDIVBW: 15 canonical encodings with five
+source layouts including aliasing and zero sources, reserved rd=0.
+The pinned decoder and specified fields must match. Use widened signed
+and unsigned mathematical division for ordinary operands, and classify
+zero-divisor and signed INT32_MIN/-1 narrowing as explicit production
+policies. PDIVW/UW write sign-extended quotient and remainder words
+in each of the two banks; PDIVBW broadcasts a signed low halfword
+across four signed numerators and writes four packed result words.
+Check all GPR limbs, both accumulator pairs, SA and dispatch state.
+The pinned reference mmi-hilo.json identifies these selectors as
+review-required; neither executable integer candidate nor RAM callback
+supports them. Refusal must preserve state and retire nothing.
+
+Local GCC14.2 C++23 strict isolated fixture/harness linked previously
+pinned production objects; Clang17 compiled all 15 new unmodified
+emitted modules at O0 and O3. Callback-only and both native levels
+passed 7695 cases each (3840 directed, 3840 randomized, 15 dirty-zero).
+Each native level compared 20520 lane results: 11704 ordinary,
+8788 zero-divisor policy and 28 signed-overflow policy. Exact counts
+are enforced and the final sources rerun successfully. This is
+15390 instruction comparisons / 41040 lane comparisons across
+native levels, not fresh hardware measurements or executable
+independent reference parity. No historical vectors replayed for
+this batch. Existing production object identities inherited from
+ER4.3a; transitive headers not independently reverified. Integrated
+fixture grows to 875 modules; previous emission order retained but
+full regeneration and integrated CMake qualification pending. No
+production edits or pin changes. Next ER4.3c acceptance/coverage
+review against the pinned packed integer and HI/LO inventories.
