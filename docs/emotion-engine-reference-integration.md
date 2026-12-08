@@ -1207,3 +1207,88 @@ fixtures. This is header-level validation, not integrated CLI
 or wrapper execution. Added 38 integrated contract observations
 (32 partitions, adapter, truncated prefix, four parser refusals);
 hosted execution pending. Next ER3.6 cross-build disposition.
+
+## ER3.6 — Cross-build disposition and discovery acceptance evidence
+
+ER3.5c.3 implementation at 0057be53: actual REFERENCE 48150016341
+Linux 147774448344 and Windows 147774448208 passed 8 native CTests,
+4 bounded residual, 13 direct-call, 10 decoded membership, 9 pointer
+membership (192 cells, four exclusion controls) and 38 production-only
+contract observations each; actual capped/uncapped production parity
+executed successfully. Recompiler integration 48150016514 passed.
+R5900 baseline 48150016430 build passed; three fast shards remained
+active at initial inspection. Overall ER3 acceptance requires the
+remaining baseline validation on this exact implementation revision.
+Do not infer additional native testing from a documentation gate.
+
+Reused the exact independent reference's ee-compare-functions
+--context mode at 0a19662eda9a8c9a55a13492f6d331290ee9f537.
+The available source archive was newer: reconstructed the two changed
+sources and verified exact Git blob identities for compare_functions.cpp
+(eb50046aaef96bcbd255e9beb612d958e946ce32) and
+function_comparison_context.hpp (780933fed945d8327217c417643d837509e6ddde),
+plus cli_output.hpp and all 14 transitive installed headers (17 source
+files total). Strict GCC 14.2 C++23 -O2 -Wall -Wextra -Wpedantic -Werror
+build succeeded. No newer matching modes or pin changes. Executed the
+pinned tool twice on the four original private ELFs; parsed reports
+identical. The local aggregate join used the existing cold snapshots,
+the rebuilt full production audit, exact cache/audit entry-set equality,
+unique candidate coordinates, complete eligible/limited/incomplete
+partitions and unchanged SHA256 for all eight inputs. No private
+coordinates, paths, inventories or ELF bytes are published.
+
+The pinned matching report reproduces the independent reference's
+44854 shape groups (38290 in one image, 836 in two, 356 in three,
+5372 in four), 4412 non-short unique four-image groups (1386 raw-exact,
+3026 normalized-only), 3977 fixed anchors and 3695 context partitions.
+Among same-image duplicate groups, 249 additional unique non-short
+four-image context partitions are disjoint from the unique base groups.
+No short-group promotion, address transfer, broad operand masking,
+or newer linked-text/similarity methods used.
+
+| Evidence category | None of four production entries | One | Two | Three | All four | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Unique non-short base shape | 612 | 6 | 1 | 0 | 3793 | 4412 |
+| Raw-exact subset of base | 158 | 0 | 0 | 0 | 1228 | 1386 |
+| Normalized-only subset of base | 454 | 6 | 1 | 0 | 2565 | 3026 |
+| Additional non-short context | 32 | 0 | 0 | 0 | 217 | 249 |
+
+The seven partial base groups remain observations, not region-specific
+function omissions. The 612 base and 32 context groups with no
+production entry membership are not evidence of missing execution
+coverage. The 256-node matcher and the earlier 64-node residual
+review have different eligibility criteria; do not equate their
+flow categories or count them as independent function confirmations.
+
+| Build | Eligible shared | Eligible reference-only pointer | Eligible reference-only other | Limited shared | Limited residual | Incomplete shared | Incomplete residual |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| USA retail | 14981 | 2065 | 1433 | 380 | 425 | 209 | 4780 |
+| Europe retail | 14959 | 2055 | 1430 | 382 | 417 | 209 | 4842 |
+| Europe beta | 14935 | 2034 | 1429 | 380 | 406 | 208 | 4715 |
+| Japan retail | 14932 | 2021 | 1428 | 381 | 403 | 209 | 5264 |
+| Total | 59807 | 8175 | 5720 | 1523 | 1651 | 835 | 19601 |
+
+The retained reference coordinates independently reproduce all four
+same-image shared and retained-residual counts: 62165 shared, 35147
+reference-only retained, 123 production-only, 2767 reference-only
+withheld and zero conflicts, with previous reconciliation confirming
+zero shared withheld/unmapped production-only. Source witness review
+accounts for all production-only observations. Decoded membership,
+pointer evidence, bounded flow and cross-build candidate evidence
+have now been dispositioned without modifying discovery or ownership.
+
+ER3 scope is read-only architectural evidence and differential
+reconciliation, not completeness against ground truth. No historical
+runtime ledger or physical hardware evidence was supplied. Remaining
+uncertainty about candidate intent, independent entry validity, actual
+ownership and semantic correspondence is explicit and is not an ER3
+blocker. Do not continue expanding ER3 solely to explain every
+candidate. After baseline acceptance at 0057be53, proceed to ER4.1:
+compare the existing production execution path against the pinned
+integer candidate model for canonical nontrapping scalar operations,
+raw 128-bit GPR state including high-limb preservation, zero register
+and operand/destination aliasing. Separate supported reference scope
+from unsupported shifts, immediates and exception cases; extend only
+with evidence. Reuse actual production execution/replay and existing
+test harnesses, not a new execution engine. No dependency or production
+changes in this evidence-only checkpoint.

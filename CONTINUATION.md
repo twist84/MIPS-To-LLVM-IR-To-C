@@ -117,8 +117,23 @@ six pinned production and 13 reference header blobs verified locally.
 Exact new source-witness header compiled GCC 14.2 C++23 warnings-as-errors;
 32 synthetic combinations passed. Integrated --production-membership
 CLI/wrapper and 38 contract observations require hosted validation.
-No source-intent or ownership inference. Next ER3.6 cross-build
-evidence and acceptance, then ER4.
+No source-intent or ownership inference. ER3.5c.3 hosted REFERENCE
+48150016341 Linux/Windows passed all 38 production residual contracts
+and all previous native/adapter/parity checks; integration passed.
+R5900 48150016430 build passed, fast shards outstanding at inspection.
+ER3.6 exact pinned matcher compiled locally (17 source/dependency blobs
+verified); two parsed reports identical, four production audits and
+stable ELF/cache hashes checked. Reproduced 44854 shape groups,
+5372 all-four groups, 4412 unique non-short base, 1386 raw-exact,
+3977 fixed anchors, 249 additional unique non-short context.
+Production membership of base groups: 3793 all-four, 612 none,
+7 partial (six one, one two); context 217 all-four, 32 none.
+Same-image counts independently reproduced; no semantic equivalence
+or ownership inference. Overall ER3 acceptance awaits remaining
+baseline gate at 0057be53; no new native execution from DOCS gate.
+Next ER4.1 nontrapping scalar GPR differential against actual
+production execution; preserve raw limbs, zero register, aliases and
+reference support boundaries. No new execution engine.
 No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
