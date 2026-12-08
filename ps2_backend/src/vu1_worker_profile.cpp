@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/vu1_worker_profile.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/projection.h"
@@ -21,13 +22,7 @@ namespace ps2_backend
             {0x0130, "d24243d85623a7b6"}, {0x0420, "98852bb5a156b5ea"},
             {0x05a0, "bf5c11d796155398"}};
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         struct s_program
         {

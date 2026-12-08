@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/m2_dispatch_trace.h"
 #include "ps2_backend/runtime_report.h"
 #include "ps2_backend/inventory.h"
@@ -21,13 +22,7 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         struct s_input
         {

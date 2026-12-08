@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/ee_instruction_trace.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/projection.h"
@@ -19,13 +20,7 @@ namespace ps2_backend
         constexpr std::size_t max_records = 1000000;
         constexpr std::string_view whitespace = " \t\r\n\v\f";
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         struct s_input
         {

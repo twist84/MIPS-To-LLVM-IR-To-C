@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/runtime_capture.h"
 #include "ps2_backend/sha256.h"
@@ -24,13 +25,7 @@ namespace
     constexpr std::uint64_t max_file = 256ull * 1024ull * 1024ull;
     constexpr std::size_t max_entries = 262144u;
 
-    void require(bool condition, const char* message)
-    {
-        if (!condition)
-        {
-            throw std::runtime_error(message);
-        }
-    }
+    using ps2_backend::backend_detail::require;
 
     void check_archive(int status, struct archive* reader)
     {

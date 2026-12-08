@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/ee_pc_profile.h"
 #include "ps2_backend/function_ownership.h"
 #include "ps2_backend/inventory.h"
@@ -28,13 +29,7 @@ namespace ps2_backend
         constexpr std::string_view csv_header =
             "pc,calls,dispatches,instructions,idle_charged,native_boundary_ns,nested_ns";
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         struct s_input
         {
