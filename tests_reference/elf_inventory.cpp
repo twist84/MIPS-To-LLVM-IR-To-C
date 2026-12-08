@@ -159,6 +159,89 @@ bool check_symbols(const reference::c_file& expected, const ee::elf_loader& actu
     }
     return passed;
 }
+bool check_constant_word(const ee::elf_loader& actual, std::uint32_t address,
+                         bool expected_readable, std::uint32_t expected_word = 0u)
+{
+    std::uint32_t word = 0u;
+    const bool readable = actual.read32_const_at(address, &word);
+    return readable == expected_readable && (!readable || word == expected_word);
+}
+
+bool check_relocation_inventory()
+{
+    constexpr std::uint32_t relocation_offset = 0x1d0u;
+    constexpr std::uint32_t rel_type = 9u;
+    constexpr std::uint32_t rela_type = 4u;
+    std::size_t cases = 0;
+    std::size_t failures = 0;
+    for (const auto type : {rel_type, rela_type})
+    {
+        const auto minimum = type == rel_type ? 8u : 12u;
+        for (const auto stride : {minimum, minimum + 4u})
+        {
+            for (const bool reverse : {false, true})
+            {
+                auto bytes = make_image(2u, 32u, 16u);
+                put16(bytes, 48u, 5u);
+                section(bytes, 4u, type, 0u, relocation_offset, 2u * stride, 3u, stride);
+                put32(bytes, section_offset + 4u * 40u + 28u, 1u);
+                const std::array<std::uint32_t, 2> targets{
+                    text_address + (reverse ? 4u : 12u),
+                    text_address + (reverse ? 12u : 4u)
+                };
+                for (std::size_t index = 0; index < targets.size(); ++index)
+                {
+                    const auto at = relocation_offset + index * stride;
+                    put32(bytes, at, targets[index]);
+                    put32(bytes, at + 4u, ((static_cast<std::uint32_t>(index) + 1u) << 8u) | 2u);
+                    if (type == rela_type)
+                    {
+                        put32(bytes, at + 8u, index == 0u ? 0xfffffffcu : 4u);
+                    }
+                }
+                const auto expected = reference::c_file::open(bytes);
+                ee::elf_loader actual;
+                bool passed = expected.has_value() && actual.load_buffer(bytes.data(), bytes.size());
+                if (passed)
+                {
+                    const auto count = expected->relocation_count(4u);
+                    passed = count.has_value() && *count == targets.size();
+                    for (std::size_t index = 0; index < targets.size(); ++index)
+                    {
+                        const auto relocation = expected->relocation(4u, index);
+                        passed = passed && relocation.has_value() &&
+                            relocation->offset == targets[index] &&
+                            relocation->symbol_field == index + 1u && relocation->type == 2u &&
+                            relocation->domain == reference::e_relocation_domain::ordinary_elf &&
+                            relocation->explicit_addend.has_value() == (type == rela_type);
+                        if (passed && type == rela_type)
+                        {
+                            passed = *relocation->explicit_addend == (index == 0u ? -4 : 4);
+                        }
+                    }
+                    // The reference inspects records; the production loader
+                    // uses offsets to refuse static constant-pointer evidence.
+                    // A conservative rejection is not relocation application.
+                    passed = passed && check_constant_word(actual, text_address, true, 0x04030201u) &&
+                        check_constant_word(actual, text_address + 4u, false) &&
+                        check_constant_word(actual, text_address + 8u, false) &&
+                        check_constant_word(actual, text_address + 12u, false) &&
+                        check_constant_word(actual, data_address, false) &&
+                        check_constant_word(actual, text_address + 16u, false);
+                    std::uint32_t original = 0u;
+                    passed = passed && actual.read32_at(text_address + 4u, &original) &&
+                        original == 0x08070605u;
+                }
+                ++cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "ELF relocation type=" << type << " stride=" << stride
+                          << " reverse=" << reverse << " passed=" << passed << '\n';
+            }
+        }
+    }
+    std::cout << "ELF relocation guard cases=" << cases << " failures=" << failures << '\n';
+    return failures == 0;
+}
 }
 
 int main()
@@ -192,5 +275,6 @@ int main()
     }
     std::cout << "ELF valid fixture cases=" << cases << " failures=" << failures
               << " extended_symbol_observations=" << extended_symbol_observations << '\n';
-    return failures == 0 ? 0 : 1;
+    const bool relocations = check_relocation_inventory();
+    return failures == 0 && relocations ? 0 : 1;
 }

@@ -314,3 +314,18 @@ two new regression-disposition comparisons used the production mnemonic
 array directly against string literals. Compare std::string_view content
 instead, retaining warnings-as-errors and the existing review predicates.
 No production or dependency changes. Hosted validation pending.
+
+## ER2.1b — Ordinary ELF relocation inventory and constant-read policy
+
+Extend the valid synthetic ELF consumer with eight ordinary ET_EXEC
+REL/RELA cases: minimum and padded relocation entry strides, two record
+orders and linked symbol/target sections. Check independent reference
+record count, offsets, symbol fields, type, ordinary-ELF domain and signed
+RELA addends. The actual production loader records relocation offsets,
+not applied values. Verify that unaffected read-only file-backed data
+remains available for static pointer analysis, relocated words and the
+conservative covered range are excluded, writable and non-file-backed
+ranges are excluded, and ordinary reads retain original bytes. The
+reference record parser is not a constant-read policy oracle. No Sony
+module relocation application, malformed input fixtures, retail files or
+production source changes. No new hosted execution claimed.
