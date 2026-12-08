@@ -2533,3 +2533,31 @@ guest/reference execution; isolated helper executes results only,
 not FCSR updates. No production edits or dependency pin changes.
 Next ER4.5d ACC operations, split by primitive and MAC.
 
+
+## ER4.5d.1 — ACC primitive destination and latch comparisons
+
+ER4.5d.1 ADDA/SUBA/MULA reuses the accepted ordered ADD/SUB
+and MUL primitive corpora and exact numerical difference ledgers;
+production shares identical arithmetic helpers and O/U flag handling
+but writes ACC and replaces the independent overflow latch instead of
+writing FD. The pinned reference similarly writes ACC and replaces
+an explicitly present latch. Five canonical layouts (including FPR0
+and FPR31 equal-source) and one nonzero-FD production alias per
+operation; reference rejection checked without mutation before
+canonical projection. Reference FPR primitive retirement independently
+checks destination routing and unchanged ACC/latch; exact directed
+differences retained. Four canonical FCSR values, three prior ACC
+words (finite and signed maximum), both prior latch states independently
+crossed, unrelated FPR/GPR/COP0/HI/LO/SA backing preserved. Expected
+per harness canonical match/difference ADD 3024/576, SUB 2520/1080,
+MUL 3720/432; separate ignored-FD alias match/difference 912/192,
+744/360, 1128/144. 14832 callback refusals and native cases per
+optimization level, 18 usability controls, all four prior/new latch
+transitions required, symmetric prior-latch counts and a finite
+maximum result with clear latch required. 18 new native modules,
+1170 total. Reuse previously hosted-qualified arithmetic evidence;
+new corpus inventory mechanically checked from exact pinned source
+rows. No new local C++ build or integrated execution; no production
+changes, dependency movement or hardware claims. Next ER4.5d.2
+MADD/MSUB with independent prior ACC latch and product overflow priority.
+
