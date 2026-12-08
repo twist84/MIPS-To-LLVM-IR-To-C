@@ -6,26 +6,20 @@
 #include "protocol.h"
 #include "settings.h"
 #include "viewport_win32.h"
-#include "live_resize_win32.h"
 #include "log_buffer.h"
 #include "live_patch_control.h"
 #include "runtime_settings.h"
-#include "hover_tip.h"
 #include "text_edit.h"
 #include "session_status.h"
 #include "direct_options.h"
-#include "ui_metrics.h"
-#include "native_replay.h"
-#include "ps2_backend/direct.h"
-#include <charconv>
-#include <thread>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <filesystem>
-#include <fstream>
+#include <ios>
+#include <iterator>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace launcher::app_detail
@@ -150,7 +144,6 @@ namespace launcher::app_detail
 
         std::vector<std::string> native_direct_preview_args() const;
 
-
         std::string direct_key() const;
 
         std::vector<std::string> direct_runner_args(bool launch, bool help = false) const;
@@ -183,7 +176,6 @@ namespace launcher::app_detail
         void launch_direct(bool help);
 
         std::vector<std::string> native_launch(bool graphical);
-
 
         void start_session(std::vector<std::string> args, s_session_launch launch);
 

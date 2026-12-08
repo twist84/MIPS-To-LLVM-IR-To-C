@@ -1,5 +1,9 @@
 #include "launcher_detail.h"
-#include <rlgl.h>
+#include <exception>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <stdexcept>
 
 namespace launcher::app_detail
 {

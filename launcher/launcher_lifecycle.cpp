@@ -1,5 +1,12 @@
 #include "launcher_detail.h"
-#include <rlgl.h>
+#include "native_replay.h"
+#include "ps2_backend/direct.h"
+#include <charconv>
+#include <exception>
+#include <fstream>
+#include <stdexcept>
+#include <thread>
+#include <utility>
 
 namespace launcher::app_detail
 {

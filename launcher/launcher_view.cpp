@@ -1,5 +1,5 @@
 #include "launcher_detail.h"
-#include <rlgl.h>
+#include <cmath>
 
 namespace launcher::app_detail
 {

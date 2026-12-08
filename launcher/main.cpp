@@ -1,4 +1,5 @@
 #include "launcher_detail.h"
+#include "live_resize_win32.h"
 #include <rlgl.h>
 
 using launcher::app_detail::c_launcher;
