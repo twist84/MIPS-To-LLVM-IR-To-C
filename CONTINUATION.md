@@ -59,7 +59,8 @@ C1.11d separates individual file authentication and NTFS observation into invent
 private inventory_hash.h shares the unchanged file/handle/receipt SHA-256 provider.
 C1.12a separates authenticated patch-stage cache operations into native_patch_stage.cpp.
 C1.12b separates live patch ownership and group planning into native_patch_live.cpp.
-Next: review C1 completion and C2 priorities after combined validation.
+C1.12c separates raw and paired patch lift execution and publication into native_patch_lift.cpp.
+Next: validate the combined C1.10d/C1.11d/C1.12a–c batch, review remaining C1 responsibilities and C2 priorities.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

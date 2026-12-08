@@ -354,3 +354,12 @@ and immediate-write eligibility checks, group plan encoding and catalogue
 field encoding into native_patch_live.cpp. Preserve the same owner/word
 sets, membership and refusal rules, plan bytes and bounds. Existing private
 interface and callers remain unchanged. BACKEND required.
+
+## C1.12c — Separate raw and paired patch lifts
+
+Move individual paired/ordinary lift execution, raw-lift authentication and
+publication, instruction-occurrence validation and its retail regression
+static assertions into native_patch_lift.cpp. Compilation retains pair
+selection and linking; the existing private interfaces preserve all caller
+behaviour, budgets, cache identity, provenance checks and error handling.
+BACKEND validation required.
