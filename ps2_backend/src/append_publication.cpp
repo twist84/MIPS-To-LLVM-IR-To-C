@@ -1,3 +1,4 @@
+#include "backend_digest_detail.h"
 #include "backend_json_detail.h"
 #include "backend_filesystem_detail.h"
 #include "backend_path_detail.h"
@@ -40,10 +41,7 @@ namespace ps2_backend
         std::string map_digest(const t_json& meta)
         {
             const auto data = canonical_json(meta);
-            c_sha256 hash;
-            hash.update(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(data.data()), data.size()));
-            return hash.finish();
+            return backend_detail::sha256_text(data);
         }
 
         bool present(const std::filesystem::path& path)

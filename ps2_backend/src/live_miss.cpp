@@ -1,3 +1,4 @@
+#include "backend_digest_detail.h"
 #include "backend_json_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
@@ -88,10 +89,7 @@ namespace ps2_backend
 
         std::string hash_text(std::string_view value)
         {
-            c_sha256 hash;
-            hash.update(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(value.data()), value.size()));
-            return hash.finish();
+            return backend_detail::sha256_text(value);
         }
 
         void write_json(const std::filesystem::path& path, const t_json& value)

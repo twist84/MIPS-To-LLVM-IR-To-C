@@ -1,3 +1,4 @@
+#include "backend_digest_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/provenance.h"
@@ -19,10 +20,7 @@ namespace ps2_backend
 
         std::string hash_text(std::string_view text)
         {
-            c_sha256 sha;
-            sha.update(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
-            return sha.finish();
+            return backend_detail::sha256_text(text);
         }
 
         std::string utf8(const std::filesystem::path& path)

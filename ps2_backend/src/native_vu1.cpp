@@ -1,3 +1,4 @@
+#include "backend_digest_detail.h"
 #include "backend_filesystem_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
@@ -36,10 +37,7 @@ namespace ps2_backend
 
         std::string hash_bytes(std::string_view bytes)
         {
-            c_sha256 hash;
-            hash.update(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()));
-            return hash.finish();
+            return backend_detail::sha256_text(bytes);
         }
 
         std::string read_bytes(const std::filesystem::path& path, std::uint64_t maximum)
