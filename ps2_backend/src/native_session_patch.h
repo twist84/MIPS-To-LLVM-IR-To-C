@@ -1,6 +1,7 @@
 #pragma once
 
 #include "native_activation_detail.h"
+#include "native_session_admission.h"
 #include "native_patch_compilation.h"
 #include "ps2_backend/process.h"
 
@@ -8,6 +9,7 @@ namespace ps2_backend::native_session_patch
 {
     using native_patch_detail::s_code_patch;
     using native_activation_detail::s_session_generation;
+    using native_session_admission::s_session_patch_selection;
     using native_patch_detail::s_raw_lift_cache;
 
     struct s_session_patch_stage
@@ -35,7 +37,7 @@ namespace ps2_backend::native_session_patch
         const std::optional<s_native_replay_plan>& replay_plan,
         const std::optional<s_data_patch_selection>& data_patch,
         const std::optional<s_data_patch_selection>& combined_ram,
-        const std::optional<s_code_patch>& code, const t_json& patch, const t_json& ram_patch,
+        const s_session_patch_selection& patch_selection,
         const t_json& selection, const t_json& session_inputs, s_process_request& request);
 
     void validate_session_overlay(bool acknowledged, bool overlay_patch,

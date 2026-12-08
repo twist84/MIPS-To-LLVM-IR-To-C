@@ -56,10 +56,13 @@ namespace ps2_backend::native_session_patch
         const std::optional<s_native_replay_plan>& replay_plan,
         const std::optional<s_data_patch_selection>& data_patch,
         const std::optional<s_data_patch_selection>& combined_ram,
-        const std::optional<s_code_patch>& code, const t_json& patch, const t_json& ram_patch,
+        const s_session_patch_selection& patch_selection,
         const t_json& selection, const t_json& session_inputs, s_process_request& request)
     {
         const auto& [metadata, recompiler, source, tools, compiler, emitter, cache, profile] = generation_inputs;
+        const auto& code = patch_selection.code;
+        const auto& patch = patch_selection.patch;
+        const auto& ram_patch = patch_selection.ram_patch;
         s_session_patch_stage stage;
         auto& [patch_plan, projected_link, stage_inputs, stage_cache, stage_cache_hit, raw_cache, ram_plan] = stage;
         patch_plan = dest / (code ? "code-vsync.txt" : "data-vsync.txt");

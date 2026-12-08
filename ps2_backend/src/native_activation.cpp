@@ -382,11 +382,14 @@ namespace ps2_backend
         void validate_stopped_patch_inputs(const std::filesystem::path& executable_elf,
             const std::filesystem::path& metadata, const std::filesystem::path& tools,
             const std::filesystem::path& dest, const std::optional<s_data_patch_selection>& data_patch,
-            const std::optional<s_data_patch_selection>& combined_ram, const std::optional<s_code_patch>& code,
+            const std::optional<s_data_patch_selection>& combined_ram,
             bool overlay_patch, const std::optional<s_orc_bridge>& orc_bridge,
             const native_session_patch::s_session_patch_stage& patch_stage,
-            const t_json& patch, const t_json& ram_patch)
+            const native_session_admission::s_session_patch_selection& patch_selection)
         {
+            const auto& code = patch_selection.code;
+            const auto& patch = patch_selection.patch;
+            const auto& ram_patch = patch_selection.ram_patch;
             if (data_patch)
             {
                 require(patch.at("plan_sha256") == digest_regular_file(patch_stage.patch_plan).sha256 &&
@@ -511,9 +514,10 @@ namespace ps2_backend
             orc_bridge ? orc_bridge->sha256 : std::string{};
         const bool full_stage = replay_plan && replay_plan->patch &&
             replay_plan->patch->mode == "authenticated" && executable_patch;
-        const auto [ram_patch, code, scheduled_code, scheduled_ram, patch] = validate_session_patch_selection(
+        const auto patch_selection = validate_session_patch_selection(
             executable_elf, metadata, tools, data_patch, combined_ram, replay_plan,
             orc_bridge, executable_patch, sparse_patch, overlay_patch, mixed, live_groups, miss_budget);
+        const auto& [ram_patch, code, scheduled_code, scheduled_ram, patch] = patch_selection;
         require(std::filesystem::create_directory(dest), "session directory appeared");
         const auto report = dest / "runner-report.json";
         auto request = prepare_session_process_request(executable, executable_elf, library,
@@ -521,7 +525,7 @@ namespace ps2_backend
         const auto patch_stage = prepare_session_patch_locked(elf, executable_elf,
             generation_inputs, dest, workers, runner_sha256, sparse_patch,
                 overlay_patch, full_stage, stream_output, orc_bridge, replay_plan, data_patch,
-                combined_ram, code, patch, ram_patch, selection, session_inputs, request);
+                combined_ram, patch_selection, selection, session_inputs, request);
         const auto validate_combined = [&]()
         {
             validate_combined_session_patch(executable_elf, metadata, dest,
@@ -719,7 +723,7 @@ namespace ps2_backend
             // Do not rescan the same immutable baseline for each consumer.
         }
         validate_stopped_patch_inputs(executable_elf, metadata, tools, dest, data_patch,
-            combined_ram, code, overlay_patch, orc_bridge, patch_stage, patch, ram_patch);
+            combined_ram, overlay_patch, orc_bridge, patch_stage, patch_selection);
         validate_overlay(!result.timed_out && result.exit_code != 1 && result.exit_code != 2);
         if (orc_bridge || unpatched_orc)
         {
