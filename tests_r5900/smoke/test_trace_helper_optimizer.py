@@ -37,6 +37,13 @@ def main():
                 [str(fixture), str(ir_path), str(level)],
                 check=True,
             )
+            repeated_path = pathlib.Path(temporary) / f"trace-opt-{level}-repeat.ll"
+            subprocess.run(
+                [str(fixture), str(repeated_path), str(level)],
+                check=True,
+            )
+            if repeated_path.read_bytes() != ir_path.read_bytes():
+                raise AssertionError(f"O{level}: emitted IR differs between identical lifts")
             ir = ir_path.read_text(encoding="utf-8")
             for instruction in TRACE_DEFINITIONS:
                 if ir.count(instruction) != 1:

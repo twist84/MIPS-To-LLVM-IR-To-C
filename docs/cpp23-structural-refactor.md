@@ -1063,3 +1063,38 @@ manifest change; existing BACKEND fixture target already runs the
 test. Fresh BACKEND validation required; no test execution claimed
 for this unpublished candidate. No CPU source/branch/gitlink changes
 until final C5 acceptance.
+
+## C5 final acceptance and C6.1b candidate
+
+C5 accepted at 7df84e2b395cbcee24597aea13d6c81e363af00a:
+C23 48048634020 (63/63), BACKEND 48048634060 (15/15),
+R5900 48048634107 (5 successful, 1 skipped), R3000A 48048634050
+(2/2), integration 48048633944 (2/2). Total 87 executed jobs
+successful; cumulative BACKEND 345/345 across 23 runs.
+C6.0 and C6.1a published at e43b13f86f1c65c453559aa69f20881481651097;
+fresh BACKEND 48051326821 and baseline checks are pending.
+
+C6.1b: prepare the R5900 optimiser extraction as an unpublished
+direct descendant of the authenticated parent gitlink:
+R5900 candidate 533f5dd8ef51008af5f519a20bf9882c6e03e797,
+tree 80b54cfcccef8378f8da3e4555356581c33bc48c, base f1766b9ce3851f1471fb4dfb36668c4c5d3600aa.
+Move the entire 224-line terminal text-optimiser section, including
+is_pure_binop_def and module_builder::optimize_ir, byte-for-byte into
+src/llvm/module_builder_optimize.cpp. Register it in ee_core; no
+algorithm, public header, caller, runtime or emitted IR intent change.
+Source roundtrip verified. Existing CMake-linked IR fixtures, standalone
+build and source inventory cover the new TU; search of parent/submodule
+compiler references found no direct compilation of module_builder.cpp.
+The parent trace-helper optimiser fixture already checks named SSA and
+LLVM verification at O0–O3; add repeat-lift byte parity at each level
+without changing existing assertions. Require baseline R5900 fixture
+and C23 representative IR validation against the actual new gitlink
+once integration is authorised; BACKEND provenance must also pass.
+Repeat-lift checks are determinism tests, not cross-revision equivalence.
+
+R5900 main currently 5493a60a04d8483de0f90c64d47806e4b40bc755,
+four commits behind the parent pin. Do not inadvertently include or
+merge those four commits as part of a new structural PR. Resolve the
+appropriate base branch and ancestry before publishing a separate
+R5900 branch/PR. No CPU branch or gitlink moved in this queued batch;
+both candidate source and parent test changes await validation.
