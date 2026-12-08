@@ -1268,3 +1268,23 @@ leave no transcript, so upload warns rather than inventing evidence.
 No extra build, test execution, CI job, dependency or production edit.
 Source-reviewed, not executed. No branch or gitlink changes in this
 batch. Retain [BACKEND] [C23], and [C6] only upon authorized integration.
+
+### C6.28 — Exercise all seven CTest shards
+
+C6.27 remains queued at 0e14d3e61b5f337bc6bc36c288863727bdb99c6b.
+Published parent ad6a87191bbf6302d7d458d3767a52eb61b38830 unchanged.
+Remove any previous shard JUnit report before metadata/inventory
+validation in both ordinary and C6 modes. Require --no-tests=error
+when executing the selected CTest regex, so an empty execution cannot
+silently pass. Add a real CTest disposable inventory regression to
+the existing R5900 acceptance guard step. All seven shards must
+execute exactly once across the 23 mandatory fixture names and one
+extra fixture; game shards retain their exclusive assignment.
+Reject a disabled mandatory game fixture in C6 mode. Reject a
+missing game fixture in both ordinary and C6 modes and verify stale
+JUnit removal even on early inventory rejection. Restore and rerun
+the fixture to establish recovery. No C++ compilation, new CI job
+or production change; synthetic fixture execution tests the CI
+orchestration only, not the actual guest behavior. Source-reviewed;
+hosted candidate validation outstanding. No ref or gitlink moves.
+Retain [BACKEND] [C23] when publishing.

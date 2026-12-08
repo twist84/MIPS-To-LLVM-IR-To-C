@@ -104,6 +104,7 @@ jobs:
           bash tools_r5900/ci/test_c6_acceptance_guards.sh "$GITHUB_WORKSPACE"
           python3 tools_r5900/ci/test_c6_ctest_evidence.py
           python3 tools_r5900/ci/test_native_object_fixtures.py
+          python3 tools_r5900/ci/test_c6_ctest_shards.py
 
       - name: Configure
         run: |

@@ -50,6 +50,10 @@ def main() -> int:
     args = parser.parse_args()
 
     build_dir = Path(args.build_dir).resolve()
+    report = build_dir / "Testing" / f"ctest-{args.shard}.xml"
+    # Never retain evidence from an earlier invocation, including when
+    # metadata or inventory validation fails before CTest executes.
+    report.unlink(missing_ok=True)
     metadata = subprocess.run(
         ["ctest", "--test-dir", str(build_dir), "--show-only=json-v1"],
         capture_output=True, text=True, check=True,
@@ -85,13 +89,10 @@ def main() -> int:
     )
     print("\n".join(f"  {name}" for name in selected), flush=True)
     exact_names = "^(" + "|".join(re.escape(name) for name in selected) + ")$"
-    report = build_dir / "Testing" / f"ctest-{args.shard}.xml"
     report.parent.mkdir(parents=True, exist_ok=True)
-    if args.require_c6:
-        report.unlink(missing_ok=True)
     completed = subprocess.run(
         [
-            "ctest", "--test-dir", str(build_dir), "--output-on-failure",
+            "ctest", "--test-dir", str(build_dir), "--output-on-failure", "--no-tests=error",
             "--tests-regex", exact_names,
             "--output-junit", str(report),
         ],
