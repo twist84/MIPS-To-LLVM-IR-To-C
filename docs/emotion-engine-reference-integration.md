@@ -356,3 +356,23 @@ symbol-stride cases. Parent REFERENCE and baseline acceptance remain
 pending; no full ELF correctness or relocation application claim.
 The ordinary relocation inventory and MSVC CRT correction are included
 in the same parent batch. Reference and R3000A pins remain unchanged.
+
+## ER1 and ER2.1–ER2.2 — Integrated reference acceptance
+
+At 4473a122, [REFERENCE 48111716966](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48111716966)
+passed all six actual CTests on each platform. EE/VU undisposed observations
+zero, VU1 CFG 56/56 and literal 20/20 per platform. Valid ELF 8/8 and
+ordinary relocation guard cases 8/8 per platform; all four previous
+extended symbol-stride differences resolved (zero remaining). Windows CRT
+correction accepted. Baseline and integration remain separate gates.
+
+## ER2.3a — Expand valid ELF metadata coverage
+
+Expand the valid-image matrix to 32 cases, crossing two file types,
+program-header strides 32/40, section-header strides 40/48, symbol
+strides 16/20, and SYMTAB/DYNSYM. Require all mapping and symbol fields
+to agree. Add eight optional metadata fixtures with stripped sections or
+linked empty symbol/string tables, covering both file types and section
+stride variants; require unchanged load mapping and empty symbol lookup.
+Retain all eight ordinary relocation guard cases. No production or pin
+changes; candidate has not yet been compiled or executed.

@@ -9,11 +9,11 @@ R5900 PR #17 independently accepted and squash-merged at
 in run 48110527654, standalone build passed. Parent candidate pins that
 revision; R3000A b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c and reference
 0a19662eda9a8c9a55a13492f6d331290ee9f537 unchanged.
-ER1 Linux reference gates passed at 0462f7db; Windows was blocked by
-the imported ELF loader CRT diagnostic. ER2.1a Linux 8 cases, four
-extended-symbol-stride observations. ER2.1b relocation inventory,
-Windows CRT correction and ER2.2 strict symbol parity/pin update
-require new integrated Linux/Windows and baseline results. Verify live
+ER1 and ER2.1–ER2.2 integrated REFERENCE 48111716966 passed 6/6
+on Linux and Windows at 4473a122: zero undisposed decoder observations,
+8/8 ELF and 8/8 relocation guard cases, zero extended-stride differences.
+ER2.3a expands valid ELF metadata and stripped/empty-table comparisons;
+new candidate validation and parent baseline/integration remain separate. Verify live
 HEAD, exact pins, PR checkpoint and actual executed jobs. Next ER2
 format/relocation coverage and disposition review. No licence selection,
 vendoring or proprietary fixtures.

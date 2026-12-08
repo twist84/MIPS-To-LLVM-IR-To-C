@@ -48,9 +48,10 @@ void program(t_image& bytes, std::size_t offset, std::uint32_t file_offset,
 
 void section(t_image& bytes, unsigned index, std::uint32_t type,
              std::uint32_t address, std::uint32_t offset, std::uint32_t size,
-             std::uint32_t link, std::uint32_t stride)
+             std::uint32_t link, std::uint32_t stride,
+             std::uint16_t section_stride = 40u)
 {
-    const auto at = section_offset + 40u * index;
+    const auto at = section_offset + static_cast<std::size_t>(section_stride) * index;
     put32(bytes, at + 4u, type);
     put32(bytes, at + 12u, address);
     put32(bytes, at + 16u, offset);
@@ -72,7 +73,9 @@ void symbol(t_image& bytes, unsigned index, unsigned stride,
 }
 
 t_image make_image(std::uint16_t type, std::uint16_t program_stride,
-                   std::uint32_t symbol_stride)
+                   std::uint32_t symbol_stride,
+                   std::uint16_t section_stride = 40u,
+                   std::uint32_t symbol_type = 2u)
 {
     t_image bytes{};
     bytes[0] = 0x7fu;
@@ -92,7 +95,7 @@ t_image make_image(std::uint16_t type, std::uint16_t program_stride,
     put16(bytes, 40u, 52u);
     put16(bytes, 42u, program_stride);
     put16(bytes, 44u, 2u);
-    put16(bytes, 46u, 40u);
+    put16(bytes, 46u, section_stride);
     put16(bytes, 48u, 4u);
     program(bytes, 52u, 0x100u, text_address, 5u);
     program(bytes, 52u + program_stride, 0x140u, data_address, 6u);
@@ -103,9 +106,12 @@ t_image make_image(std::uint16_t type, std::uint16_t program_stride,
     }
     constexpr std::array<std::uint8_t, 11> names{0, 's', 't', 'a', 'r', 't', 0, 'o', 'b', 'j', 0};
     std::copy(names.begin(), names.end(), bytes.begin() + string_offset);
-    section(bytes, 1u, 1u, text_address, 0x100u, 16u, 0u, 0u);
-    section(bytes, 2u, 3u, 0u, string_offset, static_cast<std::uint32_t>(names.size()), 0u, 0u);
-    section(bytes, 3u, 2u, 0u, symbol_offset, 3u * symbol_stride, 2u, symbol_stride);
+    section(bytes, 1u, 1u, text_address, 0x100u, 16u, 0u, 0u, section_stride);
+    section(bytes, 2u, 3u, 0u, string_offset, static_cast<std::uint32_t>(names.size()),
+        0u, 0u, section_stride);
+    section(bytes, 3u, symbol_type, 0u, symbol_offset, 3u * symbol_stride,
+        2u, symbol_stride, section_stride);
+    put32(bytes, section_offset + 3u * section_stride + 28u, 1u);
     symbol(bytes, 1u, symbol_stride, 1u, text_address, 0x12u);
     symbol(bytes, 2u, symbol_stride, 7u, text_address + 4u, 0x11u);
     return bytes;
@@ -159,6 +165,55 @@ bool check_symbols(const reference::c_file& expected, const ee::elf_loader& actu
     }
     return passed;
 }
+bool check_optional_symbols()
+{
+    std::size_t cases = 0;
+    std::size_t failures = 0;
+    for (const auto type : {std::uint16_t{1}, std::uint16_t{2}})
+    {
+        for (const bool stripped : {false, true})
+        {
+            for (const auto section_stride : {std::uint16_t{40}, std::uint16_t{48}})
+            {
+                auto bytes = make_image(type, 32u, 16u, section_stride);
+                if (stripped)
+                {
+                    put32(bytes, 32u, 0u);
+                    put16(bytes, 46u, 0u);
+                    put16(bytes, 48u, 0u);
+                }
+                else
+                {
+                    // Linked empty symbol and string tables occur in EE images.
+                    put32(bytes, section_offset + 2u * section_stride + 20u, 0u);
+                    put32(bytes, section_offset + 3u * section_stride + 20u, 0u);
+                }
+                const auto expected = reference::c_file::open(bytes);
+                ee::elf_loader actual;
+                bool passed = expected.has_value() &&
+                    actual.load_buffer(bytes.data(), bytes.size()) &&
+                    check_segments(*expected, actual) && actual.symbols().empty();
+                if (passed && !stripped)
+                {
+                    const auto count = expected->symbol_count(3u);
+                    passed = count.has_value() && *count == 0u;
+                }
+                if (passed)
+                {
+                    passed = actual.find_symbol(text_address) == nullptr &&
+                        actual.find_function_at(text_address) == nullptr;
+                }
+                ++cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "ELF optional symbols type=" << type << " stripped=" << stripped
+                          << " shstride=" << section_stride << " passed=" << passed << '\n';
+            }
+        }
+    }
+    std::cout << "ELF optional symbol cases=" << cases << " failures=" << failures << '\n';
+    return failures == 0;
+}
+
 bool check_constant_word(const ee::elf_loader& actual, std::uint32_t address,
                          bool expected_readable, std::uint32_t expected_word = 0u)
 {
@@ -253,28 +308,35 @@ int main()
     {
         for (const auto program_stride : {std::uint16_t{32}, std::uint16_t{40}})
         {
-            for (const auto symbol_stride : {16u, 20u})
+            for (const auto section_stride : {std::uint16_t{40}, std::uint16_t{48}})
             {
-                const auto bytes = make_image(type, program_stride, symbol_stride);
-                const auto expected = reference::c_file::open(bytes);
-                ee::elf_loader actual;
-                const bool loaded = actual.load_buffer(bytes.data(), bytes.size());
-                const bool mapped = expected.has_value() && loaded && check_segments(*expected, actual);
-                const bool symbols = mapped && check_symbols(*expected, actual);
-                // The independently validated stride correction must
-                // preserve both standard and extended symbol inventories.
-                const bool passed = mapped && symbols;
-                ++cases;
-                failures += passed ? 0u : 1u;
-                extended_symbol_observations += mapped && symbol_stride == 20u && !symbols ? 1u : 0u;
-                std::cout << "ELF type=" << type << " phstride=" << program_stride
-                          << " symstride=" << symbol_stride << " mapped=" << mapped
-                          << " symbols_equal=" << symbols << '\n';
+                for (const auto symbol_stride : {16u, 20u})
+                {
+                    for (const auto symbol_type : {2u, 11u})
+                    {
+                        const auto bytes = make_image(type, program_stride, symbol_stride,
+                            section_stride, symbol_type);
+                        const auto expected = reference::c_file::open(bytes);
+                        ee::elf_loader actual;
+                        const bool loaded = actual.load_buffer(bytes.data(), bytes.size());
+                        const bool mapped = expected.has_value() && loaded && check_segments(*expected, actual);
+                        const bool symbols = mapped && check_symbols(*expected, actual);
+                        const bool passed = mapped && symbols;
+                        ++cases;
+                        failures += passed ? 0u : 1u;
+                        extended_symbol_observations += mapped && symbol_stride == 20u && !symbols ? 1u : 0u;
+                        std::cout << "ELF type=" << type << " phstride=" << program_stride
+                                  << " shstride=" << section_stride << " symstride=" << symbol_stride
+                                  << " symtype=" << symbol_type << " mapped=" << mapped
+                                  << " symbols_equal=" << symbols << '\n';
+                    }
+                }
             }
         }
     }
     std::cout << "ELF valid fixture cases=" << cases << " failures=" << failures
               << " extended_symbol_observations=" << extended_symbol_observations << '\n';
+    const bool optional_symbols = check_optional_symbols();
     const bool relocations = check_relocation_inventory();
-    return failures == 0 && relocations ? 0 : 1;
+    return failures == 0 && optional_symbols && relocations ? 0 : 1;
 }
