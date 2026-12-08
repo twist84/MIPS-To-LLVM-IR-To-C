@@ -13,6 +13,21 @@ class C6EvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             require_inventory(REQUIRED - {"vu0_runtime"})
 
+    def test_native_object_results(self):
+        required = {"ps2_backend_native_emit", "ps2_backend_native_batch",
+                    "ps2_backend_native_link"}
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "native.xml"
+            def write_cases(names):
+                report.write_text("<testsuite>" + "".join(
+                    f'<testcase name="{name}" status="run"/>' for name in sorted(names)
+                ) + "</testsuite>", encoding="utf-8")
+            write_cases(required - {"ps2_backend_native_link"})
+            with self.assertRaisesRegex(ValueError, "ps2_backend_native_link"):
+                require_executed(report, required, required_tests=required)
+            write_cases(required)
+            self.assertEqual(require_executed(report, required, required_tests=required), 3)
+
     def test_results(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "results.xml"

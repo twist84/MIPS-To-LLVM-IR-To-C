@@ -89,12 +89,15 @@ def prepare_native_cache_source(root, original):
     runtime = source / "src/runtime"
     used = runtime / "ee_vu0_micro_decode.h"
     unused = runtime / "ee_vu1_helper_ir.h"
+    assert used.exists() == unused.exists(), "incomplete private VU header inventory"
     if not used.exists():
+        print("native VU header fixture: synthetic pre-extraction headers", flush=True)
         used.write_bytes(b"#pragma once\n")
         unit = runtime / "ee_vu0.cpp"
         unit.write_bytes(unit.read_bytes() + b'\n#include "ee_vu0_micro_decode.h"\n')
-    if not unused.exists():
         unused.write_bytes(b"#pragma once\n")
+    else:
+        print("native VU header fixture: actual extracted headers", flush=True)
     return source, used, unused
 
 

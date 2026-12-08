@@ -21,9 +21,9 @@ def require_inventory(tests):
         raise ValueError(f"Missing C6 acceptance tests: {missing}")
 
 
-def require_executed(report: Path, selected):
+def require_executed(report: Path, selected, required_tests=REQUIRED):
     """Require exactly one executed, passing JUnit entry per required test."""
-    required = REQUIRED.intersection(selected)
+    required = set(required_tests).intersection(selected)
     if not required:
         return 0
     cases = list(ET.parse(report).getroot().iter("testcase"))

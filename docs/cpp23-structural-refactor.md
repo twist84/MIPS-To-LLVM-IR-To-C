@@ -1760,3 +1760,24 @@ or gitlink updates. Adds one expected failed link and one warm link.
 Source review only; new regression unexecuted. On original pin uses
 synthetic private VU0 header, on qualified integration uses real header.
 Keep [BACKEND] [C23] at publication and [C6] for integrated acceptance.
+
+### C6.22 — Mandatory SDK object-fixture execution
+
+C6.18-C6.21 published at 53449fc944542fc36b5800120ff9a3d48085717a
+following BACKEND 48074285039 (15/15), C23 48074284950 (63/63),
+R5900 48074284926 (6 successful jobs, optional game matrix skipped).
+Cumulative BACKEND 465/465 across 31 runs. New BACKEND 48077181364,
+C23 48077181605, R5900 48077181336. Both gitlinks unchanged.
+The previous SDK CTest regex and --no-tests=error only require at
+least one selected fixture, not every required test. Replace the
+Windows/Linux SDK steps with one shared CI-only wrapper: remove stale
+JUnit evidence, run the same CTest selection once and require exactly
+one executed passing result for each emit, batch and link fixture.
+Reuse the C6 evidence parser with an explicit required inventory;
+ordinary C6 semantics remain unchanged. Add parser coverage for a
+missing native-link fixture and a complete passing inventory. Mark
+native-link copied-source fixture mode as synthetic or actual and
+reject a partial private-header pair. The qualified integrated C6
+gate already requires both real files; no new production dependency,
+no additional CTest execution, no pin or ref move. Source-reviewed
+only; new wrapper/tests not yet executed. Retain [BACKEND] [C23].

@@ -77,7 +77,7 @@ jobs:
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
           cmake --build build-ps2-backend-llvm --parallel 4
       - name: Link and execute native object fixtures
-        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_(emit|batch|link)$'
+        run: python3 tools_r5900/ci/run_native_object_fixtures.py build-ps2-backend-llvm
       - name: Resolve headless R5900 fixture cache key
         id: recomp-key
         run: python3 tools_r5900/ci/backend_fixture_cache.py key
@@ -147,7 +147,7 @@ jobs:
           cmake --build build-ps2-backend-llvm --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Link and execute native object fixtures
-        run: ctest --test-dir build-ps2-backend-llvm --output-on-failure --no-tests=error -R '^ps2_backend_native_(emit|batch|link)$'
+        run: python tools_r5900/ci/run_native_object_fixtures.py build-ps2-backend-llvm
       - name: Resolve headless R5900 fixture cache key
         id: recomp-key
         run: python tools_r5900/ci/backend_fixture_cache.py key
