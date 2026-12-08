@@ -989,3 +989,35 @@ network, mocked successful result or new dependency. Negative
 checks do not constitute positive cross-revision acceptance.
 Keep [BACKEND] [C23] on combined queue head; no [C6] until actual
 integration. No publication, merge or pin update in this batch.
+
+### C6.15 — Independent legacy compiler validation
+
+C6.12-C6.14 published at parent
+768e54b862d2198b326e28869472044a43bea7ad following successful
+prior parent CI. R5900 stays 2507828b8cd599ddb3a8956d7caaf1b8be9e6df5
+(standalone 48069187856 passed). Prior BACKEND 48069200221 15/15;
+cumulative 435/435 across 29 runs. Prior C23 was selector-only.
+New parent BACKEND 48071365491, C23 48071365515, R5900 48071365484
+include the published acceptance preparation, not an integrated pin.
+
+Queue parent-only addition to [C6] acceptance. Audit original and
+candidate legacy scripts/build.sh, local tests and decoder ownership
+lookup source: the legacy manifest already links recompiled_functions.cpp
+for the decoder, and the candidate adds all eight relocated builder TUs.
+The supported CMake build does not prove this separate route links.
+After positive baseline IR comparisons, make a second detached worktree
+at the exact integrated candidate, verify its tree, run the original
+candidate scripts/build.sh with g++, require all three legacy binaries,
+execute the existing smoke and decoder tests from its root. Do not
+modify the configured candidate build, baseline worktree or CTest
+artifacts. Clean up both temporary worktrees. Distinguish the IR PASS,
+legacy PASS and combined build-check PASS; the ordinary negative-path
+guard must reject all success markers. Any direct-build/test failure
+blocks the C6 job; investigate rather than bypass, distinguishing
+pre-existing baseline issues if encountered.
+
+No additional R5900 code change, no new dependency and no source
+manifest duplication. No actual legacy build or new-pin IR run has
+executed; this is queued preparation. Parent subject [BACKEND] [C23]
+preserves current CI selection; [C6] remains disabled on original pin.
+Do not merge or move either gitlink without maintainer authorization.

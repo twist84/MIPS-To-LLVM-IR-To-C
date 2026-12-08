@@ -65,8 +65,12 @@ echo "C compiler=$cc C++ compiler=$cxx"
 scratch="$(mktemp -d)"
 base_source="$scratch/source"
 base_build="$scratch/build"
+legacy_source="$scratch/legacy-candidate"
 cleanup()
 {
+    if [[ -d "$legacy_source" ]]; then
+        git -C "$source" worktree remove --force "$legacy_source"
+    fi
     if [[ -d "$base_source" ]]; then
         git -C "$source" worktree remove --force "$base_source"
     fi
@@ -119,5 +123,23 @@ for mask in 0 124 256; do
     PS2_TEST_VU1_REGISTER_PILOTS="$mask" "$python" "$smoke/test_vu1_integer_ir_runtime.py" \
         "$build/ee_vu1_ir_fixture" "$base_build/ee_vu1_ir_fixture"
 done
-test "$(git -C "$source" rev-parse HEAD)" = "$candidate"
 echo "C6 cross-revision IR equivalence: PASS baseline=$baseline candidate=$candidate"
+
+# The legacy direct compiler helper has its own source manifest. Build
+# and execute it independently so missing extracted TUs cannot be
+# masked by the CMake library, and never overwrite the CTest build.
+git -C "$source" worktree add --detach "$legacy_source" "$candidate"
+test "$(git -C "$legacy_source" rev-parse 'HEAD^{tree}')" = "$expected_tree"
+g++ --version
+CXX=g++ sh "$legacy_source/scripts/build.sh"
+(
+    cd "$legacy_source"
+    test -x build/ee_recomp
+    test -x build/ee_smoke_test
+    test -x build/ee_decoder_test
+    ./build/ee_smoke_test
+    ./build/ee_decoder_test
+)
+echo "C6 legacy direct compiler build and smoke/decoder tests: PASS"
+test "$(git -C "$source" rev-parse HEAD)" = "$candidate"
+echo "C6 acceptance build checks: PASS baseline=$baseline candidate=$candidate"

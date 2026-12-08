@@ -38,7 +38,7 @@ reject()
     local output="$scratch/output.txt"
     bash "$gate" "$target" "$build" > "$output" 2>&1 || status=$?
     if [[ "$status" != 1 ]] || ! grep -Fxq "$diagnostic" "$output" ||
-        grep -Fq 'C6 cross-revision IR equivalence: PASS' "$output"; then
+        grep -Eq 'C6 (cross-revision IR equivalence|legacy direct compiler build and smoke/decoder tests|acceptance build checks): PASS' "$output"; then
         cat "$output" >&2
         echo "C6 guard did not reject as expected: $diagnostic (exit $status)" >&2
         return 1
