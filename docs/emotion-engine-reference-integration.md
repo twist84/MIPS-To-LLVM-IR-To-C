@@ -412,3 +412,25 @@ modifying image bytes. Do not claim production ERX relocation application
 or infer LO16 association from the grouping. Retain the existing 32
 Sony cases (74 total planned). No production changes or pin changes.
 Source-reviewed and readback-verified; new execution pending.
+
+## ER2.4a — Hosted reference acceptance
+
+At 97697918, REFERENCE 48114245064 actual Linux and Windows jobs
+147647323945 and 147647324135 each passed 7/7 CTests, all 48 ELF
+cases, 30/30 actual IRX loader comparisons and 2/2 ERX metadata cases.
+No compile, link or test failures. Baseline remains a separate gate.
+
+## ER2.4c — Standalone IRX fields and optional relocation tables
+
+Add 24 ordinary supported Sony IRX field comparisons: both versions,
+three aligned load bases and four unsigned-word/signed-low boundaries.
+Compare independent R_MIPS_32 arithmetic including modulo-32-bit wrap,
+standalone LO16 with no pending high, and preservation of NONE words.
+Add 12 successful loads without relocations (stripped or empty table,
+both versions and all three bases), comparing reference module metadata
+and unchanged original words. This closes the selected supported
+arithmetic and optional-table inventory, not all Sony loader conventions.
+Retain all previous fixtures: 110 Sony cases planned, 96 actual IOP loads
+and 14 reference-only ERX cases. No production or dependency changes.
+ER2.4b/c execution remains pending. Next reconcile ER2 scope and evidence
+before moving to ER3 discovery; no automatic ERX implementation.

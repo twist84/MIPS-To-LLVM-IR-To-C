@@ -276,6 +276,113 @@ bool compare_erx_chain(std::uint16_t type, bool reverse, std::uint32_t addend)
         projection->words[1].after == ((raw[second / 4u] & 0xffff0000u) | high) &&
         bytes == before;
 }
+bool compare_standalone_fields(std::uint16_t type, std::uint32_t base, std::uint32_t value)
+{
+    // Independent low-half relocation without a pending high, plus
+    // modulo-32-bit absolute arithmetic and untouched NONE records.
+    const std::array<std::uint32_t, 5> raw{
+        value, 0x25080000u | (value & 0xffffu), 0x11223344u,
+        0x3c090000u, 0x55667788u
+    };
+    constexpr std::array<std::uint32_t, 5> kinds{2u, 6u, 0u, 0u, 0u};
+    auto bytes = make_module(type, raw);
+    for (std::size_t index = 0u; index < kinds.size(); ++index)
+    {
+        put32(bytes, reloc_offset + 8u * index + 4u, kinds[index]);
+    }
+    const auto file = reference::c_file::open(bytes);
+    if (!file)
+    {
+        return false;
+    }
+    const auto count = file->relocation_count(2u);
+    bool passed = count.has_value() && *count == kinds.size();
+    for (std::size_t index = 0u; index < kinds.size(); ++index)
+    {
+        const auto rel = file->relocation(2u, index);
+        passed = passed && rel.has_value() && rel->type == kinds[index] &&
+            rel->offset == index * 4u &&
+            rel->domain == reference::e_relocation_domain::sony_module;
+    }
+    const reference::s_field_terms terms{
+        base, base, 0u, 0u, 0u, reference::e_field_model::local_section
+    };
+    const auto absolute = reference::project_mips_field(2u, raw[0], terms);
+    if (!absolute)
+    {
+        return false;
+    }
+    const std::array<std::uint32_t, 5> expected{
+        absolute->projected, reference::project_mips_low(raw[1], base),
+        raw[2], raw[3], raw[4]
+    };
+    iop::c_cpu cpu;
+    iop::s_irx_module module{};
+    passed = passed && iop::load_irx(cpu, bytes, base, &module) ==
+        iop::e_irx_load_result::success;
+    for (std::size_t index = 0u; index < expected.size(); ++index)
+    {
+        std::uint32_t word = 0u;
+        passed = passed && cpu.read32(base + static_cast<std::uint32_t>(4u * index), &word) &&
+            word == expected[index];
+    }
+    return passed;
+}
+
+bool compare_no_relocations(std::uint16_t type, std::uint32_t base, bool stripped)
+{
+    constexpr std::array<std::uint32_t, 5> raw{
+        0x11223344u, 0x55667788u, 0x3c081234u, 0x25088000u, 0x08000010u
+    };
+    auto bytes = make_module(type, raw);
+    if (stripped)
+    {
+        put32(bytes, 32u, 0u);
+        put16(bytes, 46u, 0u);
+        put16(bytes, 48u, 0u);
+    }
+    else
+    {
+        put32(bytes, section_offset + 80u + 20u, 0u);
+    }
+    const auto file = reference::c_file::open(bytes);
+    if (!file)
+    {
+        return false;
+    }
+    const auto metadata = file->program_bytes(1u);
+    if (!metadata)
+    {
+        return false;
+    }
+    const auto expected = reference::parse_module(*metadata, false);
+    bool passed = expected.has_value();
+    if (stripped)
+    {
+        passed = passed && file->header().shnum == 0u;
+    }
+    else
+    {
+        const auto count = file->relocation_count(2u);
+        passed = passed && count.has_value() && *count == 0u;
+    }
+    iop::c_cpu cpu;
+    iop::s_irx_module module{};
+    passed = passed && iop::load_irx(cpu, bytes, base, &module) ==
+        iop::e_irx_load_result::success &&
+        module.m_name == expected->name &&
+        module.m_entry == base + expected->entry &&
+        module.m_gp == base + expected->gp_value &&
+        module.m_text_size == expected->text_size &&
+        module.m_size == 0x60u;
+    for (std::size_t index = 0u; index < raw.size(); ++index)
+    {
+        std::uint32_t word = 0u;
+        passed = passed && cpu.read32(base + static_cast<std::uint32_t>(4u * index), &word) &&
+            word == raw[index];
+    }
+    return passed;
+}
 }
 
 int main()
@@ -335,8 +442,34 @@ int main()
             }
         }
     }
+    std::size_t field_cases = 0u;
+    std::size_t empty_cases = 0u;
+    for (const auto type : {std::uint16_t{0xff80u}, std::uint16_t{0xff81u}})
+    {
+        for (const auto base : {0x20000u, 0x28000u, 0x2fff0u})
+        {
+            for (const auto value : {0u, 0x7fffu, 0x8000u, 0xffffffffu})
+            {
+                const bool passed = compare_standalone_fields(type, base, value);
+                ++field_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "IRX standalone fields type=" << type << " base=" << base
+                          << " value=" << value << " passed=" << passed << '\n';
+            }
+            for (const bool stripped : {false, true})
+            {
+                const bool passed = compare_no_relocations(type, base, stripped);
+                ++empty_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "IRX no relocations type=" << type << " base=" << base
+                          << " stripped=" << stripped << " passed=" << passed << '\n';
+            }
+        }
+    }
     std::cout << "IRX actual loader cases=" << cases << " IRX high group cases=" << high_cases
               << " ERX metadata-only cases=" << erx_cases << " ERX reference chain cases="
-              << chain_cases << " failures=" << failures << '\n';
+              << chain_cases << " IRX standalone field cases=" << field_cases
+              << " IRX empty relocation cases=" << empty_cases
+              << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }
