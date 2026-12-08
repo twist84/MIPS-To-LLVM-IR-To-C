@@ -256,3 +256,13 @@ Use a typed live control record for the existing paths, hashes, status and
 acknowledgements. Keep callback registration and process lifetime in the
 supervisor; retain existing plan bytes, atomic writes, sequence checks,
 mask checks, runner arguments, order and receipt fields. BACKEND required.
+
+## C1.10a — Separate Direct diagnostic output publication
+
+Move the existing output identity checks, reserved diagnostic policy and
+locked publication/retirement transaction into direct_outputs.cpp. Keep
+Direct session planning as a consumer of the same source-private diagnostic
+helpers; share the existing preferred UTF-8 path spelling helpers without
+changing their semantics. The public output publication signature, lock,
+Windows/POSIX atomic replacement, sidecar naming and backup policy remain
+unchanged. No launcher/CLI behaviour changes. BACKEND required.
