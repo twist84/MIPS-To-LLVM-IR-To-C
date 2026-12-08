@@ -113,11 +113,12 @@ bool compare_case(ee::ee_memory& memory, std::uint32_t selector,
 #include "hilo_execution_test.h"
 #include "hilo_accumulate_test.h"
 #include "packed_execution_test.h"
+#include "packed_word_execution_test.h"
 
 int main()
 {
     ee::ee_memory memory(0x2000u);
-    if (!compare_scalar_scope(memory) || !compare_hilo(memory) || !compare_hilo_accumulate(memory) || !compare_packed(memory))
+    if (!compare_scalar_scope(memory) || !compare_hilo(memory) || !compare_hilo_accumulate(memory) || !compare_packed(memory) || !compare_packed_word(memory))
     {
         return 1;
     }

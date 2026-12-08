@@ -202,6 +202,19 @@ production transitive header identities not separately checked. Prior
 710 total integrated fixture modules, no production or pin changes.
 Next ER4.3b packed accumulator evidence and execution qualification.
 
+ER4.3b.1 adds 60 canonical packed word multiply/MAC encodings and
+extends the integrated fixture to 770 modules. Local isolated GCC14.2
+strict harness and actual Clang17 O0/O3 emitted native comparisons
+passed 76860 cases per level (61440 directed, 15360 random, 60 dirty
+zero); reference/callback refusal preserved state. Native projection
+uses source-inspected bank semantics, not executable HI/LO reference.
+15 separate historical records per level passed, no new physical
+hardware measurements or vendored vectors. Existing state comparison
+and signed-word helpers reused. Prior module order retained; full
+regeneration and integrated candidate regression pending. No pins
+or production code changed. Next ER4.3b.2 halfword accumulators,
+then bank transfers/permutations and division policies.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

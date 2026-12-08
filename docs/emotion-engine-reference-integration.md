@@ -1603,3 +1603,56 @@ remain outstanding, rather than inferred from the isolated test.
 The new integrated inventory is 710 modules. No production changes or
 pin movement. No claim of physical hardware or native timing accuracy.
 Next ER4.3b packed accumulators and related scoped effects.
+
+## ER4.3b.1 — Packed word multiplication and accumulation
+
+The pinned reference data/isa/mmi-hilo.json (blob
+0aad15bb3150b08b185cf7781a042bf846b76d69) records source-inspected
+packed bank semantics, not executable HI/LO effects. Cover PMULTW,
+PMULTUW, PMADDW, PMSUBW and PMADDUW using 60 canonical words (five
+selectors and the existing 12 register layouts). Widen signed or
+unsigned low words of each GPR limb independently; add/subtract
+modulo 2^64, or replace the accumulator for multiplication. Check
+sign extension of each result word into LO0/HI0 and LO1/HI1, full
+128-bit rd, discarded zero writes and zero reads, and all unrelated
+GPRs and SA. Random upper source words and noncanonical bank halves
+must not influence the mathematical result. Use the existing state
+comparison and signed-word helper, no new production model.
+
+| Packed word corpus | Cases per native level |
+| --- | ---: |
+| Directed | 61440 |
+| Randomized | 15360 |
+| Dirty zero controls | 60 |
+| Total | 76860 |
+
+Local GCC 14.2 C++23 strict isolated emitter and harness linked the
+previously pinned production objects. Clang 17 compiled all 60 new
+unmodified IR modules at O0 and O3. Callback-only and both native
+levels passed the complete new corpus. Pinned integer candidate and
+RAM callback refuse all cases, with checked state preservation and
+zero callback retirement; native comparisons use a widened mathematical
+projection, not independent reference execution. The isolated harness
+reused exact bodies of the existing state and signed-word helpers.
+Initial local link attempts lacked required runtime objects/dead-section
+elimination; corrected linkage and reran successfully without altering
+production or tests.
+
+Separate local native replay of 15 recorded hardware observations per
+level (zero-based rows 10,26,29 for each of the five selectors) passed.
+Source: pinned R5900 tests/smoke/mmi_hardware_vectors.py, blob
+690c18e054a9b081e87411e534b25c4c9bcf749c, derived from ps2autotests
+97469ffbed8631277b94e28d01dabd702aa97ef3. Its blob matches the
+historical source cited in the reference. No vectors vendored into
+the parent; this local selection is not fresh hardware evidence.
+Existing production mmi_hilo_ir_runtime and mmi_mac_ir_runtime passed
+in ER4.2 baseline 48159355180 fast-1 job 147809717661.
+
+ER4.3a actual REFERENCE Linux and Windows executed 8 foundation
+and 3 execution tests each, reproducing 528648 packed cases per run
+at 35ef9def. Baseline acceptance separate. This batch extends the
+integrated fixture to 770 modules, previous emission order preserved;
+prior IR byte-regeneration and full integrated regression pending.
+Local production object identities inherited from ER4.3a; transitive
+headers not independently reverified. No pin or production changes.
+Next ER4.3b.2 packed halfword multiplication and accumulation.
