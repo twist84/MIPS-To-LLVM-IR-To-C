@@ -2328,3 +2328,49 @@ comparisons (cop1_execution.hpp, fpu_candidate.hpp); classify
 executable model scope and actual callback/native support first.
 Numerical candidate is not a bit-accurate hardware FPU; retain
 rounding/ACC/flag discrepancies and historical evidence separately.
+
+
+## ER4.5a.1 — COP1 raw register and control transfers
+
+ER4.4c.3 accepted at 3e90b21b: all 17 workflow conclusions success;
+actual REFERENCE 48176320180 Linux 147867330485 and Windows
+147867330348 each ran eight foundation and three execution tests
+and reproduced all Level-2 disposition counts. Baseline 48176319997
+actual build and three fast shards passed, optional matrix skipped.
+Integration 48176319953 actual build both and three smoke CTests
+passed; exact CPU/reference pins confirmed. ER4.4d c3963e48 published,
+its hosted acceptance pending.
+
+Exercise actual decoder admission and pinned retire_cop1_candidate
+for MFC1/MTC1 at FPR 0/3/31 and CFC1/CTC1 at every control selector,
+all with GPR 0/3/31. Total 210 words, 16 directed raw values each
+(3360 cases). Canonical 27 words/432 cases agree with reference,
+using explicit revision 0x30 and usable context. CFC1 selectors
+1..30 are production read aliases (90 words/1440 cases); CTC1
+selector zero is read-only no-op (3 words/48 cases). Reference
+rejects these noncanonical forms, so count as production policy,
+not reference parity or newly measured hardware evidence. Other
+CTC1 selectors (90 words/1440 cases) are unsupported and must have
+no native entry. All 3360 actual RAM callback refusals preserve
+checked state with no retirement. Four reserved-bit decode/reference
+controls, four reference unusable controls and two missing-GPR
+controls pass; no production privilege/detection claim.
+
+Actual production decoder/CFG/lifter emitted 120 admitted words
+at indices 944..1063; unchanged IR compiled by Clang17 at O0/O3.
+Strict GCC C++23 -O2 -Wall -Wextra -Wpedantic -Werror -Wshadow
+compiled and ran isolated callback-only and both native harnesses,
+reproducing exact counts. Native levels each executed 1920 admitted
+cases. Check all GPR limbs, FPR backing slots, COP0/HI/LO/SA,
+FCSR, ACC and overflow latch, PC/exit and callback boundaries.
+MTC1 zero-extends the 32-bit FPR into production's 64-bit slot;
+upper backing bits are implementation policy, not architectural
+FPR width. CFC1 masks FCR31 and forces fixed bits; CTC1 canonical
+writes compare the same projection. No numerical arithmetic, memory,
+branch, pipeline, exception delivery or hardware claim. Prior
+production objects reused; full integrated inventory 1064 modules,
+earlier emission order retained, full integrated CMake regression
+and independent transitive-header verification pending. No production
+changes or dependency movement. Next ER4.5a.2 raw unary/min/max
+operations and comparison condition/flag effects, then conversions
+and arithmetic/ACC candidate differences.

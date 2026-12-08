@@ -403,6 +403,22 @@ modules, no production/pin changes. Full integrated qualification
 pending. Next ER4.5a COP1 transfer/control/raw-word comparisons
 using pinned cop1_execution.hpp and fpu_candidate.hpp.
 
+ER4.4c.3 accepted at 3e90b21b (17/17 workflows, actual both
+REFERENCE platforms, baseline build/three shards and integration).
+ER4.4d c3963e48 published, hosted acceptance pending. ER4.5a.1
+210 COP1 transfer words x 16 raw values: 432 canonical reference
+cases, 1440 CFC1 read alias cases, 48 CTC1 FCR0 read-only cases,
+1440 unsupported CTC1 cases. All 3360 callback refusal checks
+and ten reference/decoder controls pass. Actual 120 emitted IR
+modules compiled unchanged Clang17 O0/O3; strict isolated GCC
+C++23 callback-only and both native configurations pass exact
+counts (1920 native executions per level). Canonical revision 0x30,
+usable context; aliases/read-only policy separate from reference,
+no new hardware evidence. Candidate 1064 native modules, no
+production/pin changes; integrated regression and full transitive
+verification pending. Next ER4.5a.2 raw unary/min/max and comparison
+condition/flag effects, followed by conversion/arithmetic/ACC.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---
