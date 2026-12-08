@@ -101,11 +101,23 @@ C2.8a (e593cafa): pass existing live control state to acknowledgement collector.
 C2.8b (7c640000, f95ea952): retain typed patch-stage state through closing validation.
 C2.7c (8c1716d0, c4df2bc2): common one-shot byte/text SHA-256 and independent
 known-answer vectors, including embedded zero and high bytes.
-This combined batch requires fresh BACKEND validation.
-Next: audit remaining long private interfaces and C2 exit criteria; transition
-to C3 after C2 acceptance. Preserve distinct stronger file admission rules,
-bounded reads, all closing rechecks and streaming digest paths. Do not add
-generic abstractions solely to reduce superficial duplication.
+C2.6b/C2.7a–c/C2.8a–b collectively accepted at
+`094d2d1204ffc67b5a40112ad4d7d1613ddec4be`:
+[BACKEND 48028711894](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48028711894),
+15/15 actual jobs passed; no separate intermediate acceptance claimed.
+C2.8c (fc16852d, 51fd7e32): borrow the eight common immutable generation inputs
+in four session helpers; keep original/canonical ELF spelling explicit.
+C2.8d (d9a4cb4a): retain admitted patch selection for preparation and
+stopped validation, and use named live-control state in its producer.
+C2 final candidate awaits combined BACKEND validation. On acceptance, record
+C2 complete and begin C3: inventory CLI dispatch and accepted argument forms,
+extract coherent command handlers without changing dispatch order, argument
+conversion, protocol bytes, errors, exit status or Windows wide entry points.
+C3 begins with native_emit_main.cpp read-only diagnostics; main.cpp and
+archive_main.cpp follow in independently validated batches. Distinct
+filesystem admission, transactional locks, streaming hash policies and public
+long signatures remain deliberately separate. No generic wrapper solely to
+reduce apparent duplication.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

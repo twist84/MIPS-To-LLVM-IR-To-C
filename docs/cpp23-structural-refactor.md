@@ -549,3 +549,58 @@ admission, lock lifetime or publication change.
 
 Combined C2.6b/C2.7a–c/C2.8a–b requires fresh BACKEND validation.
 No intermediate acceptance or new retail/performance claim.
+
+C2.6b/C2.7a–c/C2.8a–b collectively accepted at
+`094d2d1204ffc67b5a40112ad4d7d1613ddec4be`:
+[BACKEND 48028711894](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48028711894),
+15/15 actual jobs passed, including every Windows/Linux fixture shard.
+No separate intermediate acceptance is claimed.
+
+## C2.8c–d — Borrow shared generation inputs and preserve patch selection
+
+Four session-stage helpers reuse a source-private borrowed aggregate of
+seven existing path references and the profile value. Construct it once
+under the existing locks. Keep the caller's original ELF path and its
+canonical executable ELF path explicit rather than hiding their distinct
+uses in the aggregate. The aggregate neither owns paths nor certifies
+authentication or locks. All references remain within the supervisor's
+lifetime. No public API or file admission change.
+
+Retain the existing const admitted patch selection through preparation
+and stopped validation. The live-control producer uses named aggregate
+members instead of destructuring unused acknowledgement fields. No copies
+of patch images or receipts, and no callback, lock or publication reordering.
+
+| Private interface | Before C2.8c–d | After |
+| --- | ---: | ---: |
+| prepare_session_patch_locked | 27 | 18 |
+| stage_session_aot_miss | 20 | 13 |
+| finalise_session_caches_locked | 17 | 10 |
+| publish_session_append_locked | 17 | 10 |
+| validate_stopped_patch_inputs | 12 | 10 |
+
+## C2 exit criteria
+
+The scoped duplicate utility and private interface audit is complete when
+the final C2.8c–d batch passes BACKEND. Keep the independent private
+utility fixture and original differential fixtures enabled. Preserve
+distinct stronger inventory/reparse/canonical admission, streaming hashes,
+Unicode and SYSTEM.CNF whitespace policies, direct char8_t processing,
+caller-specific path checks and public interfaces. Do not wrap every
+standard algorithm or gather unrelated flags into a catch-all context.
+Remaining CLI argument conversion belongs to C3; broad public API and
+component dependency review remain C4–C7. No separate intermediate
+acceptance or retail/performance claim.
+
+## C3 initial scope
+
+Inventory all accepted native_emit_main.cpp command names and arities.
+Start by extracting read-only NTFS diagnostic command bodies into private
+handlers, retaining the existing argc/command guards and exception boundary.
+Then separate emission/linking, preparation, and runtime session commands
+in bounded groups. Preserve original command order and usage text,
+numeric argument error distinctions, path and hash spelling, stdout/stderr,
+streaming and exit status. Audit main.cpp and archive_main.cpp separately.
+Keep Windows wmain and Unix main entry paths. No changes to protocol,
+guest execution or existing public library signatures. Validate each
+combined implementation batch with BACKEND.

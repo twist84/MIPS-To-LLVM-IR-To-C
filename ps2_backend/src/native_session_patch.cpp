@@ -344,30 +344,26 @@ namespace ps2_backend::native_session_patch
         const std::optional<s_native_replay_plan>& replay_plan, s_process_request& request)
     {
         s_live_patch_controls state;
-        auto& [live_status, live_acks, live_mask, group_plan_hash, group_status_hash,
-            group_catalogue_hash, live_path, control] = state;
-        (void)live_acks;
-        (void)live_mask;
-        live_path = dest / "live";
-        control = live_path / "control";
+        state.live_path = dest / "live";
+        state.control = state.live_path / "control";
         if (live_groups)
         {
             const auto prepared = prepare_live_group_plan(executable_elf, *code, *data_patch, combined_ram,
                 dest / "projected/admission", projected_link.at("admission"));
-            live_status = prepared.at("status");
-            const auto allowed = json_unsigned(live_status.at("allowed"));
+            state.live_status = prepared.at("status");
+            const auto allowed = json_unsigned(state.live_status.at("allowed"));
             for (const auto mask : diagnostic_masks)
             {
                 require((mask & ~allowed) == 0, "diagnostic live mask exceeds prepared membership");
             }
-            require(std::filesystem::create_directory(live_path) && std::filesystem::create_directory(control),
+            require(std::filesystem::create_directory(state.live_path) && std::filesystem::create_directory(state.control),
                 "live control directory exists");
-            write_control(control / "group-plan.txt", json_text(prepared.at("plan")));
-            write_control(control / "groups.json", live_status.dump(2) + "\n");
-            group_plan_hash = digest_regular_file(control / "group-plan.txt").sha256;
-            group_status_hash = digest_regular_file(control / "groups.json").sha256;
+            write_control(state.control / "group-plan.txt", json_text(prepared.at("plan")));
+            write_control(state.control / "groups.json", state.live_status.dump(2) + "\n");
+            state.group_plan_hash = digest_regular_file(state.control / "group-plan.txt").sha256;
+            state.group_status_hash = digest_regular_file(state.control / "groups.json").sha256;
             std::string catalogue = "MIPS_LIVE_GROUPS_V1\n" + std::to_string(allowed) + "\n";
-            for (const auto& group : json_array(live_status.at("groups")))
+            for (const auto& group : json_array(state.live_status.at("groups")))
             {
                 catalogue += live_field(json_text(group.at("name"))) + "\t" +
                     std::to_string(json_unsigned(group.at("bit"))) + "\t" +
@@ -375,14 +371,14 @@ namespace ps2_backend::native_session_patch
             }
             catalogue += "END\n";
             // The launcher protocol uses this metadata plus actual ack masks.
-            write_control(live_path / "native-groups.txt", catalogue);
-            group_catalogue_hash = digest_regular_file(live_path / "native-groups.txt").sha256;
+            write_control(state.live_path / "native-groups.txt", catalogue);
+            state.group_catalogue_hash = digest_regular_file(state.live_path / "native-groups.txt").sha256;
             for (std::size_t i = 0; i < diagnostic_masks.size(); ++i)
             {
-                write_control(control / ("request-" + std::to_string(i + 1) + ".txt"),
+                write_control(state.control / ("request-" + std::to_string(i + 1) + ".txt"),
                     std::to_string(diagnostic_masks[i]) + "\n");
             }
-            request.arguments.push_back("--patch-live-group-control=" + utf8(control));
+            request.arguments.push_back("--patch-live-group-control=" + utf8(state.control));
             // Match the established VBlank reference's bounded loop service.
             if (!replay_plan)
             {
