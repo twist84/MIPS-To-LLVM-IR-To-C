@@ -78,7 +78,7 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 
 if(MIPS_BUILD_PS2_BACKEND_ARCHIVE)
     find_package(LibArchive 3.7 REQUIRED)
-    add_executable(ps2_backend_archive_cli src/archive_main.cpp)
+    add_executable(ps2_backend_archive_cli src/archive_main.cpp src/archive_recovery.cpp src/archive_observation.cpp)
     target_link_libraries(ps2_backend_archive_cli PRIVATE ps2_backend LibArchive::LibArchive)
     set_target_properties(ps2_backend_archive_cli PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
     if(WIN32)
