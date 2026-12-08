@@ -84,6 +84,8 @@ jobs:
           python-version: '3.12'
       - name: Exercise synthetic discovery adapter contracts
         run: python -W error tests_reference/test_reconcile_discovery.py
+      - name: Exercise four-build aggregate review contracts
+        run: python -W error tests_reference/test_summarize_reconciliation.py
       - name: Build pinned production discovery tools for synthetic parity
         shell: pwsh
         run: |

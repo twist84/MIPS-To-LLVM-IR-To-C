@@ -735,3 +735,36 @@ parity check, two invalid cache refusals), separate from Python mock and
 native discovery fixtures. No private inputs in CI. Actual production
 qualification remains pending until executed; no retail run or production
 modifications.
+
+## ER3.4c — Aggregate unmatched-entry review
+
+For a successfully completed private four-build reconciliation, save the
+aggregate JSON locally and summarize it without reading any executable,
+cache, historical ledger or address inventory:
+
+```bat
+python tests_reference/summarize_reconciliation.py "C:\private\four-build-report.json"
+```
+
+The reviewer validates the exact report schema, scope, four named builds,
+integer field types and all existing partition/evidence constraints before
+producing deterministic JSON. Each build reports shared, reference-only
+and production-only totals plus a disjoint seven-bucket review inventory
+(shared withheld/conflicting, three reference-only dispositions, two
+production-only mapping buckets). Evidence presence counts remain
+non-exclusive; in particular mixed pointers, pointer-only records and
+data hints cannot be summed to obtain unique functions. Exact coverage
+fractions retain their numerator and denominator; an empty denominator
+is null, not zero coverage. Historical counts are observations only;
+zero cannot distinguish absent ledger from an empty ledger in v1.
+
+The review is same-image address reconciliation, not a semantic match,
+ground-truth false-negative rate, cross-build address join or instruction
+to adopt or remove functions. No private identity or address fields
+are accepted. Seven unittest methods passed locally under Python
+3.13.5 with -W error and py_compile; exact source blobs matched tested
+files. Tests include invalid schema/counts, overlap, zero denominators,
+deterministic ordering and CLI duplicate-property refusal. Both
+REFERENCE platforms are configured to run the review tests separately.
+No retail reconciliation has been executed and actual production parity
+remains pending.

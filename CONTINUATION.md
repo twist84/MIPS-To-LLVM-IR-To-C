@@ -48,9 +48,12 @@ REFERENCE native tests passed but the PowerShell contract step exited
 1 despite 13/13 and 15/15 logged cases; acceptance blocked. Cold snapshot
 generation and the Python correction published at ffd3ce2a; 19 local
 unittest methods passed (36 case observations). REFERENCE Python 3.12
-gates pending. Next queued real pinned production cold/full parity:
-four synthetic images, complete four-build report comparison and two
-invalid-cache refusals on both platforms. No private run.
+gates passed on both platforms (92 discovery fixtures, 8 CTests,
+19 Python methods); baseline/integration remain separate. Queued
+real production cold/full parity at 880319fc remains intact.
+Next queued aggregate unmatched-entry reviewer validates v1 reports,
+disjoint partitions and exact coverage fractions; seven local Python
+tests passed. No private run.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 
