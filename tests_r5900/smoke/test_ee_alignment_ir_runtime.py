@@ -4,6 +4,7 @@
 import ctypes
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -214,16 +215,62 @@ def execute(fixture, directory, target, mode, address, trace_enabled=True,
     return result, cpu, before
 
 
+# Compare complete modules, not just the memory instructions. In particular,
+# temporary numbering, CFG labels, helper declarations and trace ordering
+# must remain stable across translation-unit relocations. Both executables
+# must be built on the same host ABI with the same fixture and options.
+MEMORY_IR_MODES = (
+    "ee_lb", "ee_lbu", "ee_lh", "ee_lhu", "ee_lw", "ee_ld",
+    "ee_sb", "ee_sh", "ee_sw", "ee_sd", "ee_lwc1", "ee_swc1",
+    "ee_lq", "ee_sq", "ee_lq_zero", "ee_sq_zero",
+    "ee_sw_trace_context", "ee_sq_trace_context",
+    "ee_known_aligned", "ee_known_misaligned", "ee_partially_aligned",
+    "ee_constant_address", "ee_constant_misaligned",
+    "ee_lw_wrap_positive", "ee_sw_wrap_negative", "ee_lw_absolute",
+    "ee_lw_delay", "ee_sw_delay", "ee_lq_delay", "ee_sq_delay",
+    "lqc2_vf0", "lqc2_vf6", "sqc2_vf0", "sqc2_vf6",
+    "lqc2_vf6_delay", "sqc2_vf6_delay",
+)
+
+
+def verify_memory_ir(fixture, directory, baseline_fixture=None):
+    directory = pathlib.Path(directory)
+    for mode in MEMORY_IR_MODES:
+        current = directory / "memory-current.ll"
+        repeated = directory / "memory-repeated.ll"
+        for executable, output in ((fixture, current), (fixture, repeated)):
+            subprocess.run([str(executable), str(output), mode], check=True)
+        data = current.read_bytes()
+        require(data == repeated.read_bytes(),
+                mode + ": repeated memory IR differs")
+        llvm.parse_assembly(data.decode("utf-8")).verify()
+        if baseline_fixture is not None:
+            baseline = directory / "memory-baseline.ll"
+            subprocess.run([str(baseline_fixture), str(baseline), mode],
+                           check=True)
+            require(data == baseline.read_bytes(),
+                    mode + ": cross-revision memory IR differs")
+
+    print(f"memory_ir_equivalence: {len(MEMORY_IR_MODES)} repeated lifts"
+          + (f", {len(MEMORY_IR_MODES)} baseline comparisons"
+             if baseline_fixture is not None else ", no baseline supplied"))
+
+
 def main():
-    require(len(sys.argv) == 3,
-            "usage: test_ee_alignment_ir_runtime.py fixture exception_lib")
+    require(len(sys.argv) in (3, 4),
+            "usage: test_ee_alignment_ir_runtime.py fixture exception_lib [baseline_fixture]")
     fixture = pathlib.Path(sys.argv[1]).resolve()
+    baseline_fixture = pathlib.Path(sys.argv[3]).resolve() if len(sys.argv) == 4 else None
+    if baseline_fixture is not None:
+        require(baseline_fixture.is_file() and baseline_fixture != fixture,
+                "baseline fixture must be a distinct existing executable")
     helper = install_symbols(pathlib.Path(sys.argv[2]).resolve())
     llvm.initialize_native_target()
     llvm.initialize_native_asmprinter()
     target = llvm.Target.from_default_triple()
 
     with tempfile.TemporaryDirectory(prefix="ee-alignment-") as directory:
+        verify_memory_ir(fixture, directory, baseline_fixture)
         # LQ/SQ round down their effective address, even when unaligned.
         result, cpu, original = execute(
             fixture, directory, target, "ee_lq", 0x43)
@@ -389,7 +436,6 @@ def main():
             ("ee_partially_aligned", 0x21, 0x42, True),
         ):
             raw_path = pathlib.Path(directory) / (mode + "-shape.ll")
-            import subprocess
             subprocess.run([str(fixture), str(raw_path), mode], check=True)
             source = raw_path.read_text(encoding="utf-8")
             require(("memory_alignment_fault_" not in source) ==

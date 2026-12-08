@@ -1150,3 +1150,38 @@ for parent integration. Track its CI independently; hold parent gitlink
 until relevant acceptance and explicit integration/merge instructions.
 No R3000A PR needed without a justified change. Parent fixture changes
 remain queued, no parent CI restart or published pin change.
+
+### C6.3 — LLVM memory lowering
+
+R5900 PR #15 published candidate
+`0904cbab03c27000f5bc8dc9b986a11285a3b72a`,
+tree `59ae6e95c52b6fe16652656297393c2904b172f9`,
+direct descendant of `1050efb9abba54df82bd6253a36ec40ac5e857cd`.
+Relocate the six complete effective-address, scalar fastmem, store trace,
+quadword fastmem gate/read/store definitions into
+`src/llvm/module_builder_memory.cpp` (317 original lines).
+Original builder: 7,010 -> 6,693 lines. Reconstructed source and retrieved
+candidate bodies match exactly; no file-local helper dependency, public
+interface or call-site change. CMake registers the new TU in ee_core;
+legacy scripts/build.sh now lists both extracted memory and optimiser
+sources. The legacy direct compiler route is not independently validated.
+
+Prior standalone production build 48052549463 succeeded; new standalone
+build 48054633541 is pending. Parent gitlinks must remain fixed during
+independent development. Parent alignment fixture now checks 36 memory
+modes for exact repeated emitted modules and LLVM verification, retaining
+all architectural assertions. Its optional third argument is a distinct
+baseline fixture executable, enabling exact whole-module comparisons
+against a pre-refactor build with the same host ABI, fixture and options:
+
+`python tests_r5900/smoke/test_ee_alignment_ir_runtime.py <candidate_fixture> <candidate_exception_lib> <baseline_fixture>`
+
+Use ee_vu0_transfer_ir_fixture binaries built against the old/new R5900
+revisions with identical parent fixture sources, compiler, ABI and flags.
+Record both source revisions and fixture identities. Ordinary CI performs
+the deterministic comparison, not cross-revision evidence unless a
+baseline is explicitly supplied. No cross-revision run or integration
+acceptance claimed yet. Require R5900, C23, BACKEND and GPU validation
+against the eventual new gitlink. Parent changes are queued while its
+current C23/BACKEND runs remain active. Next C6.4: audit register/SSA
+tracking dependencies before relocating complete member definitions.
