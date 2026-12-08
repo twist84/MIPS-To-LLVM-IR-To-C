@@ -1,0 +1,175 @@
+#include <ee_reference/integer_candidate.hpp>
+#include "ee_memory.h"
+#include "ee_ram_interpreter.h"
+
+#include <array>
+#include <cstdint>
+#include <cstdio>
+
+namespace
+{
+constexpr std::uint32_t entry_pc = 0x1000u;
+constexpr std::array<std::uint32_t, 10> selectors{0x21u, 0x23u, 0x2du, 0x2fu,
+    0x24u, 0x25u, 0x26u, 0x27u, 0x2au, 0x2bu};
+constexpr std::array<std::uint64_t, 16> edges{
+    0u, 1u, 2u, 0x7fffffffu, 0x80000000u, 0x80000001u, 0xffffffffu,
+    0x100000000ULL, 0xffffffff00000000ULL, 0xffffffff7fffffffULL,
+    0xffffffff80000000ULL, 0x7fffffffffffffffULL, 0x8000000000000000ULL,
+    0x8000000000000001ULL, 0xfffffffffffffffeULL, 0xffffffffffffffffULL};
+struct s_registers
+{
+    unsigned rs, rt, rd;
+};
+constexpr std::array<s_registers, 12> layouts{{{1,2,3}, {1,2,1}, {1,2,2},
+    {1,1,3}, {1,1,1}, {0,2,3}, {1,0,3}, {0,0,3}, {1,2,0},
+    {0,2,0}, {1,0,0}, {0,0,0}}};
+
+std::uint64_t next_value(std::uint64_t& seed)
+{
+    seed ^= seed << 13u;
+    seed ^= seed >> 7u;
+    seed ^= seed << 17u;
+    return seed;
+}
+
+bool compare_case(ee::ee_memory& memory, std::uint32_t selector,
+    const s_registers& regs, std::uint64_t a, std::uint64_t b, std::uint64_t salt,
+    bool dirty_zero)
+{
+    ee::s_ee_cpu_state cpu{};
+    ee_reference::s_integer_local_state expected{};
+    for (unsigned reg = 0u; reg < 32u; ++reg)
+    {
+        cpu.m_gpr[reg] = {next_value(salt), next_value(salt)};
+    }
+    if (!dirty_zero)
+    {
+        cpu.m_gpr[0] = {};
+    }
+    if (regs.rs != 0u)
+    {
+        cpu.m_gpr[regs.rs].m_lo = a;
+    }
+    if (regs.rt != 0u && regs.rt != regs.rs)
+    {
+        cpu.m_gpr[regs.rt].m_lo = b;
+    }
+    for (unsigned reg = 0u; reg < 32u; ++reg)
+    {
+        expected.gpr[reg] = {cpu.m_gpr[reg].m_lo, cpu.m_gpr[reg].m_hi};
+    }
+    cpu.m_hi = next_value(salt);
+    cpu.m_lo = next_value(salt);
+    cpu.m_hi1 = next_value(salt);
+    cpu.m_lo1 = next_value(salt);
+    cpu.m_sa = static_cast<std::uint32_t>(next_value(salt)) & 127u;
+    const auto before = cpu;
+    const std::uint32_t word = selector | (regs.rs << 21u) | (regs.rt << 16u) | (regs.rd << 11u);
+    if (ee_reference::retire_integer_candidate(expected, word) !=
+        ee_reference::e_integer_local_status::completed)
+    {
+        std::fprintf(stderr, "Reference refused canonical word %08x\n", static_cast<unsigned>(word));
+        return false;
+    }
+    memory.write32(entry_pc, word);
+    const auto result = ee::ee_execute_ram_callback(&cpu, &memory, entry_pc, entry_pc + 4u, 1u);
+    if (result.m_result != ee::e_ee_ram_result::RETURNED || result.m_instructions != 1u ||
+        result.m_pc != entry_pc + 4u || cpu.m_pc != entry_pc + 4u || result.m_opcode != word ||
+        result.m_tlb_writes != 0u || memory.read32(entry_pc) != word ||
+        cpu.m_hi != before.m_hi || cpu.m_lo != before.m_lo || cpu.m_hi1 != before.m_hi1 ||
+        cpu.m_lo1 != before.m_lo1 || cpu.m_sa != before.m_sa || cpu.m_exit_reason != before.m_exit_reason)
+    {
+        std::fprintf(stderr, "Execution boundary mismatch word %08x\n", static_cast<unsigned>(word));
+        return false;
+    }
+    for (unsigned reg = 0u; reg < 32u; ++reg)
+    {
+        if (cpu.m_gpr[reg].m_lo != expected.gpr[reg][0] || cpu.m_gpr[reg].m_hi != expected.gpr[reg][1])
+        {
+            std::fprintf(stderr, "GPR mismatch word %08x reg %u a %016llx b %016llx dirty_zero %u\n",
+                static_cast<unsigned>(word), reg, static_cast<unsigned long long>(a),
+                static_cast<unsigned long long>(b), static_cast<unsigned>(dirty_zero));
+            return false;
+        }
+    }
+    return true;
+}
+}
+
+int main()
+{
+    ee::ee_memory memory(0x2000u);
+    std::uint64_t seed = 0x8355b7f4b9629a11ULL;
+    std::size_t edge_cases = 0u, random_cases = 0u, zero_controls = 0u, reference_controls = 0u;
+    for (const auto selector : selectors)
+    {
+        for (const auto& regs : layouts)
+        {
+            for (const auto a : edges)
+            {
+                for (const auto b : edges)
+                {
+                    if (!compare_case(memory, selector, regs, a, b, next_value(seed), false))
+                    {
+                        return 1;
+                    }
+                    ++edge_cases;
+                }
+            }
+            for (unsigned index = 0u; index < 256u; ++index)
+            {
+                const auto a = next_value(seed);
+                const auto b = next_value(seed);
+                // Rotate all nonzero register indices, preserving alias topology.
+                const auto rotate = [index](unsigned reg) -> unsigned
+                {
+                    return reg == 0u ? 0u : (reg - 1u + index) % 31u + 1u;
+                };
+                const s_registers rotated{rotate(regs.rs), rotate(regs.rt), rotate(regs.rd)};
+                if (!compare_case(memory, selector, rotated, a, b, next_value(seed), false))
+                {
+                    return 1;
+                }
+                ++random_cases;
+            }
+            // Deliberately noncanonical backing storage: zero reads must still
+            // be zero and discarded writes must not change the backing limbs.
+            if (!compare_case(memory, selector, regs, edges[4], edges[11], next_value(seed), true))
+            {
+                return 1;
+            }
+            ++zero_controls;
+        }
+        for (const auto rd : {0u, 3u})
+        {
+            ee_reference::s_integer_local_state state{};
+            state.gpr[3] = {1u, 2u};
+            const auto before = state.gpr;
+            if (ee_reference::retire_integer_candidate(state, selector | (1u << 21u) |
+                (2u << 16u) | (rd << 11u) | (1u << 6u)) != ee_reference::e_integer_local_status::invalid_fields ||
+                state.gpr != before)
+            {
+                return 1;
+            }
+            ++reference_controls;
+        }
+    }
+    // The pinned candidate does not model these instructions. Do not compare
+    // their architectural semantics against an unsupported reference result.
+    for (const auto word : {0x00221820u, 0x00221822u, 0x0022182cu, 0x0022182eu,
+        0x00021840u, 0x24230001u, 0x00220018u})
+    {
+        ee_reference::s_integer_local_state state{};
+        state.gpr[3] = {1u, 2u};
+        const auto before = state.gpr;
+        if (ee_reference::retire_integer_candidate(state, word) != ee_reference::e_integer_local_status::unsupported ||
+            state.gpr != before)
+        {
+            return 1;
+        }
+        ++reference_controls;
+    }
+    std::printf("scalar_execution edge=%zu random=%zu zero_storage_controls=%zu reference_scope_controls=%zu\n",
+        edge_cases, random_cases, zero_controls, reference_controls);
+    return edge_cases == 30720u && random_cases == 30720u && zero_controls == 120u && reference_controls == 27u ? 0 : 1;
+}

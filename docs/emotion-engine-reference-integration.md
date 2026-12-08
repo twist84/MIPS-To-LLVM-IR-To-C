@@ -1302,3 +1302,59 @@ All 17 workflow conclusions succeeded at implementation revision
 four-image evidence above, ER3 is accepted within its read-only scope.
 The next implementation phase is ER4.1. Documentation-only descendants
 do not qualify any new native execution or production changes.
+
+## ER4.1a — Actual bounded RAM interpreter scalar differential
+
+ER3 is accepted; the two documentation descendants through b8999d65
+completed all 17 workflow conclusions without new native acceptance.
+Start with the ten canonical nontrapping register-register scalar
+operations covered by the pinned integer_candidate.hpp. Execute one
+actual instruction using ee_execute_ram_callback, a synthetic 8 KiB
+RAM allocation, and return boundary at entry+4. Do not introduce a
+second production interpreter or treat decoder recognition as execution.
+
+| Operation family | Selectors | Local cases |
+| --- | --- | ---: |
+| 32-bit wrap and sign-extension | ADDU, SUBU | 12288 |
+| 64-bit wrap | DADDU, DSUBU | 12288 |
+| Scalar logical | AND, OR, XOR, NOR | 24576 |
+| Scalar comparison | SLT, SLTU | 12288 |
+| Total | 10 | 61440 |
+
+Each operation exercises 12 source/destination alias topologies,
+all 16x16 directed boundary operands per topology, and 256
+deterministic random cases with rotating nonzero register indices.
+Initialize nonzero random raw high limbs and compare all 32 GPRs
+limb-for-limb after each instruction, including zero and untouched
+registers. Check HI/LO and HI1/LO1, SA, exit reason, PC, one retired
+instruction, unchanged code word and zero TLB writes. No timing or
+coprocessor-state equivalence claim. Additional 120 deliberately dirty
+GPR0 backing-storage controls exercise zero reads/discarded writes;
+this is an implementation guard, not a claim about architectural
+visibility of noncanonical backing bytes. The 27 reference-only
+controls check invalid reserved fields even for discarded destinations,
+and refusal of unmodeled trapping arithmetic, shifts, immediates and
+multiply without state changes. They do not qualify production behavior
+for these encodings.
+
+Local strict GCC 14.2 C++23 -O2 -Wall -Wextra -Wpedantic -Werror
+compiled the real ee_ram_interpreter.cpp, ee_memory.cpp,
+ee_exceptions.cpp and ee_cycle_scheduler.cpp, with the exact test and
+section garbage collection; 30720 directed, 30720 random, 120 storage
+and 27 reference-scope cases passed. Dependency files identify 39
+production source/header blobs, all individually matched against
+753c30508096dfe64552fef0816338d9b0e0cfe8. The reference integer header
+matches blob 8cf0a7a21f4746979ed3c9a11b61b2f454f09ed9 at the exact
+reference pin. No stubs or substitute interpreter. Local direct
+compilation does not qualify the full integrated CMake ee_core link.
+
+The optional consumer registers ee_reference_scalar_execution only
+when the production ee_core target exists. REFERENCE Linux/Windows
+reuse the existing production configuration and build ee_recomp,
+ee_discovery_audit and the scalar differential executable; execute the
+new CTest explicitly with no-tests=error. Ordinary builds still never
+find or link the reference. No new CI job or dependency pin. Hosted
+acceptance pending. Next compare lifted/native execution against the
+same scoped integer oracle using the existing fixture infrastructure;
+then extend supported reference evidence where needed for shifts,
+immediate operations and exceptions. No production code modified.

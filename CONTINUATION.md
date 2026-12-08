@@ -132,9 +132,19 @@ Same-image counts independently reproduced; no semantic equivalence
 or ownership inference. Overall ER3 accepted at 0057be53: all 17 workflows succeeded,
 R5900 build and all three fast shards passed. DOCS gate does not
 represent new native execution.
-Next ER4.1 nontrapping scalar GPR differential against actual
-production execution; preserve raw limbs, zero register, aliases and
-reference support boundaries. No new execution engine.
+ER4.1a implements the first actual production scalar differential:
+ADDU/SUBU, DADDU/DSUBU, AND/OR/XOR/NOR, SLT/SLTU. Local GCC 14.2
+strict C++23 compiled the exact four production translation units and
+verified all 39 production source/header blobs plus the pinned integer
+reference header. 30720 boundary and 30720 random instruction cases,
+120 noncanonical zero-storage controls and 27 reference-scope controls
+passed. Compare all 32 GPR limbs, HI/LO pairs, SA, exit reason, PC and
+single retirement. The CI target links the existing ee_core in the
+same production build already used for discovery; hosted integrated
+build/execution pending. No duplicate execution engine, production
+changes or pin movement. Next ER4.1b lifted/native scalar parity
+using the existing IR fixture infrastructure; shifts/immediates/trapping
+arithmetic outside the pinned candidate's scope remain separate.
 No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.

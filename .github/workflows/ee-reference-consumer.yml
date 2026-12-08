@@ -105,9 +105,14 @@ jobs:
       - name: Build pinned production discovery tools for synthetic parity
         shell: pwsh
         run: |
-          cmake -S . -B "$env:RUNNER_TEMP/ee-reference-production" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=OFF
+          cmake -S . -B "$env:RUNNER_TEMP/ee-reference-production" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/ee-reference-prefix"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build "$env:RUNNER_TEMP/ee-reference-production" --parallel 2 --target ee_recomp ee_discovery_audit
+          cmake --build "$env:RUNNER_TEMP/ee-reference-production" --parallel 2 --target ee_recomp ee_discovery_audit ee_reference_scalar_execution_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare scalar execution against the pinned reference
+        shell: pwsh
+        run: |
+          ctest --test-dir "$env:RUNNER_TEMP/ee-reference-production" --verbose --output-on-failure --no-tests=error -R '^ee_reference_scalar_execution$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare actual capped and uncapped production discovery
         shell: pwsh
