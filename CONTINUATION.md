@@ -89,12 +89,23 @@ C2.4b (b1f8960d): focused UTF-8 and trim regression fixture.
 C2.5a (f8a56a20): equivalent lexical containment and presence predicates.
 C2.6a (431e55d4): five identical indented JSON receipt writers.
 The private utility test also covers lexical boundaries and ordinary presence.
-Combined new batch requires fresh BACKEND validation. The initial utility
-fixture at b1f8960d passed isolated C++23 GCC 14 and Clang 17 builds/runs
-with signed and unsigned char, -O2 and warnings-as-errors; this is not full CI.
-Next: review remaining receipt and digest helpers, private argument lists
-and C2 exit criteria. Keep stricter inventory/reparse and canonical admission
-separate; do not wrap standard membership searches merely to reduce duplication.
+C2.3c–e/C2.4a–b/C2.5a/C2.6a collectively accepted at
+`e37b282a838acbf3e321a65a103a137c9e0ed61f`:
+[BACKEND 48026868604](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48026868604),
+15/15 actual jobs passed, including every Windows/Linux fixture shard.
+No separate intermediate acceptance is claimed.
+C2.6b (62e6247a): fourteen explicitly closed transactional JSON writers.
+C2.7a (bdb0e66c): four identical one-shot text digest bodies.
+C2.7b (39dbaa98, 4c42c161): eight authenticated diagnostic input snapshots.
+C2.8a (e593cafa): pass existing live control state to acknowledgement collector.
+C2.8b (7c640000, f95ea952): retain typed patch-stage state through closing validation.
+C2.7c (8c1716d0, c4df2bc2): common one-shot byte/text SHA-256 and independent
+known-answer vectors, including embedded zero and high bytes.
+This combined batch requires fresh BACKEND validation.
+Next: audit remaining long private interfaces and C2 exit criteria; transition
+to C3 after C2 acceptance. Preserve distinct stronger file admission rules,
+bounded reads, all closing rechecks and streaming digest paths. Do not add
+generic abstractions solely to reduce superficial duplication.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

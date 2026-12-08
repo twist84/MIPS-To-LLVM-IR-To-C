@@ -504,3 +504,48 @@ The combined C2.3c–e/C2.4a–b/C2.5a/C2.6a batch requires BACKEND validation.
 No public API, guest semantics, new dependencies or submodule changes.
 Membership audit found the existing session membership helper already
 shared, and ordinary container searches need no generic wrapper.
+
+C2.3c–e/C2.4a–b/C2.5a/C2.6a collectively accepted at
+`e37b282a838acbf3e321a65a103a137c9e0ed61f`:
+[BACKEND 48026868604](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48026868604),
+15/15 actual jobs passed, including every Windows/Linux fixture shard.
+No separate intermediate acceptance is claimed.
+
+## C2.6b — Explicitly closed transactional receipt writes
+
+Fourteen inline binary open/write/close/check sequences across eight
+translation units now reuse the indented JSON writer. All prior streams
+were explicitly closed and checked before subsequent actions; no open
+handle or guard moves across a publication boundary. Keep freshness,
+staging paths, hard links, renames, cleanup and verification at the original
+sites. Receipt bytes and diagnostic messages are unchanged.
+
+## C2.7a–c — Digest and authenticated diagnostic input reuse
+
+Four identical one-shot text digest implementations and the existing
+native patch byte helper use source-private SHA-256 primitives; the
+replacement merged-map digest shares the text helper. Preserve canonical
+JSON and existing streaming SHA-256 and file admission implementations.
+
+Eight diagnostic input readers share the existing initial regular-file
+digest, bounded byte read, size/hash comparison and owned byte snapshot.
+Keep format admission, caller-specific error messages, lifetime of text
+views and every closing digest recheck. Move the owned digest string
+instead of copying it. Do not treat a diagnostic snapshot as native
+generation admission or a substitute for a publication lock. Extend the
+private utility fixture with independently known SHA-256 digests of empty,
+bounded ASCII and binary input containing zero and high bytes.
+
+## C2.8a–b — Preserve existing typed session state
+
+Pass the session-owned live control aggregate to acknowledgement collection
+(nine arguments become two). Preserve reference capture, acknowledgement
+sequence and receipt fields. Pass the existing const patch-stage aggregate
+to cache finalisation (21 arguments become 17) and stopped patch
+validation (15 become 12). The stopped validation calls the same combined
+validation directly rather than accepting a callback for it. The live
+callback remains in place. No state ownership, public interface,
+admission, lock lifetime or publication change.
+
+Combined C2.6b/C2.7a–c/C2.8a–b requires fresh BACKEND validation.
+No intermediate acceptance or new retail/performance claim.
