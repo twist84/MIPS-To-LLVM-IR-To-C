@@ -132,3 +132,19 @@ else()
     target_compile_options(ee_reference_sony_module_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 add_test(NAME ee_reference_sony_module COMMAND ee_reference_sony_module_test)
+
+# Read-only reference entry observations and actual production CFGs.
+add_executable(ee_reference_discovery_test discovery_test.cpp
+    "${r5900_decoder_root}/src/elf/elf_loader.cpp"
+    "${r5900_decoder_root}/src/ee/decoder.cpp"
+    "${r5900_decoder_root}/src/ee/function_analyzer.cpp")
+target_include_directories(ee_reference_discovery_test PRIVATE "${r5900_decoder_root}/include/ee")
+target_link_libraries(ee_reference_discovery_test PRIVATE ee_reference::ee_reference)
+target_compile_features(ee_reference_discovery_test PRIVATE cxx_std_23)
+set_target_properties(ee_reference_discovery_test PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(ee_reference_discovery_test PRIVATE /W3 /WX /permissive-)
+else()
+    target_compile_options(ee_reference_discovery_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME ee_reference_discovery COMMAND ee_reference_discovery_test)

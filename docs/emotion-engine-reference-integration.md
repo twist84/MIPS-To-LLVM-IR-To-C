@@ -87,7 +87,7 @@ cmake -S ..\EmotionEngine-Reference -B build-reference-install -G Ninja -DCMAKE_
 cmake --install build-reference-install --prefix "%CD%\build-reference-prefix"
 cmake -S . -B build-reference-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON "-DCMAKE_PREFIX_PATH=%CD%\build-reference-prefix"
 cmake --build build-reference-consumer --parallel 2
-ctest --test-dir build-reference-consumer --verbose --output-on-failure --no-tests=error -R "^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter|elf_inventory|sony_module)$"
+ctest --test-dir build-reference-consumer --verbose --output-on-failure --no-tests=error -R "^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter|elf_inventory|sony_module|discovery)$"
 ```
 
 Require the first command to match revision.txt; do not silently switch a
@@ -434,3 +434,18 @@ Retain all previous fixtures: 110 Sony cases planned, 96 actual IOP loads
 and 14 reference-only ERX cases. No production or dependency changes.
 ER2.4b/c execution remains pending. Next reconcile ER2 scope and evidence
 before moving to ER3 discovery; no automatic ERX implementation.
+
+## ER3.1a — Synthetic discovery seed and CFG comparison
+
+Prepare independent read-only discovery groundwork while ER2.4b/c is
+under hosted validation. Eight synthetic linked EE fixtures cross two
+guest address regions, two section-header and two symbol-table strides.
+Compare reference entry, symbol alias and raw direct JAL evidence against
+actual loader symbol metadata and decoder observations, preserving two
+aliases and distinct call sites. Analyze three explicitly supplied fixture
+entries with the actual production CFG builder and require exact reachable
+instruction PC sets including delay slots. This is not a full production
+entry-discovery run or automatic reference ownership adoption. No retail
+inputs, production changes or pin changes. New eighth CTest, source
+reviewed/readback verified; compilation and execution pending. ER2
+acceptance remains a prerequisite for advancing the integrated scope.
