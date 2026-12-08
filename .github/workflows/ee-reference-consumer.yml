@@ -83,6 +83,7 @@ jobs:
         shell: pwsh
         run: |
           ./tests_reference/reconcile_discovery_test.ps1
+          ./tests_reference/reconcile_four_builds_test.ps1
       - name: Retain decoder inventory
         if: always()
         uses: actions/upload-artifact@v7.0.2

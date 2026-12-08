@@ -735,3 +735,39 @@ controls; 13 adapter cases are additional, not CTests. Both require
 execution against the candidate. Four-build comparison requires each
 original ELF and its matching production cache; never substitute a
 cache from another region or treat historical-only records as entries.
+
+## ER3.4c — Four-build reconciliation preparation
+
+Use a local, private JSON manifest with exactly four named builds. Each
+row requires its own original ELF and matching production EEIDXC02 cache;
+optional ledger must be SHA256-bound to that original image. Paths are
+relative to the manifest directory or absolute. Example placeholders:
+
+```json
+{
+  "usa_retail": {"elf":"usa.elf","cache":"usa.bin"},
+  "europe_retail": {"elf":"europe.elf","cache":"europe.bin"},
+  "europe_beta": {"elf":"beta.elf","cache":"beta.bin"},
+  "japan_retail": {"elf":"japan.elf","cache":"japan.bin"}
+}
+```
+
+```powershell
+./tests_reference/reconcile_four_builds.ps1 -Manifest $manifest -ProductionAudit $productionAudit -Consumer $consumer
+```
+
+The runner rejects missing/duplicate builds and repeated ELF/cache
+identities, reuses the existing single-image adapter, validates exact
+aggregate field coverage, disjoint partition sums, and evidence bounds,
+and emits one deterministic JSON result only after all four succeed.
+No raw addresses, paths, hashes or private tool output enter the JSON.
+Keep the manifest and inputs private. The comparison is same-image
+production/reference reconciliation for four different builds, not
+cross-image semantic matching or an address transfer mechanism. It does
+not generate a production cache or claim an existing cache is compatible
+until the actual production audit accepts it. Historical-only entries
+remain separately counted. 15 synthetic manifest/aggregate contract
+checks are added to REFERENCE on both platforms, distinct from 13 adapter
+contracts and 92 native discovery fixtures. No private execution or
+candidate execution claimed. Cross-image shape, alias and CFG comparisons
+remain subsequent work.

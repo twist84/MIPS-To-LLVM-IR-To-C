@@ -43,7 +43,8 @@ at 504e3928: 92/92 discovery cases and 8/8 CTests per platform;
 all 17 workflows passed. ER3.4b published at 8ed30e15: provenance,
 historical ledger adapter and independent reference evidence; hosted
 validation pending. Next queued follow-up adds 13 synthetic adapter
-cases to REFERENCE on both platforms. No private run.
+cases to REFERENCE on both platforms. ER3.4c queued four-build private
+manifest runner and 15 synthetic aggregate/manifest checks. No private run.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 
