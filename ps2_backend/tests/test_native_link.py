@@ -2,6 +2,7 @@
 import ctypes
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -79,6 +80,75 @@ def verify_legacy_runtime_cache(root, compiler):
     print("legacy VU header runtime cache compile/reuse passed")
 
 
+def prepare_native_cache_source(root, original):
+    # Never change the checkout, even if the test is interrupted. On the
+    # original pin, supply the private headers that C6 will introduce.
+    source = root / "native runtime source"
+    shutil.copytree(original / "include", source / "include")
+    shutil.copytree(original / "src", source / "src")
+    runtime = source / "src/runtime"
+    used = runtime / "ee_vu0_micro_decode.h"
+    unused = runtime / "ee_vu1_helper_ir.h"
+    if not used.exists():
+        used.write_bytes(b"#pragma once\n")
+        unit = runtime / "ee_vu0.cpp"
+        unit.write_bytes(unit.read_bytes() + b'\n#include "ee_vu0_micro_decode.h"\n')
+    if not unused.exists():
+        unused.write_bytes(b"#pragma once\n")
+    return source, used, unused
+
+
+def verify_native_header_cache(root, source, used, unused, args, previous, old, code):
+    def headers(receipt):
+        return {Path(name).as_posix(): value
+                for name, value in receipt["header_sha256"].items()}
+
+    def rel(path):
+        return path.relative_to(source).as_posix()
+
+    old_headers = headers(old)
+    previous_hash = digest(previous / "native-link.json")
+    for header, invalidated in ((used, {"ee_vu0"}), (unused, set())):
+        raw = header.read_bytes()
+        assert old_headers[rel(header)] == digest(header)
+        # A syntactically valid, harmless statement must alter the
+        # preprocessed input if and only if the header is included.
+        header.write_bytes(raw + b"\nstatic_assert(41 + 1 == 42);\n")
+        try:
+            dest = root / (header.stem + " changed")
+            result = subprocess.run([*args, str(dest), str(previous), previous_hash],
+                                    capture_output=True, encoding="utf-8", errors="replace")
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            receipt = json.loads(result.stdout)
+            assert receipt == json.loads((dest / "native-link.json").read_text())
+            assert receipt["compile_identity"] == old["compile_identity"]
+            assert receipt["source_sha256"] == old["source_sha256"]
+            assert receipt["batch_sha256"] == old["batch_sha256"]
+            assert headers(receipt) == dict(old_headers, **{rel(header): digest(header)})
+            assert digest(header) != old_headers[rel(header)]
+            objects = receipt["runtime_objects"]
+            assert set(objects) == set(old["runtime_objects"])
+            assert receipt["reused_runtime_objects"] == len(objects) - len(invalidated)
+            for key, row in objects.items():
+                prior = old["runtime_objects"][key]
+                obj = dest / row["object"]
+                assert digest(obj) == row["sha256"] and obj.stat().st_size == row["size_bytes"]
+                if key in invalidated:
+                    assert not row["reused"]
+                    assert row["identity"]["preprocessed_sha256"] != prior["identity"]["preprocessed_sha256"]
+                else:
+                    assert row["reused"] and row["identity"] == prior["identity"]
+                    assert row["sha256"] == prior["sha256"]
+            library = dest / receipt["library"]
+            assert digest(library) == receipt["library_sha256"]
+            subprocess.run([sys.executable, "-c", code, str(library)], check=True)
+        finally:
+            header.write_bytes(raw)
+        assert digest(header) == old_headers[rel(header)]
+        assert digest(previous / "native-link.json") == previous_hash
+    print("native per-object VU header invalidation and unrelated reuse passed")
+
+
 def main():
     cli = Path(sys.argv[1]).resolve()
     # Keep the clang++ spelling: resolving the symlink to clang loses C++ mode.
@@ -87,6 +157,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="native-link-") as temp:
         root = Path(temp).resolve()
         verify_legacy_runtime_cache(root, compiler)
+        source, used_header, unused_header = prepare_native_cache_source(root, source)
         ir = root / "ir with spaces"
         ir.mkdir()
         metadata = ir / "ee_functions.json"
@@ -162,6 +233,9 @@ assert not resolve(0x12345678)
         assert changed_receipt["reused_runtime_objects"] == 7
         subprocess.run([sys.executable, "-c", code.replace("(0x1000, 17)", "(0x1000, 31)"),
                         str(changed_link / changed_receipt["library"])], check=True)
+        verify_native_header_cache(root, source, used_header, unused_header,
+                                   changed_args, changed_link, changed_receipt,
+                                   code.replace("(0x1000, 17)", "(0x1000, 31)"))
         row = next(iter(receipt["runtime_objects"].values()))
         prior_object = dest / row["object"]
         prior_object.write_bytes(b"bad")

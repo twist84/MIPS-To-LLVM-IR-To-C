@@ -1111,3 +1111,24 @@ This tests the legacy aggregate cache with synthetic source, not native
 per-object preprocessing of the extracted R5900 implementation. New
 fixture unexecuted; retain [BACKEND] [C23] for publication. No ref or
 submodule changes; integrated [C6] acceptance remains outstanding.
+
+### C6.20 — Native per-object VU header cache regression
+
+C6.18 and C6.19 remain queued through
+3a3593db6cb0d53b936f88d3ba578f4dd3cd90dc. Published parent
+385278f0b122dce9b45e03bd6aef02310cafcfeb unchanged. Extend the
+existing SDK native-link fixture to work on a disposable copy of the
+R5900 include/src trees. On the original pin only, supply the missing
+private headers and include the VU0 fragment from ee_vu0.cpp. When
+integrated, use the actual extracted headers without source additions.
+After the existing warm and changed-guest links, independently append
+a harmless static_assert to each header and relink against the same
+previous receipt. Require changed VU0 preprocessing and exactly one
+miss (six hits); require seven hits for VU1 IR-only header changes.
+Check header inventory, unchanged compile/source/batch identity, exact
+object digests, reused flags, unchanged prior receipt and guest export
+execution. Restore fixture header bytes after each case. No changes to
+checkout, production cache algorithms, dependencies or test inventory.
+Adds two links to the existing SDK fixture; no extra CTest job. Actual
+integrated header coverage depends on the qualified R5900 pin. New
+fixture unexecuted; retain [BACKEND] [C23], no ref or gitlink moves.
