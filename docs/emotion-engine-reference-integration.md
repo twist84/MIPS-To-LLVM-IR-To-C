@@ -1755,3 +1755,79 @@ fixture grows to 875 modules; previous emission order retained but
 full regeneration and integrated CMake qualification pending. No
 production edits or pin changes. Next ER4.3c acceptance/coverage
 review against the pinned packed integer and HI/LO inventories.
+
+
+## ER4.3c — Packed execution coverage and scoped acceptance review
+
+Review implementation 56f90107fcac7bb77d1f32085aae4160abdc801a.
+Compare all five packed corpus headers and five corresponding execution
+headers against the exact published Git blobs (10/10 match). Local
+reference data/isa/mmi-lanes.json (402912cb28deb1b7fa0c82a302921465bc788c36),
+data/isa/mmi-hilo.json (0aad15bb3150b08b185cf7781a042bf846b76d69),
+integer_candidate.hpp (8cf0a7a21f4746979ed3c9a11b61b2f454f09ed9)
+and primary_constraints.hpp (333fba719a788980f712a66f2d0e2e324a164669)
+match the exact reference pin. The five packed corpora cover 45
+distinct selectors/layouts, representing 41 distinct instruction
+names. The independent executable model's 22 packed selectors are
+all represented; a strict C++23 standalone audit of all 2048 MMI
+function/subselector combinations using the public retirement API
+returned completed for exactly those 22 and unsupported with unchanged
+GPR storage for the other 2026. This is a model scope sweep, not a
+claim that all those words are valid architectural encodings.
+All 19 named HI/LO records are covered, including all five PMFHL
+layouts and PMTHL.LW. These use source-inspected mathematical or
+explicit policy projections, not independent executable HI/LO parity.
+
+| Packed corpus | Canonical words | Cases per native level |
+| --- | ---: | ---: |
+| Executable arithmetic/logic | 264 | 528648 |
+| Word multiply/MAC | 60 | 76860 |
+| Halfword multiply/MAC | 60 | 76860 |
+| Bank transfers/layouts | 30 | 15390 |
+| Packed division | 15 | 7695 |
+| Total | 429 | 705453 |
+
+Regenerated all 429 packed IR modules (indices 446 through 874) in
+one combined fixture, using the original production emitter and
+previously qualified production objects. Every emitted file matched
+its previously retained local isolated IR byte-for-byte. Reused the
+previous Clang17 O0/O3 objects, then compiled a combined callback-only
+and two native harnesses with GCC14.2 C++23 -O2 -Wall -Wextra
+-Wpedantic -Werror. All three passed every packed corpus and exact
+count; 1410906 native instruction comparisons across both levels.
+The 60 historical word/halfword hardware-vector native comparisons
+from ER4.3b.1/b.2 are separate earlier evidence, not repeated here.
+The standalone review uses the same packed headers and shared helper
+bodies, not a new integrated CMake build. Earlier 446 non-packed
+IR files were not available for a new byte comparison; their earlier
+hosted execution evidence remains separate. Production transitive
+header identities not independently reverified here. Native null
+runtime excludes cycle/timing and multi-instruction hazard qualification.
+
+The source-inspected broader mmi-lanes.json inventory has 61 names:
+22 covered executable arithmetic/logic and 39 outside ER4.3's
+executable model scope. Explicitly unqualified by this consumer batch:
+pabsh, pabsw, padsbh, pceqb, pceqh, pceqw, pcgtb, pcgth, pcgtw,
+pcpyh, pcpyld, pcpyud, pexch, pexcw, pexeh, pexew, pextlb, pextlh,
+pextlw, pextub, pextuh, pextuw, pinteh, pinth, pmaxh, pmaxw, pminh,
+pminw, ppacb, ppach, ppacw, prevh, prot3w, psllh, psllw, psrah,
+psraw, psrlh, psrlw. This residual list is not an inventory of
+production defects; existing production tests are independent
+evidence. No claim of whole-MMI execution coverage.
+
+Local ER4.3 scope review complete; hosted acceptance remains tied
+to implementation 56f90107 (REFERENCE 48165559650, R5900 baseline
+48165559660, integration 48165559625), not this documentation-only
+checkpoint. At inspection Linux REFERENCE had actually passed
+8 foundation and all 3 execution CTests, reproducing exact new
+bank and division counts; Windows and baseline still outstanding.
+Do not advance acceptance until the actual gates pass. No production
+or dependency changes.
+
+Next ER4.4a: audit and compare defined COP0 transfer/register effects
+using the pinned cop0_transfer.hpp and cop0_register_effects.hpp;
+inspect exact production COP0 paths and separately classify unsupported
+effects before adding tests. Subsequent ER4.4 batches cover TLB field
+operations and defined exception transitions; keep register-field
+projections, source observations, actual production state transitions
+and unresolved timing/exception policies distinct.

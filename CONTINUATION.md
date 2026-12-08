@@ -247,6 +247,22 @@ for exceptional operands, no new historical replay. Prior regeneration
 and integrated acceptance pending. No pin or production changes.
 Next ER4.3c packed execution scope and acceptance review.
 
+ER4.3c local review at 56f90107: exact 10/10 packed test header
+blobs, four pinned reference evidence/model blobs; 22/22 executable
+packed selectors (2048 selector sweep: 22 completed, 2026 unsupported
+with preservation), 19/19 HI/LO names and 5/5 PMFHL layouts.
+45 distinct selectors/layouts, 429 packed modules byte-identical
+on combined regeneration. Strict combined callback-only and native
+O0/O3 runs each passed 705453 packed instruction cases. Earlier
+446 scalar IR byte regeneration unavailable; previous hosted tests
+separate. Of 61 broader lane records, 39 outside executable model
+scope remain explicitly unqualified by this consumer. No production
+changes, no whole-MMI or hardware accuracy claim. ER4.3 hosted
+acceptance pending actual 48165559650/48165559660/48165559625
+results at implementation HEAD. This docs-only checkpoint cannot
+qualify code. Next ER4.4a COP0 transfer and register effects,
+then TLB fields and exception transitions.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---
