@@ -2183,3 +2183,59 @@ primary_constraints.hpp 333fba719a788980f712a66f2d0e2e324a164669
 match recorded blobs. Other transitive header identities not
 independently reverified. Integrated candidate regression pending.
 Next ER4.4c.3 Level-2 scoped transitions and reset projections.
+
+
+## ER4.4c.3 — Level-2 counter entry and reset projection review
+
+Compare the actual ee_perf_project_exception_entry helper with the
+pinned specified_level2_entry for counter events. Sweep BEV/DEV/EXL,
+four prior Cause patterns, four cancelled PCs and both delay states:
+256 exact projections. Check Status, Cause.BD2/EXC2 and other
+retained bits, ErrorEPC and vector; reference preserves Level-1 EPC.
+Separately compare overflow recognition across CTE, ERL, all four PCR
+overflow masks and supplied reset/NMI pending flags: 64 cases.
+Reference pending predicate is compared without competing events;
+reset/NMI priority decisions are explicit production policy checks.
+512 NMI/debug reference-only projections and 768 reference-only
+ERL refusal controls are not production NMI/debug qualification.
+
+Exercise real ee_cop0_perf_preflight_crossing and commit_crossing with
+a synthetic one-cycle event prefix, caller-owned restored boundary
+and explicit scheduler capability authorization. Both counters select
+processor cycles, crossing PCR0, PCR1 or both; sweep BEV/DEV/EXL,
+delay state and two cancelled PCs: 96 commits. Compare reference
+entry state, both PCR increments, Level-1 EPC and trap diagnostics,
+all checked COP0/GPR/HI/LO/SA, PC and exit. Each case additionally
+checks six refusals (unavailable source, stale snapshot, unavailable
+restoration, pending NMI, pending reset, inconsistent live PC):
+576 refusal controls with checked CPU and PCR/control preservation.
+No installed production timing producer, cancellation, rollback,
+event detection or hardware exception delivery claim.
+
+Local GCC14.2 strict C++23 -O2 -Wall -Wextra -Wpedantic -Werror
+-Wshadow linked real production objects; callback-only and retained
+ERET native O0/O3 configurations each executed all exact counts and
+previous Level-1/strict-fault regression. No new native IR, 942 modules
+unchanged. Separate local reset-prefix check using actual
+ee_make_strict_reset_prefix_state matches the pinned specified_reset
+PC, masked Status/Cause/Config and Random/Wired. PCCR and BPC are not
+qualified. The initial combined harness failed the additional local
+-Wshadow diagnostic on the existing ee_strict_reset.h nested half
+variable (lines 1816/1934); isolated reset comparison compiled and
+ran with normal -Wall -Wextra -Wpedantic -Werror, without extra
+-Wshadow. No warning-policy or production edits. Do not add this
+header to the integrated candidate until its compiler compatibility
+is addressed. Reset observation is local only, not a committed CI
+test or live reset qualification.
+
+Local exact production ee_perf_events.h
+46402e82115c8664963a62f4e3f713702c08047e, ee_strict_reset.h
+6d8fb28f38fc2ae3a023c9e17d556a2d1e2cba54, ee_exceptions.cpp
+4de513e3abfaf765987b266608f043dc6042980f, ee_cycle_scheduler.h
+c019f48316c2b280f0916af6037084e441b522a8 and reference
+primary_constraints.hpp 333fba719a788980f712a66f2d0e2e324a164669
+matched pinned identities. Other transitive headers not independently
+reverified. Integrated candidate qualification pending. No production
+changes or pin movement. Next ER4.4 scope review, including remaining
+Random progression, scratchpad/routing, reset and event-delivery gaps,
+then ER4.5 COP1. Do not mark deferred behavior as qualified.

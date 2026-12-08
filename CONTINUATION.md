@@ -370,6 +370,20 @@ production or pin changes. Integrated candidate validation pending.
 No real clock/device delivery, rollback or hardware claim.
 Next ER4.4c.3 Level-2 scoped transitions and reset projections.
 
+ER4.4c.3 local Level-2: 256 counter entry projections, 64 recognition
+cases, 96 actual synthetic-prefix commits and 576 refusal controls;
+512 reference-only NMI/debug projections and 768 ERL refusals.
+Strict GCC C++23 callback-only and retained ERET O0/O3 each passed
+all counts and previous fault regression. Separate isolated reset
+prefix known CPU fields match reference; existing strict reset header
+-Wshadow issue (half) prevents inclusion in integrated candidate.
+Reset compiled with normal warnings-as-errors, no production changes;
+local-only, PCCR/BPC and live reset unqualified. Five pinned
+source/model blobs verified, other transitive headers not independently
+reverified. 942 modules unchanged, no pin changes, integrated
+qualification pending. Next ER4.4 scope review including deferred
+Random, scratchpad/routing, reset/event delivery, then ER4.5 COP1.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---
