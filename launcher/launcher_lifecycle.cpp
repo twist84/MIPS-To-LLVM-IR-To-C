@@ -56,7 +56,7 @@ namespace launcher::app_detail
             {
                 complete_settings_import(*code);
             }
-            else if (m_direct_pending != 0)
+            else if (m_direct_pending != e_direct_request::none)
             {
                 complete_direct_request(*code);
             }

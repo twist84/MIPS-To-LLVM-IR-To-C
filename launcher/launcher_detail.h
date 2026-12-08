@@ -36,6 +36,14 @@ namespace launcher::app_detail
     inline constexpr const char* patch_modes[] = {"hybrid-jit", "sparse-aot", "authenticated", "optimized"};
     inline constexpr const char* patch_mode_labels[] = {"Hybrid JIT", "Sparse AOT", "Authenticated", "Retained (legacy only)"};
 
+    enum class e_direct_request
+    {
+        none,
+        defaults,
+        preview,
+        options
+    };
+
     class c_launcher
     {
     public:
@@ -112,7 +120,7 @@ namespace launcher::app_detail
 
         std::vector<std::string> direct_runner_args(bool launch, bool help = false) const;
 
-        void request_direct(int action);
+        void request_direct(e_direct_request action);
 
         void draw_direct_form(int width, int footer, bool idle);
 
@@ -214,7 +222,7 @@ namespace launcher::app_detail
         std::string m_published_aspect;
         int m_published_deinterlace{};
         int m_direct_tool{};
-        int m_direct_pending{};
+        e_direct_request m_direct_pending = e_direct_request::none;
         int m_direct_scroll{};
         bool m_direct_help_requested{};
         bool m_direct_structured = true;

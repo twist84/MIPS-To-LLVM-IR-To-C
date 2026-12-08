@@ -45,7 +45,7 @@ namespace launcher::app_detail
                 if (m_tab == 7 && idle && m_direct_structured &&
                     m_direct_options[static_cast<std::size_t>(m_direct_tool)].empty())
                 {
-                    request_direct(3);
+                    request_direct(e_direct_request::options);
                 }
             }
         }

@@ -98,9 +98,9 @@ namespace launcher::app_detail
         return args;
     }
 
-    void c_launcher::request_direct(int action)
+    void c_launcher::request_direct(e_direct_request action)
     {
-        if (action == 2 && direct_preparation_selected())
+        if (action == e_direct_request::preview && direct_preparation_selected())
         {
             try
             {
@@ -116,16 +116,16 @@ namespace launcher::app_detail
             }
             return;
         }
-        const auto args = action == 3 ? std::vector<std::string>{
+        const auto args = action == e_direct_request::options ? std::vector<std::string>{
             MIPS_NATIVE_CATALOGUE_CLI, "direct-options", direct_tools[m_direct_tool]} :
-            action == 1 ? std::vector<std::string>{MIPS_NATIVE_CATALOGUE_CLI,
+            action == e_direct_request::defaults ? std::vector<std::string>{MIPS_NATIVE_CATALOGUE_CLI,
                 "direct-defaults", ".", m_disc, direct_tools[m_direct_tool]} :
             direct_runner_args(false);
         if (m_process.start(args, m_direct_path, m_status))
         {
             m_direct_pending = action;
-            m_status = action == 1 ? "Resolving Direct defaults..." :
-                action == 3 ? "Loading Direct options..." : "Building Direct invocation...";
+            m_status = action == e_direct_request::defaults ? "Resolving Direct defaults..." :
+                action == e_direct_request::options ? "Loading Direct options..." : "Building Direct invocation...";
         }
     }
 
@@ -139,7 +139,7 @@ namespace launcher::app_detail
             draw_text("Load the option metadata to edit this tool.", 20, 215, 16, muted);
             if (button({20, 246, 190, 32}, "Load options", idle))
             {
-                request_direct(3);
+                request_direct(e_direct_request::options);
             }
             return;
         }
@@ -325,14 +325,14 @@ namespace launcher::app_detail
             m_direct_scroll = 0;
             if (m_direct_structured && m_direct_options[static_cast<std::size_t>(m_direct_tool)].empty())
             {
-                request_direct(3);
+                request_direct(e_direct_request::options);
             }
             m_focus = -1;
             m_direct_preview.clear();
         }
         if (button({468, 125, 135, 32}, "Load defaults", idle, false, "Replace the current tool arguments with resolved launch defaults."))
         {
-            request_direct(1);
+            request_direct(e_direct_request::defaults);
         }
         if (button({611, 125, 115, 32}, "Tool help", idle, false, "Run the selected tool with --help; view its output in Output."))
         {
@@ -340,7 +340,7 @@ namespace launcher::app_detail
         }
         if (button({734, 125, 110, 32}, "Preview", idle, false, "Resolve the exact command without launching the game."))
         {
-            request_direct(2);
+            request_direct(e_direct_request::preview);
         }
         const bool preview = !m_direct_preview.empty() && m_direct_preview_key == direct_key();
         if (button({852, 125, 108, 32}, "Copy", idle && preview, false, "Copy the current resolved command to the clipboard."))
@@ -357,7 +357,7 @@ namespace launcher::app_detail
             m_focus = -1;
             if (m_direct_structured && m_direct_options[static_cast<std::size_t>(m_direct_tool)].empty())
             {
-                request_direct(3);
+                request_direct(e_direct_request::options);
             }
         }
         if (m_direct_structured)
@@ -467,14 +467,14 @@ namespace launcher::app_detail
     {
         std::ifstream input(m_direct_path, std::ios::binary);
         const auto result = code == 0 ? launcher::parse_direct_transport(input) : std::nullopt;
-        if (result && m_direct_pending == 1)
+        if (result && m_direct_pending == e_direct_request::defaults)
         {
             m_direct_args[static_cast<std::size_t>(m_direct_tool)] = *result;
             m_direct_scroll = 0;
             m_direct_preview.clear();
             m_status = "Direct defaults loaded.";
         }
-        else if (result && m_direct_pending == 3)
+        else if (result && m_direct_pending == e_direct_request::options)
         {
             if (const auto options = launcher::parse_direct_options(*result))
             {
@@ -487,7 +487,7 @@ namespace launcher::app_detail
                 m_direct_structured = false;
             }
         }
-        else if (result && m_direct_pending == 2 && result->size() == 1)
+        else if (result && m_direct_pending == e_direct_request::preview && result->size() == 1)
         {
             m_direct_preview = result->front();
             m_direct_preview_key = direct_key();
@@ -499,11 +499,11 @@ namespace launcher::app_detail
             open_log(m_direct_path);
             m_tab = 4;
             m_status = "Direct request refused; see Output.";
-            if (m_direct_pending == 3)
+            if (m_direct_pending == e_direct_request::options)
             {
                 m_direct_structured = false;
             }
         }
-        m_direct_pending = 0;
+        m_direct_pending = e_direct_request::none;
     }
 }
