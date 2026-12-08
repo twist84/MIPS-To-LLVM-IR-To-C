@@ -698,3 +698,32 @@ opt-in workflow builds the unified native host and tests production
 replay and launcher transport. Hosted acceptance does not qualify
 interactive Windows rendering, focus, resizing or input behavior.
 Next: process-completion handlers and narrower private interfaces.
+
+C4.1–2 at `377a7453c4d1074299b3a6afe67fbe002eaffa10`:
+[BACKEND 48037624129](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48037624129)
+15/15 passed. [GPU 48037624109](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48037624109)
+compiled the unified Windows production host but failed the production
+source guard at `"launcher-catalogue"`. It still inspected only main.cpp.
+Cold/warm production replay and launcher protocol acceptance remain pending.
+
+## C4.3–7 — Process completion, typed state and CI guard
+
+Separate the four process completion cases without changing poll priority
+or state mutation order. Replace private Direct request and scrollbar
+sentinels with scoped enums. Use named launch flags at the four call
+sites. Group the ten contiguous output fields and two published
+presentation fields, retaining defaults and member order.
+
+Update the production source guard to inspect all launcher C++ sources
+and headers except test translation units. All five forbidden markers
+remain forbidden everywhere, and all six required native call markers
+must remain in production implementation files. The existing cold/warm
+replay, Python-disabled environment, Direct preview/launch and protocol
+checks remain enabled. Run the source guard before the expensive Windows
+build to expose future stale assumptions early. Default-branch code
+search found no other direct references to relocated CLI/launcher source
+files in test scripts; CMake source lists already updated. This is a
+targeted audit, not proof that all future structural checks are covered.
+
+Combined C4.1–7 requires fresh BACKEND and GPU validation; no full C4
+acceptance or new Windows visual qualification yet.

@@ -137,9 +137,22 @@ C3.8–13 collectively accepted at `2a57ef0740865fcfe15ace41c4c81609a19d0618`:
 C4.1 (a1b295d3): extract launcher drawing, fonts, DPI and hover helpers.
 C4.2 (fc0aebf1): separate 47 launcher methods into six translation units,
 keeping a single owner and member order; main body unchanged.
-Combined C4.1–2 requires BACKEND and GPU launcher validation. Next:
-separate process-completion handlers and narrow private interfaces;
-review settings, log and presentation ownership. Preserve modal repaint,
+C4.1–2 BACKEND at `377a7453c4d1074299b3a6afe67fbe002eaffa10`:
+[48037624129](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48037624129),
+15/15 actual jobs passed. GPU [48037624109](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48037624109)
+built the unified Windows host successfully but failed the production
+source assertion `"launcher-catalogue"` because it inspected only main.cpp.
+Production replay and protocol tests did not complete; no full C4 acceptance.
+C4.3 (8ec8ebca): four process-completion handlers, unchanged poll priority.
+C4.4 (e32370db): scoped Direct request enum.
+C4.5 (36c6e711): named launch options and typed scrollbar axes.
+C4.6 (09380b18): grouped output and published presentation state.
+C4.7 (2657184f): preserve all required/forbidden production source checks
+across launcher implementation/header files; run guard before host build
+and again in production smoke. No runtime assertion removed.
+Fresh combined BACKEND and GPU validation required. Next: settings ownership,
+narrower header dependencies and C4 acceptance. Check CI source-path
+assumptions during each subsequent decomposition. Preserve modal repaint,
 process/viewport lifetimes and frontend protocols. Windows visual
 qualification remains separate from hosted build and transport tests.
 Keep CLI spelling, protocol, refusal distinctions and platform entry points. Distinct
