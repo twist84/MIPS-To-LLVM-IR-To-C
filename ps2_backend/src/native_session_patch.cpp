@@ -2,6 +2,7 @@
 #include "native_activation_detail.h"
 #include "ps2_backend/catalogue.h"
 
+#include <charconv>
 #include <fstream>
 #include <iostream>
 
@@ -10,6 +11,11 @@ namespace ps2_backend::native_session_patch
     using native_activation_detail::require;
     using native_activation_detail::utf8;
     using native_activation_detail::from_utf8;
+    using native_activation_detail::verify_digest;
+    using native_patch_detail::hash_bytes;
+    using native_patch_detail::read_live_owners;
+    using native_patch_detail::prepare_live_group_plan;
+    using native_patch_detail::live_field;
     using native_activation_detail::select_native_generation_locked;
     using native_patch_detail::prepare_code_patch;
     using native_patch_detail::require_patch_cache_directory;
@@ -181,5 +187,212 @@ namespace ps2_backend::native_session_patch
             }
         }
         return stage;
+    }
+
+    void validate_session_overlay(bool acknowledged, bool overlay_patch,
+        const std::optional<s_orc_bridge>& orc_bridge, const t_json& projected_link,
+        const std::filesystem::path& dest, const std::filesystem::path& bridge,
+        const std::filesystem::path& object_cache)
+    {
+        if (overlay_patch || orc_bridge)
+        {
+            const auto& admission = projected_link.at("admission");
+            const auto stage = dest / "projected/admission";
+            require(admission.at("inventory_sha256") == digest_regular_file(stage / "inventory.txt").sha256,
+                "overlay inventory changed");
+            if (overlay_patch)
+            {
+                verify_digest(from_utf8(json_text(admission.at("library"))),
+                    projected_link.at("library_sha256"), projected_link.at("library_size"));
+                if (admission.contains("original_library"))
+                {
+                    verify_digest(from_utf8(json_text(admission.at("original_library"))),
+                        admission.at("original_library_sha256"), admission.at("original_library_size"));
+                    const auto folder = dest / "projected/original-partition";
+                    require(admission.at("original_metadata_sha256") == digest_regular_file(folder / "metadata.json").sha256 &&
+                        admission.at("original_batch_sha256") == digest_regular_file(folder / "batch/native-batch.json").sha256 &&
+                        admission.at("original_link_sha256") == digest_regular_file(folder / "link/native-link.json").sha256,
+                        "original overlay receipts changed");
+                }
+            }
+            else
+            {
+                require(digest_regular_file(bridge).sha256 == orc_bridge->sha256,
+                    "ORC bridge changed");
+                require_patch_cache_directory(object_cache);
+            }
+            for (const auto& [name, record] : json_object(admission.at("plans")))
+            {
+                const auto folder = stage / from_utf8(name);
+                require(record.at("sha256") == digest_regular_file(folder / "plan.txt").sha256,
+                    "overlay admission plan changed");
+                if (orc_bridge)
+                {
+                    verify_digest(folder / "module.ll", record.at("ir_sha256"), record.at("ir_size"));
+                }
+                if (acknowledged)
+                {
+                    const auto accepted = folder / "accepted.txt";
+                    const auto expected = std::to_string(json_unsigned(record.at("entry"))) + "\n";
+                    const auto bytes = std::span<const std::uint8_t>(
+                        reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size());
+                    require(digest_regular_file(accepted).sha256 == hash_bytes(bytes),
+                        "overlay acknowledgement differs");
+                }
+            }
+        }
+    }
+
+    static void write_control(const std::filesystem::path& path, std::string_view bytes)
+    {
+        auto temporary = path;
+        temporary += ".tmp";
+        require(!std::filesystem::exists(path) && !std::filesystem::is_symlink(std::filesystem::symlink_status(path)) &&
+            !std::filesystem::exists(temporary) && !std::filesystem::is_symlink(std::filesystem::symlink_status(temporary)),
+            "live control output already exists");
+        std::ofstream output(temporary, std::ios::binary);
+        output << bytes;
+        output.close();
+        require(static_cast<bool>(output), "live control output failed");
+        std::filesystem::rename(temporary, path);
+    }
+
+    void collect_session_live_acks(bool live_groups, const std::filesystem::path& control,
+        const std::filesystem::path& live_path, const std::string& group_plan_hash,
+        const std::string& group_status_hash, const std::string& group_catalogue_hash,
+        const t_json& live_status, t_json& live_acks, std::optional<std::uint32_t>& live_mask)
+    {
+        if (!live_groups)
+        {
+            return;
+        }
+        require_patch_cache_directory(control);
+        require(digest_regular_file(control / "group-plan.txt").sha256 == group_plan_hash &&
+            digest_regular_file(control / "groups.json").sha256 == group_status_hash &&
+            digest_regular_file(live_path / "native-groups.txt").sha256 == group_catalogue_hash,
+            "live group plan or catalogue changed");
+        const auto allowed = json_unsigned(live_status.at("allowed"));
+        for (unsigned i = 0; i < 4096u; ++i)
+        {
+            const auto sequence = live_acks.size();
+            const auto ack = control / ("ack-" + std::to_string(sequence) + ".txt");
+            if (!std::filesystem::exists(ack) && !std::filesystem::is_symlink(std::filesystem::symlink_status(ack)))
+            {
+                break;
+            }
+            const auto digest = digest_regular_file(ack);
+            require(digest.size >= 2 && digest.size <= 11, "invalid live group acknowledgement size");
+            std::ifstream input(ack, std::ios::binary);
+            std::string line;
+            std::getline(input, line);
+            std::uint32_t mask{};
+            const auto parsed = std::from_chars(line.data(), line.data() + line.size(), mask);
+            require(!line.empty() && parsed.ec == std::errc{} && parsed.ptr == line.data() + line.size() &&
+                !input.eof() && input.peek() == std::char_traits<char>::eof() &&
+                (mask & ~allowed) == 0 && digest_regular_file(ack).sha256 == digest.sha256,
+                "invalid live group acknowledgement");
+            if (sequence == 0)
+            {
+                require(mask == allowed, "initial live group acknowledgement differs");
+            }
+            else
+            {
+                const auto path = control / ("request-" + std::to_string(sequence) + ".txt");
+                const auto expected = std::to_string(mask) + "\n";
+                require(digest_regular_file(path).sha256 == hash_bytes(std::span<const std::uint8_t>(
+                    reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size())),
+                    "live group acknowledgement differs from requested mask");
+            }
+            live_mask = mask;
+            live_acks.push_back(t_json{{"sequence", sequence}, {"mask", mask}, {"sha256", digest.sha256}});
+        }
+    }
+
+    void prepare_scheduled_patch_controls(const std::filesystem::path& dest,
+        const t_json& projected_link, const std::vector<std::uint32_t>& scheduled_code,
+        const std::vector<std::uint32_t>& scheduled_ram, s_process_request& request)
+    {
+        if (!scheduled_code.empty())
+        {
+            const auto stage = dest / "projected/admission";
+            const auto& admission = projected_link.at("admission");
+            std::ifstream inventory(stage / "inventory.txt", std::ios::binary);
+            std::string magic;
+            require(static_cast<bool>(inventory >> magic) &&
+                (magic == "EE_PATCH_JIT_V1" || magic == "EE_PATCH_JIT_V3"),
+                "scheduled executable toggling requires V1 or paired V3 ownership");
+            for (const auto& owner : read_live_owners(stage, admission))
+            {
+                require(owner.paired || (owner.original_owner == owner.entry && owner.added.empty()),
+                    "scheduled executable toggling requires unchanged dispatch ownership");
+            }
+            for (const auto field : scheduled_code)
+            {
+                request.arguments.push_back("--patch-jit-toggle-field=" + std::to_string(field));
+            }
+        }
+        for (const auto field : scheduled_ram)
+        {
+            request.arguments.push_back("--patch-data-toggle-field=" + std::to_string(field));
+        }
+    }
+
+    s_live_patch_controls prepare_live_patch_controls(bool live_groups,
+        const std::filesystem::path& executable_elf, const std::filesystem::path& dest,
+        const std::optional<s_code_patch>& code, const std::optional<s_data_patch_selection>& data_patch,
+        const std::optional<s_data_patch_selection>& combined_ram, const t_json& projected_link,
+        const std::vector<std::uint32_t>& diagnostic_masks,
+        const std::optional<s_native_replay_plan>& replay_plan, s_process_request& request)
+    {
+        s_live_patch_controls state;
+        auto& [live_status, live_acks, live_mask, group_plan_hash, group_status_hash,
+            group_catalogue_hash, live_path, control] = state;
+        (void)live_acks;
+        (void)live_mask;
+        live_path = dest / "live";
+        control = live_path / "control";
+        if (live_groups)
+        {
+            const auto prepared = prepare_live_group_plan(executable_elf, *code, *data_patch, combined_ram,
+                dest / "projected/admission", projected_link.at("admission"));
+            live_status = prepared.at("status");
+            const auto allowed = json_unsigned(live_status.at("allowed"));
+            for (const auto mask : diagnostic_masks)
+            {
+                require((mask & ~allowed) == 0, "diagnostic live mask exceeds prepared membership");
+            }
+            require(std::filesystem::create_directory(live_path) && std::filesystem::create_directory(control),
+                "live control directory exists");
+            write_control(control / "group-plan.txt", json_text(prepared.at("plan")));
+            write_control(control / "groups.json", live_status.dump(2) + "\n");
+            group_plan_hash = digest_regular_file(control / "group-plan.txt").sha256;
+            group_status_hash = digest_regular_file(control / "groups.json").sha256;
+            std::string catalogue = "MIPS_LIVE_GROUPS_V1\n" + std::to_string(allowed) + "\n";
+            for (const auto& group : json_array(live_status.at("groups")))
+            {
+                catalogue += live_field(json_text(group.at("name"))) + "\t" +
+                    std::to_string(json_unsigned(group.at("bit"))) + "\t" +
+                    json_text(group.at("kind")) + "\t" + live_field(json_text(group.at("reason"))) + "\n";
+            }
+            catalogue += "END\n";
+            // The launcher protocol uses this metadata plus actual ack masks.
+            write_control(live_path / "native-groups.txt", catalogue);
+            group_catalogue_hash = digest_regular_file(live_path / "native-groups.txt").sha256;
+            for (std::size_t i = 0; i < diagnostic_masks.size(); ++i)
+            {
+                write_control(control / ("request-" + std::to_string(i + 1) + ".txt"),
+                    std::to_string(diagnostic_masks[i]) + "\n");
+            }
+            request.arguments.push_back("--patch-live-group-control=" + utf8(control));
+            // Match the established VBlank reference's bounded loop service.
+            if (!replay_plan)
+            {
+                request.arguments.push_back("--loop-budget=1000000");
+                request.arguments.push_back("--loop-yield-resumes=16");
+                request.arguments.push_back("--sif-poll-limit=2048");
+                request.environment["PS2_IDLE_SKIP"] = "0";
+            }
+        }
+        return state;
     }
 }

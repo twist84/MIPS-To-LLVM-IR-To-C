@@ -247,3 +247,12 @@ typed aggregate without copying its raw lift inventory. Keep generation locks,
 request ownership and the combined-RAM validator's later call sites in the
 supervisor. Preserve all admission gates, argument order, cache identities,
 receipt fields and failure messages. BACKEND validation required.
+
+## C1.9l — Separate scheduled and live patch control preparation
+
+Move overlay authentication, scheduled toggle validation, live control
+publication and acknowledgement collection to native_session_patch.cpp.
+Use a typed live control record for the existing paths, hashes, status and
+acknowledgements. Keep callback registration and process lifetime in the
+supervisor; retain existing plan bytes, atomic writes, sequence checks,
+mask checks, runner arguments, order and receipt fields. BACKEND required.
