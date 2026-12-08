@@ -78,6 +78,14 @@ jobs:
           cmake --build build-ps2-backend-llvm --parallel 4
       - name: Link and execute native object fixtures
         run: python3 tools_r5900/ci/run_native_object_fixtures.py build-ps2-backend-llvm
+      - name: Retain native object fixture evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: backend-native-object-fixtures-linux
+          path: build-ps2-backend-llvm/native-object-fixtures.xml
+          if-no-files-found: warn
+          retention-days: 7
       - name: Resolve headless R5900 fixture cache key
         id: recomp-key
         run: python3 tools_r5900/ci/backend_fixture_cache.py key
@@ -148,6 +156,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Link and execute native object fixtures
         run: python tools_r5900/ci/run_native_object_fixtures.py build-ps2-backend-llvm
+      - name: Retain native object fixture evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: backend-native-object-fixtures-windows
+          path: build-ps2-backend-llvm/native-object-fixtures.xml
+          if-no-files-found: warn
+          retention-days: 7
       - name: Resolve headless R5900 fixture cache key
         id: recomp-key
         run: python tools_r5900/ci/backend_fixture_cache.py key

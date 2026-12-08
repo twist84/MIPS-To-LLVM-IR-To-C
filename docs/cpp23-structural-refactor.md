@@ -1819,3 +1819,21 @@ suites. No production changes or new workflow jobs. Existing C6
 candidate-tree guard still required; no integration or pin update
 authorised. Source review only; hosted selector validation pending.
 Keep [BACKEND] [C23] for the current queue; no [C6] until integration.
+
+### C6.25 — Bind synthetic header fallback to original pin
+
+C6.22-C6.24 remain queued through 9093696945408c951dd7cf826c21001030749438.
+Published parent 53449fc944542fc36b5800120ff9a3d48085717a unchanged.
+The native-link fixture previously allowed synthetic private VU
+headers whenever both were absent, regardless of the source revision.
+Require Git HEAD of the original source to equal the exact pre-C6
+pin before supplying synthetic headers. On other revisions both
+real headers must be present; partial inventory still rejected.
+No production admission change. Retain native-object JUnit reports
+from both SDK jobs as separate seven-day artifacts on success or
+failure. Missing evidence still fails the C6.22 wrapper; artifact
+upload warnings do not replace test validation. Reports preserve
+fixture diagnostics for inspection of synthetic versus actual mode.
+No extra compilation, CTest run, workflow job or dependency.
+Source-reviewed, not executed; hosted validation remains pending.
+No ref or pin changes. Retain [BACKEND] [C23] at publication.

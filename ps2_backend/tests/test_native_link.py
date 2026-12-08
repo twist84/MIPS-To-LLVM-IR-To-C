@@ -91,6 +91,14 @@ def prepare_native_cache_source(root, original):
     unused = runtime / "ee_vu1_helper_ir.h"
     assert used.exists() == unused.exists(), "incomplete private VU header inventory"
     if not used.exists():
+        revision = subprocess.check_output(
+            ["git", "-C", str(original), "rev-parse", "HEAD"],
+            text=True,
+        ).strip()
+        assert revision == "f1766b9ce3851f1471fb4dfb36668c4c5d3600aa", (
+            "synthetic private VU headers are permitted only on the original C6 pin",
+            revision,
+        )
         print("native VU header fixture: synthetic pre-extraction headers", flush=True)
         used.write_bytes(b"#pragma once\n")
         unit = runtime / "ee_vu0.cpp"
