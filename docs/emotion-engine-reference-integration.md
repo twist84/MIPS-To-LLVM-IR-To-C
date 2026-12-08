@@ -496,3 +496,24 @@ This is a deliberate difference between structural observations and
 constant-read admission, not a reference regression. No execution of guest
 code, automatic seed adoption, production or pin changes, or retail inputs.
 28 discovery fixtures planned; candidate build and execution pending.
+
+## ER3.1a/b — Hosted reference acceptance
+
+At 73f39571, REFERENCE 48117343953 actual Linux and Windows jobs
+147658431771 and 147658431877 passed 8/8 CTests per platform, including
+8/8 discovery seed/CFG and 12/12 syntactic pattern/CFG cases.
+No discovery regression. Baseline and integration remain separate gates.
+
+## ER3.2b — Fixed-stride pointer families and guarded table evidence
+
+Add 12 fixed-stride pointer-family fixtures (8/12/16-byte strides,
+two address regions, read-only/writable storage). Compare exact slot,
+target and first instruction bytes to actual ELF loader observations;
+require read-only admission and reject writable constant inference.
+Add eight guarded absolute table fixtures with index scaling in or after
+the branch delay slot, both storage policies and address regions.
+Compare reference guard/fallback, slots and mapped destination words to
+production decoding, loader bytes and branch successor observations.
+No claim of production switch recognition or inferred CFG edges, no
+ownership promotion, retail input or production/pin changes. Combined
+48 discovery fixtures planned. Source readback only; new execution pending.

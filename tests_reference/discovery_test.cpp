@@ -513,6 +513,163 @@ bool compare_loaded_pointer(std::uint32_t base, bool writable, bool extended)
     }
     return found;
 }
+constexpr std::uint32_t table_offset = 0x340u;
+
+void add_table(t_image& bytes, std::uint32_t address, std::uint32_t size, bool writable)
+{
+    put(bytes, 44u, 2u, 2u);
+    put(bytes, 84u, 1u);
+    put(bytes, 88u, table_offset);
+    put(bytes, 92u, address);
+    put(bytes, 96u, address);
+    put(bytes, 100u, size);
+    put(bytes, 104u, size);
+    put(bytes, 108u, writable ? 6u : 4u);
+    put(bytes, 112u, 4u);
+    put(bytes, 48u, 5u, 2u);
+    constexpr auto data_section = sections_offset + 4u * 40u;
+    put(bytes, data_section + 4u, 1u);
+    put(bytes, data_section + 8u, writable ? 3u : 2u);
+    put(bytes, data_section + 12u, address);
+    put(bytes, data_section + 16u, table_offset);
+    put(bytes, data_section + 20u, size);
+    put(bytes, data_section + 32u, 4u);
+}
+
+bool compare_pointer_family(std::uint32_t base, std::uint32_t stride, bool writable)
+{
+    auto bytes = make_image(base, 40u, 16u);
+    const std::uint32_t address = base + 0x1000u;
+    add_table(bytes, address, 3u * stride, writable);
+    const std::array<std::uint32_t, 3> targets{
+        base + 0x20u, base + 0x40u, base + 0x20u
+    };
+    for (std::size_t index = 0u; index < targets.size(); ++index)
+    {
+        put(bytes, table_offset + index * stride, targets[index]);
+    }
+    const auto file = ee_reference::elf::c_file::open(bytes);
+    ee::elf_loader loader;
+    if (!file || !loader.load_buffer(bytes.data(), bytes.size()))
+    {
+        return false;
+    }
+    const auto pointers = reference::discover_pointer_entries(*file);
+    if (!pointers || pointers->entries.size() != targets.size() ||
+        pointers->pointer_runs != 0u || pointers->families.size() != 1u ||
+        pointers->words_examined != 3u * stride / 4u)
+    {
+        return false;
+    }
+    const auto& family = pointers->families.front();
+    if (family.source_section != 4u || family.source_program != 1u ||
+        family.first_slot != address || family.first_file_offset != table_offset ||
+        family.stride_bytes != stride || family.rows != targets.size())
+    {
+        return false;
+    }
+    for (std::size_t index = 0u; index < targets.size(); ++index)
+    {
+        const auto& entry = pointers->entries[index];
+        const auto slot = address + static_cast<std::uint32_t>(index * stride);
+        std::uint32_t raw = 0u;
+        std::uint32_t target_word = 0u;
+        std::uint32_t constant = 0u;
+        if (entry.source_address != slot || entry.target != targets[index] ||
+            entry.run_address || entry.run_words != 0u ||
+            !loader.read32_at(slot, &raw) || raw != entry.target ||
+            !loader.read32_at(entry.target, &target_word) || target_word != entry.target_word)
+        {
+            return false;
+        }
+        const bool admitted = loader.read32_const_at(slot, &constant);
+        if (admitted == writable || (admitted && constant != raw))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool compare_guarded_table(std::uint32_t base, bool writable, bool post_delay)
+{
+    auto bytes = make_image(base, 40u, 16u);
+    const std::uint32_t address = base + 0x1000u;
+    add_table(bytes, address, 12u, writable);
+    const std::uint32_t first_target = base + 0x30u;
+    const std::uint32_t second_target = base + 0x40u;
+    const std::uint32_t fallback = base + 0x50u;
+    const std::array<std::uint32_t, 3> targets{first_target, second_target, first_target};
+    for (std::size_t index = 0u; index < targets.size(); ++index)
+    {
+        put(bytes, table_offset + 4u * index, targets[index]);
+    }
+    for (std::uint32_t offset = 0u; offset < code_size; offset += 4u)
+    {
+        put(bytes, code_offset + offset, 0u);
+    }
+    // SLTIU guard, BEQ fallback, scaled index, linked table base,
+    // ADDU, LW and JR. The scale can occupy the delay slot or follow it.
+    put(bytes, code_offset, 0x2c880003u);
+    put(bytes, code_offset + 4u, 0x11000012u);
+    const std::uint32_t scale = post_delay ? 12u : 8u;
+    put(bytes, code_offset + scale, 0x00044880u);
+    put(bytes, code_offset + scale + 4u, 0x3c0a0000u | (address >> 16u));
+    put(bytes, code_offset + scale + 8u, 0x012a5821u);
+    put(bytes, code_offset + scale + 12u, 0x8d791000u);
+    put(bytes, code_offset + scale + 16u, 0x03200008u);
+    for (const auto target : {first_target, second_target, fallback})
+    {
+        put(bytes, code_offset + target - base, 0x03e00008u);
+    }
+    const auto file = ee_reference::elf::c_file::open(bytes);
+    ee::elf_loader loader;
+    if (!file || !loader.load_buffer(bytes.data(), bytes.size()))
+    {
+        return false;
+    }
+    const auto site = reference::inspect_indexed_switch(*file, base);
+    if (!site || site->fallback != fallback || site->jump_pc != base + scale + 16u ||
+        site->table.address != address || site->table.entries.size() != targets.size() ||
+        site->table.encoding != reference::e_table_encoding::absolute32 ||
+        site->table.table_program_flags != (writable ? 6u : 4u))
+    {
+        return false;
+    }
+    for (std::size_t index = 0u; index < site->words.size(); ++index)
+    {
+        std::uint32_t raw = 0u;
+        const auto pc = base + static_cast<std::uint32_t>(index * 4u);
+        if (!loader.read32_at(pc, &raw) || raw != site->words[index] ||
+            ee::decode(pc, raw).valid != ee::e_ee_valid::VALID)
+        {
+            return false;
+        }
+    }
+    const auto branch = ee::decode(base + 4u, site->words[1]);
+    const auto successors = ee::collect_successors(branch);
+    if (!successors.contains(fallback) || !successors.contains(base + 8u) ||
+        !successors.contains(base + 12u))
+    {
+        return false;
+    }
+    for (std::size_t index = 0u; index < targets.size(); ++index)
+    {
+        const auto& slot = site->table.entries[index];
+        std::uint32_t word = 0u;
+        std::uint32_t raw = 0u;
+        if (slot.status != reference::e_table_target_status::executable_mapping ||
+            slot.target != targets[index] ||
+            !loader.read32_at(slot.slot_address, &raw) || raw != slot.raw ||
+            !loader.read32_at(targets[index], &word) || slot.target_word != word)
+        {
+            return false;
+        }
+    }
+    // Syntactic guard and mapped table evidence only, not a proved CFG
+    // edge set or production switch recognizer acceptance.
+    return true;
+}
 }
 
 int main()
@@ -565,8 +722,35 @@ int main()
             }
         }
     }
+    std::size_t family_cases = 0u;
+    std::size_t table_cases = 0u;
+    for (const auto base : {0x00100000u, 0x80100000u})
+    {
+        for (const bool writable : {false, true})
+        {
+            for (const auto stride : {8u, 12u, 16u})
+            {
+                const bool passed = compare_pointer_family(base, stride, writable);
+                ++family_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "Discovery pointer family base=" << base
+                          << " writable=" << writable << " stride=" << stride
+                          << " passed=" << passed << '\n';
+            }
+            for (const bool post_delay : {false, true})
+            {
+                const bool passed = compare_guarded_table(base, writable, post_delay);
+                ++table_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "Discovery guarded table base=" << base
+                          << " writable=" << writable << " post_delay=" << post_delay
+                          << " passed=" << passed << '\n';
+            }
+        }
+    }
     std::cout << "Discovery seed/CFG cases=" << cases << " pattern/CFG cases="
               << pattern_cases << " loaded pointer cases=" << pointer_cases
-              << " failures=" << failures << '\n';
+              << " pointer family cases=" << family_cases << " guarded table cases="
+              << table_cases << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }
