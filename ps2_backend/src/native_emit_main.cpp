@@ -1,19 +1,14 @@
 #include "native_cli_detail.h"
-#include "ps2_backend/native_emit.h"
-#include "ps2_backend/inventory.h"
 
 #include <exception>
 #include <filesystem>
 #include <iostream>
-#include <string>
-#include <vector>
 
 namespace
 {
     using namespace ps2_backend::native_cli_detail;
 
-    template <typename Char>
-    int run(int argc, Char** argv)
+    int run(int argc, t_cli_char** argv)
     {
         try
         {
@@ -61,36 +56,26 @@ namespace
             }
             if ((command == "run-disc-config" || command == "run-disc-config-stream") && argc == 14)
             {
-                // Resolve the exact single/multi-config tools and pin the
-                // runner digest. Dispatch the same typed replay entry point
-                // in-process; no shell, Python or second supervisor.
-                const auto workspace = std::filesystem::canonical(argv[2]);
-                const auto [recompiler, runner] = ps2_backend::direct_build_tools(
-                    build_selection(workspace, argv[4], argv[5]));
-                const auto runner_hash = ps2_backend::digest_regular_file(runner).sha256;
-                const std::vector<std::filesystem::path> arguments{
-                    argv[0], command == "run-disc-config-stream" ?
-                        "run-disc-session-stream" : "run-disc-session",
-                    workspace, argv[3], recompiler, argv[6], argv[7], argv[8],
-                    argv[11], argv[12], runner, runner_hash, argv[9], argv[10], argv[13]};
-                std::vector<std::basic_string<Char>> values;
-                values.reserve(arguments.size());
-                for (const auto& argument : arguments)
-                {
-                    values.push_back(argument.native());
-                }
-                std::vector<Char*> pointers;
-                pointers.reserve(values.size() + 1);
-                for (auto& value : values)
-                {
-                    pointers.push_back(value.data());
-                }
-                pointers.push_back(nullptr);
-                return run(static_cast<int>(values.size()), pointers.data());
+                return run_disc_config(command, argv);
             }
             if ((command == "run-disc-session" || command == "run-disc-session-stream") && argc == 15)
             {
-                return run_disc_session(command, argv);
+                return run_disc_session(command == "run-disc-session-stream", {
+                    .emitter = argv[0],
+                    .workspace = argv[2],
+                    .disc = argv[3],
+                    .recompiler = argv[4],
+                    .source = argv[5],
+                    .tools = argv[6],
+                    .compiler = argv[7],
+                    .profile = argv[8],
+                    .workers = argv[9],
+                    .runner = argv[10],
+                    .runner_hash = argv[11],
+                    .session = argv[12],
+                    .settings = argv[13],
+                    .miss_budget = argv[14]
+                });
             }
             if ((command == "prepare-disc" && (argc == 11 || argc == 12)) ||
                 (command == "prepare-disc-config" && (argc == 12 || argc == 13)))

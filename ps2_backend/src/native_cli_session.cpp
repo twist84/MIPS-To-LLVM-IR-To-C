@@ -44,34 +44,71 @@ namespace ps2_backend::native_cli_detail
         return std::cout ? 0 : 1;
     }
 
-    int run_disc_session(const std::filesystem::path& command, t_cli_char** argv)
+    int run_disc_config(const std::filesystem::path& command, t_cli_char** argv)
     {
-        const bool stream_output = command == "run-disc-session-stream";
-        auto replay = ps2_backend::read_native_replay_request(argv[2], argv[3],
-            ps2_backend::read_manifest(argv[13]));
-        auto plan = ps2_backend::plan_native_replay(replay, argv[12]);
+        // Resolve the same tools and runner digest as the previous adapter.
+        // Retain filesystem native spelling for every configured argument;
+        // the typed session borrows these paths until it returns.
+        const auto workspace = std::filesystem::canonical(argv[2]);
+        const auto [recompiler, runner] = ps2_backend::direct_build_tools(
+            build_selection(workspace, argv[4], argv[5]));
+        const auto runner_hash = ps2_backend::digest_regular_file(runner).sha256;
+        const std::filesystem::path emitter(argv[0]);
+        const std::filesystem::path disc(argv[3]);
+        const std::filesystem::path source(argv[6]);
+        const std::filesystem::path tools(argv[7]);
+        const std::filesystem::path compiler(argv[8]);
+        const std::filesystem::path profile(argv[11]);
+        const std::filesystem::path workers(argv[12]);
+        const std::filesystem::path hash(runner_hash);
+        const std::filesystem::path session(argv[9]);
+        const std::filesystem::path settings(argv[10]);
+        const std::filesystem::path miss_budget(argv[13]);
+        return run_disc_session(command == "run-disc-config-stream", {
+            .emitter = emitter.c_str(),
+            .workspace = workspace.c_str(),
+            .disc = disc.c_str(),
+            .recompiler = recompiler.c_str(),
+            .source = source.c_str(),
+            .tools = tools.c_str(),
+            .compiler = compiler.c_str(),
+            .profile = profile.c_str(),
+            .workers = workers.c_str(),
+            .runner = runner.c_str(),
+            .runner_hash = hash.c_str(),
+            .session = session.c_str(),
+            .settings = settings.c_str(),
+            .miss_budget = miss_budget.c_str()
+        });
+    }
+
+    int run_disc_session(bool stream_output, const s_disc_session_arguments& arguments)
+    {
+        auto replay = ps2_backend::read_native_replay_request(arguments.workspace, arguments.disc,
+            ps2_backend::read_manifest(arguments.settings));
+        auto plan = ps2_backend::plan_native_replay(replay, arguments.session);
         const bool automatic = plan.automatic_pending;
         std::optional<ps2_backend::s_native_replay_plan> warm_plan;
         if (automatic)
         {
             auto warm = replay;
             warm.session.runtime["session_mode"] = "Quick probe";
-            warm_plan = ps2_backend::plan_native_replay(warm, argv[12]);
+            warm_plan = ps2_backend::plan_native_replay(warm, arguments.session);
         }
-        const auto profile = std::filesystem::path(argv[8]) == "auto" ?
-            (replay.p40 ? 5u : 0u) : parse_number(argv[8], e_numeric_limit::profile);
+        const auto profile = std::filesystem::path(arguments.profile) == "auto" ?
+            (replay.p40 ? 5u : 0u) : parse_number(arguments.profile, e_numeric_limit::profile);
         if (replay.p40 && profile != 5)
         {
             throw std::runtime_error("native P40 requires SDK profile 5");
         }
-        const auto workers = parse_number(argv[9], e_numeric_limit::workers);
-        const auto requested_budget = parse_number(argv[14], e_numeric_limit::miss_budget);
+        const auto workers = parse_number(arguments.workers, e_numeric_limit::workers);
+        const auto requested_budget = parse_number(arguments.miss_budget, e_numeric_limit::miss_budget);
         if (plan.matched)
         {
             // Both profiles are fixed by the paired experiment,
             // regardless of the saved single-session pad settings.
             replay.session.runtime["pad_profile"] = "Neutral";
-            plan = ps2_backend::plan_native_replay(replay, argv[12]);
+            plan = ps2_backend::plan_native_replay(replay, arguments.session);
         }
         const auto& patch = plan.patch;
         if (!plan.orc_bridge.empty() && requested_budget == 0)
@@ -88,7 +125,7 @@ namespace ps2_backend::native_cli_detail
         {
             throw std::runtime_error("native patched discovery requires Hybrid JIT without live or scheduled group control");
         }
-        const auto emitter = std::filesystem::canonical(argv[0]);
+        const auto emitter = std::filesystem::canonical(arguments.emitter);
         std::filesystem::path iop_lifter;
         std::string iop_lifter_hash;
         if (!plan.iop_build_out.empty())
@@ -101,12 +138,12 @@ namespace ps2_backend::native_cli_detail
             // The capture builder must come from the same selected
             // native host build as the EE recompiler.
             iop_lifter = std::filesystem::canonical(
-                std::filesystem::canonical(argv[4]).parent_path() / iop_name);
+                std::filesystem::canonical(arguments.recompiler).parent_path() / iop_name);
             iop_lifter_hash = ps2_backend::digest_regular_file(iop_lifter).sha256;
         }
         if (plan.recover)
         {
-            const auto dest = std::filesystem::absolute(argv[12]).lexically_normal();
+            const auto dest = std::filesystem::absolute(arguments.session).lexically_normal();
             if (!std::filesystem::is_directory(dest.parent_path()) ||
                 std::filesystem::canonical(dest.parent_path()) != dest.parent_path() ||
                 std::filesystem::exists(dest) ||
@@ -114,8 +151,8 @@ namespace ps2_backend::native_cli_detail
             {
                 throw std::runtime_error("recovery evidence directory must be fresh");
             }
-            const auto prepared = ps2_backend::prepare_disc_generation(argv[2], plan.disc, argv[4],
-                argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms,
+            const auto prepared = ps2_backend::prepare_disc_generation(arguments.workspace, plan.disc, arguments.recompiler,
+                arguments.source, arguments.tools, arguments.compiler, emitter, profile, workers, plan.timeout_ms,
                 stream_output, true, true);
             if (!std::filesystem::create_directory(dest))
             {
@@ -140,23 +177,23 @@ namespace ps2_backend::native_cli_detail
             }
             return std::cout ? 0 : 1;
         }
-        const auto runner = std::filesystem::absolute(argv[10]).lexically_normal();
-        const auto raw_hash = std::filesystem::path(argv[11]).u8string();
+        const auto runner = std::filesystem::absolute(arguments.runner).lexically_normal();
+        const auto raw_hash = std::filesystem::path(arguments.runner_hash).u8string();
         const std::string hash(reinterpret_cast<const char*>(raw_hash.data()), raw_hash.size());
         if (!ps2_backend::valid_sha256(hash) ||
             ps2_backend::digest_regular_file(runner).sha256 != hash)
         {
             throw std::runtime_error("native replay runner digest differs");
         }
-        auto prepared = ps2_backend::prepare_disc_generation(argv[2], plan.disc, argv[4],
-            argv[5], argv[6], argv[7], emitter, profile, workers, plan.timeout_ms, stream_output,
+        auto prepared = ps2_backend::prepare_disc_generation(arguments.workspace, plan.disc, arguments.recompiler,
+            arguments.source, arguments.tools, arguments.compiler, emitter, profile, workers, plan.timeout_ms, stream_output,
             plan.matched, false, false, false, !automatic && !plan.matched && !plan.quick_probe);
         const auto path = [&](const char* key)
         {
             const auto& value = ps2_backend::json_text(prepared.at(key));
             return ps2_backend::backend_detail::path_from_utf8(value);
         };
-        if (path("elf") != plan.elf || ps2_backend::plan_native_replay(replay, argv[12]) != plan)
+        if (path("elf") != plan.elf || ps2_backend::plan_native_replay(replay, arguments.session) != plan)
         {
             throw std::runtime_error("native replay settings or boot changed during preparation");
         }
@@ -172,7 +209,7 @@ namespace ps2_backend::native_cli_detail
             {
                 plan.automatic_pending = false;
             }
-            if (ps2_backend::plan_native_replay(replay, argv[12]) != plan)
+            if (ps2_backend::plan_native_replay(replay, arguments.session) != plan)
             {
                 throw std::runtime_error("Automatic mode plan changed during preparation");
             }
@@ -184,7 +221,7 @@ namespace ps2_backend::native_cli_detail
         }
         const auto budget = plan.matched ? 0u :
             plan.quick_probe ? std::min(requested_budget, plan.probe_miss_limit) : requested_budget;
-        const auto session_root = std::filesystem::absolute(argv[12]).lexically_normal();
+        const auto session_root = std::filesystem::absolute(arguments.session).lexically_normal();
         const auto metadata = path("metadata");
         const auto cache = path("cache");
         if (plan.matched)
@@ -202,8 +239,8 @@ namespace ps2_backend::native_cli_detail
                 {
                     std::cout << "Native backend: Known-cache CPU-only " << arm << " replay" << std::endl;
                 }
-                const auto result = ps2_backend::run_active_generation(plan.elf, metadata, argv[4],
-                    argv[5], argv[6], argv[7], emitter, cache, profile, runner, hash,
+                const auto result = ps2_backend::run_active_generation(plan.elf, metadata, arguments.recompiler,
+                    arguments.source, arguments.tools, arguments.compiler, emitter, cache, profile, runner, hash,
                     destination, plan.max_dispatches, plan.timeout_ms, 0, workers, false,
                     {}, false, {}, false, false, {}, false, {}, replay, stream_output, selection);
                 const auto code = ps2_backend::json_unsigned(result.at("exit_code"));
@@ -270,8 +307,8 @@ namespace ps2_backend::native_cli_detail
             {
                 std::cout << "Native backend: Quick probe pass " << pass << '/' << pass_limit << std::endl;
             }
-            result = ps2_backend::run_active_generation(plan.elf, metadata, argv[4],
-                argv[5], argv[6], argv[7], emitter, cache, profile, runner, hash,
+            result = ps2_backend::run_active_generation(plan.elf, metadata, arguments.recompiler,
+                arguments.source, arguments.tools, arguments.compiler, emitter, cache, profile, runner, hash,
                 destination, plan.max_dispatches, plan.timeout_ms, budget, workers, plan.quick_probe,
                 patch ? std::optional<ps2_backend::s_data_patch_selection>(patch->primary) : std::nullopt,
                 patch && patch->executable, patch ? patch->ram : std::nullopt,
@@ -361,7 +398,7 @@ namespace ps2_backend::native_cli_detail
                         std::cout << "Native backend: Building captured IOP modules after guest exit" << std::endl;
                     }
                     iop_bootstrap["build"] = ps2_backend::build_native_iop(capture_path,
-                        iop_lifter, argv[7], plan.iop_build_out, stream_output);
+                        iop_lifter, arguments.compiler, plan.iop_build_out, stream_output);
                     iop_bootstrap["status"] = "published";
                 }
                 catch (const std::exception& error)

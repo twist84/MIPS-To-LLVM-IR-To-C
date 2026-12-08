@@ -89,7 +89,28 @@ namespace ps2_backend::native_cli_detail
     int link_miss(t_cli_char** argv);
 
     int run_direct(const std::filesystem::path& command, int argc, t_cli_char** argv);
-    int run_disc_session(const std::filesystem::path& command, t_cli_char** argv);
+    // Borrow native argument storage for the duration of one synchronous session.
+    // No eager conversion, canonicalization or validation of direct arguments.
+    struct s_disc_session_arguments
+    {
+        const t_cli_char* emitter;
+        const t_cli_char* workspace;
+        const t_cli_char* disc;
+        const t_cli_char* recompiler;
+        const t_cli_char* source;
+        const t_cli_char* tools;
+        const t_cli_char* compiler;
+        const t_cli_char* profile;
+        const t_cli_char* workers;
+        const t_cli_char* runner;
+        const t_cli_char* runner_hash;
+        const t_cli_char* session;
+        const t_cli_char* settings;
+        const t_cli_char* miss_budget;
+    };
+
+    int run_disc_session(bool stream_output, const s_disc_session_arguments& arguments);
+    int run_disc_config(const std::filesystem::path& command, t_cli_char** argv);
     int run_active(const std::filesystem::path& command, int argc, t_cli_char** argv);
     int run_active_patch(const std::filesystem::path& command, int argc, t_cli_char** argv);
 }
