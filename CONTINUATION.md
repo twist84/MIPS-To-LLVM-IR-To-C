@@ -1,20 +1,23 @@
 # Continuation — EmotionEngine-Reference integration
 
 Read [AGENTS.md](AGENTS.md) and [ER roadmap](docs/emotion-engine-reference-integration.md).
-C1–C6 complete: parent #207 and R5900 #15 squash-merged. Parent main
-`bf452cab75bc5f739662b04eedc08df737a2cbe6`, R5900 `75d7273324a2873b2ab36db254e7d6e8130a24e5`,
-R3000A `b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c`.
-C7/C8 deferred by owner. Current branch feature/emotion-engine-reference-integration.
-ER0.1 optional installed-package contract and explicit [REFERENCE] gate,
-reference pin `0a19662eda9a8c9a55a13492f6d331290ee9f537`. No runtime or submodule changes,
-no licence selection or vendoring. Verify exact live HEAD and actual CI
-outcomes before advancing. ER1.1–ER1.3b evidence accepted on both platforms;
-REFERENCE 48098675321 verified Windows correction and 4/4 CTests per platform.
-ER1.3c VU1 lifter admission published at `01cb332006dff3b1610afec3d6f9289717155fa1`;
-ER1.4a scoped decoder regression gates prepared as its descendant.
-Verify current live HEAD and PR queue checkpoint before any publication;
-ER1.3c and ER1.4a require their own hosted results. Next ER2 ELF/relocation
-comparison after ER1 acceptance. No production or dependency pin changes.
+C1–C6 complete; C7/C8 deferred. Active parent PR #208, branch
+feature/emotion-engine-reference-integration, baseline main
+bf452cab75bc5f739662b04eedc08df737a2cbe6.
+R5900 PR #17 independently accepted and squash-merged at
+753c30508096dfe64552fef0816338d9b0e0cfe8; exact tested tree and Linux/Windows 16/16 fixtures
+in run 48110527654, standalone build passed. Parent candidate pins that
+revision; R3000A b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c and reference
+0a19662eda9a8c9a55a13492f6d331290ee9f537 unchanged.
+ER1 Linux reference gates passed at 0462f7db; Windows was blocked by
+the imported ELF loader CRT diagnostic. ER2.1a Linux 8 cases, four
+extended-symbol-stride observations. ER2.1b relocation inventory,
+Windows CRT correction and ER2.2 strict symbol parity/pin update
+require new integrated Linux/Windows and baseline results. Verify live
+HEAD, exact pins, PR checkpoint and actual executed jobs. Next ER2
+format/relocation coverage and disposition review. No licence selection,
+vendoring or proprietary fixtures.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

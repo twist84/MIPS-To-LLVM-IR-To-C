@@ -261,9 +261,9 @@ int main()
                 const bool loaded = actual.load_buffer(bytes.data(), bytes.size());
                 const bool mapped = expected.has_value() && loaded && check_segments(*expected, actual);
                 const bool symbols = mapped && check_symbols(*expected, actual);
-                // Extended symbol strides are valid reference inputs. Keep
-                // existing production differences visible, not a forced match.
-                const bool passed = mapped && (symbol_stride != 16u || symbols);
+                // The independently validated stride correction must
+                // preserve both standard and extended symbol inventories.
+                const bool passed = mapped && symbols;
                 ++cases;
                 failures += passed ? 0u : 1u;
                 extended_symbol_observations += mapped && symbol_stride == 20u && !symbols ? 1u : 0u;

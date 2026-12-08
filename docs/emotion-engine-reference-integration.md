@@ -341,3 +341,18 @@ Use _CRT_SECURE_NO_WARNINGS only for that source in the optional
 consumer directory; retain /W4 /WX and all existing compiler checks
 otherwise. No production source change or Windows execution claim.
 The correction and ER2.1b remain pending hosted validation.
+
+## ER2.2 — Independently accepted ELF symbol stride correction
+
+R5900 [PR #17](https://github.com/twist84/R5900-LLVM-IR/pull/17) at
+563e43f7056ceca0cb940d6390faf12a31e6df61 passed all three jobs in
+[48110527654](https://github.com/twist84/R5900-LLVM-IR/actions/runs/48110527654):
+production-only build and focused Linux/Windows CTests, each 16/16
+valid ELF symbol fixtures. Squash main 753c30508096dfe64552fef0816338d9b0e0cfe8 has the exact tested
+tree f58fd14e08e38c5f2b476c84e3f2887dc09802b0. Advance only R5900 to
+that commit and require every existing valid ELF mapping and symbol
+comparison to pass, including the four previously discrepant padded
+symbol-stride cases. Parent REFERENCE and baseline acceptance remain
+pending; no full ELF correctness or relocation application claim.
+The ordinary relocation inventory and MSVC CRT correction are included
+in the same parent batch. Reference and R3000A pins remain unchanged.
