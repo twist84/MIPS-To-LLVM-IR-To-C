@@ -233,3 +233,17 @@ Keep environment setup and object cache creation at the original call sites,
 including the original bridge digest and namespace checks. Remove only
 unused using declarations left after the preceding extractions. No change
 to runner arguments, environment, cache identity or output. BACKEND required.
+
+C1.9e–j collectively accepted at `859d367d135ac84444732b47e8a6fdc8e7f068ef`:
+[BACKEND 47944495519](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47944495519),
+15/15 actual jobs passed. No separate intermediate acceptance is claimed.
+
+## C1.9k — Separate authenticated patch-session preparation
+
+Move patch plan writing, stage lookup/linking, opening generation recheck,
+full-pair ownership validation and combined RAM authentication to a private
+native_session_patch translation unit. Return the existing stage state in a
+typed aggregate without copying its raw lift inventory. Keep generation locks,
+request ownership and the combined-RAM validator's later call sites in the
+supervisor. Preserve all admission gates, argument order, cache identities,
+receipt fields and failure messages. BACKEND validation required.

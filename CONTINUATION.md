@@ -37,8 +37,11 @@ C1.9h separates discovery protocol and authenticated state into native_session_d
 C1.9i separates finalisation into native_session_finalisation.cpp and completes
 its private discovery record validator declaration.
 C1.9j separates process request construction and ORC object cache setup/validation.
-C1.9e–j are a combined implementation batch awaiting fresh BACKEND CI.
-Next: validate that batch, then finish activation and review C1/C2 priorities.
+C1.9e–j collectively accepted at 859d367d135ac84444732b47e8a6fdc8e7f068ef:
+[BACKEND 47944495519](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/47944495519),
+15/15 actual jobs passed; no separate intermediate acceptance claimed.
+C1.9k separates authenticated patch-session preparation and combined RAM validation.
+Next: validate C1.9k, separate live control setup, review C1/C2 priorities.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.
