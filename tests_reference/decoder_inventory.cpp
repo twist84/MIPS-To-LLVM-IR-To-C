@@ -2,6 +2,7 @@
 #include "ee_decoder.h"
 #include "decoder_identity.h"
 #include "decoder_selector.h"
+#include "decoder_alias.h"
 
 #include <array>
 #include <cstdint>
@@ -163,6 +164,11 @@ int main(int argc, char** argv)
         std::cerr << "Production selector fixture failed\n";
         return 1;
     }
+    if (!decoder_alias::check_aliases())
+    {
+        std::cerr << "Decoder alias fixture failed\n";
+        return 1;
+    }
     report << "word_hex\tpc_hex\treference_identity\treference_name\treference_status\tproduction_mnemonic\tproduction_status\tfields_equal\ttargets_equal\tproduction_grouped_name\tname_observation\tproduction_selector_mask_hex\tproduction_selector_value_hex\tselector_observation\tsupport_observation\n";
     std::size_t leaves = 0;
     const auto words = make_samples(leaves);
@@ -201,6 +207,11 @@ int main(int argc, char** argv)
             else if (mapped_name.empty() && expected_name == actual.mnemonic)
             {
                 name_observation = "display_name_agrees";
+            }
+            else if (decoder_alias::matches(expected_name,
+                         mapped_name.empty() ? std::string_view(actual.mnemonic) : mapped_name, word))
+            {
+                name_observation = "explicit_alias_agrees";
             }
             ++name_counts[name_observation];
             const auto selector = decoder_selector::production_selector(actual);

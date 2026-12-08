@@ -155,3 +155,28 @@ and independent observed-support-rule status; the existing production
 status remains separate. A coordinate match is not lowering or execution
 parity. Mask differences and missing selectors remain observations.
 No production code or pins changed; source reviewed, not executed.
+
+## ER1.2c — Hosted inventory disposition and explicit aliases
+
+At published 596020da, [REFERENCE 48094104509](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48094104509)
+passed both consumer tests on both platforms. The retained TSVs are
+byte-identical (4493054 bytes, SHA-256
+0855ff894aa972e3a5120d381e6880521d88a30dd2d494cefb2c72d5c70cfd76).
+Per platform: 387 leaves, 12273 unique words, 49092 comparisons,
+zero raw-field and scoped direct-target mismatches. Recognized/valid
+39100; recognized/unsupported 16 (four canonical TLBR/TLBWI/TLBWR/TLBP
+words, explicitly unsupported); outside observed support/unsupported
+2932 and /invalid 1132; unknown/invalid 5408 and /unsupported 504.
+No reference-unknown production-valid sample. Unknown/unsupported
+126 words are generic COP0/COP1 fallbacks, not established instructions.
+
+2960 unique unresolved name differences: 2373 generic COP2 macros
+(all recognized/valid), 483 COP1 scalar spelling differences,
+79 COP0 transfer forms (all outside observed support and unsupported),
+21 CVT.S.W spellings and four COP2 interlock suffixes.
+The 28 explicit encoding-scoped alias rows classify the COP1
+and interlock spelling differences without altering raw words or either
+status. Canonical actual/reference fixtures and negative mask checks
+are added. COP0 unsupported transfers remain contextual observations;
+generic macro names require ER1.2b coordinates, not inferred mnemonics.
+No new candidate execution or production change claimed.
