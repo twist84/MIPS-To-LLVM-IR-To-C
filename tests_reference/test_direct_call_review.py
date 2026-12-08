@@ -197,6 +197,62 @@ def run_pointer_membership(tool):
     print('pointer_membership_cases=9 partition_cells=192 exclusion_controls=4 failures=0')
 
 
+def run_production_membership(tool):
+    with tempfile.TemporaryDirectory(prefix='ee-production-membership-') as directory:
+        root = Path(directory)
+        elf, cache, inventory = root / 'synthetic.elf', root / 'cache.bin', root / 'inventory.tsv'
+        command = [tool, str(elf), str(cache), str(inventory), '--production-membership']
+        names = ('none', 'word', 'addiu', 'word_addiu', 'ori', 'word_ori', 'addiu_ori', 'word_addiu_ori')
+        for mask, name in enumerate(names):
+            image = bytearray(0x200)
+            image[:16] = b'\x7fELF\x01\x01\x01' + bytes(9)
+            struct.pack_into('<HHIIIIIHHHHHH', image, 16, 2, 8, 1, CALLER, 52, 0, 0,
+                             52, 32, 1, 0, 0, 0)
+            struct.pack_into('<IIIIIIII', image, 52, 1, 0x100, BASE, BASE, 0x100, 0x100, 5, 16)
+            for offset, word in ((0x108, 0x03e00008), (0x140, 0x24020007), (0x144, 0x03e00008),
+                                 (0x180, TARGET if mask & 1 else 0), (0x188, 0x3c040010),
+                                 (0x18c, 0x24840040 if mask & 2 else 0),
+                                 (0x190, 0x34840040 if mask & 4 else 0)):
+                struct.pack_into('<I', image, offset, word)
+            elf.write_bytes(image)
+            fingerprint = 14695981039346656037
+            for byte in image:
+                fingerprint = ((fingerprint ^ byte) * 1099511628211) & 0xffffffffffffffff
+            for decoded in (False, True):
+                for taken in (False, True):
+                    label = 'address_taken_heuristic' if taken else 'direct_call'
+                    inventory.write_bytes((f'EEIDXC02\t{fingerprint:016x}\n'
+                                           f'0x{CALLER:08x}\telf_entry\n'
+                                           f'0x{TARGET:08x}\t{label}\n').encode('ascii'))
+                    instructions = [(TARGET, 0x24020007)] if decoded else []
+                    cache.write_bytes(snapshot(fingerprint, instructions, (CALLER, TARGET)))
+                    group = ('address_taken_' if taken else 'other_') + name
+                    expected = {'targets': 1, group + '_total': 1,
+                                group + ('_decoded' if decoded else '_absent'): 1}
+                    actual = review.read_production_counts(subprocess.run(
+                        command, capture_output=True, check=True).stdout)
+                    if actual != expected:
+                        raise ValueError(f'Production residual mismatch: {actual}; expected {expected}')
+        mock = root / 'audit.py'
+        mock.write_text("print('{\"source\":\"EEIDXC02\",\"entry_sources\":{\"0x00100008\":[\"elf_entry\"],"
+                        "\"0x00100040\":[\"address_taken_heuristic\"]}}')\n", encoding='utf-8')
+        if review.review(elf, cache, [sys.executable, str(mock)], [tool],
+                         production_membership=True) != expected:
+            raise ValueError('Production membership adapter mismatch')
+        cache.write_bytes(cache.read_bytes()[:-1])
+        refused = subprocess.run(command, capture_output=True, check=False)
+        if refused.returncode == 0 or refused.stdout:
+            raise ValueError('Truncated production membership prefix accepted')
+    for invalid in (b'targets=1\n', b'targets=0\nprivate_address=1\n',
+                    b'targets=1\naddress_taken_word_total=1\n', b'targets=0\ntargets=0\n'):
+        try:
+            review.read_production_counts(invalid)
+        except ValueError:
+            continue
+        raise ValueError('Invalid production residual aggregate accepted')
+    print('production_residual_cases=38 failures=0')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reviewer', required=True)
@@ -204,3 +260,4 @@ if __name__ == '__main__':
     run(args.reviewer)
     run_membership(args.reviewer)
     run_pointer_membership(args.reviewer)
+    run_production_membership(args.reviewer)

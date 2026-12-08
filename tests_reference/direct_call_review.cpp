@@ -1,5 +1,6 @@
 #include "discovery_reconciliation.h"
 #include "pointer_residual_membership_test.h"
+#include "production_residual_review.h"
 #include <limits>
 #include <string>
 
@@ -71,7 +72,8 @@ int main(int argc, char** argv)
     }
     const bool membership = argc == 5 && std::string_view(argv[4]) == "--residual-membership";
     const bool pointer_membership = argc == 5 && std::string_view(argv[4]) == "--pointer-membership";
-    if (argc != 4 && !membership && !pointer_membership)
+    const bool production_membership = argc == 5 && std::string_view(argv[4]) == "--production-membership";
+    if (argc != 4 && !membership && !pointer_membership && !production_membership)
     {
         return 1;
     }
@@ -103,6 +105,28 @@ int main(int argc, char** argv)
     if (!audit)
     {
         return 1;
+    }
+    if (production_membership)
+    {
+        std::set<std::uint32_t> address_taken;
+        for (const auto& [pc, sources] : *inventory)
+        {
+            if (sources[3])
+            {
+                address_taken.insert(pc);
+            }
+        }
+        const auto counts = production_residual::review(*file, *audit, snapshot->entries,
+            address_taken, snapshot->instructions);
+        if (!counts)
+        {
+            return 1;
+        }
+        for (const auto& [key, value] : *counts)
+        {
+            std::cout << key << '=' << value << '\n';
+        }
+        return 0;
     }
     if (pointer_membership)
     {

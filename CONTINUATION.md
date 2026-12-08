@@ -109,8 +109,16 @@ ER3.5c.4 cache layout resolved by exact pinned source: m_source_value
 is uint64_t; each site occupies 32 not 28 bytes. 6734*4 = 26936;
 7138856+26936=7165792 exactly matches observed size. Both relevant
 R5900 source blobs match the downloaded production artifact. No format
-or pin changes. Next ER3.5c.3 production-only residuals, ER3.6
-cross-build evidence and acceptance, then ER4.
+or pin changes. ER3.5c.3 local review of four actual cold snapshots:
+123 production-only entries (31/31/31/30), all decoded, all address-taken
+with LUI/ADDIU witness only; no raw aligned word or ORI witness. Full
+production audit, exact inventory equality and stable ELF/cache hashes;
+six pinned production and 13 reference header blobs verified locally.
+Exact new source-witness header compiled GCC 14.2 C++23 warnings-as-errors;
+32 synthetic combinations passed. Integrated --production-membership
+CLI/wrapper and 38 contract observations require hosted validation.
+No source-intent or ownership inference. Next ER3.6 cross-build
+evidence and acceptance, then ER4.
 No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.

@@ -1161,3 +1161,49 @@ for this revision remain outstanding. No production changes, no
 private inventories/addresses published. Next ER3.5c.3 production-only
 evidence review and ER3.6 cross-build disposition; do not promote
 any entry automatically.
+
+## ER3.5c.3 — Production-only source witness disposition
+
+Four private cold production snapshots regenerated using the previously
+qualified production recompiler artifact, limiting IR emission only.
+Rebuilt production audit from the same five translation units, with
+all six relevant R5900 source blobs (including ee_recomp.cpp) matching
+the exact pin. All 13 transitive reference header blobs also match
+the pinned reference. Production entry counts reproduce 15601/15581/
+15554/15552. Independently compare exact entry-set membership, image
+fingerprint and unchanged ELF/cache SHA256 after full production audit.
+
+The production address-taken admission scans aligned file-backed
+PT_LOAD words and LUI/ADDIU or LUI/ORI pairs within 64 bytes. Its
+separate function-start and linear return predicate is already applied
+by the full audit, and is deliberately not reimplemented. Observe
+only seed witnesses for entries absent from all reference dispositions,
+partitioning exact three-bit presence masks, address-taken provenance
+and decoded membership. Reuse the audit-first reviewer with
+--production-membership. The bounded segment scan refuses excessive
+work instead of silently discarding observations.
+
+| Build | Production-only | Address-taken with ADDIU witness only | Decoded |
+| --- | ---: | ---: | ---: |
+| USA retail | 31 | 31 | 31 |
+| Europe retail | 31 | 31 | 31 |
+| Europe beta | 31 | 31 | 31 |
+| Japan retail | 30 | 30 | 30 |
+| Total | 123 | 123 | 123 |
+
+No raw aligned pointer or ORI witness matched any of these entries.
+All 123 are independently present in the production decoded map.
+This supplies an explanation for the difference in seed mechanisms;
+it does not establish that the observed source pair is executable,
+that its materialization is semantically valid or that an independent
+function boundary is justified. No discovery policy or ownership changes.
+All observations are per-image, not unique cross-build functions.
+
+Exact new header compiled locally GCC 14.2 C++23 -O2 -Wall -Wextra
+-Wpedantic -Werror and executed in a standalone harness against actual
+retail snapshots. All 32 synthetic combinations of witness mask,
+decoded membership and provenance passed using sectionless ELF
+fixtures. This is header-level validation, not integrated CLI
+or wrapper execution. Added 38 integrated contract observations
+(32 partitions, adapter, truncated prefix, four parser refusals);
+hosted execution pending. Next ER3.6 cross-build disposition.

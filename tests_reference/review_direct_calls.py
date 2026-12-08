@@ -77,8 +77,28 @@ def read_pointer_counts(data):
     return read_partition(data, POINTER_KEYS, POINTER_GROUPS, POINTER_FLOWS)
 
 
-def review(elf, cache, audit, reviewer, *, membership=False, pointer_membership=False):
-    if membership and pointer_membership:
+PRODUCTION_GROUPS = tuple(f'{provenance}_{source}'
+                          for provenance in ('address_taken', 'other')
+                          for source in ('none', 'word', 'addiu', 'word_addiu', 'ori',
+                                         'word_ori', 'addiu_ori', 'word_addiu_ori'))
+PRODUCTION_KEYS = ('targets',) + tuple(
+    f'{group}_{suffix}' for group in PRODUCTION_GROUPS for suffix in ('total', 'decoded', 'absent'))
+
+
+def read_production_counts(data):
+    counts = parse_counts(data, PRODUCTION_KEYS)
+    if counts['targets'] != sum(counts.get(f'{group}_total', 0) for group in PRODUCTION_GROUPS):
+        raise ValueError('Production residual total mismatch')
+    for group in PRODUCTION_GROUPS:
+        if counts.get(f'{group}_total', 0) != (counts.get(f'{group}_decoded', 0)
+                                               + counts.get(f'{group}_absent', 0)):
+            raise ValueError('Production residual partition mismatch')
+    return counts
+
+
+def review(elf, cache, audit, reviewer, *, membership=False, pointer_membership=False,
+           production_membership=False):
+    if sum((membership, pointer_membership, production_membership)) > 1:
         raise ValueError('Conflicting review modes')
     row = {'elf': elf, 'cache': cache}
     before = rd.identities(row)
@@ -104,6 +124,9 @@ def review(elf, cache, audit, reviewer, *, membership=False, pointer_membership=
         elif pointer_membership:
             arguments += ('--pointer-membership',)
             parser = read_pointer_counts
+        elif production_membership:
+            arguments += ('--production-membership',)
+            parser = read_production_counts
         counts = parser(rd.run_tool(reviewer, arguments, 'Residual review failed'))
     rd.require_unchanged(row, before)
     return counts
@@ -118,10 +141,12 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--residual-membership', action='store_true')
     modes.add_argument('--pointer-membership', action='store_true')
+    modes.add_argument('--production-membership', action='store_true')
     args = parser.parse_args()
     try:
         counts = review(args.elf, args.cache, [args.production_audit], [args.reviewer],
-                        membership=args.residual_membership, pointer_membership=args.pointer_membership)
+                        membership=args.residual_membership, pointer_membership=args.pointer_membership,
+                        production_membership=args.production_membership)
     except (OSError, ValueError, RecursionError):
         print('Residual review failed', file=sys.stderr)
         return 1
