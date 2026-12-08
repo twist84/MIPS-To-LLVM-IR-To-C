@@ -2439,3 +2439,26 @@ Native O0/O3 each require all 1888 cases, 1428 matching and 460
 explicit numerical differences. No new hardware evidence, no production
 or pin changes. Integrated execution pending. Next ER4.5b.2 MUL.S.
 
+
+## ER4.5b.2 — Asymmetric MUL.S candidate comparisons
+
+ER4.5b.2 MUL.S: six new native fixtures, 1134 total. Production
+helper e358f0cd33d9ef4df1000cb0e1c7b12497f5a4d7: exact extracted
+7088-byte IR checked against pinned source length and FNV-1a64
+077d527c10efff3a; small wrapper compiled Clang17 O0/O3. All 53
+directed ordered operand pairs agree between optimization levels,
+including cause bits. Source-derived integer mathematical projection
+47 matches, six exact one-ULP differences, all with matching causes;
+six unordered pairs exhibit production operand-order asymmetry
+(12 ordered observations). Four additional asymmetry discriminators
+selected by fixed-seed search, not a random accuracy sample.
+Both signs, zeros/subnormals, exponent-255 finite values,
+overflow/saturation and underflow tested. Exact per-row reference,
+production and cause expectations; reverse-pair inventory static
+assertion. Expected integrated counts 968 matches/120 exact differences,
+104 overflow and 104 underflow cases (subsets), 1088 callback refusals,
+six usability controls and 1088 native executions per level.
+No new hardware observations; local source projection is not execution
+of the independent reference, full guest modules not locally run.
+No production edits or dependency movement. Next ER4.5c DIV/SQRT/RSQRT.
+
