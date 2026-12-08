@@ -195,3 +195,13 @@ The Direct raw Native runner also uses the C++ supervisor; no Python
 wrapper is invoked. Tool help, preview, execution, presentation and
 embedding retain their native transport paths. Unsupported legacy
 requests refuse without an automatic fallback.
+
+## C4 structural decomposition
+
+The launcher entry point retains the existing frame/event loop. Private
+implementation files separate UI primitives, lifecycle, settings, patch
+selection, Direct commands, view rendering and output. The launcher
+continues to own the same process, viewport and live patch controller in
+the same member order. The C4.1–2 checkpoint requires hosted BACKEND and
+GPU launcher validation; interactive Windows visual qualification is
+separate. No new production dependencies or transport formats.

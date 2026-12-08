@@ -677,3 +677,24 @@ settings and process lifecycle responsibilities. Preserve embedding,
 input routing, settings persistence and native backend transport. Scope
 implementation and validation independently; do not start C4 acceptance
 until C3 is accepted.
+
+C3.8–13 collectively accepted at `2a57ef0740865fcfe15ace41c4c81609a19d0618`:
+[BACKEND 48035538248](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48035538248),
+15/15 actual jobs passed. C3 scoped complete.
+
+## C4.1–2 — Launcher responsibility separation
+
+Extract drawing, font lifetime, DPI rounding and hover helpers with the
+same shared state for normal frames and modal resize repaints. Separate
+47 launcher methods into lifecycle, settings, patch, Direct, view and
+output translation units. Retain one launcher owner, original member
+declaration order, and the template helper in the private class header.
+All 47 moved bodies matched apart from indentation. Main function body
+identical; main.cpp 2702 to 76 lines. No public interface, UI protocol,
+rendering behavior, process/viewport ownership or dependency change.
+
+Combined C4.1–2 requires BACKEND and GPU launcher validation. The GPU
+opt-in workflow builds the unified native host and tests production
+replay and launcher transport. Hosted acceptance does not qualify
+interactive Windows rendering, focus, resizing or input behavior.
+Next: process-completion handlers and narrower private interfaces.

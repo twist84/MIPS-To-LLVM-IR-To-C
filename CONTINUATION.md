@@ -131,10 +131,17 @@ C3.13 (a71a20f2): direct and configured disc replay share named borrowed
 native arguments; no reconstructed argv or recursive dispatch. Existing
 configured execution fixture extended with direct/configured profile,
 worker and budget refusal parity in both output modes.
-Final scoped C3 batch requires fresh BACKEND validation. On success record
-C3 complete and begin C4: inspect launcher source and runtime/session
-ownership, identify cohesive process, settings and presentation
-responsibilities, preserve public launcher protocols and UI behaviour.
+C3.8–13 collectively accepted at `2a57ef0740865fcfe15ace41c4c81609a19d0618`:
+[BACKEND 48035538248](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48035538248),
+15/15 actual jobs passed. C3 is complete within scope.
+C4.1 (a1b295d3): extract launcher drawing, fonts, DPI and hover helpers.
+C4.2 (fc0aebf1): separate 47 launcher methods into six translation units,
+keeping a single owner and member order; main body unchanged.
+Combined C4.1–2 requires BACKEND and GPU launcher validation. Next:
+separate process-completion handlers and narrow private interfaces;
+review settings, log and presentation ownership. Preserve modal repaint,
+process/viewport lifetimes and frontend protocols. Windows visual
+qualification remains separate from hosted build and transport tests.
 Keep CLI spelling, protocol, refusal distinctions and platform entry points. Distinct
 filesystem admission, transactional locks, streaming hash policies and public
 long signatures remain deliberately separate. No generic wrapper solely to
