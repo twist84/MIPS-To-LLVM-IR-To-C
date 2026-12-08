@@ -449,3 +449,28 @@ entry-discovery run or automatic reference ownership adoption. No retail
 inputs, production changes or pin changes. New eighth CTest, source
 reviewed/readback verified; compilation and execution pending. ER2
 acceptance remains a prerequisite for advancing the integrated scope.
+
+## ER2.4b/c — Hosted reference acceptance
+
+At a4f0af3f, REFERENCE 48115872228 actual Windows/Linux jobs
+147653205318 and 147653205400 passed 7/7 CTests per platform.
+48 ELF cases, 96 actual IRX loader cases and 14 reference-only ERX
+cases all passed with zero failures per platform. This accepts the
+selected format/arithmetic scope, not general ELF/Sony loader parity.
+Baseline and integration remain independent gates. ERX application,
+other Sony relocation conventions and broader format-policy differences
+remain outside the accepted production comparison scope.
+
+## ER3.1b — Syntactic entry patterns and explicit CFG boundaries
+
+Extend the independent discovery consumer with 12 synthetic cases:
+stack-frame immediate/deferred RA saves, ALU/non-stack-load leaves,
+and argument-setup tail stubs with two separate explicit destinations.
+Cross two linked address regions. Verify reference evidence source PC
+and word against the production loader and decoder, and exact first
+function instruction ownership including return/jump delay slots using
+fixture-declared seeds. This verifies candidate evidence and seeded
+CFGs, not production entry-finder parity, automatic seed adoption or
+runtime ABI proof. No production or pin changes, no retail inputs.
+Retain ER3.1a's eight seed/CFG cases; 20 discovery fixtures planned.
+New candidate compilation and execution pending.

@@ -27,6 +27,12 @@ relocation table comparisons. New batches require hosted validation. ER3.1a read
 comparison prepared independently, awaiting ER2 acceptance.
 Re-read current HEAD, queue checkpoint, CI logs before publication.
 
+ER2.4b/c REFERENCE 48115872228 passed 7/7 per platform at a4f0af3f,
+48 ELF and 110 Sony cases each, zero failures. ER3.1a/b unpublished:
+explicit seed/CFG comparisons and syntactic pattern/CFG fixtures.
+No automatic discovery or ownership changes. Recheck CI and exact queue
+before publishing.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

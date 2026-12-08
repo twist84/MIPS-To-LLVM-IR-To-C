@@ -1,4 +1,5 @@
 #include <ee_reference/discovery.hpp>
+#include <ee_reference/entry_patterns.hpp>
 #include "ee_decoder.h"
 #include "elf_loader.h"
 #include "function_analyzer.h"
@@ -218,6 +219,165 @@ bool compare(std::uint32_t base, std::uint16_t section_stride, std::uint32_t sym
     }
     return true;
 }
+enum class e_pattern
+{
+    frame,
+    leaf,
+    tail
+};
+
+bool compare_pattern(std::uint32_t base, e_pattern pattern, bool alternative)
+{
+    auto bytes = make_image(base, 40u, 16u);
+    for (std::uint32_t offset = 0u; offset < code_size; offset += 4u)
+    {
+        put(bytes, code_offset + offset, 0u);
+    }
+
+    // Keep each shape independent. Stop the code section at the final
+    // delay slot (or at the tail stub's two explicitly seeded destinations).
+    std::uint32_t extent = 0u;
+    std::uint32_t evidence_offset = 0u;
+    std::uint32_t owned_words = 0u;
+    auto kind = reference::e_entry_evidence::stack_frame;
+    std::vector<std::uint32_t> seeds{base};
+    if (pattern == e_pattern::frame)
+    {
+        // 32-byte frame, immediate or deferred RA save, restore and return.
+        put(bytes, code_offset, 0x27bdffe0u);
+        if (alternative)
+        {
+            put(bytes, code_offset + 4u, 0xffb00000u);
+            put(bytes, code_offset + 8u, 0xffbf0010u);
+            put(bytes, code_offset + 12u, 0xdfb00000u);
+            put(bytes, code_offset + 16u, 0xdfbf0010u);
+            put(bytes, code_offset + 20u, 0x03e00008u);
+            put(bytes, code_offset + 24u, 0x27bd0020u);
+            evidence_offset = 8u;
+            owned_words = 7u;
+        }
+        else
+        {
+            put(bytes, code_offset + 4u, 0xffbf0010u);
+            put(bytes, code_offset + 8u, 0xdfbf0010u);
+            put(bytes, code_offset + 12u, 0x03e00008u);
+            put(bytes, code_offset + 16u, 0x27bd0020u);
+            evidence_offset = 4u;
+            owned_words = 5u;
+        }
+        extent = owned_words * 4u;
+    }
+    else if (pattern == e_pattern::leaf)
+    {
+        kind = reference::e_entry_evidence::leaf_return;
+        // Volatile ALU or a non-stack load; the return delay contributes
+        // an ordinary result-register write.
+        put(bytes, code_offset, alternative ? 0x8c820000u : 0x24820001u);
+        put(bytes, code_offset + 4u, 0x03e00008u);
+        put(bytes, code_offset + 8u, 0x24420001u);
+        evidence_offset = 4u;
+        owned_words = 3u;
+        extent = 12u;
+    }
+    else
+    {
+        kind = reference::e_entry_evidence::tail_stub;
+        const std::uint32_t argument = base + 0x20u;
+        const std::uint32_t target = base + (alternative ? 0x40u : 0x30u);
+        put(bytes, code_offset, 0x3c040010u);
+        put(bytes, code_offset + 4u, 0x3c050000u | ((argument + 0x8000u) >> 16u));
+        put(bytes, code_offset + 8u, 0x24840000u);
+        put(bytes, code_offset + 12u, 0x24a50000u | (argument & 0xffffu));
+        put(bytes, code_offset + 16u, 0x24060001u);
+        put(bytes, code_offset + 20u, 0x08000000u | ((target >> 2u) & 0x03ffffffu));
+        put(bytes, code_offset + 24u, 0x24070002u);
+        put(bytes, code_offset + 0x20u, 0x03e00008u);
+        put(bytes, code_offset + (target - base), 0x03e00008u);
+        seeds.push_back(argument);
+        seeds.push_back(target);
+        evidence_offset = 20u;
+        owned_words = 7u;
+        extent = target - base + 8u;
+    }
+
+    put(bytes, 68u, extent);
+    put(bytes, 72u, extent);
+    put(bytes, sections_offset + 40u + 20u, extent);
+    // Remove the original fixture's unrelated symbol table; this test is
+    // solely about syntactic pattern evidence and explicit-seed ownership.
+    put(bytes, 48u, 2u, 2u);
+    const auto file = ee_reference::elf::c_file::open(bytes);
+    ee::elf_loader loader;
+    if (!file || !loader.load_buffer(bytes.data(), bytes.size()))
+    {
+        return false;
+    }
+    const auto patterns = reference::discover_entry_patterns(*file);
+    if (!patterns || patterns->words_examined != extent / 4u ||
+        patterns->rejected_entries != 0u)
+    {
+        return false;
+    }
+    std::size_t matched = 0u;
+    for (const auto& entry : patterns->entries)
+    {
+        if (entry.address == base && entry.evidence == kind)
+        {
+            std::uint32_t word = 0u;
+            if (entry.source_pc != base + evidence_offset ||
+                !entry.source_word ||
+                !loader.read32_at(base + evidence_offset, &word) ||
+                word != *entry.source_word)
+            {
+                return false;
+            }
+            const auto ins = ee::decode(base + evidence_offset, word);
+            if (ins.valid != ee::e_ee_valid::VALID ||
+                (pattern == e_pattern::leaf && ins.flow != ee::e_ee_flow::FLOW_RETURN) ||
+                (pattern == e_pattern::tail && ins.flow != ee::e_ee_flow::FLOW_JUMP))
+            {
+                return false;
+            }
+            ++matched;
+        }
+    }
+    if (matched != 1u)
+    {
+        return false;
+    }
+
+    std::map<std::uint32_t, ee::s_ee_instruction> decoded;
+    for (std::uint32_t offset = 0u; offset < extent; offset += 4u)
+    {
+        std::uint32_t word = 0u;
+        if (!loader.read32_at(base + offset, &word))
+        {
+            return false;
+        }
+        decoded.emplace(base + offset, ee::decode(base + offset, word));
+    }
+    ee::function_analyzer analyzer;
+    const auto functions = analyzer.analyze(decoded, seeds, seeds);
+    if (functions.size() != seeds.size() || functions.front().entry_pc != base)
+    {
+        return false;
+    }
+    // Fixture-declared seeds, never automatic adoption of pattern hints.
+    std::set<std::uint32_t> actual;
+    std::set<std::uint32_t> expected;
+    for (const auto& block : functions.front().blocks)
+    {
+        for (const auto pc : block.insn_indices)
+        {
+            actual.insert(static_cast<std::uint32_t>(pc));
+        }
+    }
+    for (std::uint32_t index = 0u; index < owned_words; ++index)
+    {
+        expected.insert(base + index * 4u);
+    }
+    return actual == expected;
+}
 }
 
 int main()
@@ -238,6 +398,23 @@ int main()
             }
         }
     }
-    std::cout << "Discovery seed/CFG cases=" << cases << " failures=" << failures << '\n';
+    std::size_t pattern_cases = 0u;
+    for (const auto base : {0x00100000u, 0x80100000u})
+    {
+        for (const auto pattern : {e_pattern::frame, e_pattern::leaf, e_pattern::tail})
+        {
+            for (const bool alternative : {false, true})
+            {
+                const bool passed = compare_pattern(base, pattern, alternative);
+                ++pattern_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "Discovery pattern=" << static_cast<unsigned>(pattern)
+                          << " base=" << base << " alternative=" << alternative
+                          << " passed=" << passed << '\n';
+            }
+        }
+    }
+    std::cout << "Discovery seed/CFG cases=" << cases << " pattern/CFG cases="
+              << pattern_cases << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }
