@@ -136,6 +136,43 @@ def main():
         (source / "include/ee/guest.h").write_bytes(b"changed guest")
         invoke("verify-translation", args, False)
         (source / "include/ee/guest.h").write_bytes(b"guest\nline\n")
+        # A new translation unit under src/llvm is a guest lowering input,
+        # even if it only relocates unchanged implementation text.
+        lowering = source / "src/llvm/module_builder_optimize.cpp"
+        lowering.parent.mkdir(parents=True, exist_ok=True)
+        lowering.write_bytes(b"extracted optimiser\n")
+        added_host, added_guest = maps()
+        key = "src/llvm/module_builder_optimize.cpp"
+        assert added_host == host
+        assert set(added_guest) == set(guest) | {key}
+        assert all(added_guest[name] == value for name, value in guest.items())
+        invoke("verify-translation", args, False)
+        # Authenticate the new source inventory, then refuse changed or
+        # missing contents even though the existing IR bytes are unchanged.
+        try:
+            reference.shared_ir.publish(metadata, added_guest, hashes)
+        except ValueError as error:
+            assert "may only extend a verified function map" in str(error)
+        else:
+            raise AssertionError("existing receipt accepted a changed source inventory")
+        assert state.read_bytes() == before[state]
+        # A fresh synthetic generation requires a new receipt. Do not
+        # migrate or replace an existing generation across source identities.
+        state.unlink()
+        write(cache, dict(snapshot, ir_sources=added_guest))
+        reference.shared_ir.publish(metadata, added_guest, hashes)
+        assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
+        lowering.write_bytes(b"changed optimiser\n")
+        changed_host, changed_guest = maps()
+        assert changed_host == host
+        assert set(changed_guest) == set(added_guest)
+        assert {name for name in added_guest if added_guest[name] != changed_guest[name]} == {key}
+        invoke("verify-translation", args, False)
+        lowering.unlink()
+        assert maps() == (host, guest)
+        invoke("verify-translation", args, False)
+        cache.write_bytes(before[cache])
+        state.write_bytes(before[state])
         invoke("verify-translation", [*args[:-1], "5"], False)
         assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
         assert all(path.read_bytes() == raw for path, raw in before.items())

@@ -425,3 +425,34 @@ extraction, after full provenance/build dependency audit, on a separate
 R5900 branch/PR. Then review runner report extraction independently.
 Use appropriate baseline and C23 tests plus host evidence as applicable;
 do not assume all gated suites execute merely because a workflow exists.
+
+### C6.1a — Guest lowering source provenance guard (parent preparation)
+
+Native provenance.cpp fingerprint_tree and legacy run_game.py
+ir_generation_inputs both recursively inventory .h/.hpp/.cpp files
+under src/llvm, src/architecture, src/lift and src/elf, in addition to
+their existing explicit inputs. Adding an optimiser translation unit
+under src/llvm therefore changes the guest source inventory without
+requiring a production fingerprint algorithm change. The host map
+includes the compiler binary identity; source-only synthetic scans
+with an unchanged compiler fixture should leave that map unchanged.
+Strict source-map equality and existing legacy hash normalization
+must remain intact. No migration exemption for a semantic-neutral
+source extraction. Rebuild/re-authenticate against the changed source
+inventory before using cached guest IR. Windows foundation receipts
+authenticate revision and complete built-file hashes, not individual
+source files; preserve the existing target outputs.
+
+Extend ps2_backend/tests/test_provenance.py: use the existing native/
+Python source-map differential to verify adding, modifying and
+removing a proposed src/llvm/module_builder_optimize.cpp. Exercise
+the existing cache verifier before and after publishing a fresh synthetic
+matching source receipt. Explicitly assert that the old receipt cannot
+be replaced across source identities; only remove it in the disposable
+fixture before creating a fresh receipt. Include rejection with unchanged IR bytes
+when the source map changes. Restore the original cache and receipt
+and retain every original assertion. No production code or build
+manifest change; existing BACKEND fixture target already runs the
+test. Fresh BACKEND validation required; no test execution claimed
+for this unpublished candidate. No CPU source/branch/gitlink changes
+until final C5 acceptance.
