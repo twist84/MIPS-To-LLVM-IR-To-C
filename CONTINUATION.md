@@ -278,6 +278,19 @@ Next ER4.4a.2 Count/Compare clock advance, specialized transfer scope,
 TLB and exception transitions; preserve Context/Config discrepancy
 records until correction explicitly reviewed.
 
+ER4.4a.2 actual scheduler-backed Count/Compare API: 1280 reference
+advance/acknowledgement sequences pass, both unavailable and monotonic
+guards pass. Legacy ee_timer_tick: 888/896 matches; eight early-IP7
+differences at initial Count==Compare, clear IP7, elapsed UINT32_MAX.
+Local strict GCC14.2 isolated callback-only and retained native O0/O3
+COP0 harnesses passed exact counts and previous 3360 transfer cases;
+real scheduler/exceptions source and two headers verified at pin,
+reference register-effects header verified. Runtime API tests repeated
+in three configurations, not newly emitted IR. No new module, no
+production or pin changes. Integrated qualification pending. Next
+ER4.4a.3 specialized COP0 transfer classification and runtime effects;
+retain Context/Config and legacy timer discrepancy dispositions.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

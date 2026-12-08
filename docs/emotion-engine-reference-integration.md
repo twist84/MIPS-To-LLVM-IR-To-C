@@ -1886,3 +1886,50 @@ Next ER4.4a.2 Count/Compare clock advance, then specialized transfer
 scope and TLB/exception projections. Context/Config register-effect
 corrections require explicit disposition and production change review;
 keep these known discrepancies visible.
+
+
+## ER4.4a.2 — Count/Compare clock advance and IP7 acknowledgement
+
+Compare the real production ee_cop0_clock_sync and ee_cop0_clock_write
+with the pinned project_cop0_count_advance API. Install the scheduler's
+explicit validated-source interface solely to publish synthetic clock
+timestamps; this is not a claim that the production instruction timing
+producer is validated. Test eight starting Count values, eight modular
+Compare distances, ten elapsed intervals (zero through two full wraps),
+and both initial IP7 states: 1280 sequences. Each sequence checks initial
+synchronization, same-timestamp idempotence, Compare write clearing IP7,
+one additional cycle reaching Compare, and Count write preserving IP7.
+Check the selected and unrelated COP0/GPR/HI/LO/SA state, PC/exit and
+scheduler-backed clock storage and cursors. Unavailable clock and
+monotonic timestamp rejection controls also pass.
+
+Compare the legacy ee_timer_tick API separately for the 896 sequences
+with representable 32-bit elapsed counts. 888 match; eight differences
+occur precisely when initial Count == Compare, IP7 clear, elapsed
+UINT32_MAX. The legacy shortcut raises IP7 one cycle early, unlike
+the scheduler-backed implementation and the reference full-wrap rule.
+Retain explicit discrepancy disposition for the exact production pin;
+this is not a hardware measurement or a qualification of interrupt
+delivery, instruction/clock coincidence, or compatibility-budget timing.
+No call sites to ee_timer_tick were found in the local pinned production
+src tree other than its definition; no whole-repository dead-code claim.
+
+Local GCC14.2 C++23 strict isolated harness linked real production
+ee_exceptions and newly compiled ee_cycle_scheduler translation unit,
+with previous production objects and retained 42 COP0 native objects.
+All callback-only, native O0 and O3 harness runs passed the exact
+1280/888/8 clock disposition counts, both guards and previous 3360
+COP0 transfer cases. Clock checks are runtime API tests repeated in
+the three harness configurations, not new native clock instructions
+or independent input sets. Verified local hashes of ee_exceptions.cpp
+4de513e3abfaf765987b266608f043dc6042980f, ee_cycle_scheduler.cpp
+dbaa337aa6aa28fd7616aa0bc111e89cdec0592e, ee_runtime.h
+2aeabb8837a4f5d232a6b38a4389c0ba6e2170d7, ee_cycle_scheduler.h
+c019f48316c2b280f0916af6037084e441b522a8 at the R5900 pin; local
+cop0_register_effects.hpp e962625af53e3653a93547b7d851cfedb8c0012a
+matches the reference pin. Other transitive headers not independently
+reverified. Existing 917 native modules and build manifest unchanged;
+full integrated CMake candidate regression remains pending. No
+production or dependency edits. Next ER4.4a.3 specialized COP0
+debug/performance transfer classification and supported runtime effects.
+Context/Config and legacy timer differences remain explicitly open.

@@ -118,11 +118,12 @@ bool compare_case(ee::ee_memory& memory, std::uint32_t selector,
 #include "packed_bank_execution_test.h"
 #include "packed_div_execution_test.h"
 #include "cop0_execution_test.h"
+#include "cop0_clock_test.h"
 
 int main()
 {
     ee::ee_memory memory(0x2000u);
-    if (!compare_scalar_scope(memory) || !compare_hilo(memory) || !compare_hilo_accumulate(memory) || !compare_packed(memory) || !compare_packed_word(memory) || !compare_packed_half(memory) || !compare_packed_bank(memory) || !compare_packed_div(memory) || !compare_cop0(memory))
+    if (!compare_scalar_scope(memory) || !compare_hilo(memory) || !compare_hilo_accumulate(memory) || !compare_packed(memory) || !compare_packed_word(memory) || !compare_packed_half(memory) || !compare_packed_bank(memory) || !compare_packed_div(memory) || !compare_cop0(memory) || !compare_cop0_clock())
     {
         return 1;
     }
