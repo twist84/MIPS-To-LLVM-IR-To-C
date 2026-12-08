@@ -1,3 +1,4 @@
+#include "backend_digest_detail.h"
 #include "backend_json_detail.h"
 #include "native_activation_detail.h"
 #include "ps2_backend/file_lock.h"
@@ -96,10 +97,8 @@ namespace ps2_backend
         require(miss.at("merged_metadata_sha256") == merged_hash, "merged metadata digest differs");
         const auto merged = read_manifest(merged_path);
         const auto canonical = canonical_json(merged);
-        c_sha256 map_hash;
-        map_hash.update(std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t*>(canonical.data()), canonical.size()));
-        require(miss.at("merged_map_sha256") == map_hash.finish(), "merged map digest differs");
+        require(miss.at("merged_map_sha256") == backend_detail::sha256_text(canonical),
+            "merged map digest differs");
         const auto original = read_manifest(previous == nullptr ? metadata : previous->ir.metadata);
         const auto& old_functions = json_array(original.at("functions"));
         const auto& new_functions = json_array(merged.at("functions"));

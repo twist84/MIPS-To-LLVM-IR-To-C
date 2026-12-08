@@ -1,3 +1,4 @@
+#include "backend_digest_detail.h"
 #include "native_activation_detail.h"
 #include "native_patch_detail.h"
 #include "ps2_backend/native_emit.h"
@@ -37,9 +38,7 @@ namespace ps2_backend::native_patch_detail
 
     std::string hash_bytes(std::span<const std::uint8_t> bytes)
     {
-        c_sha256 hash;
-        hash.update(bytes);
-        return hash.finish();
+        return backend_detail::sha256_bytes(bytes);
     }
 
     std::string hex_word(std::uint32_t value)
