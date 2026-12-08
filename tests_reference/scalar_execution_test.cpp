@@ -126,11 +126,12 @@ bool compare_case(ee::ee_memory& memory, std::uint32_t selector,
 #include "cop0_exception_test.h"
 #include "cop0_fault_test.h"
 #include "cop0_level2_test.h"
+#include "cop0_control_test.h"
 
 int main()
 {
     ee::ee_memory memory(0x2000u);
-    if (!compare_scalar_scope(memory) || !compare_hilo(memory) || !compare_hilo_accumulate(memory) || !compare_packed(memory) || !compare_packed_word(memory) || !compare_packed_half(memory) || !compare_packed_bank(memory) || !compare_packed_div(memory) || !compare_cop0(memory) || !compare_cop0_clock() || !compare_cop0_special(memory) || !compare_cop0_tlb_fields() || !compare_cop0_tlb_probe() || !compare_cop0_tlb_lookup() || !compare_cop0_exceptions(memory) || !compare_cop0_faults() || !compare_cop0_level2())
+    if (!compare_scalar_scope(memory) || !compare_hilo(memory) || !compare_hilo_accumulate(memory) || !compare_packed(memory) || !compare_packed_word(memory) || !compare_packed_half(memory) || !compare_packed_bank(memory) || !compare_packed_div(memory) || !compare_cop0(memory) || !compare_cop0_clock() || !compare_cop0_special(memory) || !compare_cop0_tlb_fields() || !compare_cop0_tlb_probe() || !compare_cop0_tlb_lookup() || !compare_cop0_exceptions(memory) || !compare_cop0_faults() || !compare_cop0_level2() || !compare_cop0_control(memory))
     {
         return 1;
     }

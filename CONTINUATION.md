@@ -384,6 +384,25 @@ reverified. 942 modules unchanged, no pin changes, integrated
 qualification pending. Next ER4.4 scope review including deferred
 Random, scratchpad/routing, reset/event delivery, then ER4.5 COP1.
 
+ER4.4c.1/c.2 accepted at 46f72120 (17/17 workflows, actual REFERENCE
+both platforms, baseline build/three shards and integration passed).
+Level-2 3e90b21b published; new hosted acceptance pending.
+ER4.4d local review: 12/12 published COP0 header blobs and 7/7
+pinned reference source blobs match. 67 COP0/ERET IR modules
+regenerate byte-identically; combined strict callback-only/O0/O3
+all nine COP0 groups pass exact counts. 64/64 source-derived
+performance selector inventory identities match actual production
+API. Two additional EI/DI emitted modules (942/943) compiled
+Clang17 O0/O3; strict isolated harness each passes 192 dispositions
+(184 reference matches, eight privilege-dependent EIE differences,
+192 RAM callback refusals). Native verifies unconditional EIE
+policy; callback-only projection counts are not native execution.
+Eight scoped discrepancy groups and residual model gaps recorded
+in roadmap; not whole-COP0 or hardware acceptance. 944 candidate
+modules, no production/pin changes. Full integrated qualification
+pending. Next ER4.5a COP1 transfer/control/raw-word comparisons
+using pinned cop1_execution.hpp and fpu_candidate.hpp.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

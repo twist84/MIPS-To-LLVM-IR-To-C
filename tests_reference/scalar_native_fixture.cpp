@@ -113,6 +113,10 @@ int main(int argc, char** argv)
     {
         return 1;
     }
+    if (!emit(0x42000038u) || !emit(0x42000039u)) // Canonical EI/DI.
+    {
+        return 1;
+    }
     header << "inline t_function find(std::uint32_t word)\n{\n    switch (word)\n    {\n";
     for (const auto& [word, name] : names)
     {
@@ -120,5 +124,5 @@ int main(int argc, char** argv)
     }
     header << "    default: return nullptr;\n    }\n}\n}\n";
     header.flush();
-    return header && index == 942u ? 0 : 1;
+    return header && index == 944u ? 0 : 1;
 }

@@ -2239,3 +2239,92 @@ reverified. Integrated candidate qualification pending. No production
 changes or pin movement. Next ER4.4 scope review, including remaining
 Random progression, scratchpad/routing, reset and event-delivery gaps,
 then ER4.5 COP1. Do not mark deferred behavior as qualified.
+
+
+## ER4.4d — COP0 coverage review and EI/DI
+
+ER4.4c.1/c.2 accepted at 46f72120: all 17 workflows succeeded;
+actual REFERENCE 48174453017 Linux 147860738203 and Windows
+147860738314 each executed eight foundation and three execution
+CTests with exact prior exception/IRQ/strict fault counts. Actual
+baseline 48174452989 build and three fast shards passed, optional
+matrix skipped. Integration 48174452838 build both and three smoke
+tests passed, exact pins confirmed. Level-2 implementation 3e90b21b
+published; its new hosted acceptance remains pending.
+
+Local coverage review against exact 3e90b21b: all twelve COP0 corpus
+and test headers match their Git blob identities. All seven pinned
+reference source identities match: cop0_transfer.hpp,
+cop0_register_effects.hpp, cop0_tlb_fields.hpp, cop0_breakpoint.hpp,
+primary_constraints.hpp, cop0-exceptions.json and
+cop0-performance-events.json. All 14 Level-1 inventory codes are
+exercised, within the earlier constrained entry corpus. A standalone
+strict C++23 audit generated from the 64 counter/selector/event
+inventory records compared the production ee_perf_event_for_selector
+API; 64/64 identities match. This inventory was source-derived from
+an earlier production audit, not independent evidence of event
+semantics. Actual event production remains outside this comparison.
+
+Combined local production emitter regenerated all 67 COP0/ERET
+modules (875..941), byte-identical to retained isolated IR. A strict
+GCC14.2 C++23 -O2 -Wall -Wextra -Wpedantic -Werror -Wshadow harness
+linked previously built production objects and retained native
+Clang17 objects, executing all nine COP0 groups in one process
+(callback-only, O0 and O3 each passed). All exact prior counts
+reproduced, including four TLB native entry absence checks. This
+combined local table covers the COP0 segment, not a fresh full
+integrated 942-module build; other transitive headers not independently
+reverified.
+
+Add the remaining bounded canonical EI/DI selectors at indices
+942/943. Actual decoder/CFG/lifter emits both unchanged modules,
+Clang17 O0/O3 compiled them. Strict isolated GCC C++23 callback-only
+and native O0/O3 harnesses each passed 192 disposition cases:
+184 reference projections agree, eight privilege-dependent EIE
+differences; all 192 actual RAM callback refusals preserve checked
+state. Sweep kernel/supervisor/user KSU, EXL/ERL, EDI, EIE and BEV,
+both EI and DI. Production native lowering unconditionally sets or
+clears EIE; pinned specified_ei_di preserves EIE in ordinary user
+and supervisor mode when EDI is clear. Explicit expected difference,
+not a production correction or hardware qualification. In callback-only
+the counts describe projection versus source-inspected policy; native
+checks actually execute it. New native inventory 944. Full integrated
+regression pending.
+
+### Disposition ledger at ER4.4 boundary
+
+| Defined comparison gap | Observed cases per relevant run | Disposition |
+| --- | ---: | --- |
+| Context selected write | 240 | Raw assignment vs field preservation |
+| Config selected write | 240 | Raw assignment vs field mask |
+| Legacy timer early IP7 | 8 | Scheduler-backed path agrees |
+| TLB readback ignored VPN bits | 216 | Raw readback vs canonical projection |
+| TLB readback unequal Global bits | 252 | Raw readback vs shared Global projection; 108 overlap VPN |
+| Legacy invalid TLB vector | 32 | Strict memory-fault path agrees |
+| Legacy CpU Cause.CE | 96 | No coprocessor-number input; initial CE zero corpus |
+| Native EI/DI privilege gating | 8 | Unconditional EIE update |
+
+Keep these as unresolved scoped discrepancies. Separate multiple-match
+TLBP/legacy translate first-slot and reserved-cache legacy translation
+policies do not establish a reference-defined hardware result. No
+production behavior changed and no discrepancy was counted as parity.
+
+Remaining scope: other ordinary COP0 register access effects and
+legality, BC0 branch/DMAC condition, specialized debug register
+storage/matching and disputed BED polarity, active performance
+counter writes and event generation beyond supplied synthetic cycle
+prefix, Random decrement and TLBWR, scratchpad and full address
+routing, TLB successor/placement constraints, native TLB refusal,
+actual privilege and exception recognition/delivery, NMI/debug
+production entry and live reset/PCCR/BPC. Reset CPU prefix observation
+remains local-only due to existing shadowing diagnostic. No claim
+that every reference API or COP0 instruction is executed or that
+hardware timing is qualified. No production or dependency changes.
+
+ER4.4 scoped evidence review complete locally; hosted acceptance
+of 3e90b21b and this subsequent candidate required separately.
+Proceed with ER4.5a COP1 transfer/control/raw-word candidate
+comparisons (cop1_execution.hpp, fpu_candidate.hpp); classify
+executable model scope and actual callback/native support first.
+Numerical candidate is not a bit-accurate hardware FPU; retain
+rounding/ACC/flag discrepancies and historical evidence separately.
