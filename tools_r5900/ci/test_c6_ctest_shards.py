@@ -60,14 +60,18 @@ class C6ShardTest(unittest.TestCase):
             self.assertEqual(observed, Counter({name: 1 for name in names}))
             self.assertEqual(len(REQUIRED), 23)
 
-            # A successful CTest process with a disabled required test
-            # is not a valid acceptance result.
+            # CTest with --no-tests=error can reject an entirely disabled
+            # shard before the JUnit executed-pass check runs.
             configure(disabled=target)
             rejected = invoke("game-0")
             self.assertNotEqual(rejected.returncode, 0, rejected)
-            self.assertIn("not an executed pass", rejected.stderr)
+            self.assertTrue("not an executed pass" in rejected.stderr or
+                            "No tests were found" in rejected.stderr, rejected)
             self.assertNotIn("C6 executed passing fixtures:", rejected.stdout)
             self.assertTrue(report("game-0").is_file())
+            cases = list(ET.parse(report("game-0")).getroot().iter("testcase"))
+            self.assertEqual([case.get("name") for case in cases], [target])
+            self.assertEqual(cases[0].get("status"), "disabled")
 
             # A missing mandatory entry fails before CTest execution and
             # must remove the previous report in both invocation modes.

@@ -1327,3 +1327,33 @@ CI job or production changes. Source-reviewed only; new checks not
 executed, and this is a cache-level comparison rather than complete
 compiler command-line equivalence. Both pins unchanged.
 Retain [BACKEND] [C23] when publishing.
+
+### C6.31 — Correct shard regression and integrate the qualified R5900
+
+Maintainer explicitly authorised closing C1-C6 as PR #207, squash-merging
+R5900 PR #15 and opening a separate C7 cleanup PR after parent acceptance.
+C6.27-C6.30 published at 912a33a4959e123e72f604e680d18ad66f881798.
+Previous BACKEND 48080329481 (15/15), C23 48080329566 (63/63),
+R5900 48080329555 (6 executed successes, optional matrix skipped).
+Cumulative BACKEND 495/495 across 33 completed runs.
+R5900 parent run 48083265264 failed in the new disposable CTest shard
+regression before production configure/build: --no-tests=error returns
+nonzero for a disabled-only shard before the parser emits its diagnostic.
+The shell refusal fixture, evidence parser and native wrapper regression
+passed. Require nonzero exit, no acceptance marker and an actual disabled
+JUnit entry; accept either CTest's no-tests diagnostic or the executed-pass
+parser diagnostic. Reproduced locally with CTest 3.31.6 and Python 3.13.5;
+the corrected disposable regression with equivalent copies of the runner
+and parser passed (all seven shards, rejection paths and recovery).
+R5900 standalone run 48069187856 passed at 2507828b8cd599ddb3a8956d7caaf1b8be9e6df5.
+R5900 #15 squash-merged to main at 75d7273324a2873b2ab36db254e7d6e8130a24e5.
+Its tree is exactly the qualified 55c3c9c89165b61f2de6cc7c05dd639abfe50b22.
+Update only the R5900 gitlink to this merged revision. R3000A remains
+b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c. Publish the CI fix and integrated
+pin together to avoid a redundant full build; supersede the incomplete
+old-pin runs, do not claim acceptance from them. Select [C6] [BACKEND]
+[C23] [GPU] [VU0] and require actual executed companion suites and
+seven CTest shards plus the cross-revision/legacy checks. No additional
+structural work in C6. Parent remains unmerged until integrated acceptance
+passes. C7/C8 cleanup and final review belong to a new PR based on
+the actual C1-C6 parent squash commit; no new unrelated work in #207.
