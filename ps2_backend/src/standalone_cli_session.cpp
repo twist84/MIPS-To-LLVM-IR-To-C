@@ -161,7 +161,7 @@ namespace ps2_backend::standalone_cli_detail
         const auto hwnd = utf8_argument(argv[6]);
         if (hwnd != "-")
         {
-            request.parent_hwnd = parse_decimal(hwnd, "invalid parent HWND");
+            request.parent_hwnd = cli_parse_detail::parse_decimal(hwnd, "invalid parent HWND");
         }
         std::vector<std::string> args;
         for (int i = 7; i < argc; ++i)

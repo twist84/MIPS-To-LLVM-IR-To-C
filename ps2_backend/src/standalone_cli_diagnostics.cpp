@@ -32,24 +32,8 @@ namespace ps2_backend::standalone_cli_detail
 {
     int table_siblings(t_cli_char** argv)
     {
-        const auto parse = [](std::string_view text)
-        {
-            std::uint32_t value{};
-            int base = 10;
-            if (text.starts_with("0x") || text.starts_with("0X"))
-            {
-                text.remove_prefix(2);
-                base = 16;
-            }
-            const auto result = std::from_chars(text.data(), text.data() + text.size(), value, base);
-            if (text.empty() || result.ec != std::errc{} || result.ptr != text.data() + text.size())
-            {
-                throw std::runtime_error("invalid table-sibling PC or limit");
-            }
-            return value;
-        };
-        const auto pc = parse(utf8_argument(argv[3]));
-        const auto limit = parse(utf8_argument(argv[4]));
+        const auto pc = cli_parse_detail::parse_pc(utf8_argument(argv[3]), "invalid table-sibling PC or limit");
+        const auto limit = cli_parse_detail::parse_pc(utf8_argument(argv[4]), "invalid table-sibling PC or limit");
         const auto image = ps2_backend::read_elf_bytes(argv[2]);
         const ps2_backend::c_sibling_tables tables(image);
         std::cout << ps2_backend::t_json{{"pointer", tables.pointers(pc, limit)},
@@ -124,21 +108,17 @@ namespace ps2_backend::standalone_cli_detail
     int stopped_report(t_cli_char** argv)
     {
         const auto value = utf8_argument(argv[3]);
-        const auto maximum = parse_decimal(value, "invalid maximum dispatch count");
+        const auto maximum = cli_parse_detail::parse_decimal(value, "invalid maximum dispatch count");
         std::cout << ps2_backend::read_stopped_runtime_report(argv[2], maximum).dump() << '\n';
         return std::cout ? 0 : 1;
     }
 
     int runtime_diagnostic(const std::filesystem::path& command, int argc, t_cli_char** argv)
     {
-        const auto parse = [](std::string_view value)
-        {
-            return parse_decimal(value, "invalid dispatch window");
-        };
         const bool capture = command == "runtime-capture";
         const int window = capture ? 7 : 5;
-        const auto first = argc > window ? parse(utf8_argument(argv[window])) : 35000000u;
-        const auto last = argc > window ? parse(utf8_argument(argv[window + 1])) : 39500000u;
+        const auto first = argc > window ? cli_parse_detail::parse_decimal(utf8_argument(argv[window]), "invalid dispatch window") : 35000000u;
+        const auto last = argc > window ? cli_parse_detail::parse_decimal(utf8_argument(argv[window + 1]), "invalid dispatch window") : 39500000u;
         if (capture)
         {
             const auto raw = std::filesystem::path(argv[5]);
@@ -213,12 +193,8 @@ namespace ps2_backend::standalone_cli_detail
 
     int m2_dispatch_trace(int argc, t_cli_char** argv)
     {
-        const auto parse = [](std::string_view value)
-        {
-            return parse_decimal(value, "invalid M2 trace limit");
-        };
-        const auto top = argc >= 6 ? parse(utf8_argument(argv[4])) : 12u;
-        const auto maximum = argc >= 6 ? parse(utf8_argument(argv[5])) : 200000u;
+        const auto top = argc >= 6 ? cli_parse_detail::parse_decimal(utf8_argument(argv[4]), "invalid M2 trace limit") : 12u;
+        const auto maximum = argc >= 6 ? cli_parse_detail::parse_decimal(utf8_argument(argv[5]), "invalid M2 trace limit") : 200000u;
         const auto catalog = argc >= 7 && std::filesystem::path(argv[6]) != "-" ?
             std::filesystem::path(argv[6]) : std::filesystem::path{};
         const auto revision = argc == 8 ? ps2_backend::t_json(utf8_argument(argv[7])) :
@@ -249,12 +225,8 @@ namespace ps2_backend::standalone_cli_detail
         {
             throw std::runtime_error("invalid EE PC profile mode");
         }
-        const auto parse = [](std::string_view value)
-        {
-            return parse_decimal(value, "invalid dispatch window");
-        };
-        const auto first = argc > mode_index + 1 ? parse(utf8_argument(argv[mode_index + 1])) : 35000000u;
-        const auto last = argc > mode_index + 1 ? parse(utf8_argument(argv[mode_index + 2])) : 39500000u;
+        const auto first = argc > mode_index + 1 ? cli_parse_detail::parse_decimal(utf8_argument(argv[mode_index + 1]), "invalid dispatch window") : 35000000u;
+        const auto last = argc > mode_index + 1 ? cli_parse_detail::parse_decimal(utf8_argument(argv[mode_index + 2]), "invalid dispatch window") : 39500000u;
         if (paired)
         {
             std::cout << ps2_backend::inspect_ee_pc_profile_pair(argv[2], argv[3], argv[4], argv[5],

@@ -1,7 +1,7 @@
+#include "cli_parse_detail.h"
 #include "archive_detail.h"
 #include "backend_path_detail.h"
 
-#include <charconv>
 #include <exception>
 #include <iostream>
 
@@ -40,16 +40,10 @@ namespace
             }
             if ((argc == 5 || argc == 7) && command == "runtime-archive")
             {
-                const auto parse = [](const std::string& value)
-                {
-                    std::uint64_t result{};
-                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-                    require(parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size(),
-                        "invalid dispatch window");
-                    return result;
-                };
-                const auto first = argc == 7 ? parse(ascii(argv[5])) : 35000000u;
-                const auto last = argc == 7 ? parse(ascii(argv[6])) : 39500000u;
+                const auto first = argc == 7 ?
+                    ps2_backend::cli_parse_detail::parse_decimal(ascii(argv[5]), "invalid dispatch window") : 35000000u;
+                const auto last = argc == 7 ?
+                    ps2_backend::cli_parse_detail::parse_decimal(ascii(argv[6]), "invalid dispatch window") : 39500000u;
                 std::cout << observe_runtime_archive(argv[2], ascii(argv[3]), argv[4], first, last).dump() << '\n';
                 return std::cout ? 0 : 1;
             }

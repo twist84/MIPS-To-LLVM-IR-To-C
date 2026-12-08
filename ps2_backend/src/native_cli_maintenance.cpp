@@ -1,3 +1,4 @@
+#include "cli_parse_detail.h"
 #include "native_cli_detail.h"
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/file_lock.h"
@@ -94,19 +95,8 @@ namespace ps2_backend::native_cli_detail
     {
         const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
         const auto raw = std::filesystem::path(argv[8]).u8string();
-        auto value = std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size());
-        int base = 10;
-        if (value.starts_with("0x") || value.starts_with("0X"))
-        {
-            value.remove_prefix(2);
-            base = 16;
-        }
-        std::uint32_t pc{};
-        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), pc, base);
-        if (value.empty() || parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
-        {
-            throw std::runtime_error("invalid cache miss PC");
-        }
+        const auto value = std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size());
+        const auto pc = cli_parse_detail::parse_pc(value, "invalid cache miss PC");
         std::cout << ps2_backend::stage_live_miss(argv[2], argv[3], argv[4],
             argv[5], argv[6], argv[7], pc).dump() << '\n';
         return std::cout ? 0 : 1;
