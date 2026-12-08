@@ -81,11 +81,7 @@ namespace ps2_backend::standalone_cli_detail
 
     int projection(const std::filesystem::path& command, int argc, t_cli_char** argv)
     {
-        std::vector<std::string> names;
-        for (int i = 4; i < argc; ++i)
-        {
-            names.push_back(utf8_argument(argv[i]));
-        }
+        const auto names = argument_list(argc, argv, 4);
         if (command == "catalogue" || command == "catalogue-preview")
         {
             const auto catalogue = ps2_backend::inspect_catalogue(argv[2], argv[3]);
@@ -123,11 +119,7 @@ namespace ps2_backend::standalone_cli_detail
         }
         else
         {
-            std::vector<std::string> names;
-            for (int i = 3; i < argc; ++i)
-            {
-                names.push_back(utf8_argument(argv[i]));
-            }
+            const auto names = argument_list(argc, argv, 3);
             std::cout << ps2_backend::patch_writes_json(ps2_backend::select_groups(patch, names)) << '\n';
         }
         return std::cout ? 0 : 1;

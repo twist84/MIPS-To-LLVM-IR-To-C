@@ -40,11 +40,7 @@ namespace ps2_backend::standalone_cli_detail
 
     int direct_preview(int argc, t_cli_char** argv)
     {
-        std::vector<std::string> args;
-        for (int i = 7; i < argc; ++i)
-        {
-            args.push_back(utf8_argument(argv[i]));
-        }
+        const auto args = argument_list(argc, argv, 7);
         std::cout << ps2_backend::direct_preparation_preview(argv[2], utf8_argument(argv[3]),
             argv[4], argv[5], argv[6], args);
         return std::cout ? 0 : 1;
@@ -52,11 +48,7 @@ namespace ps2_backend::standalone_cli_detail
 
     int direct_plan(int argc, t_cli_char** argv)
     {
-        std::vector<std::string> args;
-        for (int i = 4; i < argc; ++i)
-        {
-            args.push_back(utf8_argument(argv[i]));
-        }
+        const auto args = argument_list(argc, argv, 4);
         std::cout << ps2_backend::direct_preparation_plan(argv[2], utf8_argument(argv[3]), args).dump() << '\n';
         return std::cout ? 0 : 1;
     }
@@ -64,11 +56,7 @@ namespace ps2_backend::standalone_cli_detail
     int direct_runner(const std::filesystem::path& command, int argc, t_cli_char** argv)
     {
         const bool launch = command == "direct-runner-launch";
-        std::vector<std::string> args;
-        for (int i = launch ? 5 : 4; i < argc; ++i)
-        {
-            args.push_back(utf8_argument(argv[i]));
-        }
+        const auto args = argument_list(argc, argv, launch ? 5 : 4);
         if (launch)
         {
             return ps2_backend::direct_runner_launch(argv[2], argv[3], argv[4], args);
@@ -163,11 +151,7 @@ namespace ps2_backend::standalone_cli_detail
         {
             request.parent_hwnd = cli_parse_detail::parse_decimal(hwnd, "invalid parent HWND");
         }
-        std::vector<std::string> args;
-        for (int i = 7; i < argc; ++i)
-        {
-            args.push_back(utf8_argument(argv[i]));
-        }
+        const auto args = argument_list(argc, argv, 7);
         request.runtime = ps2_backend::parse_runtime_options(args);
         std::cout << ps2_backend::unpatched_plan_json(ps2_backend::plan_unpatched_session(request)) << '\n';
         return std::cout ? 0 : 1;
@@ -175,11 +159,7 @@ namespace ps2_backend::standalone_cli_detail
 
     int runtime_options(const std::filesystem::path& command, int argc, t_cli_char** argv)
     {
-        std::vector<std::string> args;
-        for (int i = 2; i < argc; ++i)
-        {
-            args.push_back(utf8_argument(argv[i]));
-        }
+        const auto args = argument_list(argc, argv, 2);
         const auto options = ps2_backend::parse_runtime_options(args);
         std::cout << (command == "runtime-options" ? ps2_backend::options_json(options) :
             ps2_backend::session_options_json(ps2_backend::plan_session_core(options))) << '\n';

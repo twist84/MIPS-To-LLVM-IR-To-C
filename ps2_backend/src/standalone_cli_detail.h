@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 namespace ps2_backend::standalone_cli_detail
 {
@@ -30,6 +31,16 @@ namespace ps2_backend::standalone_cli_detail
         {
             return value;
         }
+    }
+
+    inline std::vector<std::string> argument_list(int argc, t_cli_char** argv, int first)
+    {
+        std::vector<std::string> result;
+        for (int i = first; i < argc; ++i)
+        {
+            result.push_back(utf8_argument(argv[i]));
+        }
+        return result;
     }
 
     int table_siblings(t_cli_char** argv);

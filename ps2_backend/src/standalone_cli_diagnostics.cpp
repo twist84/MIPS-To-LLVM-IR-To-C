@@ -289,11 +289,7 @@ namespace ps2_backend::standalone_cli_detail
         }
         else
         {
-            std::vector<std::string> names;
-            for (int i = 4; i < argc; ++i)
-            {
-                names.push_back(utf8_argument(argv[i]));
-            }
+            const auto names = argument_list(argc, argv, 4);
             result = ps2_backend::select_iop_bootstrap(argv[2], argv[3], names);
         }
         std::cout << result.dump() << '\n';
