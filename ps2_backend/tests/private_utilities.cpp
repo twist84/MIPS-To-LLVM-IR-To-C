@@ -1,0 +1,86 @@
+#include "../src/backend_path_detail.h"
+#include "../src/backend_text_detail.h"
+
+#include <array>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace
+{
+    void require(bool condition, const char* message)
+    {
+        if (!condition)
+        {
+            throw std::runtime_error(message);
+        }
+    }
+
+    std::string reference_bytes(std::u8string_view value)
+    {
+        return std::string(value.begin(), value.end());
+    }
+
+    void test_paths()
+    {
+        using namespace ps2_backend::backend_detail;
+        constexpr std::array<std::u8string_view, 7> inputs{
+            u8"", u8"relative/file.ll", u8"folder//file.ll",
+            u8"folder\\file.ll", u8"folder/\u00e9-\u65e5-\U0001f642.ll",
+            u8"./folder/../file.ll", std::u8string_view(u8"a\0b", 3)};
+        for (const auto input : inputs)
+        {
+            const auto expected = std::filesystem::path(std::u8string(input));
+            const auto raw = reference_bytes(input);
+            const auto padded = std::string("prefix") + raw + "suffix";
+            const auto view = std::string_view(padded).substr(6, raw.size());
+            const auto decoded = path_from_utf8(view);
+            require(decoded.native() == expected.native(), "UTF-8 decoding changed native spelling");
+            require(native_path_utf8(decoded) == reference_bytes(expected.u8string()),
+                "native UTF-8 encoding differs");
+            require(generic_path_utf8(decoded) == reference_bytes(expected.generic_u8string()),
+                "generic UTF-8 encoding differs");
+            auto preferred = expected;
+            preferred.make_preferred();
+            require(preferred_path_utf8(decoded) == reference_bytes(preferred.u8string()),
+                "preferred UTF-8 encoding differs");
+            require(decoded.native() == expected.native(), "preferred conversion mutated caller path");
+        }
+        require(path_from_utf8({}).empty(), "default empty view changed path decoding");
+    }
+
+    void test_trim()
+    {
+        using ps2_backend::backend_detail::trim_ascii;
+        require(trim_ascii({}).empty(), "empty trim differs");
+        require(trim_ascii(" \t\r\n\v\f").data() == nullptr, "all-whitespace trim differs");
+        constexpr std::string_view padded = " \t\r\n\v\fvalue \t\r\n\v\f";
+        const auto trimmed = trim_ascii(padded);
+        require(trimmed == "value" && trimmed.data() == padded.data() + 6,
+            "ASCII trim changed view or content");
+        require(trim_ascii(" \x1c\x1d\x1e\x1f ") == "\x1c\x1d\x1e\x1f",
+            "trim widened to boot-parser control characters");
+        require(trim_ascii(" \xc2\xa0 ") == "\xc2\xa0", "trim widened to Unicode whitespace");
+        require(trim_ascii(std::string_view(" \0x \t", 5)) == std::string_view("\0x", 2),
+            "trim removed embedded zero");
+        require(trim_ascii(" a b ") == "a b", "trim removed internal whitespace");
+    }
+}
+
+int main()
+{
+    try
+    {
+        test_paths();
+        test_trim();
+        std::cout << "private backend utility checks passed\n";
+        return 0;
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
