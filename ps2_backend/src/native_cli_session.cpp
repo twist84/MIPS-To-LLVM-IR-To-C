@@ -3,10 +3,9 @@
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/native_iop.h"
-#include "ps2_backend/native_vu1.h"
 
 #include <algorithm>
-#include <chrono>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <optional>

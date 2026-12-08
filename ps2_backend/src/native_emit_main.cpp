@@ -1,21 +1,12 @@
 #include "native_cli_detail.h"
-#include "backend_path_detail.h"
 #include "ps2_backend/native_emit.h"
-#include "ps2_backend/file_lock.h"
-#include "ps2_backend/live_miss.h"
-#include "ps2_backend/append_publication.h"
 #include "ps2_backend/inventory.h"
-#include "ps2_backend/native_iop.h"
-#include "ps2_backend/native_vu1.h"
 
 #include <exception>
-#include <algorithm>
-#include <charconv>
-#include <chrono>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace
 {

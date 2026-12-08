@@ -3,7 +3,6 @@
 #include "ps2_backend/native_iop.h"
 #include "ps2_backend/native_vu1.h"
 
-#include <charconv>
 #include <iostream>
 #include <optional>
 #include <string_view>
