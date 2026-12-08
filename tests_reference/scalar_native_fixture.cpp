@@ -7,6 +7,7 @@
 #include "packed_half_corpus.h"
 #include "packed_bank_corpus.h"
 #include "packed_div_corpus.h"
+#include "cop0_corpus.h"
 #include "ee_decoder.h"
 #include "function_analyzer.h"
 #include "llvm_context.h"
@@ -98,6 +99,10 @@ int main(int argc, char** argv)
     {
         return 1;
     }
+    if (!cop0_corpus::visit([&](unsigned, bool, unsigned, std::uint32_t word) { return emit(word); }))
+    {
+        return 1;
+    }
     header << "inline t_function find(std::uint32_t word)\n{\n    switch (word)\n    {\n";
     for (const auto& [word, name] : names)
     {
@@ -105,5 +110,5 @@ int main(int argc, char** argv)
     }
     header << "    default: return nullptr;\n    }\n}\n}\n";
     header.flush();
-    return header && index == 875u ? 0 : 1;
+    return header && index == 917u ? 0 : 1;
 }

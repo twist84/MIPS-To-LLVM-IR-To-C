@@ -1831,3 +1831,58 @@ effects before adding tests. Subsequent ER4.4 batches cover TLB field
 operations and defined exception transitions; keep register-field
 projections, source observations, actual production state transitions
 and unresolved timing/exception policies distinct.
+
+## ER4.4a.1 — Ordinary COP0 transfers and selected register writes
+
+ER4.3 implementation 56f90107 accepted: all 17 workflow conclusions
+successful; actual REFERENCE 48165559650 Linux 147829529417 and Windows
+147829529310 each executed 8 foundation + 3 execution CTests, bank
+15390 and division 7695 cases per run with exact division lane counts.
+R5900 baseline 48165559660 actual build and three fast shards passed;
+optional game matrix skipped. Integration 48165559625 passed.
+
+Cover 42 canonical MFC0/MTC0 encodings (Random, Context, Wired, Count,
+Compare, Cause, Config; rt=0/3/31). Compare the actual reference
+classify_cop0_transfer and project_cop0_transfer_value APIs, production
+decoder, runtime ee_cop0_write, bounded RAM callback and emitted native
+IR. Explicit usable=true, inactive-counter, null-runtime local data
+projection only; no privilege, timing, SYNC.P update latency or debug/
+performance-bank execution claim. Read values are supplied register
+storage, not dynamic architectural read timing. Restrict Wired writes
+to 0..47 and Config K0 to 0/2/3/7. Other randomized backing fields
+exercise a storage projection, not arbitrary reserved-bit legality.
+
+Local strict GCC14.2 C++23 isolated emitter/harness; actual Clang17
+O0/O3 compiled 42 unmodified emitted modules per level. Each run
+(callback-only and both native levels) passed 3360 disposition cases
+(42 words x 80 samples). 1680 read projections, 1680 write requests:
+1200 selected-write projections match production, 240 Context and
+240 Config writes differ. Both differences are explicitly recorded,
+not counted as reference parity: production ee_cop0_write assigns the
+requested raw value, whereas the reference preserves Context BadVPN2
+and normalizes low bits, or preserves Config hardware fields and
+applies its writable mask. Tests characterize the existing raw
+assignment and enforce exact observed counts for this pin. A future
+production correction must update the disposition and tests together;
+no register-effect behaviour changed here. These synthetic observations
+are not a hardware qualification or a claim all backing states are legal.
+
+RAM callback supported 1440 cases (Wired, Compare, Cause), each
+retiring once; 1920 refused (Random, Context, Count, Config), preserving
+state and retiring nothing. Full GPR/HI/LO/SA/COP0 arrays, PC, exit,
+code word, and zero TLB writes checked as applicable. Native O0/O3
+match the explicit disposition of all cases, including raw assignments;
+not all 6720 native cases agree with the reference. No fresh hardware
+observations. Exact local pinned cop0_transfer.hpp and
+cop0_register_effects.hpp blobs verified (6dccb4b5968f97a7e06380af78818f9165449823,
+e962625af53e3653a93547b7d851cfedb8c0012a); exact ee_exceptions.cpp,
+ee_ram_interpreter.cpp and module_builder_instruction.cpp source blobs
+reverified at production pin. Other objects reused, transitive headers
+not independently reverified. Final exact-count assertions rebuilt and
+rerun. Integrated inventory 917 modules; prior emission order retained,
+full CMake regression and earlier IR regeneration outstanding.
+
+Next ER4.4a.2 Count/Compare clock advance, then specialized transfer
+scope and TLB/exception projections. Context/Config register-effect
+corrections require explicit disposition and production change review;
+keep these known discrepancies visible.

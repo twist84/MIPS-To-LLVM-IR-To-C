@@ -263,6 +263,21 @@ results at implementation HEAD. This docs-only checkpoint cannot
 qualify code. Next ER4.4a COP0 transfer and register effects,
 then TLB fields and exception transitions.
 
+ER4.3 implementation accepted at 56f90107 (17/17 workflow conclusions,
+actual REFERENCE Linux/Windows, baseline build and all three fast shards,
+integration passed). ER4.4a.1 adds 42 canonical ordinary MFC0/MTC0 words,
+917 integrated modules. Local strict GCC14.2 fixture/harness, actual
+Clang17 O0/O3 and callback-only runs each passed 3360 disposition
+cases: 1680 read projections, 1200 write projection matches, 240
+Context and 240 Config differences (raw assignment vs reference
+field masks). Explicit discrepancy counters, not parity claims.
+Callback 1440 executed and 1920 refused with preservation. Exact two
+pinned reference model and three production source identities verified.
+No production edits or pin movement; integrated acceptance pending.
+Next ER4.4a.2 Count/Compare clock advance, specialized transfer scope,
+TLB and exception transitions; preserve Context/Config discrepancy
+records until correction explicitly reviewed.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---
