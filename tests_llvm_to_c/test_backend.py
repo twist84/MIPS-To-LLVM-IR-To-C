@@ -823,6 +823,15 @@ int main(void)
     # Inventory the actual existing IOP lifter, not a hand-written proxy.
     iop = root / "iop.ll"
     iop.write_bytes(run(IOP_FIXTURE).stdout)
+    # Check the emitted runtime template against its pre-refactor bytes.
+    # The fixture uses stdout, which may translate LF to CRLF on Windows.
+    iop_text = iop.read_bytes().replace(b"\r\n", b"\n")
+    helper_start = iop_text.index(b"declare {i32, i1} @llvm.sadd.with.overflow.i32")
+    helpers = iop_text[helper_start:helper_start + 3635]
+    helper_fingerprint = 0xcbf29ce484222325
+    for byte in helpers:
+        helper_fingerprint = ((helper_fingerprint ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    assert len(helpers) == 3635 and helper_fingerprint == 0xd7985a8595d42743
     inventory = dict(line.split("\t") for line in
                      run(CONVERTER, "--inventory", str(iop)).stdout.decode().splitlines())
     for key in ("opcode.load", "opcode.store", "opcode.getelementptr",

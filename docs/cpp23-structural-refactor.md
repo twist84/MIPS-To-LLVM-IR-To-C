@@ -858,3 +858,21 @@ integration and BACKEND workflows: none compiles c_backend.cpp directly.
 The C23 direct common lifter compile remains unchanged for later work.
 C5.3–6 need fresh C23 validation after publication; source checks alone
 are not compiler or fixture acceptance.
+
+C5.7a separates the fixed bootstrap runtime IR template and prefix
+substitution into source-private ir_runtime_helpers.cpp/.h. The raw
+IR and substitution loop are byte-identical to the original; both
+monolithic and split calls retain their consumer prefix and placement.
+No instruction or dispatcher logic changes. The common CMake target and
+C23 direct IOP compile now include the new TU. The existing IOP discovery
+shared-memory fixture reads the template from its new owner; no original
+assertions are removed. The converter differential additionally checks
+the emitted IOP helper bytes against the original 3635-byte FNV-1a
+fingerprint 0xd7985a8595d42743 (normalizing stdout CRLF on Windows).
+Pinned R5900 and R3000A CMake manifests link mips_ir_lifter rather than
+compiling the common source directly; both standalone workflows use CMake.
+R5900's MIPS_COMMON_SOURCE_DIR test now resolves the updated parent fixture.
+Both submodule gitlinks and public headers are unchanged. Fresh C23,
+R5900/R3000A baseline and BACKEND validation required as applicable.
+No hosted candidate acceptance claimed. Next separate table/dispatcher
+responsibilities and audit remaining instruction emitter boundaries.
