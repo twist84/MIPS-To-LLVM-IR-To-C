@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/native_emit.h"
@@ -14,10 +15,7 @@ namespace ps2_backend
 
         void write_json(const std::filesystem::path& path, const t_json& value)
         {
-            std::ofstream stream(path, std::ios::binary);
-            stream << value.dump(2) << '\n';
-            stream.close();
-            require(static_cast<bool>(stream), "generation receipt write failed");
+            backend_detail::write_indented_json(path, value, "generation receipt write failed");
         }
 
         std::string utf8(const std::filesystem::path& path)

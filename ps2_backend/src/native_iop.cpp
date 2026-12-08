@@ -1,3 +1,4 @@
+#include "backend_json_detail.h"
 #include "backend_filesystem_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
@@ -45,10 +46,7 @@ namespace ps2_backend
         void write_json(const std::filesystem::path& path, const t_json& value)
         {
             require(absent(path), "IOP evidence destination already exists");
-            std::ofstream stream(path, std::ios::binary);
-            stream << value.dump(2) << '\n';
-            stream.close();
-            require(static_cast<bool>(stream), "IOP evidence write failed");
+            backend_detail::write_indented_json(path, value, "IOP evidence write failed");
         }
 
         t_json file_identity(const std::filesystem::path& path)
