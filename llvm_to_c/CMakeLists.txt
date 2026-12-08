@@ -8,7 +8,8 @@ separate_arguments(llvm_to_c_llvm_definitions NATIVE_COMMAND "${LLVM_DEFINITIONS
 
 add_library(llvm_to_c_backend STATIC
     src/c_backend.cpp
-    src/c_runtime_prelude.cpp)
+    src/c_runtime_prelude.cpp
+    src/c_type_emission.cpp)
 target_include_directories(llvm_to_c_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(llvm_to_c_backend SYSTEM PUBLIC ${LLVM_INCLUDE_DIRS})
 target_compile_options(llvm_to_c_backend PUBLIC ${llvm_to_c_llvm_definitions})

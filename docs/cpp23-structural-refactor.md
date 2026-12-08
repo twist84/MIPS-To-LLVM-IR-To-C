@@ -843,3 +843,18 @@ order and fallback remain unchanged. Instruction dispatcher is now
 No source relocation or manifest/fixture path change. Existing C23
 arithmetic/vector/cast and refusal differentials remain required.
 C5.3–5 require fresh hosted validation after publication.
+
+C5.6 separates global and SSA type emission and their existing shared
+scalar type/literal/layout/symbol utilities into source-private
+c_type_emission.h/.cpp. The nine member bodies and thirteen helper bodies
+are relocated without semantic edits; default argument for wide remains
+at its declaration, and constructor initialization/order is unchanged.
+Global memory layout and SSA wrappers remain distinct classes with their
+original maps, numbering, assertions and refusal text. The public API and
+module emission order are unchanged. CMake explicitly lists the new TU.
+Audited C23 Linux/Windows build paths, Windows foundation input/object
+scripts, foundation SDK script, converter/IOP/runtime fixtures and CPU,
+integration and BACKEND workflows: none compiles c_backend.cpp directly.
+The C23 direct common lifter compile remains unchanged for later work.
+C5.3–6 need fresh C23 validation after publication; source checks alone
+are not compiler or fixture acceptance.
