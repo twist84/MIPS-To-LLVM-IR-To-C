@@ -585,163 +585,83 @@ REFERENCE jobs (48 discovery fixtures each). Placeholder shard skipped.
 
 ## ER3.4a — Local aggregate-only discovery reconciliation
 
-Add a bounded optional mode to the existing reference discovery test
-executable: `--reconcile ELF entries.txt`. The entry inventory is a
-local ASCII one-address-per-line export from the existing production
-`ee_discovery_audit` JSON; do not pass a cache from a different image.
-The production audit validates the cache fingerprint against the ELF.
-The subsequent text export is not independently cryptographically bound
-to that ELF; keep the inputs together, do not edit or substitute either.
-The consumer does not reconstruct production discovery or import entries.
-It runs the pinned mixed-WAX reference audit and partitions the union
-by exact address and reference disposition, with production-only mapped
-and unmapped counts. Neither an unmatched entry nor a withheld record
-is a deletion instruction. No owner or code/data verdict is inferred.
+At 504e3928, REFERENCE 48123292385 passed 8/8 CTests, 92/92
+discovery fixtures and the address parser on both platforms; all 17
+workflow conclusions passed. The optional native discovery consumer
+accepts a local one-address-per-line ASCII export with
+`--reconcile ELF entries.txt`. That legacy export is not independently
+bound to the image. Prefer the provenance mode below.
 
-Use a locally built production audit executable and the matching original
-ELF plus existing discovery cache. Example PowerShell, with paths set to
-local files outside public repositories and CI artifacts:
+The consumer runs the pinned mixed-WAX reference audit and partitions
+the union by exact address and reference disposition, with mapped and
+unmapped production-only counts. No unmatched entry or withheld
+record is a deletion instruction; no code/data or ownership verdict
+is inferred.
 
-```powershell
-$productionAudit = 'C:\\path\\to\\ee_discovery_audit.exe'
-$consumer = 'C:\\path\\to\\ee_reference_discovery_test.exe'
-$elf = 'C:\\private\\game.elf'
-$cache = 'C:\\private\\ee_discovery_cache.bin'
-$entries = 'C:\\private\\entries.txt'
-$lines = & $productionAudit $elf $cache
-if ($LASTEXITCODE -ne 0) { throw 'Production audit failed' }
-$report = ($lines -join "\n") | ConvertFrom-Json
-if ($report.source -cne 'EEIDXC02') { throw 'Unexpected audit source' }
-$addresses = @($report.entry_sources.PSObject.Properties.Name)
-[System.IO.File]::WriteAllLines($entries, [string[]]$addresses, [System.Text.Encoding]::ASCII)
-& $consumer --reconcile $elf $entries
-if ($LASTEXITCODE -ne 0) { throw 'Reconciliation failed' }
-```
+## ER3.4b — Identity-consistent production and reference evidence
 
-Repeat for each original build with its own validated cache. Only
-aggregate counts are emitted; no addresses or private paths are emitted.
-Eight synthetic reconciliation cases (two regions and four explicit
-fixture inventory policies), separate disposition accounting controls
-and strict address-parser checks are included in the existing CTest.
-92 planned discovery fixtures plus parser checks. No private execution,
-new production dependency, pin change or automatic discovery adoption.
-Candidate compilation and execution pending.
+At 8ed30e15, REFERENCE 48124796125 passed 8/8 CTests and all 92
+discovery fixtures with both parser controls on Windows and Linux;
+all 17 workflow conclusions passed.
 
-
-## ER3.4b — Identity-consistent production provenance
-
-The optional local mode `--reconcile-provenance ELF provenance.tsv` accepts
-a bounded ASCII TSV export. Its first line is EEIDXC02, a tab and the
-16-hex-digit production cache ELF fingerprint (FNV-1a-64), followed by
-one aligned hexadecimal entry, a tab, and comma-separated source labels
-per line. A single '-' denotes no source evidence. Duplicate addresses
-or labels, unknown labels, malformed rows and identity mismatch fail.
-The original address-only mode remains available, but is not identity-bound.
-This consistency check reuses the production cache fingerprint algorithm;
-it is not cryptographic authentication of the exported rows.
+The native `--reconcile-provenance ELF provenance.tsv` mode reads a
+bounded ASCII inventory. Its header is EEIDXC02, a tab and the
+16-hex-digit production ELF cache fingerprint (FNV-1a-64). Each row is
+an aligned hex entry, tab and comma-separated source labels; '-' means
+no source evidence. Duplicate addresses or labels, unknown labels,
+malformed rows and identity mismatches fail. This is a consistency
+check against the existing cache identity, not cryptographic
+authentication of exported rows.
 
 The production audit reconstructs elf_entry, stt_func, direct_call,
-address_taken_heuristic and static_indirect_call. The existing
-tools/ee_discovery_evidence.py in R5900 supplies runtime_cache_miss and
-runtime_table_sibling from an ELF-SHA256-bound historical ledger.
-Do not infer historical evidence from missing static provenance.
-Only merge ledger labels for entries already in the exported inventory;
-a complete expanded inventory comparison remains a separate task.
+address_taken_heuristic and static_indirect_call. The existing R5900
+tools/ee_discovery_evidence.py supplies runtime_cache_miss and
+runtime_table_sibling through an ELF-SHA256-bound historical ledger.
+Historical labels are merged only into existing production inventory
+rows; historical-only entries are separately counted. Missing static
+provenance does not establish a historical miss. Reference categories
+remain independent: 16 evidence-presence counts across six shared or
+reference-only disposition buckets, not the number of individual
+hits, symbols or sites. Production source counts are non-exclusive
+across five membership buckets.
 
-For a local fingerprint-validated audit report ($report, $elf, $cache and
-$consumer from ER3.4a), export its static evidence as follows in PowerShell:
+## ER3.4b/c — Python development adapter (replacement)
 
-```powershell
-$stream = [System.IO.File]::OpenRead($cache)
-try {
-    $reader = [System.IO.BinaryReader]::new($stream)
-    if ([System.Text.Encoding]::ASCII.GetString($reader.ReadBytes(8)) -cne 'EEIDXC02') {
-        throw 'Unexpected cache format'
-    }
-    $identity = $reader.ReadUInt64().ToString('x16')
-} finally { $stream.Dispose() }
-$rows = [System.Collections.Generic.List[string]]::new()
-$rows.Add("EEIDXC02`t$identity")
-foreach ($entry in $report.entry_sources.PSObject.Properties) {
-    $labels = @($entry.Value)
-    $value = if ($labels.Count -eq 0) { '-' } else { $labels -join ',' }
-    $rows.Add("$($entry.Name)`t$value")
-}
-$provenance = 'C:\private\provenance.tsv'
-[System.IO.File]::WriteAllLines($provenance, $rows, [System.Text.Encoding]::ASCII)
-& $consumer --reconcile-provenance $elf $provenance
-if ($LASTEXITCODE -ne 0) { throw 'Provenance reconciliation failed' }
+At 5dfdd9b3, REFERENCE 48126182834 native tests passed on both
+platforms. The former PowerShell adapter step logged all 13 adapter
+and 15 four-build contracts passing but exited with code 1; the jobs
+are failed, not accepted. Replace all six PowerShell reconciliation
+scripts with one Python 3.12+ standard-library development adapter
+and its regression tests. No Python production dependency or C++23
+consumer change. The existing CI PowerShell build orchestration is
+unchanged; the adapter test step directly runs Python with warnings
+treated as errors.
+
+Use the pinned production ee_discovery_audit and the built reference
+consumer. Single-image example (local private paths):
+
+```bat
+python tests_reference/reconcile_discovery.py single --elf "C:\private\game.elf" --cache "C:\private\ee_discovery_cache.bin" --production-audit "C:\build\ee_discovery_audit.exe" --consumer "C:\build\ee_reference_discovery_test.exe"
 ```
 
-Keep the source ELF, cache, and audit report together and immutable during
-export. Historical evidence may be added only after the existing ledger
-identity check; no automatic historical ledger import is implemented here.
-The five disjoint shared-disposition and production-only mapping buckets
-report unique entry counts separately from non-exclusive source counts
-and multi-source entry counts. Reference dispositions remain independent.
-Eight existing reconciliation fixtures now also test multiple labels,
-unattributed entries, mapped/unmapped and conflicting/withheld buckets.
-Parser controls check the known FNV-1a vector, identity mismatch,
-duplicate/malformed/unknown labels and addresses, and empty inventory.
-92 discovery fixtures plus parser controls remain planned. No ownership,
-production, dependency pin or private-input changes. Compilation and
-execution of this candidate pending.
+Add `--ledger "C:\private\ee-discovery-events.json"` only when the
+corresponding historical ledger exists. The adapter runs the actual
+cache-validating production audit, checks the ledger ELF SHA256,
+validates static and historical labels independently, rejects
+duplicate JSON properties and normalized addresses, and checks input
+SHA256 before and after both tools. It uses a temporary provenance TSV
+and cleans up on success or failure. Tool diagnostics are not forwarded
+and only allowlisted aggregate fields are emitted after successful
+accounting and inventory-count validation. Inputs must remain immutable;
+these checks do not authenticate externally edited ledger contents.
+Keep all private paths, files, raw reports, addresses and exports local.
 
-## ER3.4b follow-up — Historical ledger adapter and reference evidence
+## ER3.4c — Four-build reconciliation and cold snapshots
 
-Run the local-only PowerShell 7 adapter (no production dependency):
-
-```powershell
-./tests_reference/reconcile_discovery.ps1 -Elf $elf -Cache $cache -ProductionAudit $productionAudit -Consumer $consumer -Ledger $ledger
-```
-
-Omit -Ledger when historical evidence is unavailable. The adapter runs the
-actual cache-validating production audit, checks the existing ledger SHA256
-against the ELF, validates static and historical labels independently,
-rejects duplicate normalized addresses and labels, and merges historical
-labels only onto existing inventory rows. Historical-only addresses are
-counted separately; they are not presumed production entries. It checks
-ELF/cache SHA256 before and after audit, uses a temporary provenance export,
-and deletes it after consumer execution. Inputs must remain immutable;
-these checks do not authenticate externally edited ledger contents. Do not
-publish private paths, JSON, TSV or original inputs. The script is local-only
-and its execution has not been validated in this candidate.
-
-The consumer independently reports 16 reference evidence categories by
-shared/reference-only disposition, counting presence per record rather
-than pointer, symbol or call-site multiplicity. These are non-exclusive
-observations, separate from production provenance, and do not infer code
-or data truth. Existing eight reconciliation fixtures assert actual ELF
-entry evidence, synthetic overlapping evidence, counts rather than hits,
-and inconsistent-accounting refusal. Still 92 planned discovery fixtures
-plus controls. No production, pin, or ownership change; no private run or
-candidate compilation/execution claimed.
-
-## ER3.4b follow-up — Synthetic adapter regression gate
-
-The opt-in REFERENCE Windows/Linux jobs now also execute the local
-PowerShell adapter against 13 synthetic cases using mock audit and
-consumer scripts. Validate deterministic exact TSV serialization, static
-and matched historical evidence, historical-only accounting, wrong
-identity, unknown/duplicate/empty labels, duplicate normalized addresses,
-unaligned addresses, duplicate JSON properties, failed audit, failed
-consumer cleanup and changed cache refusal. The mock verifies exact input
-paths and mode, and the test checks temporary export removal on success
-and consumer failure. It does not exercise the actual cache parser or
-ELF loader; those retain their separate native gates. Consumer output is
-only forwarded after its exit status succeeds. No retail input is used.
-The native reference consumer still has 92 discovery fixtures and parser
-controls; 13 adapter cases are additional, not CTests. Both require
-execution against the candidate. Four-build comparison requires each
-original ELF and its matching production cache; never substitute a
-cache from another region or treat historical-only records as entries.
-
-## ER3.4c — Four-build reconciliation preparation
-
-Use a local, private JSON manifest with exactly four named builds. Each
-row requires its own original ELF and matching production EEIDXC02 cache;
-optional ledger must be SHA256-bound to that original image. Paths are
-relative to the manifest directory or absolute. Example placeholders:
+Use a private JSON manifest with exactly four named builds. Each row
+requires its original ELF and matching production EEIDXC02 cache;
+an optional ledger must be SHA256-bound to that image. Paths are
+relative to the manifest or absolute. Example placeholders:
 
 ```json
 {
@@ -752,51 +672,46 @@ relative to the manifest directory or absolute. Example placeholders:
 }
 ```
 
-```powershell
-./tests_reference/reconcile_four_builds.ps1 -Manifest $manifest -ProductionAudit $productionAudit -Consumer $consumer
+```bat
+python tests_reference/reconcile_discovery.py four --manifest "C:\private\builds.json" --production-audit "C:\build\ee_discovery_audit.exe" --consumer "C:\build\ee_reference_discovery_test.exe"
 ```
 
-The runner rejects missing/duplicate builds and repeated ELF/cache
-identities, reuses the existing single-image adapter, validates exact
-aggregate field coverage, disjoint partition sums, and evidence bounds,
-and emits one deterministic JSON result only after all four succeed.
-No raw addresses, paths, hashes or private tool output enter the JSON.
-Keep the manifest and inputs private. The comparison is same-image
-production/reference reconciliation for four different builds, not
-cross-image semantic matching or an address transfer mechanism. It does
-not generate a production cache or claim an existing cache is compatible
-until the actual production audit accepts it. Historical-only entries
-remain separately counted. 15 synthetic manifest/aggregate contract
-checks are added to REFERENCE on both platforms, distinct from 13 adapter
-contracts and 92 native discovery fixtures. No private execution or
-candidate execution claimed. Cross-image shape, alias and CFG comparisons
-remain subsequent work.
+The runner rejects missing or duplicate builds and repeated ELF/cache
+identities, validates exact aggregate field coverage, partition sums
+and evidence bounds, and emits one deterministic JSON result only after
+all four succeed. It reports same-image production/reference
+reconciliation, not cross-image semantic matching or address transfer.
 
-## ER3.4c — Cold production snapshot generation
+For a cold run, omit every cache field in the manifest and use:
 
-The pinned R5900 ee_recomp writes its EEIDXC02 snapshot after normal
-fixed-point discovery and before the max_functions emission loop.
-The local cold runner therefore uses only --max-functions=1 and a fresh
-output directory per original ELF. Do not pass explicit function seeds,
-a reused cache or a pilot: those may change discovery inputs or scope.
-The emission cap is not a discovery cap. The existing audit subsequently
-validates the complete snapshot fingerprint against the same ELF.
-
-Supply the four-build manifest described above, but omit each cache field
-(the cold runner refuses supplied cache paths). Optional ledger remains
-per image. Run locally with the pinned production ee_recomp and
- ee_discovery_audit binaries, and the built reference consumer:
-
-```powershell
-./tests_reference/reconcile_four_builds_cold.ps1 -Manifest $manifest -Recompiler $eeRecomp -ProductionAudit $productionAudit -Consumer $consumer
+```bat
+python tests_reference/reconcile_discovery.py cold --manifest "C:\private\builds.json" --recompiler "C:\build\ee_recomp.exe" --production-audit "C:\build\ee_discovery_audit.exe" --consumer "C:\build\ee_reference_discovery_test.exe"
 ```
 
-All four ELF identities must be distinct and stable across discovery and
-comparison. The runner uses a unique temporary directory for generated
-IR, cache and manifest, suppresses raw recompiler output, invokes the
-existing aggregate-only four-build runner, and removes generated files
-on success or failure. No retail files, caches, generated IR or logs
-belong in hosted CI. Four additional synthetic manifest contract cases
-are included (19 total, plus 13 adapter contracts and 92 native cases).
-This is source-verified against the pinned implementation, not an
-executed cold-discovery parity test or a completed retail comparison.
+The pinned ee_recomp saves its full fixed-point discovery snapshot
+before applying max_functions to IR emission. The cold runner uses
+only --max-functions=1 and a fresh temporary output directory per
+image; never pass explicit function seeds, cache reuse or a pilot.
+The existing audit then validates each generated snapshot against its
+original ELF. Generated IR, cache and temporary inventory are removed
+on success or failure. No retail assets or logs enter hosted CI.
+
+### Validation and remaining work
+
+The Python replacement passed local Python 3.13.5 with -W error:
+19 unittest methods (13 adapter cases, 19 manifest/aggregate contract
+observations across two methods, four additional four-build/cold
+subprocess scenarios). These are synthetic mock-tool tests; they do
+not qualify the actual pinned production cache parser, discovery
+snapshot parity, or the retail comparison. Exact source blobs checked
+against the tested local files. REFERENCE will execute the Python
+tests on Windows and Linux with Python 3.12. The native consumer
+remains at 92 discovery fixtures plus both parser controls.
+
+The four original executables are available privately; no actual
+four-build production/reference results are claimed. Next qualify
+cold discovery snapshot parity against actual pinned production
+binaries, then execute the four-build comparison and investigate
+unmatched entries. Cross-image shape, alias and CFG observations
+remain distinct. No change to production discovery, ownership, ABI
+or dependency pins.

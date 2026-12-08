@@ -79,11 +79,11 @@ jobs:
         run: |
           ctest --test-dir "$env:RUNNER_TEMP/ee-reference-consumer" --verbose --output-on-failure --no-tests=error -R '^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter|elf_inventory|sony_module|discovery)$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - name: Exercise synthetic discovery adapter contracts
-        shell: pwsh
-        run: |
-          ./tests_reference/reconcile_discovery_test.ps1
-          ./tests_reference/reconcile_four_builds_test.ps1
+        run: python -W error tests_reference/test_reconcile_discovery.py
       - name: Retain decoder inventory
         if: always()
         uses: actions/upload-artifact@v7.0.2

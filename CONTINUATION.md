@@ -44,9 +44,14 @@ all 17 workflows passed. ER3.4b published at 8ed30e15: provenance,
 historical ledger adapter and independent reference evidence; hosted
 validation passed (92 discovery and 8/8 CTests per platform, all 17
 workflows). ER3.4b/c adapter and four-build runner published at 5dfdd9b3;
-hosted validation pending. Next queued cold snapshot generation reuses
-pinned ee_recomp with emission cap only and extends manifest contracts
-to 19 cases. No private run.
+REFERENCE native tests passed but the PowerShell contract step exited
+1 despite 13/13 and 15/15 logged cases; acceptance blocked. Queued cold
+snapshot generation at 1d697a81 is preserved. Follow-up replaces all
+six PowerShell reconciliation scripts with a Python stdlib adapter,
+19 local unittest methods passed (36 case observations including four
+new end-to-end mock-tool cases). REFERENCE Python 3.12 gates pending.
+No private run. Next qualify actual cold snapshot parity and four-build
+reconciliation; preserve the unpublished queue.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 
