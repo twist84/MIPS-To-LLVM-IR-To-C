@@ -317,6 +317,19 @@ No hardware, scratchpad or native TLB execution claim. Integrated
 candidate validation pending, 941 modules unchanged, no pin or
 production changes. Next ER4.4b.2 complete-snapshot TLBP.
 
+ER4.4b.2 complete 48-slot probe snapshots, actual production table
+probe and TLBP callback: 16128 cases (3360 hits, 9408 misses,
+3360 multiple-match policy observations). Defined Index bits agree;
+reference multiple Index unspecified, production first matching slot,
+detailed lookup reports MULTIPLE_MATCHES. All raw slot fields retained,
+four reference-only unspecified controls and null-output guard pass.
+Strict isolated callback-only/retained O0/O3 each passed final counts;
+no native TLB execution, no new hardware evidence, 941 modules
+unchanged. Exact three source/model blobs verified, other transitive
+headers not independently reverified. No production or pin changes.
+Integrated acceptance pending. Next ER4.4b.3 mapped lookup/fault
+classification, then exception transitions.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

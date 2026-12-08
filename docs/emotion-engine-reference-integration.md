@@ -2009,3 +2009,42 @@ not the full integrated generated table. Hosted integrated regression
 required. Production objects reused; other transitive header identities
 not independently reverified. No production or dependency changes.
 Next ER4.4b.2 complete-snapshot TLBP hit/miss/multiple disposition.
+
+
+## ER4.4b.2 — Complete ordinary TLB probe snapshots
+
+Use the actual pinned specified_tlb_probe API over complete ordered
+48-slot ordinary snapshots. Sweep all seven page masks, all 48 target
+slots, four Global-bit combinations, both matching/nonmatching ASIDs,
+both zero and set V/D flags, and three query scenarios (target VPN,
+different VPN, second matching candidate): 16128 cases. Populate the
+actual production table through its public write API, project canonical
+reference fields separately. Each case compares the actual table probe
+and one retired TLBP RAM callback, complete raw table preservation,
+unrelated checked CPU state, PC, exit, opcode and zero TLB writes.
+3360 unique hits match all known Index bits; 9408 misses match the
+reference known mask 0xffffffc0 (production writes 0x80000000).
+3360 multiple matches are deliberately separate policy observations:
+reference Index has no known bits; production probe and RAM callback
+choose the first matching slot, while the detailed lookup API reports
+MULTIPLE_MATCHES. This is neither reference parity nor a demonstrated
+architectural mismatch. No guest address translation or hardware
+exception delivery exercised.
+
+Four reference-only unspecified controls (47 slots, reserved query
+bits, invalid mask, scratchpad entry) and production null-output guard
+pass. Actual strict local GCC C++23 isolated callback-only and retained
+O0/O3 harness configurations each pass exact 3360/9408/3360 counts and
+all controls, with -Wall -Wextra -Wpedantic -Werror -Wshadow. These are
+runtime tests repeated in three configurations, not native TLB
+instruction executions or independent input sets. Strengthened initial
+canonical image preservation check to all raw fields of all 48 slots;
+final exact header rebuilt and rerun at all three levels. Local pinned
+cop0_tlb_fields.hpp afa382a9a1aeb9d4776e36faf81add79c4fe20df,
+ee_tlb.h 7fd4262f9bad3d443b451eb7017097086e4ce38b and
+ee_ram_interpreter.cpp ca1296dcd326543a5fc171375fced32f5d14560b
+match exact pin blobs; reused production objects, other transitive
+headers not independently reverified. No new modules (941), no
+production edits or pin changes. Full integrated candidate regression
+pending. Next ER4.4b.3 ordinary mapped lookup and fault classification,
+then separately scoped exception transitions.
