@@ -1212,6 +1212,217 @@ private:
         return;
     }
 
+    void emit_extract_element(const llvm::Instruction& inst, const llvm::ExtractElementInst* extract)
+    {
+        const auto* source = extract->getVectorOperand();
+        const auto* vector = vector_type(source->getType());
+        const auto* index = extract->getIndexOperand();
+        (void)width(index->getType());
+        // Out-of-range indices are poison in LLVM; avoid C out-of-bounds
+        // accesses by choosing a deterministic lane on those inputs.
+        assign(inst, "(" + value(source) + ").elements[(" +
+                     wide(value(index), width(index->getType())) + ") % " +
+                     std::to_string(vector->getNumElements()) + "u]");
+        return;
+    }
+
+    void emit_insert_element(const llvm::Instruction& inst, const llvm::InsertElementInst* insert)
+    {
+        const auto* vector = vector_type(inst.getType());
+        const auto* source = insert->getOperand(0);
+        const auto* index = insert->getOperand(2);
+        const auto* element = insert->getOperand(1);
+        const bool seed = llvm::isa<llvm::UndefValue>(source) ||
+                          llvm::isa<llvm::PoisonValue>(source);
+        assign(inst, seed ? "(" + m_types.name(inst.getType()) + "){0}" : value(source));
+        m_out << "    " << value(&inst) << ".elements[("
+              << wide(value(index), width(index->getType())) << ") % "
+              << vector->getNumElements() << "u] = "
+              << narrow(element->getType(), value(element)) << ";\n";
+        return;
+    }
+
+    void emit_shuffle_vector(const llvm::Instruction& inst, const llvm::ShuffleVectorInst* shuffle)
+    {
+        const auto* source_type = vector_type(shuffle->getOperand(0)->getType());
+        const auto* result_type = vector_type(inst.getType());
+        const auto count = source_type->getNumElements();
+        const auto mask = shuffle->getShuffleMask();
+        if (mask.size() != result_type->getNumElements())
+        {
+            reject("invalid shuffle mask");
+        }
+        for (unsigned lane = 0u; lane < mask.size(); ++lane)
+        {
+            const int index = mask[lane];
+            std::string expression = "0";
+            if (index >= 0)
+            {
+                const auto* source = shuffle->getOperand(static_cast<unsigned>(index) / count);
+                if (!llvm::isa<llvm::UndefValue>(source) && !llvm::isa<llvm::PoisonValue>(source))
+                {
+                    expression = "(" + value(source) + ").elements[" +
+                        std::to_string(static_cast<unsigned>(index) % count) + "]";
+                }
+            }
+            m_out << "    " << value(&inst) << ".elements[" << lane << "] = "
+                  << expression << ";\n";
+        }
+        return;
+    }
+
+    void emit_bitcast(const llvm::Instruction& inst, const llvm::BitCastInst* cast)
+    {
+        const auto* source = cast->getOperand(0);
+        if ((source->getType()->isFloatTy() && inst.getType()->isIntegerTy(32)) ||
+            (source->getType()->isIntegerTy(32) && inst.getType()->isFloatTy()))
+        {
+            // Both values have the same exact integer representation.
+            assign(inst, value(source));
+            return;
+        }
+        const auto* src_mask = llvm::dyn_cast<llvm::FixedVectorType>(source->getType());
+        const auto* dst_mask = llvm::dyn_cast<llvm::FixedVectorType>(inst.getType());
+        if (src_mask != nullptr && src_mask->getElementType()->isIntegerTy(1) &&
+            inst.getType()->isIntegerTy(src_mask->getNumElements()))
+        {
+            std::string expression = "UINT64_C(0)";
+            for (unsigned lane = 0u; lane < src_mask->getNumElements(); ++lane)
+            {
+                expression += " | ((uint64_t)(" + value(source) + ").elements[" +
+                    std::to_string(lane) + "] << " + std::to_string(lane) + "u)";
+            }
+            assign(inst, expression);
+            return;
+        }
+        if (dst_mask != nullptr && dst_mask->getElementType()->isIntegerTy(1) &&
+            source->getType()->isIntegerTy(dst_mask->getNumElements()))
+        {
+            for (unsigned lane = 0u; lane < dst_mask->getNumElements(); ++lane)
+            {
+                m_out << "    " << value(&inst) << ".elements[" << lane
+                      << "] = ((" << wide(value(source)) << " >> " << lane
+                      << "u) & 1u) != 0u;\n";
+            }
+            return;
+        }
+        if ((!source->getType()->isVectorTy() && !inst.getType()->isVectorTy()) ||
+            (!source->getType()->isVectorTy() && !source->getType()->isIntegerTy(128)) ||
+            (!inst.getType()->isVectorTy() && !inst.getType()->isIntegerTy(128)))
+        {
+            reject("unsupported bitcast");
+        }
+        const auto& layout = m_function.getParent()->getDataLayout();
+        if (storage_size(source->getType(), layout) != 16u ||
+            storage_size(inst.getType(), layout) != 16u)
+        {
+            reject("unsupported vector bitcast layout");
+        }
+        m_out << "    {\n        " << m_types.name(source->getType())
+              << " bitcast_source = " << m_types.convert(source->getType(), value(source))
+              << ";\n        memcpy(&" << value(&inst)
+              << ", &bitcast_source, 16u);\n    }\n";
+        return;
+    }
+
+    void emit_int_to_float(const llvm::Instruction& inst)
+    {
+        using I = llvm::Instruction;
+        const auto* source = inst.getOperand(0);
+        if (inst.getType()->isVectorTy())
+        {
+            const auto* dest = vector_type(inst.getType());
+            const auto* input = vector_type(source->getType());
+            if (!dest->getElementType()->isFloatTy())
+            {
+                reject("unsupported vector floating conversion");
+            }
+            const auto bits = width(input->getElementType());
+            m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                  << dest->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                  << value(&inst) << ".elements[llvm_to_c_lane] = llvm_to_c_int_to_f32("
+                  << wide("(" + value(source) + ").elements[llvm_to_c_lane]", bits)
+                  << ", " << bits << "u, "
+                  << (inst.getOpcode() == I::SIToFP ? "true" : "false") << ");\n    }\n";
+            return;
+        }
+        if (!inst.getType()->isFloatTy())
+        {
+            reject("only scalar integer to binary32 conversion is supported");
+        }
+        const auto bits = width(source->getType());
+        assign(inst, "llvm_to_c_int_to_f32(" + wide(value(source), bits) +
+                     ", " + std::to_string(bits) + "u, " +
+                     (inst.getOpcode() == I::SIToFP ? "true)" : "false)"));
+        return;
+    }
+
+    void emit_float_to_int(const llvm::Instruction& inst, const llvm::FPToSIInst* cast)
+    {
+        const auto* source = cast->getOperand(0);
+        if (inst.getType()->isVectorTy())
+        {
+            const auto* dest = vector_type(inst.getType());
+            const auto* input = vector_type(source->getType());
+            if (!input->getElementType()->isFloatTy())
+            {
+                reject("unsupported vector fptosi");
+            }
+            const auto expression = "llvm_to_c_f32_to_si((" + value(source) +
+                ").elements[llvm_to_c_lane], " + std::to_string(width(dest->getElementType())) + "u)";
+            m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                  << dest->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                  << value(&inst) << ".elements[llvm_to_c_lane] = "
+                  << narrow(dest->getElementType(), expression) << ";\n    }\n";
+            return;
+        }
+        if (!source->getType()->isFloatTy())
+        {
+            reject("only scalar binary32 fptosi is supported");
+        }
+        const auto bits = width(inst.getType());
+        assign(inst, "llvm_to_c_f32_to_si(" + narrow(source->getType(), value(source)) +
+                     ", " + std::to_string(bits) + "u)");
+        return;
+    }
+
+    void emit_extract_value(const llvm::Instruction& inst, const llvm::ExtractValueInst* extract)
+    {
+        const auto* producer = llvm::dyn_cast<llvm::Instruction>(extract->getAggregateOperand());
+        if (producer != nullptr && overflow_call(*producer))
+        {
+            if (extract->getNumIndices() != 1u || extract->getIndices()[0] > 1u)
+            {
+                reject("unsupported overflow extractvalue");
+            }
+            assign(inst, value(producer) +
+                         (extract->getIndices()[0] == 0u ? "_result" : "_overflow"));
+        }
+        else
+        {
+            const auto* aggregate = extract->getAggregateOperand();
+            assign(inst, "(" + value(aggregate) + ")" +
+                         c_ssa_types::member(aggregate->getType(), extract->getIndices()));
+        }
+        return;
+    }
+
+    void emit_insert_value(const llvm::Instruction& inst, const llvm::InsertValueInst* insert)
+    {
+        const auto* aggregate = insert->getAggregateOperand();
+        const auto* element = insert->getInsertedValueOperand();
+        // A poison/undef seed is common in aggregate constructors.
+        // Choose zero for untouched fields as a refinement on defined
+        // executions. Arbitrary poison operands and freeze remain rejected.
+        const bool seed = llvm::isa<llvm::UndefValue>(aggregate) ||
+                          llvm::isa<llvm::PoisonValue>(aggregate);
+        assign(inst, seed ? "(" + m_types.name(inst.getType()) + "){0}" : value(aggregate));
+        m_out << "    " << value(&inst)
+              << c_ssa_types::member(inst.getType(), insert->getIndices())
+              << " = " << m_types.convert(element->getType(), value(element)) << ";\n";
+        return;
+    }
+
     void emit_instruction(const llvm::Instruction& inst)
     {
         using I = llvm::Instruction;
@@ -1265,204 +1476,42 @@ private:
         }
         if (const auto* extract = llvm::dyn_cast<llvm::ExtractElementInst>(&inst))
         {
-            const auto* source = extract->getVectorOperand();
-            const auto* vector = vector_type(source->getType());
-            const auto* index = extract->getIndexOperand();
-            (void)width(index->getType());
-            // Out-of-range indices are poison in LLVM; avoid C out-of-bounds
-            // accesses by choosing a deterministic lane on those inputs.
-            assign(inst, "(" + value(source) + ").elements[(" +
-                         wide(value(index), width(index->getType())) + ") % " +
-                         std::to_string(vector->getNumElements()) + "u]");
+            emit_extract_element(inst, extract);
             return;
         }
         if (const auto* insert = llvm::dyn_cast<llvm::InsertElementInst>(&inst))
         {
-            const auto* vector = vector_type(inst.getType());
-            const auto* source = insert->getOperand(0);
-            const auto* index = insert->getOperand(2);
-            const auto* element = insert->getOperand(1);
-            const bool seed = llvm::isa<llvm::UndefValue>(source) ||
-                              llvm::isa<llvm::PoisonValue>(source);
-            assign(inst, seed ? "(" + m_types.name(inst.getType()) + "){0}" : value(source));
-            m_out << "    " << value(&inst) << ".elements[("
-                  << wide(value(index), width(index->getType())) << ") % "
-                  << vector->getNumElements() << "u] = "
-                  << narrow(element->getType(), value(element)) << ";\n";
+            emit_insert_element(inst, insert);
             return;
         }
         if (const auto* shuffle = llvm::dyn_cast<llvm::ShuffleVectorInst>(&inst))
         {
-            const auto* source_type = vector_type(shuffle->getOperand(0)->getType());
-            const auto* result_type = vector_type(inst.getType());
-            const auto count = source_type->getNumElements();
-            const auto mask = shuffle->getShuffleMask();
-            if (mask.size() != result_type->getNumElements())
-            {
-                reject("invalid shuffle mask");
-            }
-            for (unsigned lane = 0u; lane < mask.size(); ++lane)
-            {
-                const int index = mask[lane];
-                std::string expression = "0";
-                if (index >= 0)
-                {
-                    const auto* source = shuffle->getOperand(static_cast<unsigned>(index) / count);
-                    if (!llvm::isa<llvm::UndefValue>(source) && !llvm::isa<llvm::PoisonValue>(source))
-                    {
-                        expression = "(" + value(source) + ").elements[" +
-                            std::to_string(static_cast<unsigned>(index) % count) + "]";
-                    }
-                }
-                m_out << "    " << value(&inst) << ".elements[" << lane << "] = "
-                      << expression << ";\n";
-            }
+            emit_shuffle_vector(inst, shuffle);
             return;
         }
         if (const auto* cast = llvm::dyn_cast<llvm::BitCastInst>(&inst))
         {
-            const auto* source = cast->getOperand(0);
-            if ((source->getType()->isFloatTy() && inst.getType()->isIntegerTy(32)) ||
-                (source->getType()->isIntegerTy(32) && inst.getType()->isFloatTy()))
-            {
-                // Both values have the same exact integer representation.
-                assign(inst, value(source));
-                return;
-            }
-            const auto* src_mask = llvm::dyn_cast<llvm::FixedVectorType>(source->getType());
-            const auto* dst_mask = llvm::dyn_cast<llvm::FixedVectorType>(inst.getType());
-            if (src_mask != nullptr && src_mask->getElementType()->isIntegerTy(1) &&
-                inst.getType()->isIntegerTy(src_mask->getNumElements()))
-            {
-                std::string expression = "UINT64_C(0)";
-                for (unsigned lane = 0u; lane < src_mask->getNumElements(); ++lane)
-                {
-                    expression += " | ((uint64_t)(" + value(source) + ").elements[" +
-                        std::to_string(lane) + "] << " + std::to_string(lane) + "u)";
-                }
-                assign(inst, expression);
-                return;
-            }
-            if (dst_mask != nullptr && dst_mask->getElementType()->isIntegerTy(1) &&
-                source->getType()->isIntegerTy(dst_mask->getNumElements()))
-            {
-                for (unsigned lane = 0u; lane < dst_mask->getNumElements(); ++lane)
-                {
-                    m_out << "    " << value(&inst) << ".elements[" << lane
-                          << "] = ((" << wide(value(source)) << " >> " << lane
-                          << "u) & 1u) != 0u;\n";
-                }
-                return;
-            }
-            if ((!source->getType()->isVectorTy() && !inst.getType()->isVectorTy()) ||
-                (!source->getType()->isVectorTy() && !source->getType()->isIntegerTy(128)) ||
-                (!inst.getType()->isVectorTy() && !inst.getType()->isIntegerTy(128)))
-            {
-                reject("unsupported bitcast");
-            }
-            const auto& layout = m_function.getParent()->getDataLayout();
-            if (storage_size(source->getType(), layout) != 16u ||
-                storage_size(inst.getType(), layout) != 16u)
-            {
-                reject("unsupported vector bitcast layout");
-            }
-            m_out << "    {\n        " << m_types.name(source->getType())
-                  << " bitcast_source = " << m_types.convert(source->getType(), value(source))
-                  << ";\n        memcpy(&" << value(&inst)
-                  << ", &bitcast_source, 16u);\n    }\n";
+            emit_bitcast(inst, cast);
             return;
         }
         if (inst.getOpcode() == I::SIToFP || inst.getOpcode() == I::UIToFP)
         {
-            const auto* source = inst.getOperand(0);
-            if (inst.getType()->isVectorTy())
-            {
-                const auto* dest = vector_type(inst.getType());
-                const auto* input = vector_type(source->getType());
-                if (!dest->getElementType()->isFloatTy())
-                {
-                    reject("unsupported vector floating conversion");
-                }
-                const auto bits = width(input->getElementType());
-                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
-                      << dest->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
-                      << value(&inst) << ".elements[llvm_to_c_lane] = llvm_to_c_int_to_f32("
-                      << wide("(" + value(source) + ").elements[llvm_to_c_lane]", bits)
-                      << ", " << bits << "u, "
-                      << (inst.getOpcode() == I::SIToFP ? "true" : "false") << ");\n    }\n";
-                return;
-            }
-            if (!inst.getType()->isFloatTy())
-            {
-                reject("only scalar integer to binary32 conversion is supported");
-            }
-            const auto bits = width(source->getType());
-            assign(inst, "llvm_to_c_int_to_f32(" + wide(value(source), bits) +
-                         ", " + std::to_string(bits) + "u, " +
-                         (inst.getOpcode() == I::SIToFP ? "true)" : "false)"));
+            emit_int_to_float(inst);
             return;
         }
         if (const auto* cast = llvm::dyn_cast<llvm::FPToSIInst>(&inst))
         {
-            const auto* source = cast->getOperand(0);
-            if (inst.getType()->isVectorTy())
-            {
-                const auto* dest = vector_type(inst.getType());
-                const auto* input = vector_type(source->getType());
-                if (!input->getElementType()->isFloatTy())
-                {
-                    reject("unsupported vector fptosi");
-                }
-                const auto expression = "llvm_to_c_f32_to_si((" + value(source) +
-                    ").elements[llvm_to_c_lane], " + std::to_string(width(dest->getElementType())) + "u)";
-                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
-                      << dest->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
-                      << value(&inst) << ".elements[llvm_to_c_lane] = "
-                      << narrow(dest->getElementType(), expression) << ";\n    }\n";
-                return;
-            }
-            if (!source->getType()->isFloatTy())
-            {
-                reject("only scalar binary32 fptosi is supported");
-            }
-            const auto bits = width(inst.getType());
-            assign(inst, "llvm_to_c_f32_to_si(" + narrow(source->getType(), value(source)) +
-                         ", " + std::to_string(bits) + "u)");
+            emit_float_to_int(inst, cast);
             return;
         }
         if (const auto* extract = llvm::dyn_cast<llvm::ExtractValueInst>(&inst))
         {
-            const auto* producer = llvm::dyn_cast<llvm::Instruction>(extract->getAggregateOperand());
-            if (producer != nullptr && overflow_call(*producer))
-            {
-                if (extract->getNumIndices() != 1u || extract->getIndices()[0] > 1u)
-                {
-                    reject("unsupported overflow extractvalue");
-                }
-                assign(inst, value(producer) +
-                             (extract->getIndices()[0] == 0u ? "_result" : "_overflow"));
-            }
-            else
-            {
-                const auto* aggregate = extract->getAggregateOperand();
-                assign(inst, "(" + value(aggregate) + ")" +
-                             c_ssa_types::member(aggregate->getType(), extract->getIndices()));
-            }
+            emit_extract_value(inst, extract);
             return;
         }
         if (const auto* insert = llvm::dyn_cast<llvm::InsertValueInst>(&inst))
         {
-            const auto* aggregate = insert->getAggregateOperand();
-            const auto* element = insert->getInsertedValueOperand();
-            // A poison/undef seed is common in aggregate constructors.
-            // Choose zero for untouched fields as a refinement on defined
-            // executions. Arbitrary poison operands and freeze remain rejected.
-            const bool seed = llvm::isa<llvm::UndefValue>(aggregate) ||
-                              llvm::isa<llvm::PoisonValue>(aggregate);
-            assign(inst, seed ? "(" + m_types.name(inst.getType()) + "){0}" : value(aggregate));
-            m_out << "    " << value(&inst)
-                  << c_ssa_types::member(inst.getType(), insert->getIndices())
-                  << " = " << m_types.convert(element->getType(), value(element)) << ";\n";
+            emit_insert_value(inst, insert);
             return;
         }
         if (const auto* call = llvm::dyn_cast<llvm::CallInst>(&inst))

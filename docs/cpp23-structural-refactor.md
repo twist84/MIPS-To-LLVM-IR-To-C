@@ -821,3 +821,14 @@ expression. All moved bodies roundtrip exactly apart from indentation.
 No source relocation, manifest or fixture-path change in this batch.
 Validate against the existing C23 scalar/vector memory, layout, GEP and
 refusal differential fixtures; C5.3 is not yet hosted-validated.
+
+C5.4 separates vector element extraction/insertion, shuffle, bitcast,
+integer/binary32 conversions, and aggregate extraction/insertion into
+private methods. Keep the original instruction dispatch order, the
+shared scalar/vector conversion paths, poison/undef refinement, overflow
+aggregate handling, layout/refusal checks and generated C expressions.
+All eight original bodies roundtrip exactly apart from indentation;
+the integer-to-float helper retains the same local opcode alias.
+No source relocation or manifest/fixture path change. Existing C23
+vector, floating, aggregate and refusal fixtures remain the gate.
+C5.3–4 require fresh hosted validation after publication.
