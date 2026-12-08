@@ -515,6 +515,28 @@ native executions per level. No full local reference execution or
 guest module execution; integrated validation pending. No production
 changes, hardware claims or pin changes. Next ER4.5c.2 SQRT.S.
 
+ER4.5c.2 SQRT.S: six native modules, 1146 total. Exact pinned
+radix-step/root IR a50c0507889cdf838420d914a1c6a9cd222dcb9f,
+3214 bytes, FNV-1a64 69905c3a255cf956, locally compiled Clang17 O0/O3.
+86 unique input words, all root outputs identical between levels:
+70 directed boundary inputs (signs, zero/subnormal, exponent parity,
+finite exponent 255) plus eight deterministic precision discriminators
+with both signs. Independent integer square-root mathematical projection
+matches 70 result words; 16 one-ULP differences. Three negative
+exponent-zero inputs match result +0 but differ in invalid cause:
+production sets I/SI from raw sign, reference flushes before sign.
+67 full projected agreements, 16 precision and three flag-policy
+differences, not representative accuracy sampling. Flag policy
+source-reviewed, not executed by local root-only wrapper. Five
+canonical register layouts, including FT=0 and FT=FD, and one
+production ignored-FS encoding alias explicitly rejected by reference;
+canonical projection tested separately. Four canonical FCR31 states.
+Expected per harness canonical 1340 match/320 precision/60 invalid,
+alias projection 268/64/12, 2064 refusals, six usability controls,
+2064 native executions per level. Exact separate result/cause ledger;
+no tolerance or wildcard. No full local guest/reference execution,
+no new hardware evidence or production changes. Next ER4.5c.3 RSQRT.S.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---
