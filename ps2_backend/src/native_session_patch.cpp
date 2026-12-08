@@ -258,25 +258,22 @@ namespace ps2_backend::native_session_patch
         std::filesystem::rename(temporary, path);
     }
 
-    void collect_session_live_acks(bool live_groups, const std::filesystem::path& control,
-        const std::filesystem::path& live_path, const std::string& group_plan_hash,
-        const std::string& group_status_hash, const std::string& group_catalogue_hash,
-        const t_json& live_status, t_json& live_acks, std::optional<std::uint32_t>& live_mask)
+    void collect_session_live_acks(bool live_groups, s_live_patch_controls& state)
     {
         if (!live_groups)
         {
             return;
         }
-        require_patch_cache_directory(control);
-        require(digest_regular_file(control / "group-plan.txt").sha256 == group_plan_hash &&
-            digest_regular_file(control / "groups.json").sha256 == group_status_hash &&
-            digest_regular_file(live_path / "native-groups.txt").sha256 == group_catalogue_hash,
+        require_patch_cache_directory(state.control);
+        require(digest_regular_file(state.control / "group-plan.txt").sha256 == state.group_plan_hash &&
+            digest_regular_file(state.control / "groups.json").sha256 == state.group_status_hash &&
+            digest_regular_file(state.live_path / "native-groups.txt").sha256 == state.group_catalogue_hash,
             "live group plan or catalogue changed");
-        const auto allowed = json_unsigned(live_status.at("allowed"));
+        const auto allowed = json_unsigned(state.live_status.at("allowed"));
         for (unsigned i = 0; i < 4096u; ++i)
         {
-            const auto sequence = live_acks.size();
-            const auto ack = control / ("ack-" + std::to_string(sequence) + ".txt");
+            const auto sequence = state.live_acks.size();
+            const auto ack = state.control / ("ack-" + std::to_string(sequence) + ".txt");
             if (!std::filesystem::exists(ack) && !std::filesystem::is_symlink(std::filesystem::symlink_status(ack)))
             {
                 break;
@@ -298,14 +295,14 @@ namespace ps2_backend::native_session_patch
             }
             else
             {
-                const auto path = control / ("request-" + std::to_string(sequence) + ".txt");
+                const auto path = state.control / ("request-" + std::to_string(sequence) + ".txt");
                 const auto expected = std::to_string(mask) + "\n";
                 require(digest_regular_file(path).sha256 == hash_bytes(std::span<const std::uint8_t>(
                     reinterpret_cast<const std::uint8_t*>(expected.data()), expected.size())),
                     "live group acknowledgement differs from requested mask");
             }
-            live_mask = mask;
-            live_acks.push_back(t_json{{"sequence", sequence}, {"mask", mask}, {"sha256", digest.sha256}});
+            state.live_mask = mask;
+            state.live_acks.push_back(t_json{{"sequence", sequence}, {"mask", mask}, {"sha256", digest.sha256}});
         }
     }
 

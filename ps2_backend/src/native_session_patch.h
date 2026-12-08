@@ -44,11 +44,6 @@ namespace ps2_backend::native_session_patch
         const std::filesystem::path& dest, const std::filesystem::path& bridge,
         const std::filesystem::path& object_cache);
 
-    void collect_session_live_acks(bool live_groups, const std::filesystem::path& control,
-        const std::filesystem::path& live_path, const std::string& group_plan_hash,
-        const std::string& group_status_hash, const std::string& group_catalogue_hash,
-        const t_json& live_status, t_json& live_acks, std::optional<std::uint32_t>& live_mask);
-
     struct s_live_patch_controls
     {
         t_json live_status = nullptr;
@@ -57,6 +52,8 @@ namespace ps2_backend::native_session_patch
         std::string group_plan_hash, group_status_hash, group_catalogue_hash;
         std::filesystem::path live_path, control;
     };
+
+    void collect_session_live_acks(bool live_groups, s_live_patch_controls& state);
 
     void prepare_scheduled_patch_controls(const std::filesystem::path& dest,
         const t_json& projected_link, const std::vector<std::uint32_t>& scheduled_code,

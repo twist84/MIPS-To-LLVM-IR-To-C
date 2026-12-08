@@ -544,14 +544,12 @@ namespace ps2_backend
         };
         validate_overlay(false);
         prepare_scheduled_patch_controls(dest, projected_link, scheduled_code, scheduled_ram, request);
-        auto [live_status, live_acks, live_mask, group_plan_hash, group_status_hash,
-            group_catalogue_hash, live_path, control] = prepare_live_patch_controls(live_groups,
+        auto live_controls = prepare_live_patch_controls(live_groups,
                 executable_elf, dest, code, data_patch, combined_ram, projected_link,
                 diagnostic_masks, replay_plan, request);
         const auto collect_live_acks = [&]()
         {
-            collect_session_live_acks(live_groups, control, live_path, group_plan_hash,
-                group_status_hash, group_catalogue_hash, live_status, live_acks, live_mask);
+            collect_session_live_acks(live_groups, live_controls);
         };
         if (live_groups)
         {
@@ -707,7 +705,7 @@ namespace ps2_backend
         if (live_groups && !diagnostic_masks.empty() && !result.timed_out &&
             result.exit_code != 1 && result.exit_code != 2)
         {
-            require(live_acks.size() == diagnostic_masks.size() + 1,
+            require(live_controls.live_acks.size() == diagnostic_masks.size() + 1,
                 "diagnostic live group acknowledgements incomplete");
         }
         if (ordinary_discovery)
@@ -775,8 +773,8 @@ namespace ps2_backend
                 t_json{{"guarded", ordinary_guards.guarded}, {"full_hash", ordinary_guards.artifacts.size() - ordinary_guards.guarded}} :
                 t_json(nullptr)},
             {"ordinary_discovery_journal", ordinary_discovery ? ordinary_journal.original : t_json(nullptr)},
-            {"live_groups", live_groups ? t_json{{"status", live_status}, {"plan_sha256", group_plan_hash},
-                {"acknowledgements", live_acks}, {"active_mask", live_mask ? t_json(*live_mask) : t_json(nullptr)}} :
+            {"live_groups", live_groups ? t_json{{"status", live_controls.live_status}, {"plan_sha256", live_controls.group_plan_hash},
+                {"acknowledgements", live_controls.live_acks}, {"active_mask", live_controls.live_mask ? t_json(*live_controls.live_mask) : t_json(nullptr)}} :
                 t_json(nullptr)},
             {"expansion_budget_reached", budget_reached},
             {"replacement", chain.empty() ? t_json(nullptr) : chain.back().receipt},
