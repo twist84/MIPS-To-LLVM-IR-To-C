@@ -30,6 +30,7 @@ jobs:
     uses: ./.github/workflows/ci_opt_in.yml
     with:
       suite: C6
+      include_all: false
 
   build:
     needs: [opt-in, c6-opt-in]
@@ -93,6 +94,9 @@ jobs:
         run: |
           c++ -std=c++23 -O2 -Wall -Wextra -Werror -I r5900/src/runtime tests_r5900/tools/ee_vu1_ready_plan_test.cpp -o /tmp/ee-vu1-ready-plan-test
           /tmp/ee-vu1-ready-plan-test
+
+      - name: Validate C6 acceptance refusal guards
+        run: bash tools_r5900/ci/test_c6_acceptance_guards.sh "$GITHUB_WORKSPACE"
 
       - name: Configure
         run: |

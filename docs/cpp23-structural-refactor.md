@@ -1572,3 +1572,27 @@ extraction or submodule changes needed; prioritize actual acceptance.
 Next publication of the combined parent queue requires prior
 baseline green; retain [BACKEND] [C23] on head. Obtain explicit
 authorization for R5900 merge/integration before selecting [C6].
+
+### C6.14 — Acceptance-tool regression and one-time gate selection
+
+No further R5900 extraction. Queue a parent-only regression batch.
+The C6 gate is bound to a specific historical candidate tree and
+must not be implicitly selected by [ALL] on unrelated future pins.
+Extend the existing reusable selector with include_all (default
+true for every existing suite); only C6 sets it false. Explicit
+[C6] still selects the equivalence and game-runner jobs; manual
+dispatch retains the explicit default-off checkbox. Existing DOCS,
+BASELINE, normal [ALL] and other optional suite rules preserved.
+Add selector assertions for ALL-only refusal, explicit C6 selection
+and DOCS precedence.
+
+Add tools_r5900/ci/test_c6_acceptance_guards.sh to the ordinary
+R5900 build job before configuration. Bash syntax-check the real
+gate; create disposable real Git parent/submodule histories and
+verify exact exit-1 diagnostics for mismatched gitlink and
+unqualified tree. On the original actual checkout additionally
+verify original-pin rejection. Tests require no compilation,
+network, mocked successful result or new dependency. Negative
+checks do not constitute positive cross-revision acceptance.
+Keep [BACKEND] [C23] on combined queue head; no [C6] until actual
+integration. No publication, merge or pin update in this batch.
