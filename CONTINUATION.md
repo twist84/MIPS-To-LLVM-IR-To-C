@@ -293,3 +293,22 @@ repeat the split lift and compare all four IR files byte-for-byte.
 No public API or submodule changes. Candidate awaits compilation and
 fresh relevant hosted validation. Next audit instruction emitter
 responsibilities and remaining common/LLVM-to-C boundaries.
+
+C5.7c moves instruction decoding/classification, simple instruction
+lowering and control/delay-slot lowering into ir_instruction_emitter.cpp.
+The private ir_instruction_emitter.h declares the same emitter state and
+methods, with the existing small temporary/label generators inline.
+The original lifter retains context emission, ownership checks, resume
+state, budget transfer, entry/function and module orchestration. All
+21 relocated/outlined method bodies (including the original one-line
+immediate formatter) are preserved apart from indentation; constructor
+member order and default argument remain unchanged. Instruction
+classification, temporary allocation order, guest PC ownership, delay
+slot execution, guard and budget behaviour are unchanged.
+Update common CMake and C23 direct IOP source list; rechecked pinned
+CPU target manifests and the existing helper-template source fixture.
+Add repeated monolithic IOP IR byte comparison to the existing C23
+fixture alongside C5.7b's four-file split comparison. No existing
+assertion or public API change; no submodule changes. Candidate not
+compiled or hosted-validated. Next review common emitter boundaries
+and remaining LLVM-to-C orchestration for focused cleanup.

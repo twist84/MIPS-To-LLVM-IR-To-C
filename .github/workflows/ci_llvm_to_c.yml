@@ -131,6 +131,7 @@ jobs:
             tests_llvm_to_c/iop_hash_fixture.cpp common/src/ir_lifter.cpp \
             common/src/ir_runtime_helpers.cpp \
             common/src/ir_module_dispatch.cpp \
+            common/src/ir_instruction_emitter.cpp \
             -o build-llvm-to-c/iop-tool/iop_recomp
       - name: Build representative EE IR fixtures
         run: |

@@ -823,6 +823,7 @@ int main(void)
     # Inventory the actual existing IOP lifter, not a hand-written proxy.
     iop = root / "iop.ll"
     iop.write_bytes(run(IOP_FIXTURE).stdout)
+    assert run(IOP_FIXTURE).stdout == iop.read_bytes(), "monolithic IOP IR changed on repeat"
     # Check the emitted runtime template against its pre-refactor bytes.
     # The fixture uses stdout, which may translate LF to CRLF on Windows.
     iop_text = iop.read_bytes().replace(b"\r\n", b"\n")
