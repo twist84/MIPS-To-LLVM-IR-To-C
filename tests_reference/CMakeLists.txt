@@ -188,3 +188,69 @@ if(TARGET ee_core)
     endif()
     add_test(NAME ee_reference_scalar_execution COMMAND ee_reference_scalar_execution_test)
 endif()
+
+# Opt-in native execution of unmodified IR emitted by the production builder.
+option(MIPS_BUILD_EE_REFERENCE_NATIVE_SCALAR "Compile and execute the scalar reference IR fixture" OFF)
+if(MIPS_BUILD_EE_REFERENCE_NATIVE_SCALAR)
+    if(NOT TARGET ee_core)
+        message(FATAL_ERROR "Native scalar reference comparison requires MIPS_BUILD_R5900=ON")
+    endif()
+    find_program(EE_REFERENCE_CLANG NAMES clang REQUIRED)
+    add_executable(ee_reference_scalar_native_fixture scalar_native_fixture.cpp)
+    target_link_libraries(ee_reference_scalar_native_fixture PRIVATE ee_core)
+    target_include_directories(ee_reference_scalar_native_fixture PRIVATE
+        "${r5900_decoder_root}/include/ee" "${r5900_decoder_root}/src/llvm"
+        "${r5900_decoder_root}/src/runtime")
+    target_compile_features(ee_reference_scalar_native_fixture PRIVATE cxx_std_23)
+    set_target_properties(ee_reference_scalar_native_fixture PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(ee_reference_scalar_native_fixture PRIVATE /W4 /WX /permissive- /wd4324)
+    else()
+        target_compile_options(ee_reference_scalar_native_fixture PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+
+    set(native_dir "${CMAKE_CURRENT_BINARY_DIR}/scalar-native")
+    set(native_header "${native_dir}/scalar_native_entries.h")
+    set(native_ir)
+    foreach(index RANGE 0 119)
+        list(APPEND native_ir "${native_dir}/scalar_guest_${index}.ll")
+    endforeach()
+    add_custom_command(OUTPUT "${native_header}" ${native_ir}
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${native_dir}"
+        COMMAND $<TARGET_FILE:ee_reference_scalar_native_fixture> "${native_dir}"
+        DEPENDS ee_reference_scalar_native_fixture
+        VERBATIM)
+    add_custom_target(ee_reference_scalar_native_ir DEPENDS "${native_header}" ${native_ir})
+
+    foreach(level IN ITEMS 0 3)
+        set(native_objects)
+        set(native_level_dir "${native_dir}/O${level}")
+        foreach(index RANGE 0 119)
+            set(native_source "${native_dir}/scalar_guest_${index}.ll")
+            set(native_object "${native_level_dir}/scalar_guest_${index}${CMAKE_CXX_OUTPUT_EXTENSION}")
+            add_custom_command(OUTPUT "${native_object}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${native_level_dir}"
+                COMMAND "${EE_REFERENCE_CLANG}" "-O${level}" -Werror -Wno-override-module -c
+                    "${native_source}" -o "${native_object}"
+                DEPENDS "${native_source}"
+                VERBATIM)
+            set_source_files_properties("${native_object}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+            list(APPEND native_objects "${native_object}")
+        endforeach()
+        set(native_target "ee_reference_scalar_native_o${level}")
+        add_executable("${native_target}" scalar_execution_test.cpp "${native_header}" ${native_objects})
+        add_dependencies("${native_target}" ee_reference_scalar_native_ir)
+        target_link_libraries("${native_target}" PRIVATE ee_core ee_reference::ee_reference)
+        target_include_directories("${native_target}" PRIVATE "${native_dir}"
+            "${r5900_decoder_root}/include/ee" "${r5900_decoder_root}/src/runtime")
+        target_compile_definitions("${native_target}" PRIVATE EE_REFERENCE_NATIVE_SCALAR)
+        target_compile_features("${native_target}" PRIVATE cxx_std_23)
+        set_target_properties("${native_target}" PROPERTIES CXX_EXTENSIONS OFF)
+        if(MSVC)
+            target_compile_options("${native_target}" PRIVATE /W4 /WX /permissive- /wd4324)
+        else()
+            target_compile_options("${native_target}" PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        endif()
+        add_test(NAME "${native_target}" COMMAND "${native_target}")
+    endforeach()
+endif()

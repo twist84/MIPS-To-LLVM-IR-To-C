@@ -1358,3 +1358,56 @@ acceptance pending. Next compare lifted/native execution against the
 same scoped integer oracle using the existing fixture infrastructure;
 then extend supported reference evidence where needed for shifts,
 immediate operations and exceptions. No production code modified.
+
+## ER4.1b — Lifted LLVM IR and native scalar execution
+
+ER4.1a accepted at 831dd506: all 17 workflow conclusions succeeded.
+Actual REFERENCE 48152679900 Linux 147783786478 and Windows
+147783786567 each executed the integrated scalar test (30720 directed,
+30720 random, 120 storage controls and 27 reference-scope controls)
+and prior consumer/parity checks. R5900 baseline 48152679921 build and
+three fast shards passed; integration 48152679941 passed.
+
+Extract the existing scalar selectors, operands and alias layouts
+into a common test-only header. The new fixture uses the actual decoder,
+function_analyzer and module_builder::emit_function_cfg to emit 120
+one-instruction LLVM modules (ten selectors x twelve fixed layouts),
+with one exact named entry per encoded word. No IR rewriting or
+handwritten instruction semantics. Generate the native entry table
+from the same encoded word set; reject duplicate or invalid fixtures.
+Compile unchanged IR with host Clang at -O0 and -O3, then link two
+native differential executables to the same production ee_core and
+pinned reference. Compare each native invocation's GPR limbs, HI/LO
+pairs, SA, sequential PC and dispatcher exit against the reference
+and separately execute the same word/state via the existing RAM
+callback. Native uses a null runtime, so timing/retirement-counter
+observations are not compared for that path. No substituted helpers.
+
+Local GCC 14.2 strict C++23 compiled the new fixture and harness,
+using production sources from the earlier CI artifact and previously
+verified interpreter objects. All 14 production decoder/CFG/loader/
+lifter translation unit blobs matched the R5900 pin (the four decoder/
+CFG/loader units were verified in ER3). Lifter transitive header
+identity was not exhaustively reverified locally. The existing
+module_builder_cfg.cpp unused-variable diagnostic prevents a blanket
+GCC warnings-as-errors build of those production sources; the new
+fixture and comparison source compiled warnings-as-errors separately.
+Clang 17 compiled all 120 unchanged modules at O0 and O3. Each native
+run passed 30720 directed plus 30720 randomized operand comparisons,
+120 dirty-zero backing-storage controls and 27 reference-scope
+controls. 122880 native comparisons plus 240 native storage controls
+across both levels; repeated same input corpus, not unique tests
+or hardware qualification. Native layouts use fixed indices to avoid
+thousands of IR modules; original interpreter-only test still rotates
+nonzero register indices. The local run links actual production objects,
+not the full CMake target.
+
+Enable native scalar tests explicitly in the existing production-enabled
+REFERENCE configuration, requiring a host Clang rather than silently
+skipping. CMake generates individual unmodified IR files and compiles
+them to host objects; independent reference and ordinary builds remain
+unchanged. No additional CI job or runtime dependency. Full integrated
+Linux/Windows CMake execution remains pending. Next ER4.1c review
+reference support for shifts, immediate operations and trapping
+arithmetic; keep unsupported and exception evidence separate.
+No production changes or pin movement.

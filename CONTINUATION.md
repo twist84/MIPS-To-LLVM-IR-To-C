@@ -142,9 +142,16 @@ passed. Compare all 32 GPR limbs, HI/LO pairs, SA, exit reason, PC and
 single retirement. The CI target links the existing ee_core in the
 same production build already used for discovery; hosted integrated
 build/execution pending. No duplicate execution engine, production
-changes or pin movement. Next ER4.1b lifted/native scalar parity
-using the existing IR fixture infrastructure; shifts/immediates/trapping
-arithmetic outside the pinned candidate's scope remain separate.
+changes or pin movement. ER4.1a accepted at 831dd506 (all 17 workflows; actual REFERENCE
+48152679900 both platforms passed 61440 scalar cases, 120 zero storage
+and 27 scope controls). ER4.1b adds actual emitted IR and native execution:
+120 fixed instruction/alias fixtures, local Clang 17 O0/O3 host objects
+with unchanged production IR, 61440 three-way cases plus 120 storage
+controls at each level, 27 reference-only scope controls per run.
+Scalar corpus shared, interpreter-only index rotation retained.
+No native timing-counter comparison (null runtime); full integrated
+CMake/hosted validation pending. Next ER4.1c scope review for shifts,
+immediates, trapping scalar operations; then ER4.2 HI/LO.
 No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.

@@ -1,0 +1,62 @@
+#include "scalar_corpus.h"
+#include "ee_decoder.h"
+#include "function_analyzer.h"
+#include "llvm_context.h"
+#include "module_builder.h"
+
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+
+int main(int argc, char** argv)
+{
+    if (argc != 2)
+    {
+        return 1;
+    }
+    const std::filesystem::path directory(argv[1]);
+    std::ofstream header(directory / "scalar_native_entries.h");
+    header << "#pragma once\n#include \"ee_state.h\"\n#include <cstdint>\nnamespace scalar_native\n{\n"
+              "using t_function = std::uint32_t(*)(ee::s_ee_cpu_state*, void*);\n";
+    std::map<std::uint32_t, std::string> names;
+    unsigned index = 0u;
+    for (const auto selector : scalar_corpus::selectors)
+    {
+        for (const auto& regs : scalar_corpus::layouts)
+        {
+            const auto word = selector | (regs.rs << 21u) | (regs.rt << 16u) | (regs.rd << 11u);
+            const auto pc = scalar_corpus::entry_pc;
+            const auto name = "scalar_guest_" + std::to_string(index++);
+            const auto ins = ee::decode(pc, word);
+            if (ins.valid != ee::e_ee_valid::VALID || !names.emplace(word, name).second)
+            {
+                return 1;
+            }
+            const std::map<std::uint32_t, ee::s_ee_instruction> instructions{{pc, ins}};
+            ee::function_analyzer analyzer;
+            const auto functions = analyzer.analyze(instructions, {pc});
+            if (functions.size() != 1u || functions[0].blocks.size() != 1u ||
+                functions[0].blocks[0].insn_indices.size() != 1u)
+            {
+                return 1;
+            }
+            llvm::llvm_context context(name);
+            llvm::module_builder builder(context);
+            builder.emit_function_cfg(functions[0], instructions, name.c_str());
+            if (!context.write_ir_to_file((directory / (name + ".ll")).string().c_str()))
+            {
+                return 1;
+            }
+            header << "extern \"C\" std::uint32_t " << name << "(ee::s_ee_cpu_state*, void*);\n";
+        }
+    }
+    header << "inline t_function find(std::uint32_t word)\n{\n    switch (word)\n    {\n";
+    for (const auto& [word, name] : names)
+    {
+        header << "    case " << word << "u: return &" << name << ";\n";
+    }
+    header << "    default: return nullptr;\n    }\n}\n}\n";
+    header.flush();
+    return header && index == 120u ? 0 : 1;
+}
