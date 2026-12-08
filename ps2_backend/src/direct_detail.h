@@ -35,8 +35,7 @@ namespace ps2_backend::direct_detail
 
     inline std::filesystem::path from_text(const std::string& value)
     {
-        return std::filesystem::path(std::u8string(
-            reinterpret_cast<const char8_t*>(value.data()), value.size()));
+        return backend_detail::path_from_utf8(value);
     }
 
 

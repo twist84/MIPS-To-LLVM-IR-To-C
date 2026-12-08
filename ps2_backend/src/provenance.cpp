@@ -251,8 +251,7 @@ namespace ps2_backend
         require(meta.at("path_format") == "manifest-relative-v1", "canonical shared metadata required");
         const auto& elf_name = json_text(meta.at("elf"));
         require(!elf_name.empty() && elf_name.find('\0') == elf_name.npos, "invalid metadata ELF path");
-        const std::filesystem::path relative(std::u8string(
-            reinterpret_cast<const char8_t*>(elf_name.data()), elf_name.size()));
+        const auto relative = backend_detail::path_from_utf8(elf_name);
         require(std::filesystem::canonical(path.parent_path() / relative) == executable,
             "metadata refers to a different ELF");
         const auto identity = game_identity(executable);
@@ -351,8 +350,7 @@ namespace ps2_backend
         for (auto& fn : functions)
         {
             const auto& name = json_text(fn.at("ir_path"));
-            const auto path = std::filesystem::path(std::u8string(
-                reinterpret_cast<const char8_t*>(name.data()), name.size()));
+            const auto path = backend_detail::path_from_utf8(name);
             const auto filename = utf8(path.filename());
             require(hashes.contains(filename), "initial IR ownership differs");
             fn["ir_path"] = filename;

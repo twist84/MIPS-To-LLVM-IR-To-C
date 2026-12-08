@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "ps2_backend/settings.h"
 #include "ps2_backend/direct.h"
 #include "ps2_backend/catalogue.h"
@@ -42,8 +43,7 @@ namespace ps2_backend
         {
             const auto found = values.find(key);
             const std::string value = found == values.end() ? fallback : found->second;
-            return std::filesystem::path(std::u8string(
-                reinterpret_cast<const char8_t*>(value.data()), value.size()));
+            return backend_detail::path_from_utf8(value);
         }
 
         void migrate_patch_selection(const t_json& saved, t_options& values,

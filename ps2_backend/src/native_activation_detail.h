@@ -22,8 +22,7 @@ namespace ps2_backend::native_activation_detail
 
     inline std::filesystem::path from_utf8(std::string_view text)
     {
-        return std::filesystem::path(std::u8string(
-            reinterpret_cast<const char8_t*>(text.data()), text.size()));
+        return backend_detail::path_from_utf8(text);
     }
 
     inline void verify_digest(const std::filesystem::path& path, const t_json& hash, const t_json& size)

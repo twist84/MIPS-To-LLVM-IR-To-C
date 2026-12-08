@@ -25,8 +25,7 @@ namespace ps2_backend
         std::filesystem::path from_utf8(std::string_view text)
         {
             require(!text.empty() && text.find('\0') == text.npos, "invalid path");
-            return std::filesystem::path(std::u8string(
-                reinterpret_cast<const char8_t*>(text.data()), text.size()));
+            return backend_detail::path_from_utf8(text);
         }
 
         void write_file(const std::filesystem::path& path, std::string_view text)

@@ -21,8 +21,7 @@ namespace ps2_backend
         std::filesystem::path from_utf8(std::string_view text)
         {
             require(!text.empty() && text.find('\0') == text.npos, "invalid module path");
-            return std::filesystem::path(std::u8string(
-                reinterpret_cast<const char8_t*>(text.data()), text.size()));
+            return backend_detail::path_from_utf8(text);
         }
 
         std::string utf8(const std::filesystem::path& path)

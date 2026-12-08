@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/native_iop.h"
 #include "ps2_backend/iop_capture.h"
@@ -28,8 +29,7 @@ namespace ps2_backend
 
         std::filesystem::path from_utf8(std::string_view value)
         {
-            return std::filesystem::path(std::u8string(
-                reinterpret_cast<const char8_t*>(value.data()), value.size()));
+            return backend_detail::path_from_utf8(value);
         }
 
         bool contains_path(const std::filesystem::path& parent, const std::filesystem::path& child)
