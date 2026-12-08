@@ -1174,3 +1174,22 @@ reject a partial private-header pair. The qualified integrated C6
 gate already requires both real files; no new production dependency,
 no additional CTest execution, no pin or ref move. Source-reviewed
 only; new wrapper/tests not yet executed. Retain [BACKEND] [C23].
+
+### C6.23 — Exercise SDK evidence wrapper against real CTest
+
+C6.22 remains queued at c6f2bc391b076d96c3f89f38aefc617faef59506.
+Published parent 53449fc944542fc36b5800120ff9a3d48085717a unchanged.
+Add a CI-only integration test to the existing C6 refusal guard step.
+Use a disposable CTestTestfile.cmake with the three mandatory SDK
+fixture names and real cmake -E true/false commands; no C++ build,
+network or mocked CTest/JUnit output. Execute the actual wrapper with
+a valid inventory, then independently omit, skip, disable or fail the
+link fixture. Before each rejection obtain a genuine passing report
+in the same directory. Require nonzero exit, absence of the 3/3
+success marker, expected diagnostics and replacement of stale report.
+Finally restore the inventory and require success. Local disposable
+CTest 3.31.6/Python 3.13.5 experiment using the new test and equivalent
+copies of the wrapper/parser logic passed (nine wrapper invocations).
+Hosted candidate validation still pending. No additional production
+fixture invocations, new CI jobs, production edits or dependencies.
+Retain [BACKEND] [C23]. No published ref or gitlink changes.
