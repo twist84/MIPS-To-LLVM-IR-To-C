@@ -197,3 +197,31 @@ consumer tests and retains both synthetic reports. This is a VU0 decoder
 test, not VU1 execution, pair literal gating, runtime flag normalization,
 branch target execution or timing validation. These require later scoped
 comparisons. No production source or pin changed. Not yet compiled/run.
+
+## ER1.2b/c — Retained report disposition
+
+At a2808cd5, REFERENCE 48095947072: both decoder inventory TSVs
+byte-identical, 9275933 bytes, SHA-256
+9984595edf7311e67f5bf132f248c5545c3100205783f3180d3296931cb7f582.
+16900 unique words, 67600 comparisons per platform. Of 3066 remaining
+unique name observations, 2987 generic VU0 macros have agreeing
+selector coordinates and 79 are unsupported COP0 transfers. All 288
+unprojected reference selector words are COP2 transfers outside
+observed support and production-invalid (72 each QMFC2/CFC2/QMTC2/CTC2).
+No projected coordinate conflicts or production-only projected selectors.
+No execution equivalence is inferred.
+
+## ER1.3b — Actual VU0 pair and relative branch comparison
+
+Compile the existing standalone ee_vu0.cpp implementation into a separate
+test (as the existing production JIT helper does). Compare real fetch
+against reference pair raw words/control bits (640 cases: four byte PCs,
+all 32 control combinations, five lower patterns). The runtime normalizes
+flags in reverse bit order relative to the reference raw control field.
+Compare 20 I-bit execution cases against the reference literal result,
+including branch-shaped and reserved-looking values. Compare all 2048
+signed relative branch offsets at four byte PCs using actual two-pair
+execution (8192 cases); verify wrapped PC, TPC and cleared pending branch.
+This does not cover VU1 execution, conditional branch predicates, cycle
+accuracy or all upper/lower side effects. All four consumer tests are
+selected by REFERENCE. Source review only; no candidate build/run yet.
