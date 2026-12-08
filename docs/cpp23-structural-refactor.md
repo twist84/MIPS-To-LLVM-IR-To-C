@@ -363,3 +363,12 @@ static assertions into native_patch_lift.cpp. Compilation retains pair
 selection and linking; the existing private interfaces preserve all caller
 behaviour, budgets, cache identity, provenance checks and error handling.
 BACKEND validation required.
+
+## C1.13 — Separate typed replay request decoding
+
+Move native replay JSON request decoding and P40 preset projection into
+session_request.cpp. Share the existing UTF-8 conversion, ASCII trimming
+and membership predicates through source-private session_detail.h. Session
+planning and presentation validation remain in session.cpp. Preserve all
+settings, accepted values, numeric bounds, path checks, errors and defaults.
+No public interface or request format change. BACKEND validation required.

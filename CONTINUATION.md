@@ -60,7 +60,8 @@ private inventory_hash.h shares the unchanged file/handle/receipt SHA-256 provid
 C1.12a separates authenticated patch-stage cache operations into native_patch_stage.cpp.
 C1.12b separates live patch ownership and group planning into native_patch_live.cpp.
 C1.12c separates raw and paired patch lift execution and publication into native_patch_lift.cpp.
-Next: validate the combined C1.10d/C1.11d/C1.12a–c batch, review remaining C1 responsibilities and C2 priorities.
+C1.13 separates typed native replay request decoding into session_request.cpp.
+Next: validate the combined C1.10d/C1.11d/C1.12a–c/C1.13 batch, review C1 completion and C2 priorities.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.
