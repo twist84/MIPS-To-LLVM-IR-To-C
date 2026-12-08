@@ -115,16 +115,7 @@ cmake -S "$base_source" -B "$base_build" -G Ninja \
     "-DR5900_WORKSPACE_DIR=$root" "-DPython3_EXECUTABLE=$python"
 # Match the effective host configuration; do not compare modules
 # from builds configured with different optimization or feature flags.
-cache_value()
-{
-    sed -n "s/^$2:[^=]*=//p" "$1"
-}
-for key in CMAKE_C_FLAGS CMAKE_CXX_FLAGS CMAKE_C_FLAGS_RELEASE CMAKE_CXX_FLAGS_RELEASE EE_ENABLE_WEBGPU EE_ENABLE_RAYLIB_WINDOW EE_ENABLE_PROFILING_SYMBOLS; do
-    if [[ "$(cache_value "$cache" "$key")" != "$(cache_value "$base_build/CMakeCache.txt" "$key")" ]]; then
-        echo "C6 compiler configuration differs: $key" >&2
-        exit 1
-    fi
-done
+bash "$root/tools_r5900/ci/c6_compare_build_config.sh" "$cache" "$base_build/CMakeCache.txt"
 cmake --build "$base_build" --parallel 2 --target \
     ee_mmi_ir_fixture ee_vu0_transfer_ir_fixture \
     ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_vu1_ir_fixture \

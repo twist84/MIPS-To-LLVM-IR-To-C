@@ -1914,3 +1914,23 @@ No new build, job, dependency or production change. Source review only;
 new checks not executed. Tracked-input check is not a claim about all
 untracked or external toolchain inputs. No published ref or pin moves.
 Retain [BACKEND] [C23] for publication.
+
+### C6.30 — Match host build configuration
+
+C6.27-C6.29 remain queued through c9d289b38b5169b823cde899deb547ea3e5ff2d3.
+Published parent ad6a87191bbf6302d7d458d3767a52eb61b38830 unchanged.
+Both pinned R5900 CMake revisions declare the same host IPO and
+warning-policy options. Extend the C6 cache comparison to require
+compiler paths, build type/generator, C/C++ and linker flags,
+BUILD_TESTING, IPO and warning options and existing GPU toggles.
+Compare optional toolchain, compiler-target, launcher, sysroot and
+generic IPO settings when present; distinguish absent versus empty
+values and refuse duplicate entries. Print matched values to the
+existing C6 evidence transcript. The shared shell comparator is
+exercised by the existing guard fixture with disposable cache files:
+equal, missing required option, changed IPO, one-sided launcher and
+duplicate entry, followed by restored equality. No additional build,
+CI job or production changes. Source-reviewed only; new checks not
+executed, and this is a cache-level comparison rather than complete
+compiler command-line equivalence. Both pins unchanged.
+Retain [BACKEND] [C23] when publishing.

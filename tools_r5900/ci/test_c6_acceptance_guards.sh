@@ -74,4 +74,40 @@ if [[ "$(git -C "$root" ls-tree HEAD r5900 | awk '{print $3}')" == "$original" ]
         reject "$root" "C6 requires a checked-out integrated candidate gitlink, not the original pin" "$mode"
     done
 fi
+# Exercise the real cache comparator independently of the qualified tree.
+compare="$root/tools_r5900/ci/c6_compare_build_config.sh"
+bash -n "$compare"
+candidate_cache="$scratch/candidate.cache"
+baseline_cache="$scratch/baseline.cache"
+for key in CMAKE_C_COMPILER CMAKE_CXX_COMPILER CMAKE_BUILD_TYPE CMAKE_GENERATOR \
+    CMAKE_C_FLAGS CMAKE_CXX_FLAGS CMAKE_C_FLAGS_RELEASE CMAKE_CXX_FLAGS_RELEASE \
+    CMAKE_EXE_LINKER_FLAGS CMAKE_SHARED_LINKER_FLAGS CMAKE_MODULE_LINKER_FLAGS \
+    CMAKE_EXE_LINKER_FLAGS_RELEASE CMAKE_SHARED_LINKER_FLAGS_RELEASE CMAKE_MODULE_LINKER_FLAGS_RELEASE \
+    BUILD_TESTING EE_ENABLE_WEBGPU EE_ENABLE_RAYLIB_WINDOW EE_ENABLE_PROFILING_SYMBOLS \
+    EE_HOST_RUNTIME_IPO EE_MSVC_WARNINGS_AS_ERRORS EE_CLANG_WARNINGS_AS_ERRORS; do
+    printf '%s:STRING=\n' "$key"
+done > "$candidate_cache"
+cp "$candidate_cache" "$baseline_cache"
+bash "$compare" "$candidate_cache" "$baseline_cache" > "$scratch/config.log"
+
+reject_config()
+{
+    local key="$1" status=0
+    bash "$compare" "$candidate_cache" "$baseline_cache" > "$scratch/config.log" 2>&1 || status=$?
+    test "$status" = 1
+    grep -Fxq "C6 compiler configuration differs: $key" "$scratch/config.log"
+}
+sed -i '/^EE_HOST_RUNTIME_IPO:/d' "$baseline_cache"
+reject_config EE_HOST_RUNTIME_IPO
+cp "$candidate_cache" "$baseline_cache"
+sed -i 's/^EE_HOST_RUNTIME_IPO:STRING=$/EE_HOST_RUNTIME_IPO:BOOL=ON/' "$baseline_cache"
+reject_config EE_HOST_RUNTIME_IPO
+cp "$candidate_cache" "$baseline_cache"
+printf 'CMAKE_CXX_COMPILER_LAUNCHER:STRING=ccache\n' >> "$baseline_cache"
+reject_config CMAKE_CXX_COMPILER_LAUNCHER
+cp "$candidate_cache" "$baseline_cache"
+printf 'CMAKE_CXX_FLAGS:STRING=\n' >> "$baseline_cache"
+reject_config CMAKE_CXX_FLAGS
+cp "$candidate_cache" "$baseline_cache"
+bash "$compare" "$candidate_cache" "$baseline_cache" > "$scratch/config.log"
 echo "C6 acceptance refusal guards: PASS (negative paths only)"
