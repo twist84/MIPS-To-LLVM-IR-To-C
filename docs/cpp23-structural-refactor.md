@@ -1697,3 +1697,24 @@ algorithm edits or synthetic compilation claims. Native per-object
 preprocessing behavior source-audited only, not newly executed.
 No additional R5900 changes, merge or pin update. New tests queued
 under [BACKEND] [C23]; actual integrated acceptance remains pending.
+
+### C6.19 — Actual legacy runtime object-cache regression
+
+C6.18 remains queued at 45995395f98731b8da9fa815986ea61828fc78bc.
+Published parent remains 385278f0b122dce9b45e03bd6aef02310cafcfeb;
+R5900 companion remains 2507828b8cd599ddb3a8956d7caaf1b8be9e6df5.
+Extend the existing LLVM-backed native-link fixture with a separate
+minimal C++23 translation unit and both named private VU headers in a
+disposable source tree. Invoke the real legacy cached_runtime_objects
+implementation and existing configured clang++ driver. Count actual
+compiler invocations via a wrapping observer (never a fake compiler).
+Assert cold compilation, warm reuse, CRLF reuse, independent header
+content changes requiring a real new object and key, restored canonical
+keys requiring recompilation, and damaged object refusal/recompilation.
+Authenticate each returned object against the actual receipt. Do not
+require deterministic object bytes across independent compilations.
+No production changes, additional CTest registration or dependencies.
+This tests the legacy aggregate cache with synthetic source, not native
+per-object preprocessing of the extracted R5900 implementation. New
+fixture unexecuted; retain [BACKEND] [C23] for publication. No ref or
+submodule changes; integrated [C6] acceptance remains outstanding.

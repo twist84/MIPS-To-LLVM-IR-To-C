@@ -12,6 +12,73 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verify_legacy_runtime_cache(root, compiler):
+    # Use the actual legacy cache and actual compiler, but keep the fixture
+    # source independent of the currently pinned R5900 implementation.
+    from unittest.mock import patch
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools_r5900"))
+    from link_native_objects import cached_runtime_objects
+
+    source = root / "legacy runtime source"
+    runtime = source / "src/runtime"
+    runtime.mkdir(parents=True)
+    headers = [runtime / "ee_vu0_micro_decode.h",
+               runtime / "ee_vu1_helper_ir.h"]
+    for index, header in enumerate(headers):
+        header.write_bytes(f"#define VU_VALUE_{index} {index + 1}\n".encode("ascii"))
+    unit = runtime / "fixture.cpp"
+    unit.write_text(
+        '#include "ee_vu0_micro_decode.h"\n'
+        '#include "ee_vu1_helper_ir.h"\n'
+        'extern "C" int vu_cache_fixture() { return VU_VALUE_0 + VU_VALUE_1; }\n',
+        encoding="utf-8",
+    )
+    output = root / "legacy runtime output"
+    manifest = output.parent / (output.name + ".runtime-cache") / "runtime-objects.json"
+
+    def compile_or_reuse(expected_calls):
+        # Wrap rather than replace the compiler invocation: every cache
+        # miss must produce a real object through the production helper.
+        with patch("link_native_objects.subprocess.run", wraps=subprocess.run) as run:
+            objects = cached_runtime_objects(output, [unit], source, str(compiler),
+                                             [], ["-std=c++23", "-O1"])
+        assert run.call_count == expected_calls
+        assert len(objects) == 1
+        receipt = json.loads(manifest.read_text(encoding="utf-8"))
+        object_hash = digest(objects[0])
+        assert receipt["objects"] == [{"path": objects[0].name, "sha256": object_hash}]
+        return objects[0], receipt["key"], object_hash
+
+    original_object, original_key, original_hash = compile_or_reuse(1)
+    assert compile_or_reuse(0) == (original_object, original_key, original_hash)
+    for index, header in enumerate(headers):
+        original = header.read_bytes()
+        # Normalized line endings must not cause redundant compilation.
+        header.write_bytes(original.replace(b"\n", b"\r\n"))
+        assert compile_or_reuse(0) == (original_object, original_key, original_hash)
+
+        header.write_bytes(f"#define VU_VALUE_{index} {index + 11}\n".encode("ascii"))
+        changed_object, changed_key, changed_hash = compile_or_reuse(1)
+        assert changed_object == original_object
+        assert changed_key != original_key and changed_hash != original_hash
+        assert compile_or_reuse(0) == (changed_object, changed_key, changed_hash)
+
+        header.write_bytes(original)
+        restored_object, restored_key, restored_hash = compile_or_reuse(1)
+        assert restored_object == original_object and restored_key == original_key
+        # Object bytes need not be deterministic across compiler invocations.
+        original_hash = restored_hash
+        assert compile_or_reuse(0) == (original_object, original_key, original_hash)
+
+    original_object.write_bytes(b"corrupted runtime object")
+    repaired_object, repaired_key, repaired_hash = compile_or_reuse(1)
+    assert repaired_object == original_object and repaired_key == original_key
+    assert repaired_hash != hashlib.sha256(b"corrupted runtime object").hexdigest()
+    assert compile_or_reuse(0) == (repaired_object, repaired_key, repaired_hash)
+    print("legacy VU header runtime cache compile/reuse passed")
+
+
 def main():
     cli = Path(sys.argv[1]).resolve()
     # Keep the clang++ spelling: resolving the symlink to clang loses C++ mode.
@@ -19,6 +86,7 @@ def main():
     source = Path(sys.argv[3]).resolve()
     with tempfile.TemporaryDirectory(prefix="native-link-") as temp:
         root = Path(temp).resolve()
+        verify_legacy_runtime_cache(root, compiler)
         ir = root / "ir with spaces"
         ir.mkdir()
         metadata = ir / "ee_functions.json"
