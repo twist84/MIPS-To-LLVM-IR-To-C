@@ -3,6 +3,8 @@
 #include "ps2_backend/layout.h"
 #include "ps2_backend/pnach.h"
 #include "ps2_backend/catalogue.h"
+#include "ps2_backend/options.h"
+#include "ps2_backend/projection.h"
 
 #include <charconv>
 #include <cstdint>

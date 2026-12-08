@@ -604,3 +604,30 @@ streaming and exit status. Audit main.cpp and archive_main.cpp separately.
 Keep Windows wmain and Unix main entry paths. No changes to protocol,
 guest execution or existing public library signatures. Validate each
 combined implementation batch with BACKEND.
+
+C2.8c–d collectively accepted at `f9da4991e3219203c0285dbfdcdaa51069b5d360`:
+[BACKEND 48031609841](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48031609841),
+15/15 actual jobs passed. C2 is complete within scope.
+
+## C3.1–7 — CLI handler decomposition and numeric domains
+
+LLVM CLI: move 21 command bodies into diagnostic, emission, maintenance
+and session translation units. Retain all 22 original command guards,
+ordering, usage/catch and recursive configured-session adapter. Source
+comparison matched each extracted body apart from indentation, before
+subsequent typed-limit changes. Seven named numeric limit domains replace
+26 numeric literals without changing the parser or its failure distinctions.
+Extend the existing native emission fixture with help/arity/refusal and
+Unicode diagnostic cases. Dispatcher: 922 to 196 lines.
+
+Standalone CLI: move all 46 guarded command bodies plus the boot resolver
+into four private translation units. Source comparison matches every moved
+guarded body apart from indentation, all guards and their ordering, and the
+entire original usage/arity/rank preamble. Preserve standalone narrow-byte
+and Windows wide argument conversion, VU0-specific exit/error behaviour,
+process supervision and output protocols. Dispatcher: 922 to 348 lines.
+No public interface, guest IR, cache format or dependency changes.
+
+Combined C3.1–7 requires fresh BACKEND validation. Next: archive CLI audit,
+remaining typed parsing and CLI exit criteria. No new retail or performance
+claim, nor individual intermediate acceptance.

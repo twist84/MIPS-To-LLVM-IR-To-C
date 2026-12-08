@@ -109,12 +109,20 @@ C2.8c (fc16852d, 51fd7e32): borrow the eight common immutable generation inputs
 in four session helpers; keep original/canonical ELF spelling explicit.
 C2.8d (d9a4cb4a): retain admitted patch selection for preparation and
 stopped validation, and use named live-control state in its producer.
-C2 final candidate awaits combined BACKEND validation. On acceptance, record
-C2 complete and begin C3: inventory CLI dispatch and accepted argument forms,
-extract coherent command handlers without changing dispatch order, argument
-conversion, protocol bytes, errors, exit status or Windows wide entry points.
-C3 begins with native_emit_main.cpp read-only diagnostics; main.cpp and
-archive_main.cpp follow in independently validated batches. Distinct
+C2.8c–d collectively accepted at `f9da4991e3219203c0285dbfdcdaa51069b5d360`:
+[BACKEND 48031609841](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48031609841),
+15/15 actual jobs passed. C1 and C2 are complete within scope.
+C3.1–4 (2323bc31, 5d779149, 502ff78b, a49d2bd6): LLVM CLI handlers,
+command arity/refusal and Unicode diagnostic fixtures; all 22 guards/order
+and 21 moved bodies checked against original (indentation only).
+C3.5 (489fe712): seven typed numeric limit domains at 26 call sites.
+C3.6–7 (19efc842, c465fca9): standalone CLI diagnostics, maintenance,
+session and patch handlers. All 46 guards/order and 46 moved bodies checked,
+with original arity/usage preamble unchanged. Default boot resolver moved.
+Combined C3.1–7 requires fresh BACKEND validation. Next: archive CLI audit,
+standalone CLI numeric and argument-list parsing, remaining configured
+session adapter and CLI exit criteria. Preserve CLI spelling, protocol,
+refusal distinctions and platform entry points. Distinct
 filesystem admission, transactional locks, streaming hash policies and public
 long signatures remain deliberately separate. No generic wrapper solely to
 reduce apparent duplication.
