@@ -180,3 +180,20 @@ status. Canonical actual/reference fixtures and negative mask checks
 are added. COP0 unsupported transfers remain contextual observations;
 generic macro names require ER1.2b coordinates, not inferred mnemonics.
 No new candidate execution or production change claimed.
+
+## ER1.3a — VU0 microinstruction decoder inventory
+
+Compile the real private ee_vu0_micro_decode.h fragment directly into a
+separate parent-owned consumer, without the runtime or LLVM. Use production
+enum names (explicit normalized spelling projection) and independent
+reference identities. Sweep every 11-bit low selector with five operand
+patterns on both halves, all 128 lower primary selectors, and every
+reference VU leaf. Compare raw opcode, VF and narrowed VI indices and
+destination mask; retain raw production enum, names and recognition/name
+observations in a deterministic TSV. The actual little-endian word reader
+is also exercised. Field mismatches are hard failures; recognition/name
+differences are evidence for review. Hosted REFERENCE runs all three
+consumer tests and retains both synthetic reports. This is a VU0 decoder
+test, not VU1 execution, pair literal gating, runtime flag normalization,
+branch target execution or timing validation. These require later scoped
+comparisons. No production source or pin changed. Not yet compiled/run.

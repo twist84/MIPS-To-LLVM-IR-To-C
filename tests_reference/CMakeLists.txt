@@ -37,3 +37,18 @@ else()
 endif()
 add_test(NAME ee_reference_decoder_inventory
     COMMAND ee_reference_decoder_inventory "${CMAKE_CURRENT_BINARY_DIR}/decoder-inventory.tsv")
+
+# Include the actual private VU0 decoder fragment in the test translation unit.
+add_executable(ee_reference_vu_decoder_inventory vu_decoder_inventory.cpp)
+target_include_directories(ee_reference_vu_decoder_inventory PRIVATE
+    "${r5900_decoder_root}/include/ee" "${r5900_decoder_root}/src/runtime")
+target_link_libraries(ee_reference_vu_decoder_inventory PRIVATE ee_reference::ee_reference)
+target_compile_features(ee_reference_vu_decoder_inventory PRIVATE cxx_std_23)
+set_target_properties(ee_reference_vu_decoder_inventory PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(ee_reference_vu_decoder_inventory PRIVATE /W4 /WX /permissive-)
+else()
+    target_compile_options(ee_reference_vu_decoder_inventory PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME ee_reference_vu_decoder_inventory
+    COMMAND ee_reference_vu_decoder_inventory "${CMAKE_CURRENT_BINARY_DIR}/vu-decoder-inventory.tsv")
