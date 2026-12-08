@@ -9,6 +9,7 @@ if [[ "$#" != 2 ]]; then
 fi
 root="$(cd "$1" && pwd)"
 source="$root/r5900"
+parent_revision="$(git -C "$root" rev-parse HEAD)"
 baseline=f1766b9ce3851f1471fb4dfb36668c4c5d3600aa
 candidate="$(git -C "$source" rev-parse HEAD)"
 pin="$(git -C "$root" ls-tree HEAD r5900 | awk '{print $3}')"
@@ -16,6 +17,17 @@ if [[ "$candidate" != "$pin" || "$candidate" == "$baseline" ]]; then
     echo "C6 requires a checked-out integrated candidate gitlink, not the original pin" >&2
     exit 1
 fi
+# The parent owns shared code, fixtures and the comparison scripts.
+# Ignore only worktree dirt inside submodules, not changed gitlinks.
+check_parent()
+{
+    if [[ "$(git -C "$root" rev-parse HEAD)" != "$parent_revision" ]] ||
+        ! git -C "$root" diff --quiet --ignore-submodules=dirty HEAD --; then
+        echo "C6 parent revision or tracked inputs changed" >&2
+        exit 1
+    fi
+}
+check_parent
 # The standalone-qualified C6.11 tree is the acceptance candidate.
 # A squash commit is permitted only if its tree is identical.
 expected_tree=55c3c9c89165b61f2de6cc7c05dd639abfe50b22
@@ -48,11 +60,24 @@ grep -qx 'CMAKE_GENERATOR:INTERNAL=Ninja' "$cache"
 python="$root/.venv/bin/python"
 test -x "$python"
 grep -Fxq "CMAKE_HOME_DIRECTORY:INTERNAL=$source" "$cache"
-grep -Fxq "FETCHCONTENT_SOURCE_DIR_MIPS_SHARED:PATH=$root" "$cache" ||
-    grep -Fxq "FETCHCONTENT_SOURCE_DIR_MIPS_SHARED:UNINITIALIZED=$root" "$cache"
+require_cache_path()
+{
+    local key="$1" value="$2"
+    if ! grep -Fxq "$key:PATH=$value" "$cache" &&
+        ! grep -Fxq "$key:FILEPATH=$value" "$cache" &&
+        ! grep -Fxq "$key:UNINITIALIZED=$value" "$cache"; then
+        echo "C6 configured input differs: $key" >&2
+        exit 1
+    fi
+}
+require_cache_path FETCHCONTENT_SOURCE_DIR_MIPS_SHARED "$root"
+require_cache_path R5900_TESTS_DIR "$root/tests_r5900"
+require_cache_path R5900_TOOLS_DIR "$root/tools_r5900"
+require_cache_path R5900_WORKSPACE_DIR "$root"
+require_cache_path Python3_EXECUTABLE "$python"
 # Fail if mandatory fixtures silently disappeared from the configured build.
 ctest --test-dir "$build" --show-only=json-v1 | "$python" "$root/tools_r5900/ci/c6_ctest_evidence.py"
-echo "C6 baseline=$baseline candidate=$candidate parent=$(git -C "$root" rev-parse HEAD)"
+echo "C6 baseline=$baseline candidate=$candidate parent=$parent_revision"
 echo "C6 candidate tree=$actual_tree"
 echo "C6 original tree will be resolved from the exact baseline commit"
 echo "C compiler=$cc C++ compiler=$cxx"
@@ -154,4 +179,6 @@ CXX=g++ sh "$legacy_source/scripts/build.sh"
 )
 echo "C6 legacy direct compiler build and smoke/decoder tests: PASS"
 test "$(git -C "$source" rev-parse HEAD)" = "$candidate"
+test -z "$(git -C "$source" status --porcelain --untracked-files=no)"
+check_parent
 echo "C6 acceptance build checks: PASS baseline=$baseline candidate=$candidate"

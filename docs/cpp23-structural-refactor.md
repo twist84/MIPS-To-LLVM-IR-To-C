@@ -1895,3 +1895,22 @@ or production change; synthetic fixture execution tests the CI
 orchestration only, not the actual guest behavior. Source-reviewed;
 hosted candidate validation outstanding. No ref or gitlink moves.
 Retain [BACKEND] [C23] when publishing.
+
+### C6.29 — Bind equivalence inputs to the parent revision
+
+C6.27-C6.28 remain queued through 772452307ea2f0cd1d5bce06c943381aec6acb35.
+Published parent ad6a87191bbf6302d7d458d3767a52eb61b38830 unchanged.
+The C6 source guard previously checked R5900 cleanliness but did not
+reject modified parent-owned comparison fixtures and shared code.
+Capture the exact parent HEAD and require a clean tracked parent diff
+at admission and before the final acceptance marker; ignore submodule
+worktree dirt in this parent check only, not changed gitlinks. Retain
+the separate R5900 tracked-status check and repeat it at completion.
+Require configured CMake test, tool, workspace, Python and common-root
+paths to match the exact parent inputs used for baseline configuration.
+Extend the existing disposable Git rejection fixture to cover staged
+and unstaged parent changes in both invocation modes and restoration.
+No new build, job, dependency or production change. Source review only;
+new checks not executed. Tracked-input check is not a claim about all
+untracked or external toolchain inputs. No published ref or pin moves.
+Retain [BACKEND] [C23] for publication.

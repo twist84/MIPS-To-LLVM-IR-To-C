@@ -26,6 +26,8 @@ git -C "$source" add input.txt
 commit "$source" first
 first="$(git -C "$source" rev-parse HEAD)"
 git -C "$parent" update-index --add --cacheinfo "160000,$first,r5900"
+printf 'parent fixture\n' > "$parent/fixture.txt"
+git -C "$parent" add fixture.txt
 commit "$parent" pin
 printf 'second\n' > "$source/input.txt"
 git -C "$source" add input.txt
@@ -50,6 +52,16 @@ for mode in --preflight "$build"; do
 done
 git -C "$parent" update-index --cacheinfo "160000,$second,r5900"
 commit "$parent" "update pin"
+# Test both unstaged and staged changes to parent-owned inputs.
+printf 'changed fixture\n' > "$parent/fixture.txt"
+for mode in --preflight "$build"; do
+    reject "$parent" "C6 parent revision or tracked inputs changed" "$mode"
+done
+git -C "$parent" add fixture.txt
+for mode in --preflight "$build"; do
+    reject "$parent" "C6 parent revision or tracked inputs changed" "$mode"
+done
+git -C "$parent" restore --source=HEAD --staged --worktree fixture.txt
 for mode in --preflight "$build"; do
     reject "$parent" "C6 candidate tree differs from standalone-qualified C6.11" "$mode"
 done
