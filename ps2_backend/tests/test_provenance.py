@@ -133,26 +133,50 @@ def main():
         assert new_host != host and new_guest == guest
         invoke("verify-translation", args, False)
         host_path.write_bytes(files["src/runtime/host.h"])
-        # VU1-private helper IR belongs to the recursive host inventory,
-        # not EE guest lowering. AOT receipts separately bind vu1_recomp
-        # and the emitted VU1 module bytes.
-        helper_key = "src/runtime/ee_vu1_helper_ir.h"
-        helper = source / helper_key
-        helper.write_bytes(b"VU1 helper IR\n")
-        helper_host, helper_guest = maps()
-        assert set(helper_host) == set(host) | {helper_key}
-        assert all(helper_host[key] == value for key, value in host.items())
-        assert helper_guest == guest
-        invoke("verify-translation", args, False)
-        helper.write_bytes(b"changed VU1 helper IR\n")
-        changed_host, changed_guest = maps()
-        assert changed_host[helper_key] != helper_host[helper_key]
-        assert all(changed_host[key] == value for key, value in host.items())
-        assert changed_guest == guest
-        invoke("verify-translation", args, False)
-        helper.unlink()
-        assert maps() == (host, guest)
-        assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
+        # Both private VU headers belong to the host inventory, not EE
+        # guest lowering. The legacy direct-runtime compiler also fingerprints
+        # project headers, so neither addition nor modification may reuse
+        # its old aggregate object-cache identity.
+        from link_native_objects import runtime_cache_key
+        runtime_sources = [source / "src/ee/ee_dispatcher.cpp",
+                           source / "src/ee/recompiled_functions.cpp"]
+        def runtime_key():
+            return runtime_cache_key(runtime_sources, source, "test-c++", ["-std=c++23"])
+
+        base_runtime = runtime_key()
+        for helper_key in ("src/runtime/ee_vu1_helper_ir.h",
+                           "src/runtime/ee_vu0_micro_decode.h"):
+            helper = source / helper_key
+            helper.write_bytes(b"private VU implementation\n")
+            helper_host, helper_guest = maps()
+            assert set(helper_host) == set(host) | {helper_key}
+            assert all(helper_host[key] == value for key, value in host.items())
+            assert helper_guest == guest
+            added_runtime = runtime_key()
+            assert added_runtime != base_runtime
+            assert added_runtime.legacy.isdisjoint(base_runtime.legacy)
+            invoke("verify-translation", args, False)
+
+            helper.write_bytes(b"private VU implementation\r\n")
+            assert maps() == (helper_host, helper_guest)
+            assert runtime_key() == added_runtime
+
+            helper.write_bytes(b"changed private VU implementation\n")
+            changed_host, changed_guest = maps()
+            assert changed_host[helper_key] != helper_host[helper_key]
+            assert all(changed_host[key] == value for key, value in host.items())
+            assert changed_guest == guest
+            changed_runtime = runtime_key()
+            assert changed_runtime not in (base_runtime, added_runtime)
+            assert changed_runtime.legacy.isdisjoint(added_runtime.legacy | base_runtime.legacy)
+            invoke("verify-translation", args, False)
+
+            helper.unlink()
+            assert maps() == (host, guest)
+            restored_runtime = runtime_key()
+            assert restored_runtime == base_runtime
+            assert restored_runtime.legacy == base_runtime.legacy
+            assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
         (source / "include/ee/guest.h").write_bytes(b"changed guest")
         invoke("verify-translation", args, False)
         (source / "include/ee/guest.h").write_bytes(b"guest\nline\n")

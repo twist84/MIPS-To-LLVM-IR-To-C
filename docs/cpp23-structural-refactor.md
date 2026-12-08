@@ -1669,3 +1669,31 @@ Keep selected opcode assertions and VU0/PCSX2 differential gates.
 Reject the additional PASS marker in negative guard tests.
 No candidate compile, cross-revision run, merge or pin change.
 Parent head retains [BACKEND] [C23], R5900 queue remains empty.
+
+### C6.18 — Direct runtime cache provenance coverage
+
+C6.15-C6.17 published at 385278f0b122dce9b45e03bd6aef02310cafcfeb
+after successful parent BACKEND 48071365491 (15/15) and full C23
+48071365515 (63/63). Cumulative BACKEND 450/450 across 30 runs.
+R5900 remains 2507828b8cd599ddb3a8956d7caaf1b8be9e6df5.
+New BACKEND 48074285039, C23 48074284950, R5900 48074284926.
+
+Audit both native and legacy direct link source manifests:
+ee_vu0.cpp remains a directly compiled TU; its new private header
+is included by that TU, not a new separate compiler input. Native
+link uses exact preprocessed per-object hashes and rechecks runtime
+header inventory before publication. Legacy runtime_cache_key
+recursively includes include, src/runtime and src/ee headers.
+Neither VU header should enter the EE guest lowering fingerprint.
+
+Extend existing BACKEND provenance fixture to both extracted VU
+headers. Require host map addition/change/removal and unchanged
+guest map, native/reference map agreement, stale translation receipt
+refusal and restored acceptance. Also exercise legacy aggregate
+runtime object key and reproducible legacy variants: addition and
+content change invalidate; CRLF canonical key equals LF; removal
+restores original keys. Use the real legacy key function, no cache
+algorithm edits or synthetic compilation claims. Native per-object
+preprocessing behavior source-audited only, not newly executed.
+No additional R5900 changes, merge or pin update. New tests queued
+under [BACKEND] [C23]; actual integrated acceptance remains pending.
