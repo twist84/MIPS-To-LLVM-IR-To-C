@@ -30,11 +30,11 @@ namespace ps2_backend::backend_detail
     inline s_authenticated_input read_authenticated_input(const std::filesystem::path& path,
         const char* message)
     {
-        const auto before = digest_regular_file(path);
+        auto before = digest_regular_file(path);
         auto bytes = read_elf_bytes(path);
         c_sha256 sha;
         sha.update(bytes);
         require(before.size == bytes.size() && before.sha256 == sha.finish(), message);
-        return {std::move(bytes), before.sha256};
+        return {std::move(bytes), std::move(before.sha256)};
     }
 }

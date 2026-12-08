@@ -1,3 +1,4 @@
+#include "backend_input_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/runtime_report.h"
 #include "ps2_backend/inventory.h"
@@ -15,14 +16,8 @@ namespace ps2_backend
 
         s_runtime_report read_evidence(const std::filesystem::path& path)
         {
-            const auto before = digest_regular_file(path);
-            const auto bytes = read_elf_bytes(path);
-            c_sha256 sha;
-            sha.update(bytes);
-            require(before.size == bytes.size() && before.sha256 == sha.finish(),
-                "runtime evidence changed during read");
-            auto data = parse_json(std::string_view(bytes.empty() ? "" :
-                reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+            const auto before = backend_detail::read_authenticated_input(path, "runtime evidence changed during read");
+            auto data = parse_json(before.text());
             require(digest_regular_file(path).sha256 == before.sha256,
                 "runtime evidence changed after read");
             return {std::move(data), before.sha256};

@@ -1,3 +1,4 @@
+#include "backend_input_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/vu1_worker_profile.h"
 #include "ps2_backend/inventory.h"
@@ -39,14 +40,8 @@ namespace ps2_backend
 
         s_profile read_profile(const std::filesystem::path& path)
         {
-            const auto before = digest_regular_file(path);
-            const auto bytes = read_elf_bytes(path);
-            c_sha256 sha;
-            sha.update(bytes);
-            require(before.size == bytes.size() && before.sha256 == sha.finish(),
-                "worker profile input changed");
-            const auto data = parse_json(std::string_view(bytes.empty() ? "" :
-                reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+            const auto before = backend_detail::read_authenticated_input(path, "worker profile input changed");
+            const auto data = parse_json(before.text());
             const auto& rows = json_array(data.at("program_deltas"));
             require(rows.size() <= 1000000, "too many worker profile rows");
             (void)json_array(data.at("checkpoints"));

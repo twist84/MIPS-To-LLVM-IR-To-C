@@ -1,3 +1,4 @@
+#include "backend_input_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/runtime_timing.h"
 #include "ps2_backend/runtime_report.h"
@@ -117,12 +118,8 @@ namespace ps2_backend
     {
         require(first_dispatch < last_dispatch, "invalid dispatch window");
         auto observation = inspect_runtime_observation(report, provenance);
-        const auto digest = digest_regular_file(log);
-        const auto bytes = read_elf_bytes(log);
-        c_sha256 sha;
-        sha.update(bytes);
-        require(digest.size == bytes.size() && digest.sha256 == sha.finish(), "timing log changed during read");
-        const std::string_view text(bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        const auto digest = backend_detail::read_authenticated_input(log, "timing log changed during read");
+        const std::string_view text = digest.text();
         constexpr std::string_view progress = "EE progress: ";
         constexpr std::string_view timing = "EE timing: ";
         std::optional<s_sample> previous, first, last, terminal;

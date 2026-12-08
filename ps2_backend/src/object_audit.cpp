@@ -1,3 +1,4 @@
+#include "backend_input_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/object_audit.h"
@@ -99,13 +100,8 @@ namespace ps2_backend
             "shared audit requires one matched generation arm");
         const auto ir_names = shared ? std::set<std::string>{} : list_files(ir_root, ".ll");
         const auto object_names = shared ? std::set<std::string>{} : list_files(object_root, ".o");
-        const auto digest = digest_regular_file(manifest_path);
-        const auto data = read_elf_bytes(manifest_path);
-        c_sha256 sha;
-        sha.update(data);
-        require(digest.size == data.size() && digest.sha256 == sha.finish(), "object manifest changed during read");
-        const auto receipt = parse_json(std::string_view(data.empty() ? "" :
-            reinterpret_cast<const char*>(data.data()), data.size()));
+        const auto digest = backend_detail::read_authenticated_input(manifest_path, "object manifest changed during read");
+        const auto receipt = parse_json(digest.text());
         const auto& objects = json_array(receipt.at("objects"));
         require(json_boolean(receipt.at("complete")) && !objects.empty() && objects.size() <= 65536 &&
             json_unsigned(receipt.at("object_count")) == objects.size() &&
