@@ -387,7 +387,22 @@ is declared once in the private patch detail interface and implemented in
 native_patch_certification.cpp. Preserve all certificate bodies, ownership
 sets, diagnostics and refusal policy. BACKEND validation required.
 
-## C2 preliminary utility review (not yet implemented)
+C1.10d/C1.11d/C1.12a–c/C1.13–14 collectively accepted at `6887d1d9cdfcd7e75699ee393fae6b4ddf1751d9`:
+[BACKEND 48021528346](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48021528346),
+15/15 actual jobs passed, including every Windows and Linux fixture shard.
+No separate intermediate acceptance is claimed.
+
+## C1 acceptance
+
+C1 is complete within the scoped backend decomposition. Activation, Direct,
+inventory, patch compilation/certification and replay decoding have separate
+responsibilities. CLI dispatch, launcher structure and common IR lifting remain
+in C3–C5. Remaining coherent linking/session orchestration is not split merely
+to reduce line counts. All ten combined or individual BACKEND acceptance runs
+passed their 15 actual jobs (150 jobs total). This is fixture/build acceptance,
+not new retail qualification or a performance claim.
+
+## C2 preliminary utility review
 
 Source review at the C1.14 candidate identifies the first bounded utility
 consolidations. The runtime_error-based require predicate is identical in
@@ -404,3 +419,21 @@ caller. Session decoding currently constructs the UTF-8 string byte by byte;
 review equivalence independently before consolidation. Digest validation
 and directory checks also have distinct admission rules and must not be
 merged merely because names match. C2 follows accepted C1 validation.
+
+## C2.1 — Consolidate equivalent validation predicates
+
+Four commits replace 29 exactly equivalent runtime_error-based require
+implementations with one source-private backend_detail.h implementation.
+Retain the caller namespace imports, exception type, condition and message.
+The distinct string_view predicate is unchanged. No public API changes.
+BACKEND validation required.
+
+## C2.2a–b — Explicit UTF-8 path spelling policies
+
+Ten existing encoders delegate to backend_path_detail.h with explicit native,
+generic or preferred separator semantics. Compare original conversion bodies
+before replacement; preserve native/generic/preferred byte spelling, existing
+caller names and path argument validation. The preferred-path wrapper moves
+its already-owned path into the helper. The different iterator-based encoders
+and checked/unchecked decoders are reserved for a separate review. No receipt,
+cache identity or path normalisation change. BACKEND validation required.

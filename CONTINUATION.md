@@ -65,10 +65,16 @@ C1.12b separates live patch ownership and group planning into native_patch_live.
 C1.12c separates raw and paired patch lift execution and publication into native_patch_lift.cpp.
 C1.13 separates typed native replay request decoding into session_request.cpp.
 C1.14 separates sparse patch ownership certification into native_patch_ownership.cpp.
-The seven-commit C1.10d/C1.11d/C1.12a–c/C1.13–14 batch requires fresh BACKEND validation.
-Next: verify combined acceptance, review C1 completion, then start C2 with
-identical require helpers and explicit native/generic/preferred path policies.
-The preliminary C2 audit is recorded in the structural roadmap.
+C1.10d/C1.11d/C1.12a–c/C1.13–14 collectively accepted at `6887d1d9cdfcd7e75699ee393fae6b4ddf1751d9`:
+[BACKEND 48021528346](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48021528346),
+15/15 actual jobs passed, including every Windows and Linux fixture shard.
+No separate intermediate acceptance is claimed.
+C1 scoped decomposition is complete; CLI/launcher/lifting responsibilities remain in C3–C5.
+C2.1: consolidate 29 identical require definitions into backend_detail.h (four commits).
+C2.2a–b: share ten UTF-8 encoders with distinct native/generic/preferred policies.
+The six-commit C2.1/C2.2a–b batch requires fresh BACKEND validation.
+Next: audit checked/unchecked path decoders, equivalent ASCII trim and other
+private helpers without changing input rejection or receipt spelling.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

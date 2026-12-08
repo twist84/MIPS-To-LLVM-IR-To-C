@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/inventory.h"
@@ -26,8 +27,7 @@ namespace ps2_backend
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto text = path.u8string();
-            return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+            return backend_detail::native_path_utf8(path);
         }
 
         std::string module_name(const std::filesystem::path& path)

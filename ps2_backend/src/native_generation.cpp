@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/provenance.h"
@@ -21,8 +22,7 @@ namespace ps2_backend
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.u8string();
-            return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+            return backend_detail::native_path_utf8(path);
         }
 
         std::filesystem::path from_utf8(std::string_view text)
