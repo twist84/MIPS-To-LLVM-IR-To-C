@@ -81,8 +81,17 @@ retained 5799 (5023 return, 48 incomplete, 710 limit, 18 unresolved);
 4 unresolved; all recognized initial selectors/address-taken).
 Optional aggregate-only reviewer compiled locally; four synthetic
 contracts passed, actual four-image review complete. New REFERENCE
-validation pending. Next investigate 74 direct-call residuals and
-cross-build evidence; ER3 acceptance before ER4.
+validation passed at 484d83c2 (REFERENCE 48140442875 both platforms,
+all 17 workflows). ER3.5b four private cold reruns matched 616/616
+canonical fields; 74 call targets all already decoded, 506 raw JAL
+source observations all absent and neither adjacent word decoded.
+Added optional aggregate-only prefix reviewer and audit-first wrapper,
+13 local synthetic contracts passed; new hosted validation pending.
+An apparent USA artifact trailing JALR-site layout/size inconsistency
+remains unresolved despite full production audit accepting original
+and rejecting one-byte truncation/extension; prefix only reviewed.
+Next frame/leaf residual decoded membership and cross-build review;
+ER3 acceptance before ER4. No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

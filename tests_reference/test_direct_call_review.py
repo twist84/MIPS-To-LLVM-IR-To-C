@@ -1,0 +1,97 @@
+"""Synthetic decoded-prefix contracts; deliberately not production cache validation."""
+import argparse
+from pathlib import Path
+import struct
+import sys
+import subprocess
+import tempfile
+
+import review_direct_calls as review
+
+BASE = 0x00100000
+CALLER = BASE + 8
+TARGET = BASE + 0x40
+JAL = 0x0c040010
+
+
+def make_elf(path):
+    image = bytearray(0x250)
+    image[:16] = b'\x7fELF\x01\x01\x01' + bytes(9)
+    struct.pack_into('<HHIIIIIHHHHHH', image, 16,
+                     2, 8, 1, CALLER, 52, 0x200, 0, 52, 32, 1, 40, 2, 0)
+    struct.pack_into('<IIIIIIII', image, 52,
+                     1, 0x100, BASE, BASE, 0x100, 0x100, 5, 16)
+    struct.pack_into('<IIIIIIIIII', image, 0x228,
+                     0, 1, 6, BASE, 0x100, 0x100, 0, 0, 4, 0)
+    for offset, word in ((0x108, JAL), (0x110, 0x03e00008),
+                         (0x140, 0x24020007), (0x144, 0x03e00008)):
+        struct.pack_into('<I', image, offset, word)
+    path.write_bytes(image)
+    fingerprint = 14695981039346656037
+    for byte in image:
+        fingerprint = ((fingerprint ^ byte) * 1099511628211) & 0xffffffffffffffff
+    return fingerprint
+
+
+def snapshot(fingerprint, instructions, entries=(CALLER,)):
+    return (struct.pack('<8sQ5I', b'EEIDXC02', fingerprint, len(instructions), len(entries), 0, 0, 0)
+            + b''.join(struct.pack('<II', *record) for record in instructions)
+            + b''.join(struct.pack('<I', entry) for entry in entries))
+
+
+def run(tool):
+    with tempfile.TemporaryDirectory(prefix='ee-call-review-test-') as directory:
+        root = Path(directory)
+        elf, cache, inventory = root / 'synthetic.elf', root / 'cache.bin', root / 'inventory.tsv'
+        fingerprint = make_elf(elf)
+        header = f'EEIDXC02\t{fingerprint:016x}\n'
+        inventory.write_bytes((header + f'0x{CALLER:08x}\telf_entry\n').encode('ascii'))
+        command = [tool, str(elf), str(cache), str(inventory)]
+        for instructions, site, target, source in (
+                ([(TARGET, 0x24020007)], 'site_absent_isolated', 'target_decoded', 'target_no_decoded_source'),
+                ([(CALLER + 4, 0)], 'site_absent_adjacent', 'target_not_decoded', 'target_no_decoded_source'),
+                ([(CALLER, JAL)], 'site_decoded_same_word', 'target_not_decoded', 'target_has_decoded_source'),
+                ([(CALLER, 0)], 'site_decoded_different_word', 'target_not_decoded', 'target_has_decoded_source')):
+            cache.write_bytes(snapshot(fingerprint, instructions))
+            result = subprocess.run(command, capture_output=True, check=True, text=True)
+            actual = dict((key, int(value)) for key, value in
+                          (line.split('=') for line in result.stdout.splitlines()))
+            expected = {'targets': 1, 'site_observations': 1, site: 1, target: 1, source: 1}
+            if actual != expected:
+                raise ValueError(f'Synthetic call review mismatch: {actual}; expected {expected}')
+        valid = snapshot(fingerprint, [(TARGET, 0x24020007)])
+        for data in (valid[:-1], snapshot(fingerprint ^ 1, []),
+                     snapshot(fingerprint, [(TARGET, 0), (TARGET, 0)]),
+                     snapshot(fingerprint, [], (TARGET,))):
+            cache.write_bytes(data)
+            rejected = subprocess.run(command, capture_output=True, check=False)
+            if rejected.returncode == 0 or rejected.stdout:
+                raise ValueError('Invalid snapshot prefix accepted')
+        cache.write_bytes(valid)
+        mock = root / 'audit.py'
+        mock.write_text("print('{\"source\":\"EEIDXC02\",\"entry_sources\":{\"0x00100008\":[\"elf_entry\"]}}')\n", encoding='utf-8')
+        result = review.review(elf, cache, [sys.executable, str(mock)], [tool])
+        if result['targets'] != 1 or result['site_absent_isolated'] != 1:
+            raise ValueError('Adapter result mismatch')
+        mock.write_text('import sys\nsys.exit(1)\n', encoding='utf-8')
+        try:
+            review.review(elf, cache, [sys.executable, str(mock)], ['not-a-reviewer'])
+        except ValueError as error:
+            if str(error) != 'Production audit failed':
+                raise
+        else:
+            raise ValueError('Audit failure accepted')
+        for invalid in (b'targets=1\n', b'targets=0\nprivate_path=1\n',
+                        b'targets=0\ntargets=0\n'):
+            try:
+                review.read_counts(invalid)
+            except ValueError:
+                continue
+            raise ValueError('Invalid aggregate accepted')
+    print('direct_call_review_cases=13 failures=0')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--reviewer', required=True)
+    run(parser.parse_args().reviewer)

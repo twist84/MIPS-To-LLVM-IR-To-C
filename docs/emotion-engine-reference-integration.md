@@ -985,3 +985,72 @@ REFERENCE step builds this optional tool and runs synthetic tests
 on Linux and Windows. Hosted acceptance of this new target is
 pending. The remaining cross-build/residual review precedes ER3
 overall acceptance and ER4.
+
+## ER3.5b — Direct-call residual disposition
+
+Published 484d83c2 passed 17/17 workflow conclusions. Actual REFERENCE
+48140442875 Linux 147740450693 and Windows 147740450911 passed all
+8 native CTests, 92 discovery fixtures, parser controls, 38 Python
+methods, four residual review contracts and seven native parity cases
+on each platform. Baseline build and three fast shards, integration
+Linux passed; optional placeholder skipped.
+
+Re-ran all four private cold snapshots and reproduced all 616
+canonical aggregate fields. Re-examined the 74 retained reference-only
+call candidates against the production decoded instruction and entry
+prefix. The optional C++23 reviewer uses the independent reference
+audit and direct-JAL source observations, checks per-target observation
+counts, and compares each source PC and raw word to the production
+decoded map. It partitions absent sources by whether either immediately
+adjacent word is decoded, and partitions targets by decoded membership
+and presence of a decoded source. No source ownership or runtime
+reachability is inferred.
+
+| Build | Call targets | Raw JAL observations | Decoded targets | Absent sources, neither adjacent word decoded |
+| --- | ---: | ---: | ---: | ---: |
+| USA retail | 18 | 126 | 18 | 126 |
+| Europe retail | 19 | 127 | 19 | 127 |
+| Europe beta | 18 | 126 | 18 | 126 |
+| Japan retail | 19 | 127 | 19 | 127 |
+| Total (per-image counts) | 74 | 506 | 74 | 506 |
+
+All 74 targets already have a decoded instruction but are not separate
+production entries. None of the raw JAL source observations is decoded.
+This is consistent with the section-scan versus worklist distinction;
+not proof the source words are data, that all target bodies are
+complete, or that none needs an independent entry. No entry promotion,
+ownership or execution changes. No historical ledger.
+
+Use the wrapper with an existing cold cache and original ELF:
+```bat
+python tests_reference/review_direct_calls.py --elf PRIVATE_ELF --cache MATCHING_CACHE --production-audit AUDIT_EXE --reviewer REVIEW_EXE
+```
+The wrapper runs the existing full production cache validator first,
+checks unchanged input hashes, stages the temporary provenance TSV,
+and checks allowlisted aggregate fields and partitions. The native
+reviewer only projects the decoded-word and entry prefix, verifies
+identity, bounded counts, prefix length, alignment, duplicate PCs
+and exact provenance inventory membership; it does not independently
+interpret or validate the remaining indirect-transfer records.
+
+An additional unresolved local observation: the USA artifact snapshot
+length was 7165792 bytes, versus 7138856 calculated from the pinned
+writer's seven 32-bit fields per JALR-site record (difference 26936,
+four bytes per 6734 sites). Both the existing and freshly rebuilt
+production audit accepted the original; the rebuilt audit rejected a
+one-byte truncation and a one-byte extension. This apparent
+source/artifact layout inconsistency remains open; no alternate
+trailing format is inferred or admitted to production. All direct-call
+observations use only the validated prefix, with the full audit
+precondition retained. Do not treat this result as qualification of
+the trailing layout.
+
+Local exact sources compiled GCC 14.2 C++23 -Wall -Wextra -Wpedantic
+-Werror; 13 synthetic contract observations passed (four caller/target
+partitions, four invalid prefix cases, two adapter cases and three
+aggregate rejections), py_compile passed. Four actual wrapper reviews
+passed, matching canonical direct-call counts and stable original/cache
+hashes. The new optional REFERENCE tests require hosted acceptance.
+Next review frame/leaf residual decoded membership, then cross-build
+evidence and ER3 acceptance; keep the layout discrepancy explicit.
+No private addresses, raw inventories or binaries committed.
