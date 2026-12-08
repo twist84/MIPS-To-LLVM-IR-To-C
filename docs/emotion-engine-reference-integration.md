@@ -560,3 +560,19 @@ delay pairs must not. This is a directed fixture comparison, not the
 full reference multi-image CLI, retail cross-build analysis, automatic
 function discovery, or semantic identity. 72 planned discovery fixtures,
 no production/pin changes; candidate compilation and execution pending.
+
+## ER3.3c — Fixed-anchor incoming call context reconciliation
+
+Add 12 directed linked-image pair fixtures across two address regions,
+normal/swapped callee layout, and distinct, duplicate or partial caller
+anchors. Two identical short leaves remain in their original ambiguous
+shape group; only fixed non-short caller shapes unique on both sides
+contribute incoming call-site ordinal evidence. Require two, zero or one
+unique cross-image candidate pair respectively, with exact expected
+coordinates even when callee order swaps. Empty evidence is withheld;
+no transitive promotion or semantic identity claim. Verify reference
+flow PCs, delay words and successors against actual production decoding
+and explicit-seed CFGs. This is a directed test-side model of the pinned
+reference's incoming context rule, not a full CLI run or production
+matching integration. 84 discovery fixtures planned; no production,
+pin or retail input changes. Candidate compilation/execution pending.

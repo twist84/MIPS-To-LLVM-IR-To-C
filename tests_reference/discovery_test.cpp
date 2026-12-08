@@ -978,6 +978,254 @@ bool compare_linked_pair(std::uint32_t base, bool moved_target, e_linked_variant
     // Equal shape is evidence, never a semantic or exclusive match.
     return (left->shape == right->shape) == (variant == e_linked_variant::relocated);
 }
+enum class e_context_mode
+{
+    distinct_anchors,
+    duplicate_anchors,
+    partial_anchors
+};
+
+using t_shape = std::vector<std::uint32_t>;
+using t_context = std::vector<std::pair<std::size_t, std::size_t>>;
+
+struct s_context_image
+{
+    std::map<std::uint32_t, s_linked_observation> observations;
+    std::array<std::uint32_t, 2> leaves;
+};
+
+std::optional<s_context_image> observe_context_image(std::uint32_t base,
+    bool right, bool swapped, e_context_mode mode)
+{
+    auto bytes = make_image(base, 40u, 16u);
+    for (std::uint32_t offset = 0u; offset < code_size; offset += 4u)
+    {
+        put(bytes, code_offset + offset, 0u);
+    }
+    const std::array<std::uint32_t, 2> leaves{base + 0x40u, base + 0x50u};
+    for (unsigned index = 0u; index < 2u; ++index)
+    {
+        const auto caller = index * 0x20u;
+        const auto target = leaves[swapped ? 1u - index : index];
+        const auto literal = index == 0u || mode == e_context_mode::duplicate_anchors
+            ? 1u : (right && mode == e_context_mode::partial_anchors ? 3u : 2u);
+        put(bytes, code_offset + caller,
+            0x0c000000u | ((target >> 2u) & 0x03ffffffu));
+        put(bytes, code_offset + caller + 8u, 0x24020000u | literal);
+        put(bytes, code_offset + caller + 12u, 0x03e00008u);
+        put(bytes, code_offset + leaves[index] - base, 0x24820001u);
+        put(bytes, code_offset + leaves[index] - base + 4u, 0x03e00008u);
+    }
+    const auto file = ee_reference::elf::c_file::open(bytes);
+    ee::elf_loader loader;
+    if (!file || !loader.load_buffer(bytes.data(), bytes.size()))
+    {
+        return std::nullopt;
+    }
+    std::map<std::uint32_t, ee::s_ee_instruction> decoded;
+    for (std::uint32_t offset = 0u; offset < code_size; offset += 4u)
+    {
+        std::uint32_t word = 0u;
+        if (!loader.read32_at(base + offset, &word))
+        {
+            return std::nullopt;
+        }
+        decoded.emplace(base + offset, ee::decode(base + offset, word));
+    }
+    const std::vector<std::uint32_t> seeds{base, base + 0x20u, leaves[0], leaves[1]};
+    ee::function_analyzer analyzer;
+    const auto functions = analyzer.analyze(decoded, seeds, seeds);
+    if (functions.size() != seeds.size())
+    {
+        return std::nullopt;
+    }
+
+    s_context_image result{{}, leaves};
+    for (std::size_t index = 0u; index < seeds.size(); ++index)
+    {
+        const auto entry = seeds[index];
+        const auto flow = reference::inspect_ee_elf_flow(*file, entry, {}, 256u,
+            16000000u, reference::e_ee_flow_policy::intraprocedural_candidates);
+        if (!flow || functions[index].entry_pc != entry)
+        {
+            return std::nullopt;
+        }
+        s_linked_observation observation;
+        std::set<std::uint32_t> reference_pcs;
+        std::set<std::uint32_t> production_pcs;
+        std::map<std::uint32_t, std::uint32_t> ordinals;
+        for (std::size_t node_index = 0u; node_index < flow->nodes.size(); ++node_index)
+        {
+            ordinals.emplace(flow->nodes[node_index].pc, static_cast<std::uint32_t>(node_index));
+        }
+        for (const auto& node : flow->nodes)
+        {
+            if (!node.word || !decoded.contains(node.pc))
+            {
+                return std::nullopt;
+            }
+            const auto& ins = decoded.at(node.pc);
+            if (ins.valid != ee::e_ee_valid::VALID || ins.opcode_word != *node.word)
+            {
+                return std::nullopt;
+            }
+            reference_pcs.insert(node.pc);
+            observation.raw.push_back(*node.word);
+            const auto op = *node.word >> 26u;
+            observation.shape.push_back((op == 2u || op == 3u)
+                ? *node.word & 0xfc000000u : *node.word);
+            observation.shape.push_back(static_cast<std::uint32_t>(node.boundary));
+            observation.shape.push_back(node.delay_word.has_value() ? 1u : 0u);
+            if (node.delay_word)
+            {
+                if (!node.delay_pc || !decoded.contains(*node.delay_pc) ||
+                    decoded.at(*node.delay_pc).opcode_word != *node.delay_word)
+                {
+                    return std::nullopt;
+                }
+                reference_pcs.insert(*node.delay_pc);
+                observation.raw.push_back(*node.delay_word);
+                observation.shape.push_back(*node.delay_word);
+            }
+            observation.shape.push_back(static_cast<std::uint32_t>(node.successors.size()));
+            const auto successors = ee::collect_successors(ins);
+            for (const auto& edge : node.successors)
+            {
+                if (!successors.contains(edge.target))
+                {
+                    return std::nullopt;
+                }
+                observation.shape.push_back(static_cast<std::uint32_t>(edge.kind));
+                observation.shape.push_back(edge.executes_delay ? 1u : 0u);
+                if (edge.kind == reference::e_ee_edge::call_target)
+                {
+                    observation.shape.push_back(0xffffffffu);
+                    observation.calls.push_back(edge.target);
+                }
+                else
+                {
+                    if (!ordinals.contains(edge.target))
+                    {
+                        return std::nullopt;
+                    }
+                    observation.shape.push_back(ordinals.at(edge.target));
+                }
+            }
+        }
+        for (const auto& block : functions[index].blocks)
+        {
+            for (const auto pc : block.insn_indices)
+            {
+                production_pcs.insert(static_cast<std::uint32_t>(pc));
+            }
+        }
+        std::set<std::uint32_t> expected;
+        for (unsigned word = 0u; word < (index < 2u ? 5u : 3u); ++word)
+        {
+            expected.insert(entry + 4u * word);
+        }
+        if (reference_pcs != expected || production_pcs != expected)
+        {
+            return std::nullopt;
+        }
+        if (index < 2u)
+        {
+            const auto target = leaves[swapped ? 1u - index : index];
+            if (observation.calls != std::vector<std::uint32_t>{target})
+            {
+                return std::nullopt;
+            }
+        }
+        else if (!observation.calls.empty())
+        {
+            return std::nullopt;
+        }
+        result.observations.emplace(entry, std::move(observation));
+    }
+    return result;
+}
+
+bool compare_call_context(std::uint32_t base, bool swapped, e_context_mode mode)
+{
+    const auto left = observe_context_image(base, false, false, mode);
+    const auto right = observe_context_image(base + 0x10000u, true, swapped, mode);
+    if (!left || !right)
+    {
+        return false;
+    }
+    // Keep every member in each full-vector shape group. Anchor identities
+    // are fixed before context refinement and never promoted transitively.
+    using t_groups = std::map<t_shape, std::array<std::vector<std::uint32_t>, 2>>;
+    t_groups groups;
+    const std::array<const s_context_image*, 2> images{&*left, &*right};
+    for (std::size_t image = 0u; image < images.size(); ++image)
+    {
+        for (const auto& [entry, observation] : images[image]->observations)
+        {
+            groups[observation.shape][image].push_back(entry);
+        }
+    }
+    const auto& leaf_shape = left->observations.at(left->leaves[0]).shape;
+    const auto& duplicate_group = groups.at(leaf_shape);
+    if (duplicate_group[0].size() != 2u || duplicate_group[1].size() != 2u)
+    {
+        return false;
+    }
+    std::array<std::map<std::uint32_t, t_context>, 2> incoming;
+    std::size_t anchor_count = 0u;
+    std::size_t group_id = 0u;
+    for (const auto& [shape, members] : groups)
+    {
+        (void)shape;
+        if (members[0].size() == 1u && members[1].size() == 1u &&
+            left->observations.at(members[0][0]).raw.size() >= 4u &&
+            right->observations.at(members[1][0]).raw.size() >= 4u)
+        {
+            ++anchor_count;
+            for (std::size_t image = 0u; image < images.size(); ++image)
+            {
+                const auto& calls = images[image]->observations.at(members[image][0]).calls;
+                for (std::size_t ordinal = 0u; ordinal < calls.size(); ++ordinal)
+                {
+                    incoming[image][calls[ordinal]].emplace_back(group_id, ordinal);
+                }
+            }
+        }
+        ++group_id;
+    }
+    using t_partitions = std::map<t_context, std::array<std::vector<std::uint32_t>, 2>>;
+    t_partitions partitions;
+    for (std::size_t image = 0u; image < images.size(); ++image)
+    {
+        for (const auto entry : duplicate_group[image])
+        {
+            const auto found = incoming[image].find(entry);
+            if (found != incoming[image].end() && !found->second.empty())
+            {
+                partitions[found->second][image].push_back(entry);
+            }
+        }
+    }
+    // Empty evidence is withheld, not an equal context. Require exact
+    // expected pairs, retaining ambiguity when the anchor is absent.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> observed_pairs;
+    for (const auto& [context, members] : partitions)
+    {
+        (void)context;
+        if (members[0].size() == 1u && members[1].size() == 1u)
+        {
+            observed_pairs.emplace(members[0][0], members[1][0]);
+        }
+    }
+    const std::size_t expected_anchors = mode == e_context_mode::distinct_anchors
+        ? 2u : (mode == e_context_mode::partial_anchors ? 1u : 0u);
+    std::set<std::pair<std::uint32_t, std::uint32_t>> expected_pairs;
+    for (std::size_t index = 0u; index < expected_anchors; ++index)
+    {
+        expected_pairs.emplace(left->leaves[index], right->leaves[swapped ? 1u - index : index]);
+    }
+    return anchor_count == expected_anchors && observed_pairs == expected_pairs;
+}
 }
 
 int main()
@@ -1091,11 +1339,30 @@ int main()
             }
         }
     }
+    std::size_t context_cases = 0u;
+    for (const auto base : {0x00100000u, 0x80100000u})
+    {
+        for (const bool swapped : {false, true})
+        {
+            for (const auto mode : {e_context_mode::distinct_anchors,
+                e_context_mode::duplicate_anchors, e_context_mode::partial_anchors})
+            {
+                const bool passed = compare_call_context(base, swapped, mode);
+                ++context_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "Discovery call context base=" << base
+                          << " swapped=" << swapped
+                          << " mode=" << static_cast<unsigned>(mode)
+                          << " passed=" << passed << '\n';
+            }
+        }
+    }
     std::cout << "Discovery seed/CFG cases=" << cases << " pattern/CFG cases="
               << pattern_cases << " loaded pointer cases=" << pointer_cases
               << " pointer family cases=" << family_cases << " guarded table cases="
               << table_cases << " object matching cases=" << object_cases
               << " linked matching cases=" << linked_cases
+              << " call context cases=" << context_cases
               << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }
