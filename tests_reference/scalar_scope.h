@@ -49,7 +49,7 @@ bool visit(t_visit visitor)
 {
     constexpr std::array shifts{0u, 1u, 16u, 31u};
     constexpr std::array immediates{0u, 1u, 0x7fffu, 0x8000u, 0xffffu};
-    constexpr std::array<std::array<unsigned, 2>, 4> layouts{{{1,3}, {1,1}, {0,3}, {1,0}}};
+    constexpr std::array<std::array<unsigned, 2>, 4> scope_layouts{{{1,3}, {1,1}, {0,3}, {1,0}}};
     for (const auto& op : operations)
     {
         if (!op.callback)
@@ -75,7 +75,7 @@ bool visit(t_visit visitor)
         }
         else
         {
-            for (const auto& layout : layouts)
+            for (const auto& layout : scope_layouts)
             {
                 const auto fields = op.form == f::shift ? shifts.size() : immediates.size();
                 for (std::size_t i = 0u; i < fields; ++i)

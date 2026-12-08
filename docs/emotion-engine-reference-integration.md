@@ -1455,3 +1455,13 @@ The existing REFERENCE workflow runs the same three test targets;
 CMake increases generated object count to 318. Full integrated CI
 pending. No runtime modifications, dependency changes or vendored
 reference code. Next ER4.2 HI/LO evidence and native comparisons.
+
+### ER4.1c Windows qualification correction
+
+REFERENCE 48155875879 actual Linux 147795029531 succeeded; Windows
+147795029594 failed at scalar_scope.h:52 C4459, local layouts hiding
+scalar_corpus::layouts via the consumer using-directive. Rename to
+scope_layouts rather than suppress the warning. No test or semantic
+change. Local strict fixture/harness and O0/O3 regression passed;
+MSVC execution requires the new hosted gate. No pin or production
+changes.

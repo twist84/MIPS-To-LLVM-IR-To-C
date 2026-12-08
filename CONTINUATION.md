@@ -159,8 +159,10 @@ by RAM callback; 198 extra words, 3168 local native/interpreter parity
 cases per O0/O3, 288 fallback refusal cases per run; 318 emitted modules
 per level. Interpreter-only preservation and all prior scalar tests
 passed. No independent architectural result for the new families;
-trapping behavior and unsupported RAM paths not qualified. New
-integrated hosted validation pending. Next ER4.2 HI/LO evidence scope
+trapping behavior and unsupported RAM paths not qualified. Linux REFERENCE passed; Windows rejected scalar_scope.h C4459
+(layouts shadows scalar_corpus::layouts). Rename to scope_layouts;
+local strict builds and native O0/O3 regression passed, hosted retry
+required. Next ER4.2 HI/LO evidence scope
 and actual lifted/native execution comparisons.
 No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
