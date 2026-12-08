@@ -284,3 +284,12 @@ inventory_detail.h for both consumers. Preserve all reparse-point and ancestor
 checks, freshness, filtering, receipt verification, cleanup and refusal
 messages. No change to public inventory signatures or recovery authority.
 BACKEND validation required.
+
+## C1.11b — Separate matched module and generation inventory verification
+
+Move matched module path/scope and hash-map helpers together with the
+shared/local module resolver and matched generation verification into
+inventory_matched.cpp. Reuse the existing private filesystem authentication
+functions and public digest functions. Preserve content-addressed paths,
+SHA-256 identity, ownership/size checks, all receipt rechecks and public
+signatures. No change in verification authority or schema. BACKEND required.
