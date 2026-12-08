@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backend_path_detail.h"
 #include "backend_text_detail.h"
 
 #include <algorithm>
@@ -12,13 +13,7 @@ namespace ps2_backend::session_detail
 {
     inline std::filesystem::path from_utf8(std::string_view raw)
     {
-        std::u8string value;
-        value.reserve(raw.size());
-        for (unsigned char ch : raw)
-        {
-            value.push_back(static_cast<char8_t>(ch));
-        }
-        return std::filesystem::path(value);
+        return backend_detail::path_from_utf8(raw);
     }
 
     inline std::string_view trim(std::string_view value)

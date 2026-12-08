@@ -133,12 +133,7 @@ namespace ps2_backend
             for (const auto& function : functions)
             {
                 const auto& name = json_text(function.at("ir_path"));
-                std::u8string path_text;
-                for (unsigned char ch : name)
-                {
-                    path_text.push_back(static_cast<char8_t>(ch));
-                }
-                const std::filesystem::path path(path_text);
+                const auto path = backend_detail::path_from_utf8(name);
                 // Canonical cache metadata is manifest-relative. Accept legacy
                 // absolute paths only when they are owned by this directory.
                 const auto module = path.is_absolute() ? path.lexically_normal() :

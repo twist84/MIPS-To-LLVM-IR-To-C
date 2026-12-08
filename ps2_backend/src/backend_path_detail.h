@@ -11,8 +11,15 @@ namespace ps2_backend::backend_detail
     // Empty-path and embedded-NUL checks belong to the calling protocol.
     inline std::filesystem::path path_from_utf8(std::string_view text)
     {
-        return std::filesystem::path(std::u8string(
-            reinterpret_cast<const char8_t*>(text.data()), text.size()));
+        // Construct char8_t objects rather than reading char storage through
+        // a char8_t pointer. Preserve all input bytes, including zero.
+        std::u8string value;
+        value.reserve(text.size());
+        for (unsigned char ch : text)
+        {
+            value.push_back(static_cast<char8_t>(ch));
+        }
+        return std::filesystem::path(value);
     }
 
     // These spellings are intentionally distinct: receipt identity can
