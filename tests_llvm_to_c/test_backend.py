@@ -868,6 +868,13 @@ int main(void)
     run(IOP_FIXTURE, str(split))
     modules = sorted(split.glob("*.ll"))
     assert len(modules) == 4
+    # Independent second lift must reproduce every region, dispatcher and table.
+    repeated_split = root / "split-repeat"
+    repeated_split.mkdir()
+    run(IOP_FIXTURE, str(repeated_split))
+    assert sorted(path.name for path in repeated_split.glob("*.ll")) == [path.name for path in modules]
+    for module in modules:
+        assert (repeated_split / module.name).read_bytes() == module.read_bytes(), module.name
     split_ref = root / ("split-reference" + suffix)
     run(CLANG, "-std=c23", "-O2", *map(str, modules), str(iop_driver), "-o", str(split_ref))
     expected_split = run(str(split_ref)).stdout

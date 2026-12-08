@@ -1,6 +1,7 @@
 add_library(mips_ir_lifter STATIC
     src/ir_lifter.cpp
-    src/ir_runtime_helpers.cpp)
+    src/ir_runtime_helpers.cpp
+    src/ir_module_dispatch.cpp)
 target_include_directories(mips_ir_lifter PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(mips_ir_lifter PUBLIC cxx_std_23)
 set_target_properties(mips_ir_lifter PROPERTIES

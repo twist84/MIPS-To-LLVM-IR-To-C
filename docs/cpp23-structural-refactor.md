@@ -876,3 +876,27 @@ Both submodule gitlinks and public headers are unchanged. Fresh C23,
 R5900/R3000A baseline and BACKEND validation required as applicable.
 No hosted candidate acceptance claimed. Next separate table/dispatcher
 responsibilities and audit remaining instruction emitter boundaries.
+
+C5.1–2 collectively accepted at `ee49ec8a3c5feed0ec62e29da4beeea26d88f74a`:
+[C23 48043390044](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48043390044)
+63/63 actual jobs passed; [BACKEND 48043390094](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48043390094)
+15/15 actual jobs passed. Cumulative BACKEND 315/315 across 21 successful
+runs. C5.3–7a published at `fbbca974f22121e21b2cfebf67d3aa792bf2173c`; fresh C23 and BACKEND
+plus applicable baseline CPU validation pending. No intermediate acceptance claimed.
+
+C5.7b separates module table emission and region dispatcher body into
+source-private ir_module_dispatch.cpp/.h. The public table function,
+region dispatcher body, name and integer-text helpers are unchanged.
+Context offsets now have a single private inline constexpr definition;
+existing values, ABI and symbol names are retained. Region validation,
+ordered region lowering/declaration emission and output assignment remain
+in the original lifter. The new dispatcher function appends after the
+same declarations, preserving output ordering and fallback semantics.
+Update common CMake and C23 direct IOP compiler source list. Pinned CPU
+manifests continue linking mips_ir_lifter, and the shared-memory fixture
+still reads ir_runtime_helpers.cpp; no other source-path edit identified.
+Existing C23 split replay and table registration fixtures remain intact;
+repeat the split lift and compare all four IR files byte-for-byte.
+No public API or submodule changes. Candidate awaits compilation and
+fresh relevant hosted validation. Next audit instruction emitter
+responsibilities and remaining common/LLVM-to-C boundaries.
