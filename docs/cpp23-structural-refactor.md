@@ -1800,3 +1800,22 @@ copies of the wrapper/parser logic passed (nine wrapper invocations).
 Hosted candidate validation still pending. No additional production
 fixture invocations, new CI jobs, production edits or dependencies.
 Retain [BACKEND] [C23]. No published ref or gitlink changes.
+
+### C6.24 — Select required companion acceptance gates
+
+C6.22-C6.23 remain queued through b1cb6a4e86e54de20ea9b5d918ddd0320580718d.
+Published parent 53449fc944542fc36b5800120ff9a3d48085717a unchanged.
+C6.12 documents BACKEND, C23, GPU, VU0 and C6 as mandatory for
+the actual integrated candidate. The shared opt-in selector previously
+required separately spelling every tag. Explicit leading [C6] now
+selects those four companion suites on the same PR or push revision,
+in addition to the existing C6 equivalence and game-shard jobs.
+This does not select unrelated suites or make [ALL] implicitly select
+the one-time C6 gate. DOCS precedence and ordinary/manual selections
+remain unchanged; manually dispatching only the R5900 workflow does
+not dispatch other workflows. Add inline selector assertions for both
+tag sources, push, DOCS precedence, nonleading tags and unrelated
+suites. No production changes or new workflow jobs. Existing C6
+candidate-tree guard still required; no integration or pin update
+authorised. Source review only; hosted selector validation pending.
+Keep [BACKEND] [C23] for the current queue; no [C6] until integration.

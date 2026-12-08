@@ -71,6 +71,10 @@ jobs:
               docs = ("DOCS" in selected or title.upper().startswith("[DOCS]") or
                       subject.upper().startswith("[DOCS]"))
               baseline = not docs
+              # An explicitly selected integrated C6 acceptance needs all
+              # documented companion gates on the same candidate revision.
+              if "C6" in selected:
+                  selected.update(("BACKEND", "C23", "GPU", "VU0"))
               enabled = baseline and (suite == "BASELINE" or suite in selected or
                                       (include_all and "ALL" in selected) or event_name == "workflow_dispatch")
               return baseline, enabled
@@ -89,6 +93,16 @@ jobs:
           assert selection("[ALL] Work", "Fix", "C6", "pull_request", False) == (True, False)
           assert selection("[ALL] Work", "[C6] Fix", "C6", "pull_request", False) == (True, True)
           assert selection("[C6] Work", "[DOCS] Notes", "C6", "pull_request", False) == (False, False)
+
+          for suite in ("BACKEND", "C23", "GPU", "VU0"):
+              assert selection("", "[C6] Integrate", suite, "pull_request") == (True, True)
+              assert selection("[C6] Integrate", "", suite, "pull_request") == (True, True)
+              assert selection("", "[C6] Integrate", suite, "push") == (True, True)
+              assert selection("[C6] Integrate", "[DOCS] Notes", suite, "pull_request") == (False, False)
+              assert selection("", "Fix", suite, "pull_request") == (True, False)
+              assert selection("", "Fix [C6]", suite, "pull_request") == (True, False)
+          for suite in ("PATCH", "JIT", "SIF", "GAME"):
+              assert selection("", "[C6] Integrate", suite, "pull_request") == (True, False)
 
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
           title = event.get("pull_request", {}).get("title", "")
