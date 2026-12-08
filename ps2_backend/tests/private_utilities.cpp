@@ -1,3 +1,5 @@
+#include "../src/cli_parse_detail.h"
+#include "../src/standalone_cli_detail.h"
 #include "../src/backend_digest_detail.h"
 #include "../src/backend_filesystem_detail.h"
 #include "../src/backend_path_detail.h"
@@ -85,6 +87,58 @@ namespace
             binary.size())) == expected, "binary text digest differs");
     }
 
+    void test_cli_parsing()
+    {
+        using ps2_backend::cli_parse_detail::parse_decimal;
+        using ps2_backend::cli_parse_detail::parse_pc;
+        require(parse_decimal("0", "decimal refused") == 0, "zero decimal refused");
+        require(parse_decimal("00042", "decimal refused") == 42, "leading zero refused");
+        require(parse_decimal("18446744073709551615", "decimal refused") == 0xffffffffffffffffull,
+            "maximum decimal refused");
+        require(parse_pc("4294967295", "PC refused") == 0xffffffffu, "maximum decimal PC refused");
+        require(parse_pc("0xFFFFFFFF", "PC refused") == 0xffffffffu, "maximum hexadecimal PC refused");
+        require(parse_pc("0X2a", "PC refused") == 42, "uppercase prefix refused");
+        require(parse_pc("00042", "PC refused") == 42, "leading zeros changed PC base");
+
+        const auto reject = [](auto parser, std::string_view text, const char* message)
+        {
+            bool refused = false;
+            try
+            {
+                (void)parser(text, message);
+            }
+            catch (const std::runtime_error& error)
+            {
+                require(std::string_view(error.what()) == message, "numeric refusal message changed");
+                refused = true;
+            }
+            require(refused, "invalid numeric argument admitted");
+        };
+        for (const auto value : {"", "-1", "+1", " 1", "1 ", "1x", "0x", "0x1",
+            "18446744073709551616"})
+        {
+            reject(parse_decimal, value, "decimal refused");
+        }
+        for (const auto value : {"", "-1", "+1", " 1", "1 ", "1x", "0x", "0xg",
+            "4294967296", "0x100000000"})
+        {
+            reject(parse_pc, value, "PC refused");
+        }
+        reject(parse_decimal, std::string_view("1\0" "2", 3), "decimal refused");
+        reject(parse_pc, std::string_view("1\0" "2", 3), "PC refused");
+
+        using namespace ps2_backend::standalone_cli_detail;
+        auto ignored = std::filesystem::path("ignored").native();
+        auto spaced = std::filesystem::path("a b").native();
+        auto empty = std::filesystem::path("").native();
+        auto unicode = std::filesystem::path(u8"\u00e9-\u65e5").native();
+        t_cli_char* arguments[]{ignored.data(), spaced.data(), empty.data(), unicode.data()};
+        const auto list = argument_list(4, arguments, 1);
+        require(list.size() == 3 && list[0] == "a b" && list[1].empty() &&
+            list[2] == reference_bytes(u8"\u00e9-\u65e5"), "argument list changed");
+        require(argument_list(4, arguments, 4).empty(), "empty argument list changed");
+    }
+
     void test_trim()
     {
         using ps2_backend::backend_detail::trim_ascii;
@@ -111,6 +165,7 @@ int main()
         test_trim();
         test_filesystem();
         test_digest();
+        test_cli_parsing();
         std::cout << "private backend utility checks passed\n";
         return 0;
     }
