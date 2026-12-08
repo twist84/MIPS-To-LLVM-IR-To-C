@@ -1,0 +1,99 @@
+# EmotionEngine-Reference integration (ER)
+
+## Accepted starting point
+
+C1–C6 structural refactoring closed in #207; parent main
+`bf452cab75bc5f739662b04eedc08df737a2cbe6` has the exact accepted
+integrated tree `1a1163a8fd735d82557d926dda524d05203ea2a0`.
+R5900 #15 squash pin `75d7273324a2873b2ab36db254e7d6e8130a24e5`;
+R3000A unchanged `b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c`.
+C6 integrated validation: BACKEND 15/15, C23 63/63, R5900 10/10 jobs
+(223 CTest results including all 23 mandatory fixtures; cross-revision
+IR equality, 262144 exact decoder comparisons and independent legacy
+build), GPU 5/5, launcher 2/2, VU0 2/2, R3000A 2/2, integration 2/2.
+101/101 jobs across these eight workflows at `b7dc2b43`; no retail
+or physical accuracy qualification. C7/C8 deferred by owner.
+
+## Design and boundaries
+
+Maintain the [independent reference](https://github.com/twist84/EmotionEngine-Reference)
+as an architectural evidence and differential-test provider, not the runtime
+implementation. Production retains existing ABI, ordering, provenance and
+dependencies. Do not automatically equate selector recognition, architectural
+legality, production support or evidence-model agreement. Preserve unknown,
+out-of-contract, historical, mathematical, source-observed and disputed
+results separately. No physical hardware or cycle-accuracy requirement
+beyond existing observable-behavior acceptance.
+
+No reference licence has been selected. Owner authorised research integration,
+not licence selection, vendoring, packaging or redistributing reference source,
+generated data or proprietary inputs. The opt-in CI consumer checks out the
+separate owner repository at an exact revision and installs to temporary runner
+storage solely for testing; no reference package is uploaded. Normal builds
+never fetch or link it. Resolve reuse rights before any production adoption or
+redistribution. Keep private game binaries, address inventories and captures
+out of public repositories and CI artifacts.
+
+## Roadmap
+
+| Phase | Deliverable and acceptance |
+| --- | --- |
+| ER0 | Exact revision pin, opt-in installed-package consumer and version/schema checks on Linux and Windows; disabled build independent |
+| ER1 | Decode/operand and implementation-support inventory; explicit alias, reserved/context and unknown dispositions, VU literal/control/field comparisons |
+| ER2 | Revalidate EE ELF symbol bounds/strides and Sony IRX/ERX relocation gaps; directed malformed and valid fixtures, preserve mapping and ABI |
+| ER3 | Read-only candidate reconciliation against existing discovery, pointer/guard/data-flow and cross-build evidence; no automatic ownership or address transfer |
+| ER4 | Isolated scalar/MMI/COP0/COP1 reference comparisons against interpreter, lifted IR and native results; raw state and exact operand/flag boundaries |
+| ER5 | VU0/VU1 decode, local execution, FMAC/FDIV, VI/VF/ACC and Q/P dependency/scheduling tests; preserve timing and publication observability |
+| ER6 | DMAC/VIF/GIF/GS/SIF/IPU/IRQ boundary comparisons using explicit transport and completion inputs; no inferred physical arbitration |
+| ER7 | Existing capture and isolated replay adapters, image lifecycle and identity checks, first divergent checkpoint and multi-oracle reports |
+| ER8 | Opt-in candidate optimisations qualified with independent state comparisons, existing acceptance and matched profiles; no speculative performance claims |
+| ER9 | Exact integrated validation, applicable production gates, reference evidence/residual disposition, docs and acceptance |
+
+ER1–ER3 first; ER5 and ER8 high practical priority. Each production change
+gets a separate scoped submodule PR where appropriate; pin only tested
+integrated revisions. Do not expand C6 tooling or start C7 until requested.
+
+## ER0.1 — Installed-package consumer
+
+`tests_reference/revision.txt` pins `0a19662eda9a8c9a55a13492f6d331290ee9f537`.
+The [reference Linux/Windows run 48088161726](https://github.com/twist84/EmotionEngine-Reference/actions/runs/48088161726)
+and [sanitizer run 48088161340](https://github.com/twist84/EmotionEngine-Reference/actions/runs/48088161340)
+completed successfully at that revision. Newer reference work does not silently
+change the pin. Package 0.1.0, C++ interface, interchange and source schema 1
+are checked separately. The expected revision printed by the smoke test is
+not an embedded package provenance guarantee: CI verifies the checked-out Git
+commit and installs the package from it; local users must establish the same
+source identity before installing.
+
+`MIPS_BUILD_EE_REFERENCE_TESTS` defaults OFF. Enable [REFERENCE] explicitly
+in a leading PR/commit tag or manually dispatch; [ALL] deliberately does not
+select it. Both platforms use the existing setup actions and a temporary
+installation; no emulator, LLVM SDK, Python runtime or CPU submodule is
+required by the consumer. A disabled configure checks that no reference
+package is required. The initial C++23 contract exercises scalar/COP2
+selector access, VU literal handling and signed extraction; it is a package
+smoke test, not production differential parity. Hosted ER0.1 execution pending.
+
+### Local Windows developer command prompt
+
+Assume the parent is at this branch and the independently checked-out
+reference source is available at the sibling path. Verify the revision
+before installation:
+
+```bat
+git -C ..\EmotionEngine-Reference rev-parse HEAD
+cmake -S ..\EmotionEngine-Reference -B build-reference-install -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_REFERENCE_BUILD_TESTS=OFF -DEE_REFERENCE_BUILD_TOOLS=OFF -DEE_REFERENCE_INSTALL=ON
+cmake --install build-reference-install --prefix "%CD%\build-reference-prefix"
+cmake -S . -B build-reference-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON "-DCMAKE_PREFIX_PATH=%CD%\build-reference-prefix"
+cmake --build build-reference-consumer --parallel 2
+ctest --test-dir build-reference-consumer --verbose --output-on-failure --no-tests=error -R "^ee_reference_contract$"
+```
+
+Require the first command to match revision.txt; do not silently switch a
+developer's reference checkout. Same flags apply to Linux with native paths.
+
+Next ER1.1: audit actual R5900 decode enums, status and aliases; compare
+bounded canonical samples from the pinned reference with the production
+decoder in a separate parent test target. Report disagreements without
+treating implementation support as architectural legality. Establish
+an exact baseline before changing production code.

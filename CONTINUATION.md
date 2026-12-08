@@ -1,3 +1,18 @@
+# Continuation — EmotionEngine-Reference integration
+
+Read [AGENTS.md](AGENTS.md) and [ER roadmap](docs/emotion-engine-reference-integration.md).
+C1–C6 complete: parent #207 and R5900 #15 squash-merged. Parent main
+`bf452cab75bc5f739662b04eedc08df737a2cbe6`, R5900 `75d7273324a2873b2ab36db254e7d6e8130a24e5`,
+R3000A `b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c`.
+C7/C8 deferred by owner. Current branch feature/emotion-engine-reference-integration.
+ER0.1 optional installed-package contract and explicit [REFERENCE] gate,
+reference pin `0a19662eda9a8c9a55a13492f6d331290ee9f537`. No runtime or submodule changes,
+no licence selection or vendoring. Verify exact live HEAD and actual CI
+outcomes before advancing; next ER1.1 decoder baseline inventory.
+Historical structural cleanup checkpoints follow (not active tasks).
+
+---
+
 # Continuation — C++23 structural refactor
 
 Repository: https://github.com/twist84/MIPS-To-LLVM-IR-To-C
