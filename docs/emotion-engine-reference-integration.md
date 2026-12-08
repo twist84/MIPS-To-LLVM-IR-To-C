@@ -225,3 +225,16 @@ execution (8192 cases); verify wrapped PC, TPC and cleared pending branch.
 This does not cover VU1 execution, conditional branch predicates, cycle
 accuracy or all upper/lower side effects. All four consumer tests are
 selected by REFERENCE. Source review only; no candidate build/run yet.
+
+## ER1.3 validation — Windows alignment diagnostic correction
+
+At f5d56356, REFERENCE 48097341602 Linux passed all four tests:
+VU upper 10240 words (7915 name agreements, 2325 both unknown),
+VU lower 10875 (1120 name agreements, 9755 both unknown), zero
+classification or raw field mismatches. All 640 fetch, 20 literal and
+8192 relative branch runtime cases passed. Windows stopped at compilation
+of the VU consumer targets because MSVC C4324 reports intentional padding
+in the existing alignas(16) s_ee_vu0_state under /W4 /WX. Suppress only
+C4324 for the two standalone VU test targets; retain /W4 /WX, other
+warnings, Linux options, production layout and all tests unchanged.
+Windows results remain pending correction validation.

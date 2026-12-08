@@ -46,7 +46,9 @@ target_link_libraries(ee_reference_vu_decoder_inventory PRIVATE ee_reference::ee
 target_compile_features(ee_reference_vu_decoder_inventory PRIVATE cxx_std_23)
 set_target_properties(ee_reference_vu_decoder_inventory PROPERTIES CXX_EXTENSIONS OFF)
 if(MSVC)
-    target_compile_options(ee_reference_vu_decoder_inventory PRIVATE /W4 /WX /permissive-)
+    # The production VU state has intentional alignment padding (C4324).
+    # Keep all other level-four diagnostics fatal for this consumer.
+    target_compile_options(ee_reference_vu_decoder_inventory PRIVATE /W4 /WX /permissive- /wd4324)
 else()
     target_compile_options(ee_reference_vu_decoder_inventory PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
@@ -63,7 +65,9 @@ target_link_libraries(ee_reference_vu_runtime_test PRIVATE ee_reference::ee_refe
 target_compile_features(ee_reference_vu_runtime_test PRIVATE cxx_std_23)
 set_target_properties(ee_reference_vu_runtime_test PROPERTIES CXX_EXTENSIONS OFF)
 if(MSVC)
-    target_compile_options(ee_reference_vu_runtime_test PRIVATE /W4 /WX /permissive-)
+    # The production VU state has intentional alignment padding (C4324).
+    # Keep all other level-four diagnostics fatal for this consumer.
+    target_compile_options(ee_reference_vu_runtime_test PRIVATE /W4 /WX /permissive- /wd4324)
 else()
     target_compile_options(ee_reference_vu_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
