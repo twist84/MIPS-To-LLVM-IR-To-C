@@ -49,11 +49,12 @@ REFERENCE native tests passed but the PowerShell contract step exited
 generation and the Python correction published at ffd3ce2a; 19 local
 unittest methods passed (36 case observations). REFERENCE Python 3.12
 gates passed on both platforms (92 discovery fixtures, 8 CTests,
-19 Python methods); baseline/integration remain separate. Queued
-real production cold/full parity at 880319fc remains intact.
-Next queued aggregate unmatched-entry reviewer validates v1 reports,
-disjoint partitions and exact coverage fractions; seven local Python
-tests passed. No private run.
+19 Python methods); all 17 workflows passed. Actual production cold/full
+parity and aggregate review published at 29d5d0ba; hosted gates pending.
+Next queued local private-run helper verifies exact parent/R5900/reference
+revisions, builds the tools in temporary directories, validates inputs
+and emits aggregate JSON. Six local orchestration tests passed; actual
+native build and private retail execution remain pending.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

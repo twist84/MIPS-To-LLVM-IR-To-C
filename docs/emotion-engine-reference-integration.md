@@ -768,3 +768,47 @@ deterministic ordering and CLI duplicate-property refusal. Both
 REFERENCE platforms are configured to run the review tests separately.
 No retail reconciliation has been executed and actual production parity
 remains pending.
+
+## ER3.4c — Reproducible private execution entry point
+
+Use clean local checkouts of the parent and the separately installed
+reference source, with the parent R5900 submodule initialized at its
+gitlink. The helper verifies the explicitly selected full parent
+revision, the R5900 gitlink, the reference revision.txt pin, independent
+checkout roots, and absence of tracked modifications. Use trusted
+checkouts and keep sources/toolchains immutable; the tracked status
+checks are not a guarantee against untracked files or transient changes.
+Requires Python 3.12+, Git, CMake 4.5.1 or newer, Ninja and a supported
+C++23 compiler (on Windows, the configured Visual Studio developer
+command environment).
+
+Supply the cold manifest (four original ELFs, optional ledger per image,
+no cache fields), outside both source checkouts. All paths and distinct
+ELF identities are checked before any build. Example, in the parent
+checkout containing this helper, with the selected candidate checked
+out and its full SHA supplied:
+
+```bat
+python tests_reference/run_private_reconciliation.py --parent "C:\Dev\MIPS-To-LLVM-IR-To-C" --reference "C:\Dev\EmotionEngine-Reference" --expected-parent FULL_COMMIT_SHA --manifest "C:\private\builds.json" --jobs 4 > "C:\private\four-build-report.json"
+```
+
+Build the two production tools independently of reference support,
+install the pinned reference package locally, and build the consumer in
+a separate configuration. No network checkout, proprietary artifact
+upload, or redistribution of the reference is performed by the helper.
+Build diagnostics go to stderr; only a complete validated aggregate
+report goes to stdout. The helper rechecks source revisions and original
+input hashes before and after reconciliation and removes temporary
+builds, IR, caches and inventories. The existing summary tool reads the
+result separately.
+
+Six local Python orchestration tests passed under Python 3.13.5
+with -W error; py_compile passed and source blobs matched the tested
+files. The tests use synthetic inputs and mock build/Git calls: they
+check revision/root guards, gitlink/pin selection, private path preflight,
+build argument routing, temporary cleanup and changed input refusal.
+REFERENCE runs these tests on both platforms. Actual native build and
+private retail execution are still outstanding; the local chat runtime
+has no pinned native binaries, cannot resolve GitHub for checkout, and
+has CMake 3.31.6 rather than the required 4.5.1. Do not infer retail
+results from these orchestration tests.

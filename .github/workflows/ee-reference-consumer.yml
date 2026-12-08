@@ -86,6 +86,8 @@ jobs:
         run: python -W error tests_reference/test_reconcile_discovery.py
       - name: Exercise four-build aggregate review contracts
         run: python -W error tests_reference/test_summarize_reconciliation.py
+      - name: Exercise local private-run orchestration contracts
+        run: python -W error tests_reference/test_run_private_reconciliation.py
       - name: Build pinned production discovery tools for synthetic parity
         shell: pwsh
         run: |
