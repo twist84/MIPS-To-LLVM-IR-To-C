@@ -1292,3 +1292,13 @@ from unsupported shifts, immediates and exception cases; extend only
 with evidence. Reuse actual production execution/replay and existing
 test harnesses, not a new execution engine. No dependency or production
 changes in this evidence-only checkpoint.
+
+### ER3 acceptance
+
+R5900 baseline 48150016430 subsequently completed: build and all three
+fast CTest shards executed successfully (optional placeholder skipped).
+All 17 workflow conclusions succeeded at implementation revision
+0057be53ff0a076f24fefc117109389f25f5e7b1. Combined with the actual
+four-image evidence above, ER3 is accepted within its read-only scope.
+The next implementation phase is ER4.1. Documentation-only descendants
+do not qualify any new native execution or production changes.

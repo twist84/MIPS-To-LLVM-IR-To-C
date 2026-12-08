@@ -129,8 +129,9 @@ stable ELF/cache hashes checked. Reproduced 44854 shape groups,
 Production membership of base groups: 3793 all-four, 612 none,
 7 partial (six one, one two); context 217 all-four, 32 none.
 Same-image counts independently reproduced; no semantic equivalence
-or ownership inference. Overall ER3 acceptance awaits remaining
-baseline gate at 0057be53; no new native execution from DOCS gate.
+or ownership inference. Overall ER3 accepted at 0057be53: all 17 workflows succeeded,
+R5900 build and all three fast shards passed. DOCS gate does not
+represent new native execution.
 Next ER4.1 nontrapping scalar GPR differential against actual
 production execution; preserve raw limbs, zero register, aliases and
 reference support boundaries. No new execution engine.
