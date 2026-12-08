@@ -39,11 +39,11 @@ per platform at d55ac0db; all 17 workflows accepted. ER3.3a/b/c
 published at 9a80cc51: ET_REL fingerprint/alias,
 bounded ET_EXEC linked shape and fixed-anchor incoming call context
 comparisons; all 17 workflows accepted at 9a80cc51. ER3.4a published
-at 504e3928: bounded local aggregate reconciliation; REFERENCE and
-baseline validation pending. ER3.4b queued provenance classification
-with the existing cache fingerprint consistency check and strict
-label parser. Follow-up queues local SHA256-checked historical ledger
-adapter and independent reference evidence counters; no private run.
+at 504e3928: 92/92 discovery cases and 8/8 CTests per platform;
+all 17 workflows passed. ER3.4b published at 8ed30e15: provenance,
+historical ledger adapter and independent reference evidence; hosted
+validation pending. Next queued follow-up adds 13 synthetic adapter
+cases to REFERENCE on both platforms. No private run.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

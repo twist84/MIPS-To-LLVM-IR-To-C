@@ -716,3 +716,22 @@ entry evidence, synthetic overlapping evidence, counts rather than hits,
 and inconsistent-accounting refusal. Still 92 planned discovery fixtures
 plus controls. No production, pin, or ownership change; no private run or
 candidate compilation/execution claimed.
+
+## ER3.4b follow-up — Synthetic adapter regression gate
+
+The opt-in REFERENCE Windows/Linux jobs now also execute the local
+PowerShell adapter against 13 synthetic cases using mock audit and
+consumer scripts. Validate deterministic exact TSV serialization, static
+and matched historical evidence, historical-only accounting, wrong
+identity, unknown/duplicate/empty labels, duplicate normalized addresses,
+unaligned addresses, duplicate JSON properties, failed audit, failed
+consumer cleanup and changed cache refusal. The mock verifies exact input
+paths and mode, and the test checks temporary export removal on success
+and consumer failure. It does not exercise the actual cache parser or
+ELF loader; those retain their separate native gates. Consumer output is
+only forwarded after its exit status succeeds. No retail input is used.
+The native reference consumer still has 92 discovery fixtures and parser
+controls; 13 adapter cases are additional, not CTests. Both require
+execution against the candidate. Four-build comparison requires each
+original ELF and its matching production cache; never substitute a
+cache from another region or treat historical-only records as entries.

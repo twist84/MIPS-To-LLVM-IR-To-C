@@ -9,6 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$PSNativeCommandUseErrorActionPreference = $false
 $max_list = 16MB
 $max_entries = 1000000
 
@@ -151,7 +152,8 @@ try {
     if ((Get-Item -LiteralPath $temporary).Length -gt $max_list) {
         throw 'Provenance export exceeds limit'
     }
-    & $Consumer --reconcile-provenance $Elf $temporary
+    $consumer_lines = & $Consumer --reconcile-provenance $Elf $temporary
     if ($LASTEXITCODE -ne 0) { throw 'Reference reconciliation failed' }
+    $consumer_lines
     Write-Output "historical_records=$history_count historical_matched=$history_matched historical_outside_inventory=$history_outside"
 } finally { Remove-Item -LiteralPath $temporary -ErrorAction Stop }
