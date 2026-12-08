@@ -34,26 +34,32 @@ second="$(git -C "$source" rev-parse HEAD)"
 
 reject()
 {
-    local target="$1" diagnostic="$2" status=0
+    local target="$1" diagnostic="$2" mode="$3" status=0
     local output="$scratch/output.txt"
-    bash "$gate" "$target" "$build" > "$output" 2>&1 || status=$?
+    bash "$gate" "$target" "$mode" > "$output" 2>&1 || status=$?
     if [[ "$status" != 1 ]] || ! grep -Fxq "$diagnostic" "$output" ||
-        grep -Eq 'C6 (cross-revision IR equivalence|VU0 decoder classification equivalence|legacy direct compiler build and smoke/decoder tests|acceptance build checks): PASS' "$output"; then
+        grep -Eq 'C6 (source preflight|cross-revision IR equivalence|VU0 decoder classification equivalence|legacy direct compiler build and smoke/decoder tests|acceptance build checks): PASS' "$output"; then
         cat "$output" >&2
         echo "C6 guard did not reject as expected: $diagnostic (exit $status)" >&2
         return 1
     fi
 }
 
-reject "$parent" "C6 requires a checked-out integrated candidate gitlink, not the original pin"
+for mode in --preflight "$build"; do
+    reject "$parent" "C6 requires a checked-out integrated candidate gitlink, not the original pin" "$mode"
+done
 git -C "$parent" update-index --cacheinfo "160000,$second,r5900"
 commit "$parent" "update pin"
-reject "$parent" "C6 candidate tree differs from standalone-qualified C6.11"
+for mode in --preflight "$build"; do
+    reject "$parent" "C6 candidate tree differs from standalone-qualified C6.11" "$mode"
+done
 
 # When the original gitlink is still in use, test its exact refusal too.
 original=f1766b9ce3851f1471fb4dfb36668c4c5d3600aa
 if [[ "$(git -C "$root" ls-tree HEAD r5900 | awk '{print $3}')" == "$original" ]]; then
     test "$(git -C "$root/r5900" rev-parse HEAD)" = "$original"
-    reject "$root" "C6 requires a checked-out integrated candidate gitlink, not the original pin"
+    for mode in --preflight "$build"; do
+        reject "$root" "C6 requires a checked-out integrated candidate gitlink, not the original pin" "$mode"
+    done
 fi
 echo "C6 acceptance refusal guards: PASS (negative paths only)"

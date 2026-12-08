@@ -3,8 +3,11 @@
 # with the same parent fixture sources, shared code and host compiler.
 set -euo pipefail
 
+if [[ "$#" != 2 ]]; then
+    echo "Usage: $0 ROOT BUILD_DIR|--preflight" >&2
+    exit 2
+fi
 root="$(cd "$1" && pwd)"
-build="$(cd "$2" && pwd)"
 source="$root/r5900"
 baseline=f1766b9ce3851f1471fb4dfb36668c4c5d3600aa
 candidate="$(git -C "$source" rev-parse HEAD)"
@@ -28,6 +31,13 @@ fi
 for file in src/llvm/module_builder_cfg.cpp src/runtime/ee_vu1_helper_ir.h src/runtime/ee_vu0_micro_decode.h src/tools/ee_runner_gs_capture.cpp; do
     test -f "$source/$file"
 done
+# The same exact revision/source checks run before configuration and
+# again before cross-revision comparisons. No build is needed here.
+if [[ "$2" == "--preflight" ]]; then
+    echo "C6 source preflight: PASS candidate=$candidate tree=$actual_tree"
+    exit 0
+fi
+build="$(cd "$2" && pwd)"
 cache="$build/CMakeCache.txt"
 cc="$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' "$cache")"
 cxx="$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "$cache")"

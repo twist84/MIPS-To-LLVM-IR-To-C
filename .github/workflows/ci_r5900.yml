@@ -41,6 +41,10 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Preflight integrated C6 source revision
+        if: (github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)
+        run: bash tools_r5900/ci/verify_c6_ir_equivalence.sh "$GITHUB_WORKSPACE" --preflight
+
       - name: Set up CMake 4.5.1 (cache-first)
         uses: ./.github/actions/setup-cmake
 

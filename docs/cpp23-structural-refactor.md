@@ -1837,3 +1837,20 @@ fixture diagnostics for inspection of synthetic versus actual mode.
 No extra compilation, CTest run, workflow job or dependency.
 Source-reviewed, not executed; hosted validation remains pending.
 No ref or pin changes. Retain [BACKEND] [C23] at publication.
+
+### C6.26 — Preflight integrated source before expensive compilation
+
+C6.22-C6.25 remain queued through f570768938e4ba2d3c34a4a258b9f06422cbbb10.
+Published parent 53449fc944542fc36b5800120ff9a3d48085717a unchanged.
+BACKEND 48077181364 and R5900 48077181336 successful; C23 48077181605
+still active at last check. Explicit C6 now runs the same qualified-tree,
+gitlink, tracked-source and required-file guard immediately after checkout,
+before CMake setup or configuration. The full equivalence gate rechecks
+the same conditions after compilation. Add --preflight mode to the
+existing script, not a second implementation or an alternate acceptance
+route. Negative fixture invokes both modes for mismatched gitlink,
+unqualified tree and actual original pin when present; rejects preflight
+success marker as well as existing acceptance markers. Preflight PASS
+means source admission only, never compiled or runtime equivalence.
+No new CI jobs, compilation, production changes or dependencies.
+Source-reviewed, unexecuted; no ref or pin moves. Retain [BACKEND] [C23].
