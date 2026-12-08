@@ -73,4 +73,9 @@ namespace ps2_backend::native_cli_detail
     int recover_append(t_cli_char** argv);
     int stage_miss(t_cli_char** argv);
     int link_miss(t_cli_char** argv);
+
+    int run_direct(const std::filesystem::path& command, int argc, t_cli_char** argv);
+    int run_disc_session(const std::filesystem::path& command, t_cli_char** argv);
+    int run_active(const std::filesystem::path& command, int argc, t_cli_char** argv);
+    int run_active_patch(const std::filesystem::path& command, int argc, t_cli_char** argv);
 }
