@@ -45,13 +45,12 @@ historical ledger adapter and independent reference evidence; hosted
 validation passed (92 discovery and 8/8 CTests per platform, all 17
 workflows). ER3.4b/c adapter and four-build runner published at 5dfdd9b3;
 REFERENCE native tests passed but the PowerShell contract step exited
-1 despite 13/13 and 15/15 logged cases; acceptance blocked. Queued cold
-snapshot generation at 1d697a81 is preserved. Follow-up replaces all
-six PowerShell reconciliation scripts with a Python stdlib adapter,
-19 local unittest methods passed (36 case observations including four
-new end-to-end mock-tool cases). REFERENCE Python 3.12 gates pending.
-No private run. Next qualify actual cold snapshot parity and four-build
-reconciliation; preserve the unpublished queue.
+1 despite 13/13 and 15/15 logged cases; acceptance blocked. Cold snapshot
+generation and the Python correction published at ffd3ce2a; 19 local
+unittest methods passed (36 case observations). REFERENCE Python 3.12
+gates pending. Next queued real pinned production cold/full parity:
+four synthetic images, complete four-build report comparison and two
+invalid-cache refusals on both platforms. No private run.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

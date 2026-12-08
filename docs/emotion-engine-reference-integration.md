@@ -715,3 +715,23 @@ binaries, then execute the four-build comparison and investigate
 unmatched entries. Cross-image shape, alias and CFG observations
 remain distinct. No change to production discovery, ownership, ABI
 or dependency pins.
+
+## ER3.4c — Actual production cold snapshot qualification gate
+
+The REFERENCE Windows/Linux jobs additionally build only the pinned
+production ee_recomp and ee_discovery_audit targets in a separate
+ordinary configuration, with reference support and production tests
+disabled. Run test_cold_discovery_parity.py against these real binaries
+and the already built independent reference consumer. Four synthetic
+stripped ET_EXEC images (two address regions, distinct literals) reuse
+the pinned cache fixture layout with two naturally discovered entries.
+Compare full and capped snapshots byte-for-byte, exact metadata entry
+sets, expected two versus one emitted functions, reconstructed audit
+provenance and complete same-image aggregate summaries. Re-run the
+actual four-build runner cold and compare its full report to uncapped
+inventories; require real audit refusal of a different ELF and truncated
+snapshot. Seven planned cases (four snapshot comparisons, one four-build
+parity check, two invalid cache refusals), separate from Python mock and
+native discovery fixtures. No private inputs in CI. Actual production
+qualification remains pending until executed; no retail run or production
+modifications.
