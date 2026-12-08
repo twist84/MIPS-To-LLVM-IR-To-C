@@ -1,12 +1,14 @@
 #pragma once
 
+#include "backend_detail.h"
+
 #include <filesystem>
 
 namespace ps2_backend::inventory_detail
 {
     bool redirected(const std::filesystem::path& path);
 
-    void require(bool condition, const char* message);
+    using backend_detail::require;
 
     bool present(const std::filesystem::path& path);
 

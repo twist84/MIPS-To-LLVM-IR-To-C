@@ -33,13 +33,6 @@ namespace ps2_backend::inventory_detail
 #endif
     }
 
-    void require(bool condition, const char* message)
-    {
-        if (!condition)
-        {
-            throw std::runtime_error(message);
-        }
-    }
 
     bool present(const std::filesystem::path& path)
     {
