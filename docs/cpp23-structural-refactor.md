@@ -727,3 +727,42 @@ targeted audit, not proof that all future structural checks are covered.
 
 Combined C4.1–7 requires fresh BACKEND and GPU validation; no full C4
 acceptance or new Windows visual qualification yet.
+
+C4.1–7 collectively accepted for hosted validation at
+`d8b0c8462871779f84ed920827fe57e22ce21b8c`:
+[BACKEND 48039402217](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48039402217)
+15/15 actual jobs passed; [GPU 48039402317](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48039402317)
+2/2 actual jobs passed. The corrected early source guard, unified
+Windows production build, cold/warm native replay, launcher protocol and
+transport checks all succeeded. Cumulative BACKEND: 285/285 actual jobs
+across 19 successful runs.
+
+## C4.8–13 — Private launcher interfaces and ownership
+
+Narrow implementation-only includes to their owning translation units.
+Share the identical native path UTF-8 encoder without importing backend
+replay dependencies into the Direct view. Extract the Direct argument
+settings codec preserving indexed slots, defaults, duplicates and empty
+arguments, restore count and serialized byte limits. Extend the existing
+protocol fixture with 256/257 argument and 8192/8193 byte boundaries,
+malformed/missing slots and native Unicode path spelling.
+
+Use a scoped enum for the eight tab identities; retain historical visual
+ordering and runtime/diagnostic page mapping. Group the eleven contiguous
+Direct fields in a private state aggregate, preserving member order and
+defaults. Restrict font, DPI, input gate and hover storage to the UI
+implementation; expose font/input queries, frame begin/end and hover
+reset operations. Keep font lifetime and modal repaint ordering.
+
+Source audit of all changed production files found no forbidden fallback
+markers, all six native invocation markers retained, and no residual
+external references to hidden UI globals or replaced Direct fields.
+Existing recursive production guard and protocol target cover the changes;
+no further workflow adjustment required.
+
+Final scoped C4 batch requires fresh BACKEND and GPU validation. On success
+record hosted C4 acceptance and proceed to C5 common IR lifting and
+LLVM-to-C structural cleanup. Audit CI source assumptions and build
+manifests for every subsequent source move. Retain existing guest/ABI,
+protocol and provenance guarantees. Interactive Windows visual and
+retail/performance qualification are not established by hosted tests.

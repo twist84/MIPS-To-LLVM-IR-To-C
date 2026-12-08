@@ -205,3 +205,11 @@ continues to own the same process, viewport and live patch controller in
 the same member order. The C4.1–2 checkpoint requires hosted BACKEND and
 GPU launcher validation; interactive Windows visual qualification is
 separate. No new production dependencies or transport formats.
+
+C4.1–7 hosted acceptance: BACKEND 48039402217 (15/15) and GPU
+48039402317 (2/2), including production cold/warm replay and protocol
+transport. C4.8–13 narrow private dependencies, share native path
+encoding, isolate Direct settings codec and state, type navigation and
+encapsulate drawing state. New protocol boundary tests and recursive
+production source checks remain enabled. Final combined validation
+pending; no interactive Windows visual qualification claimed.

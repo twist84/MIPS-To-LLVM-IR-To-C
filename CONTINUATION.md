@@ -150,11 +150,27 @@ C4.6 (09380b18): grouped output and published presentation state.
 C4.7 (2657184f): preserve all required/forbidden production source checks
 across launcher implementation/header files; run guard before host build
 and again in production smoke. No runtime assertion removed.
-Fresh combined BACKEND and GPU validation required. Next: settings ownership,
-narrower header dependencies and C4 acceptance. Check CI source-path
-assumptions during each subsequent decomposition. Preserve modal repaint,
-process/viewport lifetimes and frontend protocols. Windows visual
-qualification remains separate from hosted build and transport tests.
+C4.1–7 collectively accepted for hosted validation at
+`d8b0c8462871779f84ed920827fe57e22ce21b8c`:
+[BACKEND 48039402217](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48039402217),
+15/15 actual jobs passed; [GPU 48039402317](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48039402317),
+2/2 actual jobs passed, including early source guard, unified Windows
+build, cold/warm production replay, protocol and transport tests.
+C4.8 (24f4a279): narrow launcher private header dependencies.
+C4.9 (5e7c2c84): share exact native UTF-8 path encoder.
+C4.10 (1ea0b6e1): Direct argv settings codec and protocol boundary tests.
+C4.11 (dcf8fc0d): typed eight navigation identities.
+C4.12 (73aa20c8): group eleven contiguous Direct state fields.
+C4.13 (b39617d4): hide mutable drawing globals, retain frame and font lifetime.
+Final scoped C4 batch requires fresh BACKEND and GPU validation. On success
+record C4 hosted acceptance and begin C5: inventory common IR lifting and
+LLVM-to-C sources, identify cohesive lowering, emission and shared
+utility responsibilities; define narrow independently validated batches.
+Audit CI source-path assumptions and build manifests before every source
+decomposition. Keep the launcher production guard and protocol checks.
+Preserve modal repaint, process/viewport lifetimes and frontend protocols.
+Windows interactive visual qualification remains separate from hosted
+build and transport tests; no retail/performance claim.
 Keep CLI spelling, protocol, refusal distinctions and platform entry points. Distinct
 filesystem admission, transactional locks, streaming hash policies and public
 long signatures remain deliberately separate. No generic wrapper solely to
