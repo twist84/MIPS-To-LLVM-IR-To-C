@@ -1372,3 +1372,26 @@ seven CTest shards plus the cross-revision/legacy checks. No additional
 structural work in C6. Parent remains unmerged until integrated acceptance
 passes. C7/C8 cleanup and final review belong to a new PR based on
 the actual C1-C6 parent squash commit; no new unrelated work in #207.
+
+## ER1.1 — Production decoder baseline inventory
+
+Build the real r5900/src/ee/decoder.cpp directly in a parent-owned C++23
+test executable, linked only to the independent installed reference.
+The CPU build options remain OFF; no ee_core, runtime or LLVM dependency.
+Enumerate each scalar/COP2 reference leaf's canonical and six alternate
+free-field patterns, one-bit mutations of all 32 positions, and all 64
+primary selectors with seven patterns. Deduplicate words and compare at
+four guest PCs including high-region and 32-bit wrap boundaries.
+Record each raw word, PC, exact reference identity/status, production
+mnemonic/status, raw-field and scoped direct-target result to a
+deterministic TSV. Compare raw rs/rt/rd/sa/funct, signed/unsigned immediate
+and input identity; independently compare J/JAL and primary conditional
+branch targets for recognized, production-valid samples. These invariants
+must pass; status differences and grouped mnemonic differences are
+observations, not automatic defects. Report aggregate status-pair counts.
+No lowering or execution-coverage claim, no full 32-bit exhaustive sweep,
+no VU micro decoder comparison yet. Both CI platforms fetch the already
+pinned R5900 submodule; retain synthetic inventory for seven days.
+Reference and CPU pins unchanged. Source reviewed, not compiled or run.
+Next: classify actual report differences, add focused semantic identity
+mapping rather than treating grouped mnemonics as instruction identities.

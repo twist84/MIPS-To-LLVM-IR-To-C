@@ -17,3 +17,23 @@ else()
     target_compile_options(ee_reference_contract_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 add_test(NAME ee_reference_contract COMMAND ee_reference_contract_test)
+
+# Compile the actual CPU decoder implementation in isolation, avoiding
+# ee_core, runtime dependencies, or a second implementation of the decoder.
+set(r5900_decoder_root "${PROJECT_SOURCE_DIR}/r5900")
+if(NOT EXISTS "${r5900_decoder_root}/src/ee/decoder.cpp")
+    message(FATAL_ERROR "Reference decoder inventory requires git submodule update --init r5900")
+endif()
+add_executable(ee_reference_decoder_inventory decoder_inventory.cpp
+    "${r5900_decoder_root}/src/ee/decoder.cpp")
+target_include_directories(ee_reference_decoder_inventory PRIVATE "${r5900_decoder_root}/include/ee")
+target_link_libraries(ee_reference_decoder_inventory PRIVATE ee_reference::ee_reference)
+target_compile_features(ee_reference_decoder_inventory PRIVATE cxx_std_23)
+set_target_properties(ee_reference_decoder_inventory PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(ee_reference_decoder_inventory PRIVATE /W4 /WX /permissive-)
+else()
+    target_compile_options(ee_reference_decoder_inventory PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME ee_reference_decoder_inventory
+    COMMAND ee_reference_decoder_inventory "${CMAKE_CURRENT_BINARY_DIR}/decoder-inventory.tsv")
