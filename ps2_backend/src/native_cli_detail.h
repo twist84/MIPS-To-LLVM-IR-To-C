@@ -57,4 +57,20 @@ namespace ps2_backend::native_cli_detail
 
     int probe_ntfs(t_cli_char** argv);
     int probe_ntfs_inventory(int argc, t_cli_char** argv);
+
+    int build_vu1_static(t_cli_char** argv);
+    int build_iop_aot(t_cli_char** argv);
+    int native_target();
+    int verify_ir(t_cli_char** argv);
+    int emit_one(t_cli_char** argv);
+    int emit_batch(int argc, t_cli_char** argv);
+    int link_batch(int argc, t_cli_char** argv);
+    int prepare_disc(const std::filesystem::path& command, int argc, t_cli_char** argv);
+    int prepare_generation(t_cli_char** argv);
+    int activate_generation(int argc, t_cli_char** argv);
+    int reconstruct_ir_backup(t_cli_char** argv);
+    int reconstruct_known_ir(t_cli_char** argv);
+    int recover_append(t_cli_char** argv);
+    int stage_miss(t_cli_char** argv);
+    int link_miss(t_cli_char** argv);
 }

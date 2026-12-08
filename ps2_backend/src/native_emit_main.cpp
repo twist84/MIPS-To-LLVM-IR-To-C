@@ -37,64 +37,31 @@ namespace
             }
             if (command == "build-vu1-static" && argc == 6)
             {
-                std::cout << ps2_backend::build_native_vu1_static(argv[2], argv[3], argv[4], argv[5]).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return build_vu1_static(argv);
             }
             if (command == "build-iop-aot" && argc == 6)
             {
-                std::cout << ps2_backend::build_native_iop(argv[2], argv[3], argv[4], argv[5]).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return build_iop_aot(argv);
             }
             if (command == "native-target" && argc == 2)
             {
-                std::cout << ps2_backend::native_target_identity().dump() << '\n';
-                return std::cout ? 0 : 1;
+                return native_target();
             }
             if (command == "verify-ir" && argc == 3)
             {
-                std::cout << ps2_backend::verify_native_ir(argv[2]).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return verify_ir(argv);
             }
             if (command == "emit-one" && argc == 5)
             {
-                const std::filesystem::path profile(argv[4]);
-                const auto text = profile.native();
-                if (text.size() != 1 || text.front() < '0' || text.front() > '5')
-                {
-                    throw std::runtime_error("emit profile must be 0-5");
-                }
-                std::cout << ps2_backend::emit_native_module(argv[2], argv[3],
-                    static_cast<unsigned>(text.front() - '0')).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return emit_one(argv);
             }
             if (command == "emit-batch" && (argc == 6 || argc == 8))
             {
-                std::optional<ps2_backend::s_previous_batch> previous;
-                if (argc == 8)
-                {
-                    const auto hash = std::filesystem::path(argv[7]).u8string();
-                    previous = ps2_backend::s_previous_batch{argv[6],
-                        std::string(reinterpret_cast<const char*>(hash.data()), hash.size())};
-                }
-                std::cout << ps2_backend::emit_native_batch(argv[2], argv[3],
-                    std::filesystem::canonical(argv[0]), parse_number(argv[4], 5),
-                    parse_number(argv[5], 64), previous).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return emit_batch(argc, argv);
             }
             if (command == "link-batch" && (argc == 8 || argc == 10))
             {
-                const auto hash = std::filesystem::path(argv[4]).u8string();
-                std::optional<ps2_backend::s_previous_batch> previous;
-                if (argc == 10)
-                {
-                    const auto old_hash = std::filesystem::path(argv[9]).u8string();
-                    previous = ps2_backend::s_previous_batch{argv[8],
-                        std::string(reinterpret_cast<const char*>(old_hash.data()), old_hash.size())};
-                }
-                std::cout << ps2_backend::execute_data_link(argv[2], argv[3],
-                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
-                    argv[5], argv[6], argv[7], previous).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return link_batch(argc, argv);
             }
             if ((command == "run-direct-game" || command == "run-direct-game-stream" ||
                  command == "run-direct-boot" || command == "run-direct-boot-stream") && argc >= 11)
@@ -525,53 +492,16 @@ namespace
             if ((command == "prepare-disc" && (argc == 11 || argc == 12)) ||
                 (command == "prepare-disc-config" && (argc == 12 || argc == 13)))
             {
-                const bool configured = command == "prepare-disc-config";
-                const int offset = configured ? 1 : 0;
-                const auto mode = argc == 12 + offset ?
-                    argument_text(argv[11 + offset]) : std::string("prepare");
-                const bool existing = mode == "existing" || mode == "reuse" || mode == "relink";
-                const bool recover = mode == "recover";
-                if (mode != "prepare" && !existing && !recover)
-                {
-                    throw std::runtime_error("invalid maintenance preparation mode");
-                }
-                // The existing locked preparation engine owns every source,
-                // profile, generation and recovery decision. Never defer
-                // authentication in a standalone maintenance operation.
-                const auto workspace = configured ? std::filesystem::canonical(argv[2]) :
-                    std::filesystem::path(argv[2]);
-                const auto recompiler = configured ? ps2_backend::direct_build_recompiler(
-                    build_selection(workspace, argv[4], argv[5])) : std::filesystem::path(argv[4]);
-                std::cout << ps2_backend::prepare_disc_generation(workspace, argv[3], recompiler,
-                    argv[5 + offset], argv[6 + offset], argv[7 + offset],
-                    std::filesystem::canonical(argv[0]),
-                    parse_number(argv[8 + offset], 5), parse_number(argv[9 + offset], 64),
-                    parse_number(argv[10 + offset], 86400000u), false, existing || recover, recover,
-                    mode == "relink", mode == "reuse", false).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return prepare_disc(command, argc, argv);
             }
             if (command == "prepare-generation" && argc == 11)
             {
-                const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
-                std::cout << ps2_backend::prepare_native_generation(argv[2], argv[3], argv[4],
-                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
-                    argv[8], parse_number(argv[9], 5), parse_number(argv[10], 64)).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return prepare_generation(argv);
             }
             if ((command == "activate-generation" && argc == 12) ||
                 (command == "check-active" && argc == 10))
             {
-                std::optional<ps2_backend::s_previous_batch> candidate;
-                if (argc == 12)
-                {
-                    const auto hash = std::filesystem::path(argv[11]).u8string();
-                    candidate = ps2_backend::s_previous_batch{argv[10],
-                        std::string(reinterpret_cast<const char*>(hash.data()), hash.size())};
-                }
-                std::cout << ps2_backend::select_native_generation(argv[2], argv[3], argv[4],
-                    argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
-                    argv[8], parse_number(argv[9], 5), candidate).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return activate_generation(argc, argv);
             }
             if ((command == "run-active" && argc == 15) ||
                 ((command == "run-active-live" || command == "run-active-live-persist") && argc == 17))
@@ -672,57 +602,23 @@ namespace
             }
             if (command == "reconstruct-ir-backup" && argc == 11)
             {
-                std::cout << ps2_backend::reconstruct_ir_backup(argv[2], argv[3], argv[4],
-                    argv[5], argv[6], argument_text(argv[7]), argument_text(argv[8]), argv[9],
-                    parse_number(argv[10], 86400000u)).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return reconstruct_ir_backup(argv);
             }
             if (command == "reconstruct-known-ir" && argc == 10)
             {
-                const auto hash = std::filesystem::path(argv[7]).u8string();
-                std::cout << ps2_backend::reconstruct_known_ir(argv[2], argv[3], argv[4], argv[5], argv[6],
-                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
-                    argv[8], parse_number(argv[9], 86400000u)).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return reconstruct_known_ir(argv);
             }
             if (command == "recover-append" && argc == 8)
             {
-                const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
-                const auto hash = std::filesystem::path(argv[7]).u8string();
-                std::cout << ps2_backend::recover_live_append(argv[2], argv[3], argv[4], argv[5], argv[6],
-                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size())).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return recover_append(argv);
             }
             if (command == "stage-miss" && argc == 9)
             {
-                const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
-                const auto raw = std::filesystem::path(argv[8]).u8string();
-                auto value = std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size());
-                int base = 10;
-                if (value.starts_with("0x") || value.starts_with("0X"))
-                {
-                    value.remove_prefix(2);
-                    base = 16;
-                }
-                std::uint32_t pc{};
-                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), pc, base);
-                if (value.empty() || parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
-                {
-                    throw std::runtime_error("invalid cache miss PC");
-                }
-                std::cout << ps2_backend::stage_live_miss(argv[2], argv[3], argv[4],
-                    argv[5], argv[6], argv[7], pc).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return stage_miss(argv);
             }
             if (command == "link-miss" && argc == 14)
             {
-                const auto hash = std::filesystem::path(argv[11]).u8string();
-                std::cout << ps2_backend::link_staged_miss(argv[2], argv[3], argv[4], argv[5],
-                    argv[6], argv[7], std::filesystem::canonical(argv[0]), argv[8],
-                    parse_number(argv[9], 5), argv[10],
-                    std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
-                    argv[12], parse_number(argv[13], 64)).dump() << '\n';
-                return std::cout ? 0 : 1;
+                return link_miss(argv);
             }
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
                 "       ps2_backend_llvm_cli probe-ntfs FILE\n"
