@@ -46,7 +46,7 @@ namespace ps2_backend::native_cli_detail
         // parallel verifier. Never load or publish a proof, nor
         // make a generation admission decision from these hashes.
         const auto minimum_checkpoint_bytes = argc == 4 ?
-            parse_number(argv[3], 1024u * 1024u * 1024u) : 0u;
+            parse_number(argv[3], e_numeric_limit::checkpoint_bytes) : 0u;
         const auto root = std::filesystem::absolute(argv[2]).lexically_normal();
         std::vector<std::filesystem::path> paths;
         for (const auto& entry : std::filesystem::directory_iterator(root))

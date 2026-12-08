@@ -59,13 +59,13 @@ namespace ps2_backend::native_cli_detail
             warm_plan = ps2_backend::plan_native_replay(warm, argv[12]);
         }
         const auto profile = std::filesystem::path(argv[8]) == "auto" ?
-            (replay.p40 ? 5u : 0u) : parse_number(argv[8], 5);
+            (replay.p40 ? 5u : 0u) : parse_number(argv[8], e_numeric_limit::profile);
         if (replay.p40 && profile != 5)
         {
             throw std::runtime_error("native P40 requires SDK profile 5");
         }
-        const auto workers = parse_number(argv[9], 64);
-        const auto requested_budget = parse_number(argv[14], 128);
+        const auto workers = parse_number(argv[9], e_numeric_limit::workers);
+        const auto requested_budget = parse_number(argv[14], e_numeric_limit::miss_budget);
         if (plan.matched)
         {
             // Both profiles are fixed by the paired experiment,
@@ -417,11 +417,11 @@ namespace ps2_backend::native_cli_detail
         const auto hash = std::filesystem::path(argv[11]).u8string();
         std::cout << ps2_backend::run_active_generation(argv[2], argv[3], argv[4],
             argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
-            argv[8], parse_number(argv[9], 5), argv[10],
+            argv[8], parse_number(argv[9], e_numeric_limit::profile), argv[10],
             std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
-            argv[12], parse_number(argv[13], 1000000000u),
-            parse_number(argv[14], 86400000u), argc == 17 ? parse_number(argv[15], 128) : 0,
-            argc == 17 ? parse_number(argv[16], 64) : 1, command == "run-active-live-persist").dump() << '\n';
+            argv[12], parse_number(argv[13], e_numeric_limit::max_dispatches),
+            parse_number(argv[14], e_numeric_limit::timeout_ms), argc == 17 ? parse_number(argv[15], e_numeric_limit::miss_budget) : 0,
+            argc == 17 ? parse_number(argv[16], e_numeric_limit::workers) : 1, command == "run-active-live-persist").dump() << '\n';
         return std::cout ? 0 : 1;
     }
 
@@ -453,7 +453,7 @@ namespace ps2_backend::native_cli_detail
                 {
                     throw std::runtime_error("ordinary discovery requires a miss budget and groups");
                 }
-                miss_budget = parse_number(argv[19], 128);
+                miss_budget = parse_number(argv[19], e_numeric_limit::miss_budget);
                 if (miss_budget == 0)
                 {
                     throw std::runtime_error("ordinary discovery budget must be positive");
@@ -468,7 +468,7 @@ namespace ps2_backend::native_cli_detail
             while (first_group < argc && argument_text(argv[first_group]).starts_with("--live-mask="))
             {
                 const auto mask = argument_text(argv[first_group]).substr(12);
-                diagnostic_masks.push_back(parse_number(mask.c_str(), 0xffffffffu));
+                diagnostic_masks.push_back(parse_number(mask.c_str(), e_numeric_limit::live_mask));
                 ++first_group;
             }
         }
@@ -498,9 +498,9 @@ namespace ps2_backend::native_cli_detail
         }
         std::cout << ps2_backend::run_active_generation(argv[2], argv[3], argv[4],
             argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
-            argv[8], parse_number(argv[9], 5), argv[10], argument_text(argv[11]),
-            argv[12], parse_number(argv[13], 1000000000u),
-            parse_number(argv[14], 86400000u), miss_budget, 1, false, patch, command != "run-active-data", combined,
+            argv[8], parse_number(argv[9], e_numeric_limit::profile), argv[10], argument_text(argv[11]),
+            argv[12], parse_number(argv[13], e_numeric_limit::max_dispatches),
+            parse_number(argv[14], e_numeric_limit::timeout_ms), miss_budget, 1, false, patch, command != "run-active-data", combined,
             command == "run-active-code-sparse" || command == "run-active-overlay" || jit_command ||
             command == "run-active-combined-sparse",
             command == "run-active-overlay", bridge, live_groups, diagnostic_masks).dump() << '\n';

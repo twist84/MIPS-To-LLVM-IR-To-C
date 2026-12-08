@@ -14,9 +14,23 @@ namespace ps2_backend::native_cli_detail
     using t_cli_char = char;
 #endif
 
-    template <typename Char>
-    unsigned parse_number(const Char* raw, unsigned maximum)
+    // Domain names carry the existing inclusive CLI limits. Keep the
+    // parser's exact error distinctions and digit evaluation order.
+    enum class e_numeric_limit : unsigned
     {
+        profile = 5,
+        workers = 64,
+        miss_budget = 128,
+        timeout_ms = 86400000u,
+        max_dispatches = 1000000000u,
+        checkpoint_bytes = 1024u * 1024u * 1024u,
+        live_mask = 0xffffffffu
+    };
+
+    template <typename Char>
+    unsigned parse_number(const Char* raw, e_numeric_limit limit)
+    {
+        const auto maximum = static_cast<unsigned>(limit);
         const auto text = std::filesystem::path(raw).u8string();
         unsigned number{};
         for (const auto ch : text)

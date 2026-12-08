@@ -56,8 +56,8 @@ namespace ps2_backend::native_cli_detail
                 std::string(reinterpret_cast<const char*>(hash.data()), hash.size())};
         }
         std::cout << ps2_backend::emit_native_batch(argv[2], argv[3],
-            std::filesystem::canonical(argv[0]), parse_number(argv[4], 5),
-            parse_number(argv[5], 64), previous).dump() << '\n';
+            std::filesystem::canonical(argv[0]), parse_number(argv[4], e_numeric_limit::profile),
+            parse_number(argv[5], e_numeric_limit::workers), previous).dump() << '\n';
         return std::cout ? 0 : 1;
     }
 

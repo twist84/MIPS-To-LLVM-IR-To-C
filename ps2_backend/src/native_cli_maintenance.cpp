@@ -34,8 +34,8 @@ namespace ps2_backend::native_cli_detail
         std::cout << ps2_backend::prepare_disc_generation(workspace, argv[3], recompiler,
             argv[5 + offset], argv[6 + offset], argv[7 + offset],
             std::filesystem::canonical(argv[0]),
-            parse_number(argv[8 + offset], 5), parse_number(argv[9 + offset], 64),
-            parse_number(argv[10 + offset], 86400000u), false, existing || recover, recover,
+            parse_number(argv[8 + offset], e_numeric_limit::profile), parse_number(argv[9 + offset], e_numeric_limit::workers),
+            parse_number(argv[10 + offset], e_numeric_limit::timeout_ms), false, existing || recover, recover,
             mode == "relink", mode == "reuse", false).dump() << '\n';
         return std::cout ? 0 : 1;
     }
@@ -45,7 +45,7 @@ namespace ps2_backend::native_cli_detail
         const ps2_backend::c_file_lock lock(ps2_backend::shared_ir_lock_path(argv[3]));
         std::cout << ps2_backend::prepare_native_generation(argv[2], argv[3], argv[4],
             argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
-            argv[8], parse_number(argv[9], 5), parse_number(argv[10], 64)).dump() << '\n';
+            argv[8], parse_number(argv[9], e_numeric_limit::profile), parse_number(argv[10], e_numeric_limit::workers)).dump() << '\n';
         return std::cout ? 0 : 1;
     }
 
@@ -60,7 +60,7 @@ namespace ps2_backend::native_cli_detail
         }
         std::cout << ps2_backend::select_native_generation(argv[2], argv[3], argv[4],
             argv[5], argv[6], argv[7], std::filesystem::canonical(argv[0]),
-            argv[8], parse_number(argv[9], 5), candidate).dump() << '\n';
+            argv[8], parse_number(argv[9], e_numeric_limit::profile), candidate).dump() << '\n';
         return std::cout ? 0 : 1;
     }
 
@@ -68,7 +68,7 @@ namespace ps2_backend::native_cli_detail
     {
         std::cout << ps2_backend::reconstruct_ir_backup(argv[2], argv[3], argv[4],
             argv[5], argv[6], argument_text(argv[7]), argument_text(argv[8]), argv[9],
-            parse_number(argv[10], 86400000u)).dump() << '\n';
+            parse_number(argv[10], e_numeric_limit::timeout_ms)).dump() << '\n';
         return std::cout ? 0 : 1;
     }
 
@@ -77,7 +77,7 @@ namespace ps2_backend::native_cli_detail
         const auto hash = std::filesystem::path(argv[7]).u8string();
         std::cout << ps2_backend::reconstruct_known_ir(argv[2], argv[3], argv[4], argv[5], argv[6],
             std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
-            argv[8], parse_number(argv[9], 86400000u)).dump() << '\n';
+            argv[8], parse_number(argv[9], e_numeric_limit::timeout_ms)).dump() << '\n';
         return std::cout ? 0 : 1;
     }
 
@@ -117,9 +117,9 @@ namespace ps2_backend::native_cli_detail
         const auto hash = std::filesystem::path(argv[11]).u8string();
         std::cout << ps2_backend::link_staged_miss(argv[2], argv[3], argv[4], argv[5],
             argv[6], argv[7], std::filesystem::canonical(argv[0]), argv[8],
-            parse_number(argv[9], 5), argv[10],
+            parse_number(argv[9], e_numeric_limit::profile), argv[10],
             std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()),
-            argv[12], parse_number(argv[13], 64)).dump() << '\n';
+            argv[12], parse_number(argv[13], e_numeric_limit::workers)).dump() << '\n';
         return std::cout ? 0 : 1;
     }
 }
