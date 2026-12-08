@@ -137,3 +137,21 @@ unmapped and spelling differences remain unresolved. MMI layout and COP2
 macro groups are not inferred here. No production code or pins changed.
 Source reviewed; compilation, execution and actual discrepancy disposition
 remain pending hosted validation.
+
+## ER1.2b — MMI and COP2 selector coordinates
+
+Test-only production selector projection uses the actual decoded opcode,
+validity and selector fields to derive mask/value coordinates for MMI
+primary and nested groups, COP2 SPECIAL1/SPECIAL2, transfers and branches.
+Compare these coordinates with the independent reference leaf without
+assigning a reference mnemonic to a generic production diagnostic name.
+Invalid production results do not receive a projected identity. Directed
+fixtures cover named and reserved selectors and both transfer interlock
+variants. Extend the deduplicated synthetic input inventory with all
+MMI funct/sa combinations, COP2 macro funct/destination combinations,
+all 128 SPECIAL2 selectors, transfer funct fields and branch rt fields.
+Retain the previous TSV columns and append coordinates, selector outcome
+and independent observed-support-rule status; the existing production
+status remains separate. A coordinate match is not lowering or execution
+parity. Mask differences and missing selectors remain observations.
+No production code or pins changed; source reviewed, not executed.

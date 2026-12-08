@@ -1,6 +1,7 @@
 #include <ee_reference/reference.hpp>
 #include "ee_decoder.h"
 #include "decoder_identity.h"
+#include "decoder_selector.h"
 
 #include <array>
 #include <cstdint>
@@ -105,6 +106,37 @@ std::set<std::uint32_t> make_samples(std::size_t& leaves)
             words.insert((primary << 26) | (pattern & 0x03ffffffu));
         }
     }
+    // Explicitly cover reserved as well as defined MMI and macro selectors.
+    // Operand patterns vary independently of the nested selectors.
+    for (std::uint32_t funct = 0; funct < 64; ++funct)
+    {
+        for (std::uint32_t sa = 0; sa < 32; ++sa)
+        {
+            words.insert(0x70000000u | (sa << 6) | funct);
+            words.insert(0x70221800u | (sa << 6) | funct);
+        }
+        for (std::uint32_t dest = 0; dest < 16; ++dest)
+        {
+            words.insert(0x4a000000u | (dest << 21) | funct);
+        }
+    }
+    for (std::uint32_t index = 0; index < 128; ++index)
+    {
+        const auto low = ((index & 0x7cu) << 4) | 0x3cu | (index & 3u);
+        words.insert(0x4a000000u | low);
+        words.insert(0x4be21800u | low);
+    }
+    for (const auto rs : {1u, 2u, 5u, 6u})
+    {
+        for (std::uint32_t funct = 0; funct < 64; ++funct)
+        {
+            words.insert(0x48000000u | (rs << 21) | funct);
+        }
+    }
+    for (std::uint32_t rt = 0; rt < 32; ++rt)
+    {
+        words.insert(0x49000000u | (rt << 16));
+    }
     return words;
 }
 }
@@ -126,7 +158,12 @@ int main(int argc, char** argv)
         std::cerr << "Grouped decoder identity fixture failed\n";
         return 1;
     }
-    report << "word_hex\tpc_hex\treference_identity\treference_name\treference_status\tproduction_mnemonic\tproduction_status\tfields_equal\ttargets_equal\tproduction_grouped_name\tname_observation\n";
+    if (!decoder_selector::check_production_selectors())
+    {
+        std::cerr << "Production selector fixture failed\n";
+        return 1;
+    }
+    report << "word_hex\tpc_hex\treference_identity\treference_name\treference_status\tproduction_mnemonic\tproduction_status\tfields_equal\ttargets_equal\tproduction_grouped_name\tname_observation\tproduction_selector_mask_hex\tproduction_selector_value_hex\tselector_observation\tsupport_observation\n";
     std::size_t leaves = 0;
     const auto words = make_samples(leaves);
     constexpr std::array<std::uint32_t, 4> pcs{0x00100000u, 0x0ffffffcu, 0x7ffffffcu, 0xfffffffcu};
@@ -135,6 +172,8 @@ int main(int argc, char** argv)
     std::size_t target_mismatches = 0;
     std::size_t name_differences = 0;
     std::map<std::string_view, std::size_t> name_counts;
+    std::map<std::string_view, std::size_t> selector_counts;
+    std::map<std::string_view, std::size_t> support_counts;
     for (const auto word : words)
     {
         const auto expected = reference::decode_ee(word);
@@ -164,6 +203,48 @@ int main(int argc, char** argv)
                 name_observation = "display_name_agrees";
             }
             ++name_counts[name_observation];
+            const auto selector = decoder_selector::production_selector(actual);
+            std::string_view selector_observation = "not_projected";
+            if (selector.has_value())
+            {
+                if (expected.instruction == nullptr)
+                {
+                    selector_observation = "production_selector_without_reference";
+                }
+                else if (selector->mask == expected.instruction->mask &&
+                         selector->value == expected.instruction->value)
+                {
+                    selector_observation = "selector_coordinates_agree";
+                }
+                else
+                {
+                    selector_observation = "selector_coordinates_differ";
+                }
+            }
+            else if (expected.instruction != nullptr &&
+                     (word >> 26 == 0x1cu || word >> 26 == 0x12u))
+            {
+                selector_observation = "reference_selector_not_projected";
+            }
+            ++selector_counts[selector_observation];
+            std::string_view support_observation = "no_reference_selector";
+            if (expected.instruction != nullptr)
+            {
+                const auto support = reference::observed_support(*expected.instruction, word);
+                switch (support)
+                {
+                case reference::e_support_status::no_observed_rule:
+                    support_observation = "no_observed_rule";
+                    break;
+                case reference::e_support_status::matches_observed_rules:
+                    support_observation = "matches_observed_rules";
+                    break;
+                case reference::e_support_status::outside_observed_rules:
+                    support_observation = "outside_observed_rules";
+                    break;
+                }
+            }
+            ++support_counts[support_observation];
             const bool fields = fields_equal(actual, pc, word);
             const bool targets = targets_equal(expected, actual, pc, word);
             ++counts[{expected_status, actual_status}];
@@ -173,7 +254,16 @@ int main(int argc, char** argv)
             report << std::hex << word << '\t' << pc << std::dec << '\t'
                    << identity << '\t' << expected_name << '\t' << expected_status << '\t'
                    << actual.mnemonic << '\t' << actual_status << '\t' << fields << '\t' << targets
-                   << '\t' << mapped_name << '\t' << name_observation << '\n';
+                   << '\t' << mapped_name << '\t' << name_observation << '\t';
+            if (selector.has_value())
+            {
+                report << std::hex << selector->mask << '\t' << selector->value << std::dec;
+            }
+            else
+            {
+                report << '\t';
+            }
+            report << '\t' << selector_observation << '\t' << support_observation << '\n';
         }
     }
     report.flush();
@@ -184,6 +274,14 @@ int main(int argc, char** argv)
         std::cout << key.first << " / " << key.second << ": " << count << '\n';
     }
     for (const auto& [name, count] : name_counts)
+    {
+        std::cout << name << ": " << count << '\n';
+    }
+    for (const auto& [name, count] : selector_counts)
+    {
+        std::cout << name << ": " << count << '\n';
+    }
+    for (const auto& [name, count] : support_counts)
     {
         std::cout << name << ": " << count << '\n';
     }
