@@ -328,3 +328,35 @@ source-list changes needed; existing converter and common lifter CMake
 and direct IOP source entries audited. Both gitlinks unchanged.
 No candidate compile or hosted acceptance claimed. C5 acceptance needs
 all queued work published and validated before C6 submodule changes.
+
+C5.9 acceptance preparation: extend the existing common IOP fixture with
+an optional --r3000a target selector, preserving default invocations.
+Assert that monolithic IR and all four split/table IR files match across
+target modes after only their documented target label/prefix substitution.
+This directly covers the second consumer of the shared lifter without
+adding a new test dependency or changing production code. Existing
+execution, determinism and ABI assertions remain intact. The fixture is
+already linked to mips_ir_lifter and C23 already invokes it; no new build
+source or CI path changes needed. New assertions await hosted execution.
+
+## C6 — Preliminary pinned-source inventory (no implementation yet)
+
+R5900 pin f1766b9ce3851f1471fb4dfb36668c4c5d3600aa: 194 C++ source/header
+files under src, 356 C++ files/headers repository-wide (recursive tree
+not truncated). Largest implementation files by bytes: runner 642241,
+LLVM module_builder 331897, WebGPU GS gpu 176662, ee_vu0 119292,
+ee_vu1_ir 106580. These are audit priorities, not automatic split targets;
+read actual responsibilities, private interfaces, ownership, fixtures,
+and build constraints before proposing bounded changes. Separate runner,
+lowering and runtime/device changes; require corresponding regression
+and differential suites. The IOP adapter is already a thin forwarding
+wrapper over all three common lifter entry points.
+R3000A pin b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c: two implementation
+files and two public headers. The 783-byte lifter adapter forwards all
+three entry points; the 2699-byte CLI validates inputs and emits IR.
+No decomposition target justified from these two implementations alone.
+Both CPU manifests link mips_ir_lifter and standalone builds use CMake.
+Do not create CPU branches, modify submodules or move gitlinks until C5
+has been published and accepted. Then audit R5900 responsibilities in
+small independently validated batches; inspect the R3000A public ABI and
+CLI contract before deciding whether any R3000A change is justified.

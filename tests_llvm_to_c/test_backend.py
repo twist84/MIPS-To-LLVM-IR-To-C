@@ -824,6 +824,9 @@ int main(void)
     iop = root / "iop.ll"
     iop.write_bytes(run(IOP_FIXTURE).stdout)
     assert run(IOP_FIXTURE).stdout == iop.read_bytes(), "monolithic IOP IR changed on repeat"
+    # Both public target modes share the lifter; only the documented names differ.
+    r3000a_ir = run(IOP_FIXTURE, "--r3000a").stdout
+    assert r3000a_ir == iop.read_bytes().replace(b"IOP", b"R3000A").replace(b"iop_", b"r3000a_")
     # Check the emitted runtime template against its pre-refactor bytes.
     # The fixture uses stdout, which may translate LF to CRLF on Windows.
     iop_text = iop.read_bytes().replace(b"\r\n", b"\n")
@@ -879,6 +882,13 @@ int main(void)
     assert sorted(path.name for path in repeated_split.glob("*.ll")) == [path.name for path in modules]
     for module in modules:
         assert (repeated_split / module.name).read_bytes() == module.read_bytes(), module.name
+    r3000a_split = root / "r3000a-split"
+    r3000a_split.mkdir()
+    run(IOP_FIXTURE, "--r3000a", str(r3000a_split))
+    assert sorted(path.name for path in r3000a_split.glob("*.ll")) == [path.name for path in modules]
+    for module in modules:
+        expected = module.read_bytes().replace(b"IOP", b"R3000A").replace(b"iop_", b"r3000a_")
+        assert (r3000a_split / module.name).read_bytes() == expected, module.name
     split_ref = root / ("split-reference" + suffix)
     run(CLANG, "-std=c23", "-O2", *map(str, modules), str(iop_driver), "-o", str(split_ref))
     expected_split = run(str(split_ref)).stdout
