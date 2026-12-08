@@ -69,6 +69,9 @@ namespace ps2_backend::native_patch_detail
         const std::filesystem::path& metadata, const s_data_patch_selection& selection,
         const std::filesystem::path& tools, bool allow_boot, bool allow_injected, bool allow_pairs);
 
+    // Shared by projection certification and sparse owner admission.
+    bool sparse_straight_replacement(const s_code_word& row);
+
     std::set<std::uint32_t> instruction_set(const t_json& fn, const char* key);
 
     t_wrapper_targets wrapper_candidates(const s_code_patch& patch, const t_json& original);

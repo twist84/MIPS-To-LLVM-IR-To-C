@@ -53,7 +53,10 @@ C1.11a separates historical IR backup inventory and staging.
 C1.11b separates matched module and generation inventory verification.
 C1.11c separates incremental proof storage and batch verification.
 C1.10c moves Direct argument encoding/defaults/settings adaptation into direct_options.cpp.
-C1.10a–c/C1.11a–c form a combined implementation batch requiring fresh BACKEND validation.
+C1.10a–c/C1.11a–c collectively accepted at `2cba50a14b69c9396dbb9b3da188a97b18a632fa`:
+[BACKEND 48019763169](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48019763169),
+15/15 actual jobs passed, including every Windows and Linux fixture shard.
+No separate intermediate acceptance is claimed.
 C1.10d separates Direct preparation planning into direct_preparation.cpp.
 C1.11d separates individual file authentication and NTFS observation into inventory_file.cpp;
 private inventory_hash.h shares the unchanged file/handle/receipt SHA-256 provider.
@@ -61,7 +64,11 @@ C1.12a separates authenticated patch-stage cache operations into native_patch_st
 C1.12b separates live patch ownership and group planning into native_patch_live.cpp.
 C1.12c separates raw and paired patch lift execution and publication into native_patch_lift.cpp.
 C1.13 separates typed native replay request decoding into session_request.cpp.
-Next: validate the combined C1.10d/C1.11d/C1.12a–c/C1.13 batch, review C1 completion and C2 priorities.
+C1.14 separates sparse patch ownership certification into native_patch_ownership.cpp.
+The seven-commit C1.10d/C1.11d/C1.12a–c/C1.13–14 batch requires fresh BACKEND validation.
+Next: verify combined acceptance, review C1 completion, then start C2 with
+identical require helpers and explicit native/generic/preferred path policies.
+The preliminary C2 audit is recorded in the structural roadmap.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

@@ -318,6 +318,11 @@ validation and transport functions. Preserve Unicode whitespace handling,
 argument byte order, limits, all help text and legacy migration semantics.
 This is a responsibility split, not an argument protocol redesign. BACKEND required.
 
+C1.10a–c/C1.11a–c collectively accepted at `2cba50a14b69c9396dbb9b3da188a97b18a632fa`:
+[BACKEND 48019763169](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48019763169),
+15/15 actual jobs passed, including every Windows and Linux fixture shard.
+No separate intermediate acceptance is claimed.
+
 ## C1.10d — Separate Direct preparation planning
 
 Move Direct preparation argument interpretation, bounded numeric and input
@@ -372,3 +377,30 @@ and membership predicates through source-private session_detail.h. Session
 planning and presentation validation remain in session.cpp. Preserve all
 settings, accepted values, numeric bounds, path checks, errors and defaults.
 No public interface or request format change. BACKEND validation required.
+
+## C1.14 — Separate sparse patch ownership certification
+
+Move direct jump and injected instruction predicates, wrapper and trampoline
+certificates, split-record checks and sparse owner admission into
+native_patch_ownership.cpp. The existing straight-replacement predicate
+is declared once in the private patch detail interface and implemented in
+native_patch_certification.cpp. Preserve all certificate bodies, ownership
+sets, diagnostics and refusal policy. BACKEND validation required.
+
+## C2 preliminary utility review (not yet implemented)
+
+Source review at the C1.14 candidate identifies the first bounded utility
+consolidations. The runtime_error-based require predicate is identical in
+native_activation_detail.h, inventory.cpp, provenance.cpp, process.cpp,
+live_miss.cpp, append_publication.cpp and link_plan.cpp. Consolidate only
+exactly equivalent implementations; preserve each diagnostic string.
+
+Path encoding requires separate policies: native u8string in activation,
+session and live miss; generic_u8string in provenance, link plans and append
+publication; preferred separators in Direct. Do not replace these with a
+single implicit spelling policy. Checked decoders reject empty/NUL inputs
+with different diagnostics; preserve those checks and messages at each
+caller. Session decoding currently constructs the UTF-8 string byte by byte;
+review equivalence independently before consolidation. Digest validation
+and directory checks also have distinct admission rules and must not be
+merged merely because names match. C2 follows accepted C1 validation.
