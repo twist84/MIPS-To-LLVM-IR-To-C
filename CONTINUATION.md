@@ -888,3 +888,55 @@ not executed. Both published branches and gitlinks remain fixed.
 Next review C6 acceptance boundaries: actual new-pin integrated builds,
 cross-revision IR evidence, GPU build and remaining source manifests;
 do not split additional device hot paths without a concrete benefit.
+
+### C6.12 — Integrated acceptance preparation
+
+C6.11 published via checked fast-forwards: R5900
+2507828b8cd599ddb3a8956d7caaf1b8be9e6df5, parent
+4b17d0debe176cd78c398af774d0adf51e57e461. Prior standalone
+48067293354 passed; parent BACKEND 48067306668 15/15, R5900
+48067306697 5 successful/1 skipped, R3000A 2/2, integration 2/2.
+Cumulative BACKEND 420/420 across 28 runs. Important correction:
+C23 run 48067306349 was selector-only (1 success, 6 skipped), not
+63 executed jobs; 48069200242 on C6.11 likewise selector-only.
+Last fully executed C23 was 48064328811 (63/63). Enable C23
+explicitly on the next validation-requiring parent batch.
+
+Manifest audit: all eight extracted module_builder TUs are in
+ee_core and scripts/build.sh; all four runner TUs are in
+ee_game_runner. VU0 decoder and VU1 helper headers remain single
+consumer; recursive host source fingerprints cover them. Both old
+and candidate CMake expose the five fixture targets. Baseline
+R5900 has no nested gitlinks. No additional source relocation
+needed for C6; defer hot-path splits.
+
+Prepare optional [C6] acceptance step in ci_r5900.yml using the
+existing suite selector and tools_r5900/ci/verify_c6_ir_equivalence.sh.
+On an explicitly selected integrated-pin run, verify actual
+checkout matches the parent gitlink and differs from the original
+f1766b9ce3851f1471fb4dfb36668c4c5d3600aa. Fail closed on old pin
+or missing extracted source. Build the exact original revision in
+a detached temporary worktree with identical parent fixture/shared
+sources, compiler, Release configuration and Ninja. Compare the
+five existing harnesses (MMI O0-O3, 36 memory modes, scalar default
+and accounting pilot 4, CFG cases, VU1 13 cases at masks 0/124/256).
+Retain their LLVM verification and existing runtime assertions.
+Full candidate CTest still exercises all registered pilot variants.
+No cross-revision runs executed yet. This is CI-only validation,
+not a production Python dependency. Manual workflow dispatch requires
+its explicit c6_equivalence checkbox (default false); ordinary manual
+runs retain existing behavior. Select it only on an integrated pin.
+
+Acceptance sequence: finish C6.11 standalone and parent baseline
+validation; publish this parent CI preparation with [BACKEND] [C23],
+leaving [C6] disabled until real integration. Obtain maintainer
+authorization for submodule merge/pin update. After standalone
+success, verify squash tree identity if merged, pin the accepted
+exact revision and select [BACKEND] [C23] [GPU] [VU0] [C6] on
+the integrated parent commit. Require actual job outcomes, PPM and
+VU0 field-sweep registration/execution, baseline equivalence,
+native WebGPU builds and differential validation. Confirm legacy
+direct compiler route and retail replay only where required;
+no claim of runtime/performance equivalence from source relocation.
+Keep both existing published pins and branches stationary now;
+no integration commit or merge authorized in this batch.

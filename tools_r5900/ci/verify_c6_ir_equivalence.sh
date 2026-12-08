@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# One-time C6 acceptance: independently build the original pinned source
+# with the same parent fixture sources, shared code and host compiler.
+set -euo pipefail
+
+root="$(cd "$1" && pwd)"
+build="$(cd "$2" && pwd)"
+source="$root/r5900"
+baseline=f1766b9ce3851f1471fb4dfb36668c4c5d3600aa
+candidate="$(git -C "$source" rev-parse HEAD)"
+pin="$(git -C "$root" ls-tree HEAD r5900 | awk '{print $3}')"
+if [[ "$candidate" != "$pin" || "$candidate" == "$baseline" ]]; then
+    echo "C6 requires a checked-out integrated candidate gitlink, not the original pin" >&2
+    exit 1
+fi
+for file in src/llvm/module_builder_cfg.cpp src/runtime/ee_vu1_helper_ir.h src/runtime/ee_vu0_micro_decode.h src/tools/ee_runner_gs_capture.cpp; do
+    test -f "$source/$file"
+done
+cache="$build/CMakeCache.txt"
+cc="$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' "$cache")"
+cxx="$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "$cache")"
+test -n "$cc"
+test -n "$cxx"
+grep -qx 'CMAKE_BUILD_TYPE:STRING=Release' "$cache"
+grep -qx 'CMAKE_GENERATOR:INTERNAL=Ninja' "$cache"
+python="$root/.venv/bin/python"
+test -x "$python"
+echo "C6 baseline=$baseline candidate=$candidate parent=$(git -C "$root" rev-parse HEAD)"
+echo "C compiler=$cc C++ compiler=$cxx"
+"$cc" --version
+"$cxx" --version
+
+scratch="$(mktemp -d)"
+base_source="$scratch/source"
+base_build="$scratch/build"
+cleanup()
+{
+    if [[ -d "$base_source" ]]; then
+        git -C "$source" worktree remove --force "$base_source"
+    fi
+    rm -rf "$scratch"
+}
+trap cleanup EXIT
+if ! git -C "$source" cat-file -e "$baseline^{commit}" 2>/dev/null; then
+    git -C "$source" fetch --no-tags origin "$baseline"
+fi
+git -C "$source" worktree add --detach "$base_source" "$baseline"
+test "$(git -C "$base_source" rev-parse HEAD)" = "$baseline"
+
+cmake -S "$base_source" -B "$base_build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+    "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" \
+    "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=$root" \
+    "-DR5900_TESTS_DIR=$root/tests_r5900" \
+    "-DR5900_TOOLS_DIR=$root/tools_r5900" \
+    "-DR5900_WORKSPACE_DIR=$root" "-DPython3_EXECUTABLE=$python"
+cmake --build "$base_build" --parallel 2 --target \
+    ee_mmi_ir_fixture ee_vu0_transfer_ir_fixture \
+    ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_vu1_ir_fixture
+
+smoke="$root/tests_r5900/smoke"
+unset PS2_TEST_EE_EXECUTION_PILOTS PS2_TEST_VU1_REGISTER_PILOTS
+"$python" "$smoke/test_trace_helper_optimizer.py" \
+    "$build/ee_mmi_ir_fixture" "$base_build/ee_mmi_ir_fixture"
+"$python" "$smoke/test_ee_alignment_ir_runtime.py" \
+    "$build/ee_vu0_transfer_ir_fixture" "$build/libee_cop0_jit_helpers.so" \
+    "$base_build/ee_vu0_transfer_ir_fixture"
+for mask in 0 4; do
+    PS2_TEST_EE_EXECUTION_PILOTS="$mask" "$python" "$smoke/test_scalar_specialize_ir_runtime.py" \
+        "$build/ee_scalar_specialize_ir_fixture" "$base_build/ee_scalar_specialize_ir_fixture"
+done
+"$python" "$smoke/test_control_flow_ir_runtime.py" \
+    "$build/ee_control_flow_ir_fixture" "$base_build/ee_control_flow_ir_fixture"
+for mask in 0 124 256; do
+    PS2_TEST_VU1_REGISTER_PILOTS="$mask" "$python" "$smoke/test_vu1_integer_ir_runtime.py" \
+        "$build/ee_vu1_ir_fixture" "$base_build/ee_vu1_ir_fixture"
+done
+test "$(git -C "$source" rev-parse HEAD)" = "$candidate"
+echo "C6 cross-revision IR equivalence: PASS baseline=$baseline candidate=$candidate"
