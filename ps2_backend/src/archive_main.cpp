@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/runtime_capture.h"
@@ -534,8 +535,7 @@ namespace
                 "       ps2_backend_archive_cli runtime-archive ARCHIVE SHA256 FRESH_SCRATCH [FIRST_DISPATCH LAST_DISPATCH]\n";
             const auto ascii = [](const Char* arg)
             {
-                const auto text = std::filesystem::path(arg).generic_u8string();
-                return std::string(text.begin(), text.end());
+                return ps2_backend::backend_detail::generic_path_utf8(std::filesystem::path(arg));
             };
             if (command == "--help")
             {

@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "inventory_detail.h"
 #include "ps2_backend/inventory.h"
 
@@ -71,8 +72,7 @@ namespace ps2_backend
                             require(filter_displaced, "unexpected IR backup file");
                             continue;
                         }
-                        const auto name = relative.generic_u8string();
-                        require(files.emplace(std::string(name.begin(), name.end()), path).second,
+                        require(files.emplace(backend_detail::generic_path_utf8(relative), path).second,
                             "duplicate IR backup path");
                     }
                 }

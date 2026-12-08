@@ -590,8 +590,7 @@ namespace ps2_backend
         require(!relative.has_root_path() && relative == relative.lexically_normal() &&
             relative.filename() == "translation-cache.json" &&
             is_ir_backup_file(relative), "invalid backup recovery manifest path");
-        const auto generic = relative.generic_u8string();
-        require(std::string(generic.begin(), generic.end()) == name,
+        require(backend_detail::generic_path_utf8(relative) == name,
             "noncanonical backup recovery manifest path");
         const auto manifest = backup / relative;
         const auto& record = files.at(name);

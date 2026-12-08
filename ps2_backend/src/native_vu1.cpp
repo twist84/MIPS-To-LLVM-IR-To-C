@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/native_vu1.h"
 #include "ps2_backend/vu1_capture.h"
@@ -19,8 +20,7 @@ namespace ps2_backend
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.u8string();
-            return std::string(value.begin(), value.end());
+            return backend_detail::native_path_utf8(path);
         }
 
         bool absent(const std::filesystem::path& path)

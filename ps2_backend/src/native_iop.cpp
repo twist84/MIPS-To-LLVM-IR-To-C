@@ -23,8 +23,7 @@ namespace ps2_backend
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.u8string();
-            return std::string(value.begin(), value.end());
+            return backend_detail::native_path_utf8(path);
         }
 
         std::filesystem::path from_utf8(std::string_view value)

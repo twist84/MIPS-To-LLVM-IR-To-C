@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "backend_text_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/m2_dispatch_trace.h"
@@ -215,8 +216,7 @@ namespace ps2_backend
 
         std::string basename(const std::filesystem::path& path)
         {
-            const auto name = path.filename().u8string();
-            return {name.begin(), name.end()};
+            return backend_detail::native_path_utf8(path.filename());
         }
     }
 
