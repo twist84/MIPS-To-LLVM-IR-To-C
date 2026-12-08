@@ -1,8 +1,10 @@
+#include "../src/backend_digest_detail.h"
 #include "../src/backend_filesystem_detail.h"
 #include "../src/backend_path_detail.h"
 #include "../src/backend_text_detail.h"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -65,6 +67,24 @@ namespace
         require(path_exists_or_symlink(std::filesystem::current_path()), "existing directory refused");
     }
 
+    void test_digest()
+    {
+        using ps2_backend::backend_detail::sha256_bytes;
+        using ps2_backend::backend_detail::sha256_text;
+        require(sha256_text({}) ==
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "empty text digest differs");
+        require(sha256_text(std::string_view("prefixabcsuffix").substr(6, 3)) ==
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "bounded text digest differs");
+        constexpr std::array<std::uint8_t, 5> binary{0, 127, 128, 255, 0};
+        constexpr std::string_view expected =
+            "afa4f7c60e60038f4086aaf46b6a89a13f363d7326dba29fb9505ef8789164f6";
+        require(sha256_bytes(binary) == expected, "binary digest differs");
+        require(sha256_text(std::string_view(reinterpret_cast<const char*>(binary.data()),
+            binary.size())) == expected, "binary text digest differs");
+    }
+
     void test_trim()
     {
         using ps2_backend::backend_detail::trim_ascii;
@@ -90,6 +110,7 @@ int main()
         test_paths();
         test_trim();
         test_filesystem();
+        test_digest();
         std::cout << "private backend utility checks passed\n";
         return 0;
     }

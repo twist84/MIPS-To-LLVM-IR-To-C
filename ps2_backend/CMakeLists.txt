@@ -56,6 +56,7 @@ if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
     target_link_libraries(ps2_backend_artifact_guard_test PRIVATE ps2_backend)
     add_executable(ps2_backend_private_utilities_test tests/private_utilities.cpp)
     target_compile_features(ps2_backend_private_utilities_test PRIVATE cxx_std_23)
+    target_link_libraries(ps2_backend_private_utilities_test PRIVATE ps2_backend)
     foreach(target IN ITEMS ps2_backend_artifact_guard_test ps2_backend_private_utilities_test)
         set_target_properties(${target} PROPERTIES
             CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
