@@ -14,6 +14,7 @@
 #include "cop1_convert_corpus.h"
 #include "cop1_add_corpus.h"
 #include "cop1_mul_corpus.h"
+#include "cop1_div_corpus.h"
 #include "ee_decoder.h"
 #include "function_analyzer.h"
 #include "llvm_context.h"
@@ -143,6 +144,10 @@ int main(int argc, char** argv)
     {
         return 1;
     }
+    if (!cop1_div_corpus::visit([&](const auto&, std::uint32_t word) { return emit(word); }))
+    {
+        return 1;
+    }
     header << "inline t_function find(std::uint32_t word)\n{\n    switch (word)\n    {\n";
     for (const auto& [word, name] : names)
     {
@@ -150,5 +155,5 @@ int main(int argc, char** argv)
     }
     header << "    default: return nullptr;\n    }\n}\n}\n";
     header.flush();
-    return header && index == 1134u ? 0 : 1;
+    return header && index == 1140u ? 0 : 1;
 }

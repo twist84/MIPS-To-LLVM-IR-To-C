@@ -132,11 +132,12 @@ bool compare_case(ee::ee_memory& memory, std::uint32_t selector,
 #include "cop1_convert_test.h"
 #include "cop1_add_test.h"
 #include "cop1_mul_test.h"
+#include "cop1_div_test.h"
 
 int main()
 {
     ee::ee_memory memory(0x2000u);
-    if (!compare_scalar_scope(memory) || !compare_hilo(memory) || !compare_hilo_accumulate(memory) || !compare_packed(memory) || !compare_packed_word(memory) || !compare_packed_half(memory) || !compare_packed_bank(memory) || !compare_packed_div(memory) || !compare_cop0(memory) || !compare_cop0_clock() || !compare_cop0_special(memory) || !compare_cop0_tlb_fields() || !compare_cop0_tlb_probe() || !compare_cop0_tlb_lookup() || !compare_cop0_exceptions(memory) || !compare_cop0_faults() || !compare_cop0_level2() || !compare_cop0_control(memory) || !compare_cop1_transfers(memory) || !compare_cop1_raw(memory) || !compare_cop1_conversions(memory) || !compare_cop1_add_sub(memory) || !compare_cop1_mul(memory))
+    if (!compare_scalar_scope(memory) || !compare_hilo(memory) || !compare_hilo_accumulate(memory) || !compare_packed(memory) || !compare_packed_word(memory) || !compare_packed_half(memory) || !compare_packed_bank(memory) || !compare_packed_div(memory) || !compare_cop0(memory) || !compare_cop0_clock() || !compare_cop0_special(memory) || !compare_cop0_tlb_fields() || !compare_cop0_tlb_probe() || !compare_cop0_tlb_lookup() || !compare_cop0_exceptions(memory) || !compare_cop0_faults() || !compare_cop0_level2() || !compare_cop0_control(memory) || !compare_cop1_transfers(memory) || !compare_cop1_raw(memory) || !compare_cop1_conversions(memory) || !compare_cop1_add_sub(memory) || !compare_cop1_mul(memory) || !compare_cop1_div(memory))
     {
         return 1;
     }

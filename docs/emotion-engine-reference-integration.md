@@ -2462,3 +2462,26 @@ No new hardware observations; local source projection is not execution
 of the independent reference, full guest modules not locally run.
 No production edits or dependency movement. Next ER4.5c DIV/SQRT/RSQRT.
 
+
+## ER4.5c.1 — DIV.S quotient candidate comparisons
+
+ER4.5c.1 DIV.S: six appended native fixtures, 1140 total.
+Pinned helper a50c0507889cdf838420d914a1c6a9cd222dcb9f, extracted
+radix-step and quotient IR 3981 bytes, FNV-1a64 9b819ede3828d026,
+matched fetched source and compiled Clang17 O0/O3 with small wrapper.
+45 ordered pairs: both native helper levels agree on every result
+word; independent source-derived mathematical quotient projection
+34 matches and 11 one-ULP differences (eight deliberately selected
+by fixed-seed search; not representative accuracy sampling). All
+12 exponent-zero divisor results agree; six invalid zero/zero and
+six divide-by-zero cases. I/D cause/sticky policy source-reviewed,
+not executed by isolated quotient wrapper. Signed zeros/subnormals,
+finite exponent-255, saturation and flush included. Exact per-row
+reference/production/cause expectations; integrated flags check
+preserves O/U, condition and sticky bits. Expected per harness
+708 matches, 220 quotient differences, 120 divide-zero and 128
+invalid subsets, 928 RAM refusals, six usability controls, 928
+native executions per level. No full local reference execution or
+guest module execution; integrated validation pending. No production
+changes, hardware claims or pin changes. Next ER4.5c.2 SQRT.S.
+
