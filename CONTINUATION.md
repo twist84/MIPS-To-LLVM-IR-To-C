@@ -58,7 +58,8 @@ C1.10d separates Direct preparation planning into direct_preparation.cpp.
 C1.11d separates individual file authentication and NTFS observation into inventory_file.cpp;
 private inventory_hash.h shares the unchanged file/handle/receipt SHA-256 provider.
 C1.12a separates authenticated patch-stage cache operations into native_patch_stage.cpp.
-Next: review live group planning and C1 completion, then C2 priorities after combined validation.
+C1.12b separates live patch ownership and group planning into native_patch_live.cpp.
+Next: review C1 completion and C2 priorities after combined validation.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

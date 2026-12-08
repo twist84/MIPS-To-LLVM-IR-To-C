@@ -346,3 +346,11 @@ Use the existing private compilation interface and shared certification
 helpers. Keep exactly the same cache schemas, keys, file and provenance
 checks, restoration/publication order and cleanup. Raw lifts and code
 compilation retain their original implementation. BACKEND required.
+
+## C1.12b — Separate live patch ownership and group planning
+
+Move the authenticated live owner inventory/plan parser, group membership
+and immediate-write eligibility checks, group plan encoding and catalogue
+field encoding into native_patch_live.cpp. Preserve the same owner/word
+sets, membership and refusal rules, plan bytes and bounds. Existing private
+interface and callers remain unchanged. BACKEND required.
