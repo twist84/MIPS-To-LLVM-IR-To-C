@@ -1,4 +1,5 @@
 #include "launcher_detail.h"
+#include "direct_settings.h"
 #include <fstream>
 
 namespace launcher::app_detail
@@ -18,18 +19,7 @@ namespace launcher::app_detail
         m_direct_tool = launcher::bounded_setting(settings, "direct_tool", 0, 0, 2);
         m_direct_structured = launcher::bounded_setting(settings, "direct_structured", 1, 0, 1) != 0;
         m_direct_group = 0;
-        for (std::size_t i = 0; i < m_direct_args.size(); ++i)
-        {
-            m_direct_args[i].clear();
-            if (const auto found = settings.find("direct_argv_" + std::to_string(i)); found != settings.end())
-            {
-                if (const auto values = launcher::unpack_names(found->second, false, false);
-                    values && values->size() <= 256)
-                {
-                    m_direct_args[i] = *values;
-                }
-            }
-        }
+        launcher::restore_direct_arguments(settings, m_direct_args);
         m_direct_preview.clear();
         m_direct_scroll = 0;
         read("disc", m_disc);
@@ -116,14 +106,9 @@ namespace launcher::app_detail
         }
         settings.emplace("direct_tool", std::to_string(m_direct_tool));
         settings.emplace("direct_structured", std::to_string(m_direct_structured));
-        for (std::size_t i = 0; i < m_direct_args.size(); ++i)
+        if (!launcher::append_direct_arguments(settings, m_direct_args))
         {
-            const auto argv = launcher::pack_names(m_direct_args[i]);
-            if (argv.size() > 8192)
-            {
-                return false;
-            }
-            settings.emplace("direct_argv_" + std::to_string(i), argv);
+            return false;
         }
         const auto temporary = m_session_dir / "settings.tmp";
         {
