@@ -2415,3 +2415,27 @@ No production or dependency changes. Source review and mechanical
 inventory count only; full local compile/native execution unavailable,
 hosted validation pending. Next ER4.5b ADD/SUB/MUL.
 
+
+## ER4.5b.1 — ADD/SUB numerical candidate comparisons
+
+ER4.5b.1 separates ADD/SUB from the asymmetric MUL primitive.
+46 directed operand pairs, both operations (92 distinct observations),
+six layouts including equal-source FPR0, four canonical FCR31 states,
+12 new native modules (1128 total). Exact production ADD helper Git
+blob 1aaf7a808aced6a7042f52c15169e4caa417ca9d verified locally;
+extracted unchanged LLVM helper with a small result wrapper compiled
+Clang17 O0/O3; 92/92 results including cause bits identical per level.
+Independent source-derived Python projection of reference unpack,
+align, add and pack predicts 69 agreements, 21 one-ULP alignment
+differences and two cancellation-underflow differences. Not local
+execution of the reference or full emitted guest modules. Explicit
+23-row exact ledger checks the actual reference result and expected
+production result separately; any new difference fails. Underflow
+retains normalized fraction in production, mathematical candidate
+flushes to signed zero; cause flags agree in isolated projection.
+Expected integrated counts: ADD 784 match/140 alignment/20 underflow;
+SUB 644/280/20; 1888 RAM refusals and 12 usability controls per harness.
+Native O0/O3 each require all 1888 cases, 1428 matching and 460
+explicit numerical differences. No new hardware evidence, no production
+or pin changes. Integrated execution pending. Next ER4.5b.2 MUL.S.
+
