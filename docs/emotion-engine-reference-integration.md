@@ -2374,3 +2374,21 @@ and independent transitive-header verification pending. No production
 changes or dependency movement. Next ER4.5a.2 raw unary/min/max
 operations and comparison condition/flag effects, then conversions
 and arithmetic/ACC candidate differences.
+
+## ER4.5a.2 — Raw unary, MIN/MAX and comparison execution
+
+ER4.5a.2 candidate adds 40 canonical ABS/MOV/NEG, MIN/MAX and
+C.F/EQ/LT/LE words after the existing 1064 modules (1104 total).
+Six FCR31 backing patterns, 16 raw operands, FPR0 and source/destination
+aliases; both ACC latch states. Expected counts per harness: 768 unary,
+10368 MIN/MAX, 12544 comparison canonical reference projections;
+11840 noncanonical storage policies, 35520 RAM refusals, 56 controls.
+MIN/MAX raw ordering differs from exponent-zero-normalized comparison
+ordering by design; MIN/MAX remains a numerical candidate on noncanonical
+zero words. Production preserves reserved FCSR backing bits, unlike the
+reference normalized readback; explicitly separate those cases and verify
+normalized readback without counting raw-storage parity. Native O0/O3
+each require 23680 canonical and 11840 storage-policy executions.
+Source reviewed; full local build unavailable, candidate not executed.
+No production edits or pin changes. Next ER4.5a.3 conversions.
+
