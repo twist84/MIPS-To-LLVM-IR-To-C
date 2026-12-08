@@ -1270,3 +1270,44 @@ after R5900 publication and actual new-pin parent R5900/C23/BACKEND/GPU
 integration; do not reuse unverified cache or profile evidence.
 Next C6.7: audit CFG and block orchestration boundaries, including
 liveness, helper/observation boundaries and guest entry/resume.
+
+### C6.7 — CFG and block orchestration
+
+Unpublished R5900 direct descendant of C6.6:
+`f562e5e64204948740c1bd0def968855bc7cf2ec`,
+tree `2886aa11d381688fbe7b14a73153e4b471e6bd59`.
+Extract block_label, counted-run eligibility and emission, and emit_block
+into module_builder_block.cpp (916 lines including comments/separators).
+Move the two file-local block liveness helpers, emit_function and
+emit_function_cfg into module_builder_cfg.cpp (1,017 lines). Keep
+liveness helpers private to the CFG driver and counted-run eligibility
+private to block emission. Original module builder retains constructor,
+optimisation selection, module framing and helper declaration emission:
+2,423 -> 490 lines, compared with original 7,234. Existing includes
+retained in the original TU for now to avoid unrelated cleanup.
+
+Retrieved source checked for exact relocation of all definitions and
+remaining text. Preserve guest entry/resume, instruction count fast/slow
+PHIs, branch/delay ordering, exception/helper observations, register
+liveness, loop safepoints, idle probes, guest PC labels and module
+finalisation. CMake ee_core and direct compiler manifests updated;
+no header changes or extra dependencies. No scheduler/runtime changes.
+
+Parent control-flow runtime fixture now performs exact repeated emission
+for every existing case, including nested/re-entry cases, and optionally
+compares against a distinct baseline fixture built with identical source,
+options and host ABI:
+`python tests_r5900/smoke/test_control_flow_ir_runtime.py <candidate_fixture> <baseline_fixture>`.
+Existing JIT/SSA/liveness, delay-slot and dispatcher/resume assertions
+unchanged. Cross-revision evidence and queued candidate compilation
+remain unexecuted. Existing legacy compiler route remains unverified.
+
+Parent published f9c6c97a CI complete: BACKEND 15/15 (run 48056974900),
+C23 63/63 (48056974971), R5900 5 successful and one skipped
+(48056974894), R3000A 2/2 (48056974914), integration 2/2 (48056975004).
+Cumulative BACKEND 390/390 across 26 runs. C6.5-C6.7 remain unpublished
+as requested; keep parent gitlinks unchanged. Require fresh standalone
+and eventual new-pin parent R5900/C23/BACKEND/GPU validation.
+Next audit remaining runner responsibilities and GS/VU ownership
+boundaries; avoid refactoring scheduler or publication ordering without
+specific architectural justification.
