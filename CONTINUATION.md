@@ -162,8 +162,18 @@ passed. No independent architectural result for the new families;
 trapping behavior and unsupported RAM paths not qualified. Linux REFERENCE passed; Windows rejected scalar_scope.h C4459
 (layouts shadows scalar_corpus::layouts). Rename to scope_layouts;
 local strict builds and native O0/O3 regression passed, hosted retry
-required. Next ER4.2 HI/LO evidence scope
-and actual lifted/native execution comparisons.
+required. ER4.2a local 64 added canonical HI/LO words (MULT/U, MULT1/U1,
+DIV/U, DIV1/U1), reference decoder and specified-field matches; pinned
+integer candidate and RAM callback explicitly refuse with preserved
+state in 32768 cases. Native O0 and O3 each passed 24576 multiplication,
+5364 ordinary division, 2816 observed zero-divisor policy, 12 signed
+overflow cases, all GPR limbs and both accumulator banks. Widened
+mathematical projection and explicitly scoped edge policies, not a
+new independent reference execution model. Previous 318 emitted IR
+files byte-identical, prior scalar regressions passed. Local exact
+production fixture sources and reused runtime objects; new test
+compiled strict C++23. Hosted integration pending. Next ER4.2b
+accumulator add and transfer coverage, then ER4.3 packed MMI.
 No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.

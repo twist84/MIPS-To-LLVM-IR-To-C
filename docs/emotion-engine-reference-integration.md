@@ -1465,3 +1465,58 @@ scope_layouts rather than suppress the warning. No test or semantic
 change. Local strict fixture/harness and O0/O3 regression passed;
 MSVC execution requires the new hosted gate. No pin or production
 changes.
+
+## ER4.2a — Scalar HI/LO native multiplication and division
+
+Reuse the existing actual decoder, CFG analyzer and production LLVM
+emitter fixture. Add eight selectors (MULT/MULTU/MULT1/MULTU1 and
+DIV/DIVU/DIV1/DIVU1), twelve multiply register layouts and four
+canonical divide layouts with reserved rd zero: 64 new emitted
+modules. The pinned reference primary_constraints.hpp checks the
+eight specified encoding field patterns, but integer_candidate.hpp
+does not implement HI/LO effects. The bounded production RAM callback
+also refuses all eight. Check explicit refusal, zero retirement,
+unchanged GPR limbs, both HI/LO pairs, SA, PC and unchanged word
+for the full 32768-case corpus; these are not three-way execution
+matches. Decode recognition is not semantic proof.
+
+The native comparator uses separately written widened 32x32 integer
+multiplication and widened signed/unsigned quotient and remainder
+projections; explicitly sign-extend each result word and check the
+selected bank, untouched bank and all 32 GPR limbs. Check the optional
+multiply destination including source alias and GPR0 suppression,
+and dispatcher PC/exit. Distinguish INT32_MIN/-1 from ordinary
+division; zero-divisor expectations are an observed policy, not
+mathematical or architecturally required results. The pinned
+reference J4/J5 evidence (docs/analysis/phase-j-emulator-arm64.md,
+blob 457812c6f1c258825365bf25ab6e5f614bd67f63) documents the
+contrasting orbum no-write/incorrect-bank observations and the
+ARMSX2-derived zero-result policy. Neither is a fresh hardware
+measurement; prior AArch64 host evidence does not qualify actual
+EE state publication. Do not label source-policy disagreements
+as proved hardware defects.
+
+| Native projection | O0 | O3 |
+| --- | ---: | ---: |
+| Multiplication | 24576 | 24576 |
+| Ordinary division | 5364 | 5364 |
+| Zero-divisor policy | 2816 | 2816 |
+| Signed division overflow | 12 | 12 |
+| Total | 32768 | 32768 |
+
+Local GCC 14.2 compiled the fixture and test with C++23 -O2 -Wall
+-Wextra -Wpedantic -Werror; rebuilt actual production decoder/CFG/
+lifter sources from the previously verified snapshot (production
+translation units compiled separately), linked previous verified
+runtime objects, no source edits. Actual interpreter-only harness
+passed all refusal and prior scalar checks; Clang 17 compiled all
+64 new unmodified modules at both levels. All prior 318 modules
+byte-identical on regeneration; reused their locally built native
+objects. Both full native executables passed the above and prior
+scalar regressions, including the scope_layouts warning correction.
+All local counts per execution level, not unique hardware trials.
+Native uses null runtime, no timing/counter qualification. Existing
+CMake native module count increases to 382, no additional workflow
+or runtime dependency. Full integrated hosted validation pending.
+No production changes or pin movement. Next ER4.2b MADD/MADDU and
+bank-transfer evidence; packed accumulators remain ER4.3.

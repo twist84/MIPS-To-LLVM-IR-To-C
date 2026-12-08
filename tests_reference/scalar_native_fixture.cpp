@@ -1,5 +1,6 @@
 #include "scalar_corpus.h"
 #include "scalar_scope.h"
+#include "hilo_corpus.h"
 #include "ee_decoder.h"
 #include "function_analyzer.h"
 #include "llvm_context.h"
@@ -63,6 +64,10 @@ int main(int argc, char** argv)
     {
         return 1;
     }
+    if (!hilo_corpus::visit([&](const auto&, const auto&, std::uint32_t word) { return emit(word); }))
+    {
+        return 1;
+    }
     header << "inline t_function find(std::uint32_t word)\n{\n    switch (word)\n    {\n";
     for (const auto& [word, name] : names)
     {
@@ -70,5 +75,5 @@ int main(int argc, char** argv)
     }
     header << "    default: return nullptr;\n    }\n}\n}\n";
     header.flush();
-    return header && index == 318u ? 0 : 1;
+    return header && index == 382u ? 0 : 1;
 }
