@@ -2092,3 +2092,45 @@ Integrated regression pending; production transitive header identities
 not independently reverified. Next ER4.4c defined exception entry,
 restart state and ERET, with recognized events distinct from detection,
 delivery and timing.
+
+
+## ER4.4c.1 — Level-1 exception entry and ERET
+
+Compare actual ee_raise_exception against pinned specified_level1_entry
+for caller-supplied recognized events, not detection or arbitration.
+Exercise all 14 Level-1 codes, refill and invalid matching TLB vectors,
+four coprocessor numbers, BEV, EXL nesting, delay slot, prior BD, and
+two instruction PCs. IRQ inputs have IE/EIE and defined pending bits
+enabled, with EXL clear. ERL clear; prior CE zero. Check complete
+COP0 array and GPR/HI/LO/SA preservation, vector, EPC/BD, Status,
+ErrorEPC, BadVAddr production effects, exit and host trap PC.
+592 entry cases: 464 reference matches, 32 invalid-TLB vector
+differences (non-nested helper always chooses refill for TLBL/TLBS),
+96 Cause.CE differences (CpU helper has no coprocessor-number input,
+CE zero instead of 1/2/3). Explicit disposition checks, not blanket
+reference parity; no production correction in this batch.
+
+Actual ee_exception_return and native ERET compare against
+specified_eret for both BEV values, all four EXL/ERL combinations,
+four EPC addresses with distinct ErrorEPC values. All 32 helper and
+32 native cases per level pass, including ERL priority preserving EXL.
+All 32 RAM callback refusals preserve checked CPU state and retire
+nothing. A null runtime deliberately excludes clock and pipeline
+effects. Reference assumes executable ERET outside delay slots;
+no privilege/admission or detection claim for the sampled states.
+
+Actual production decoder/CFG/lifter emitted one canonical ERET
+module (index 941), unchanged Clang17 O0/O3 compiled objects.
+GCC strict C++23 isolated harness (-Wall -Wextra -Wpedantic -Werror
+-Wshadow) built and ran callback-only and both native levels, exact
+464/32/96/32/32 counts per configuration. Entry helper tests repeat
+in the three configurations, not native exception-detection cases.
+Local ee_exceptions.cpp 4de513e3abfaf765987b266608f043dc6042980f
+and primary_constraints.hpp 333fba719a788980f712a66f2d0e2e324a164669
+match exact pinned blobs. Production objects reused; full transitive
+header identities not independently reverified. Integrated inventory
+942 modules, prior emission order retained, integrated candidate
+regression pending. No new hardware, delivery/timing, or Level-2
+qualification. No production or dependency edits.
+Next ER4.4c.2 interrupt eligibility and recognized address fault
+register projections, then Level-2 scoped transitions.

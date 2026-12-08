@@ -343,6 +343,19 @@ routing, scratchpad, native TLB execution, hardware or exception
 delivery claim. No pin/production changes, 941 native modules.
 Next ER4.4c defined exception entry/restart/ERET transitions.
 
+ER4.4c.1 actual Level-1 entry helper vs pinned reference: 592 cases,
+464 matches, 32 invalid-TLB vector differences, 96 Cause.CE
+differences. Recognized events only, ERL clear, prior CE zero.
+Actual return helper and native ERET O0/O3 32 cases each, 32 RAM
+callback refusals. One canonical ERET module at 941 (942 total).
+Strict GCC C++23 isolated harness with -Wshadow, unmodified Clang17
+O0/O3 IR, all exact disposition counts pass in all three configurations.
+Two source/model blobs verified, other transitive headers not
+independently reverified. No hardware, delivery/timing, Level-2 or
+production changes. Integrated candidate regression pending.
+Next ER4.4c.2 IRQ eligibility and recognized address fault projection,
+then Level-2 scoped transitions.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---
