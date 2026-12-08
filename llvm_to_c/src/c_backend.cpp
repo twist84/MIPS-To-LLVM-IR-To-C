@@ -880,6 +880,207 @@ private:
               << m_types.convert(inst.getType(), expression) << ";\n";
     }
 
+    void emit_call(const llvm::Instruction& inst, const llvm::CallInst* call)
+    {
+        if (overflow_call(inst))
+        {
+            if (call->hasOperandBundles() || call->isMustTailCall() ||
+                call->getCallingConv() != llvm::CallingConv::C)
+            {
+                reject("unsupported overflow intrinsic call");
+            }
+            const auto* type = call->getArgOperand(0)->getType();
+            const auto bits = width(type);
+            const auto sign = sign_bit(bits);
+            const auto a = wide(value(call->getArgOperand(0)), bits);
+            const auto b = wide(value(call->getArgOperand(1)), bits);
+            const bool add = call->getCalledFunction()->getIntrinsicID() ==
+                             llvm::Intrinsic::sadd_with_overflow;
+            const auto result = value(call) + "_result";
+            // Perform modulo arithmetic in unsigned C, then test
+            // the sign-bit identities for signed add/sub overflow.
+            m_out << "    " << result << " = "
+                  << narrow(type, a + (add ? " + " : " - ") + b) << ";\n";
+            m_out << "    " << value(call) << "_overflow = ((("
+                  << (add ? "~" : "") << "(" << a << " ^ " << b << ") & ("
+                  << a << " ^ " << wide(result, bits) << ")) & " << sign << ") != 0u);\n";
+            return;
+        }
+        if (supported_vector_intrinsic(call->getCalledFunction()))
+        {
+            const auto* vector = vector_type(call->getType());
+            if (call->hasOperandBundles() || call->isMustTailCall() ||
+                call->getCallingConv() != llvm::CallingConv::C ||
+                call->arg_size() != 2u)
+            {
+                reject("unsupported vector intrinsic call");
+            }
+            const auto id = call->getCalledFunction()->getIntrinsicID();
+            if (id == llvm::Intrinsic::abs || id == llvm::Intrinsic::ctlz)
+            {
+                const auto bits = width(vector->getElementType());
+                if (!llvm::isa<llvm::ConstantInt>(call->getArgOperand(1)))
+                {
+                    reject("unsupported vector intrinsic flag");
+                }
+                const auto lane = wide("(" + value(call->getArgOperand(0)) +
+                                       ").elements[llvm_to_c_lane]");
+                const auto expression = id == llvm::Intrinsic::ctlz ?
+                    "llvm_to_c_ctlz(" + lane + ", " + std::to_string(bits) + "u)" :
+                    "(" + lane + " & " + sign_bit(bits) + ") != 0u ? UINT64_C(0) - " + lane + " : " + lane;
+                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                      << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                      << value(&inst) << ".elements[llvm_to_c_lane] = "
+                      << narrow(vector->getElementType(), expression) << ";\n    }\n";
+                return;
+            }
+            const bool signed_compare = id == llvm::Intrinsic::smax || id == llvm::Intrinsic::smin;
+            const bool maximum = id == llvm::Intrinsic::smax || id == llvm::Intrinsic::umax;
+            const unsigned bits = width(vector->getElementType());
+            const auto lhs = "(" + value(call->getArgOperand(0)) + ").elements[llvm_to_c_lane]";
+            const auto rhs = "(" + value(call->getArgOperand(1)) + ").elements[llvm_to_c_lane]";
+            const auto key = [&](const std::string& operand)
+            {
+                return signed_compare ? "(" + wide(operand) + " ^ " + sign_bit(bits) + ")" :
+                    wide(operand);
+            };
+            const bool saturating = id == llvm::Intrinsic::sadd_sat || id == llvm::Intrinsic::ssub_sat ||
+                id == llvm::Intrinsic::uadd_sat || id == llvm::Intrinsic::usub_sat;
+            const bool subtract = id == llvm::Intrinsic::ssub_sat || id == llvm::Intrinsic::usub_sat;
+            const bool signed_sat = id == llvm::Intrinsic::sadd_sat || id == llvm::Intrinsic::ssub_sat;
+            const auto expression = saturating ?
+                "llvm_to_c_saturate(" + wide(lhs) + ", " + wide(rhs) + ", " +
+                std::to_string(bits) + "u, " + (subtract ? "true" : "false") + ", " +
+                (signed_sat ? "true" : "false") + ")" :
+                key(lhs) + (maximum ? " > " : " < ") + key(rhs) + " ? " + lhs + " : " + rhs;
+            m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
+                  << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
+                  << value(&inst) << ".elements[llvm_to_c_lane] = "
+                  << narrow(vector->getElementType(), expression) << ";\n    }\n";
+            return;
+        }
+        if (supported_integer_intrinsic(call->getCalledFunction()))
+        {
+            if (call->getCalledFunction()->getIntrinsicID() == llvm::Intrinsic::vector_reduce_or)
+            {
+                if (call->hasOperandBundles() || call->isMustTailCall() ||
+                    call->getCallingConv() != llvm::CallingConv::C || call->arg_size() != 1u)
+                {
+                    reject("unsupported vector reduction call");
+                }
+                const auto* vector = vector_type(call->getArgOperand(0)->getType());
+                std::string expression = "UINT64_C(0)";
+                for (unsigned lane = 0u; lane < vector->getNumElements(); ++lane)
+                {
+                    expression += " | (" + value(call->getArgOperand(0)) +
+                        ").elements[" + std::to_string(lane) + "]";
+                }
+                assign(inst, expression);
+                return;
+            }
+            const auto* type = call->getType();
+            if (call->hasOperandBundles() || call->isMustTailCall() ||
+                call->getCallingConv() != llvm::CallingConv::C ||
+                call->arg_size() != 2u || call->getArgOperand(0)->getType() != type ||
+                !llvm::isa<llvm::ConstantInt>(call->getArgOperand(1)))
+            {
+                reject("unsupported ctlz intrinsic call");
+            }
+            const auto bits = width(type);
+            // The second operand is the zero-is-poison flag. Returning the
+            // width for zero is exact when false and a refinement when
+            // true; no C undefined behaviour is introduced on that input.
+            assign(inst, "llvm_to_c_ctlz(" + wide(value(call->getArgOperand(0)), bits) +
+                         ", " + std::to_string(bits) + "u)");
+            return;
+        }
+        const auto* type = call->getFunctionType();
+        if (type->isVarArg() || call->getCallingConv() != llvm::CallingConv::C ||
+            call->isMustTailCall() || call->hasOperandBundles() ||
+            !supported_abi_attributes(call->getAttributes().getRetAttrs(), call->getType()))
+        {
+            reject("unsupported call ABI");
+        }
+        const auto* callee = call->getCalledFunction();
+        std::string expression;
+        if (callee != nullptr)
+        {
+            if (callee->isIntrinsic() || callee->getFunctionType() != type)
+            {
+                reject("unsupported intrinsic or mismatched call signature");
+            }
+            expression = symbol(*callee);
+        }
+        else
+        {
+            if (!is_pointer(call->getCalledOperand()->getType()))
+            {
+                reject("unsupported indirect callee");
+            }
+            // This is the host C callback ABI, not a guest address.
+            // Only conventional flat hosts with compatible object/function
+            // pointer representations are supported.
+            const auto callback_type = [](const llvm::Type* t)
+            {
+                if (t->isFloatingPointTy())
+                {
+                    reject("floating-point callback ABI is unsupported");
+                }
+                if (t->isIntegerTy(4))
+                {
+                    reject("i4 callback ABI is unsupported");
+                }
+                if (t->isIntegerTy(128))
+                {
+                    reject("by-value i128 callback ABI is unsupported");
+                }
+                return c_type(t);
+            };
+            expression = "((" + callback_type(type->getReturnType()) + " (*)(";
+            bool first = true;
+            for (const auto* param : type->params())
+            {
+                expression += (first ? "" : ", ") + callback_type(param);
+                first = false;
+            }
+            expression += first ? "void))" : "))";
+            expression += value(call->getCalledOperand()) + ")";
+        }
+        expression += "(";
+        for (unsigned i = 0u; i < call->arg_size(); ++i)
+        {
+            const auto* arg = call->getArgOperand(i);
+            const auto attrs = call->getAttributes().getParamAttrs(i);
+            if (!supported_abi_attributes(attrs, arg->getType()))
+            {
+                reject("unsupported call parameter attributes");
+            }
+            // A bare LLVM i1 argument may leave upper bits of its
+            // ABI byte unspecified. A C bool callee requires a
+            // canonical byte. Require the explicit boundary contract.
+            if (callee == nullptr && arg->getType()->isIntegerTy(1) &&
+                !attrs.hasAttribute(llvm::Attribute::ZExt))
+            {
+                reject("indirect bool argument requires zeroext");
+            }
+            if (i != 0u)
+            {
+                expression += ", ";
+            }
+            expression += m_types.convert(arg->getType(), value(arg));
+        }
+        expression += ")";
+        if (inst.getType()->isVoidTy())
+        {
+            m_out << "    " << expression << ";\n";
+        }
+        else
+        {
+            assign(inst, expression);
+        }
+        return;
+    }
+
     void emit_instruction(const llvm::Instruction& inst)
     {
         using I = llvm::Instruction;
@@ -1135,202 +1336,7 @@ private:
         }
         if (const auto* call = llvm::dyn_cast<llvm::CallInst>(&inst))
         {
-            if (overflow_call(inst))
-            {
-                if (call->hasOperandBundles() || call->isMustTailCall() ||
-                    call->getCallingConv() != llvm::CallingConv::C)
-                {
-                    reject("unsupported overflow intrinsic call");
-                }
-                const auto* type = call->getArgOperand(0)->getType();
-                const auto bits = width(type);
-                const auto sign = sign_bit(bits);
-                const auto a = wide(value(call->getArgOperand(0)), bits);
-                const auto b = wide(value(call->getArgOperand(1)), bits);
-                const bool add = call->getCalledFunction()->getIntrinsicID() ==
-                                 llvm::Intrinsic::sadd_with_overflow;
-                const auto result = value(call) + "_result";
-                // Perform modulo arithmetic in unsigned C, then test
-                // the sign-bit identities for signed add/sub overflow.
-                m_out << "    " << result << " = "
-                      << narrow(type, a + (add ? " + " : " - ") + b) << ";\n";
-                m_out << "    " << value(call) << "_overflow = ((("
-                      << (add ? "~" : "") << "(" << a << " ^ " << b << ") & ("
-                      << a << " ^ " << wide(result, bits) << ")) & " << sign << ") != 0u);\n";
-                return;
-            }
-            if (supported_vector_intrinsic(call->getCalledFunction()))
-            {
-                const auto* vector = vector_type(call->getType());
-                if (call->hasOperandBundles() || call->isMustTailCall() ||
-                    call->getCallingConv() != llvm::CallingConv::C ||
-                    call->arg_size() != 2u)
-                {
-                    reject("unsupported vector intrinsic call");
-                }
-                const auto id = call->getCalledFunction()->getIntrinsicID();
-                if (id == llvm::Intrinsic::abs || id == llvm::Intrinsic::ctlz)
-                {
-                    const auto bits = width(vector->getElementType());
-                    if (!llvm::isa<llvm::ConstantInt>(call->getArgOperand(1)))
-                    {
-                        reject("unsupported vector intrinsic flag");
-                    }
-                    const auto lane = wide("(" + value(call->getArgOperand(0)) +
-                                           ").elements[llvm_to_c_lane]");
-                    const auto expression = id == llvm::Intrinsic::ctlz ?
-                        "llvm_to_c_ctlz(" + lane + ", " + std::to_string(bits) + "u)" :
-                        "(" + lane + " & " + sign_bit(bits) + ") != 0u ? UINT64_C(0) - " + lane + " : " + lane;
-                    m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
-                          << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
-                          << value(&inst) << ".elements[llvm_to_c_lane] = "
-                          << narrow(vector->getElementType(), expression) << ";\n    }\n";
-                    return;
-                }
-                const bool signed_compare = id == llvm::Intrinsic::smax || id == llvm::Intrinsic::smin;
-                const bool maximum = id == llvm::Intrinsic::smax || id == llvm::Intrinsic::umax;
-                const unsigned bits = width(vector->getElementType());
-                const auto lhs = "(" + value(call->getArgOperand(0)) + ").elements[llvm_to_c_lane]";
-                const auto rhs = "(" + value(call->getArgOperand(1)) + ").elements[llvm_to_c_lane]";
-                const auto key = [&](const std::string& operand)
-                {
-                    return signed_compare ? "(" + wide(operand) + " ^ " + sign_bit(bits) + ")" :
-                        wide(operand);
-                };
-                const bool saturating = id == llvm::Intrinsic::sadd_sat || id == llvm::Intrinsic::ssub_sat ||
-                    id == llvm::Intrinsic::uadd_sat || id == llvm::Intrinsic::usub_sat;
-                const bool subtract = id == llvm::Intrinsic::ssub_sat || id == llvm::Intrinsic::usub_sat;
-                const bool signed_sat = id == llvm::Intrinsic::sadd_sat || id == llvm::Intrinsic::ssub_sat;
-                const auto expression = saturating ?
-                    "llvm_to_c_saturate(" + wide(lhs) + ", " + wide(rhs) + ", " +
-                    std::to_string(bits) + "u, " + (subtract ? "true" : "false") + ", " +
-                    (signed_sat ? "true" : "false") + ")" :
-                    key(lhs) + (maximum ? " > " : " < ") + key(rhs) + " ? " + lhs + " : " + rhs;
-                m_out << "    for (unsigned llvm_to_c_lane = 0u; llvm_to_c_lane < "
-                      << vector->getNumElements() << "u; ++llvm_to_c_lane)\n    {\n        "
-                      << value(&inst) << ".elements[llvm_to_c_lane] = "
-                      << narrow(vector->getElementType(), expression) << ";\n    }\n";
-                return;
-            }
-            if (supported_integer_intrinsic(call->getCalledFunction()))
-            {
-                if (call->getCalledFunction()->getIntrinsicID() == llvm::Intrinsic::vector_reduce_or)
-                {
-                    if (call->hasOperandBundles() || call->isMustTailCall() ||
-                        call->getCallingConv() != llvm::CallingConv::C || call->arg_size() != 1u)
-                    {
-                        reject("unsupported vector reduction call");
-                    }
-                    const auto* vector = vector_type(call->getArgOperand(0)->getType());
-                    std::string expression = "UINT64_C(0)";
-                    for (unsigned lane = 0u; lane < vector->getNumElements(); ++lane)
-                    {
-                        expression += " | (" + value(call->getArgOperand(0)) +
-                            ").elements[" + std::to_string(lane) + "]";
-                    }
-                    assign(inst, expression);
-                    return;
-                }
-                const auto* type = call->getType();
-                if (call->hasOperandBundles() || call->isMustTailCall() ||
-                    call->getCallingConv() != llvm::CallingConv::C ||
-                    call->arg_size() != 2u || call->getArgOperand(0)->getType() != type ||
-                    !llvm::isa<llvm::ConstantInt>(call->getArgOperand(1)))
-                {
-                    reject("unsupported ctlz intrinsic call");
-                }
-                const auto bits = width(type);
-                // The second operand is the zero-is-poison flag. Returning the
-                // width for zero is exact when false and a refinement when
-                // true; no C undefined behaviour is introduced on that input.
-                assign(inst, "llvm_to_c_ctlz(" + wide(value(call->getArgOperand(0)), bits) +
-                             ", " + std::to_string(bits) + "u)");
-                return;
-            }
-            const auto* type = call->getFunctionType();
-            if (type->isVarArg() || call->getCallingConv() != llvm::CallingConv::C ||
-                call->isMustTailCall() || call->hasOperandBundles() ||
-                !supported_abi_attributes(call->getAttributes().getRetAttrs(), call->getType()))
-            {
-                reject("unsupported call ABI");
-            }
-            const auto* callee = call->getCalledFunction();
-            std::string expression;
-            if (callee != nullptr)
-            {
-                if (callee->isIntrinsic() || callee->getFunctionType() != type)
-                {
-                    reject("unsupported intrinsic or mismatched call signature");
-                }
-                expression = symbol(*callee);
-            }
-            else
-            {
-                if (!is_pointer(call->getCalledOperand()->getType()))
-                {
-                    reject("unsupported indirect callee");
-                }
-                // This is the host C callback ABI, not a guest address.
-                // Only conventional flat hosts with compatible object/function
-                // pointer representations are supported.
-                const auto callback_type = [](const llvm::Type* t)
-                {
-                    if (t->isFloatingPointTy())
-                    {
-                        reject("floating-point callback ABI is unsupported");
-                    }
-                    if (t->isIntegerTy(4))
-                    {
-                        reject("i4 callback ABI is unsupported");
-                    }
-                    if (t->isIntegerTy(128))
-                    {
-                        reject("by-value i128 callback ABI is unsupported");
-                    }
-                    return c_type(t);
-                };
-                expression = "((" + callback_type(type->getReturnType()) + " (*)(";
-                bool first = true;
-                for (const auto* param : type->params())
-                {
-                    expression += (first ? "" : ", ") + callback_type(param);
-                    first = false;
-                }
-                expression += first ? "void))" : "))";
-                expression += value(call->getCalledOperand()) + ")";
-            }
-            expression += "(";
-            for (unsigned i = 0u; i < call->arg_size(); ++i)
-            {
-                const auto* arg = call->getArgOperand(i);
-                const auto attrs = call->getAttributes().getParamAttrs(i);
-                if (!supported_abi_attributes(attrs, arg->getType()))
-                {
-                    reject("unsupported call parameter attributes");
-                }
-                // A bare LLVM i1 argument may leave upper bits of its
-                // ABI byte unspecified. A C bool callee requires a
-                // canonical byte. Require the explicit boundary contract.
-                if (callee == nullptr && arg->getType()->isIntegerTy(1) &&
-                    !attrs.hasAttribute(llvm::Attribute::ZExt))
-                {
-                    reject("indirect bool argument requires zeroext");
-                }
-                if (i != 0u)
-                {
-                    expression += ", ";
-                }
-                expression += m_types.convert(arg->getType(), value(arg));
-            }
-            expression += ")";
-            if (inst.getType()->isVoidTy())
-            {
-                m_out << "    " << expression << ";\n";
-            }
-            else
-            {
-                assign(inst, expression);
-            }
+            emit_call(inst, call);
             return;
         }
         const auto& layout = m_function.getParent()->getDataLayout();

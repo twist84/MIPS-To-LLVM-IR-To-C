@@ -797,3 +797,19 @@ Retain existing C23 differential, refusal, IOP registration and runtime
 bundle tests; use baseline CPU and BACKEND gates where shared lifter
 changes require them. C5.1 requires fresh C23 hosted validation; no
 acceptance or performance improvement claimed.
+
+C4.8–13 collectively accepted for hosted validation at `77699fee3f7747f4d17da591d3c680fbe62a1284`:
+[BACKEND 48041427655](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48041427655)
+15/15 actual jobs passed; [GPU 48041427670](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48041427670)
+2/2 actual jobs passed, including the early recursive source guard, unified
+Windows production host, cold/warm replay without executable Python
+references, launcher protocol build and transport tests. Cumulative BACKEND:
+300/300 jobs across 20 successful runs. C4 hosted scope is accepted;
+interactive Windows visual and retail/performance validation remain separate.
+
+C5.2 separates call/intrinsic emission from the instruction dispatcher.
+The complete overflow, vector/integer intrinsic, direct and indirect call
+body is moved without changing branch order, refusal text, attributes,
+operand evaluation or generated expressions. No source path changed in
+this increment; the C23 differential suite remains the validation gate.
+C5.1–2 require combined C23 hosted acceptance after publication.

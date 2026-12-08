@@ -213,3 +213,12 @@ encoding, isolate Direct settings codec and state, type navigation and
 encapsulate drawing state. New protocol boundary tests and recursive
 production source checks remain enabled. Final combined validation
 pending; no interactive Windows visual qualification claimed.
+
+C4.8–13 collectively accepted for hosted validation at `77699fee3f7747f4d17da591d3c680fbe62a1284`:
+[BACKEND 48041427655](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48041427655)
+15/15 actual jobs passed; [GPU 48041427670](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48041427670)
+2/2 actual jobs passed, including the early recursive source guard, unified
+Windows production host, cold/warm replay without executable Python
+references, launcher protocol build and transport tests. Cumulative BACKEND:
+300/300 jobs across 20 successful runs. C4 hosted scope is accepted;
+interactive Windows visual and retail/performance validation remain separate.
