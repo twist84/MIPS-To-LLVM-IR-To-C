@@ -191,6 +191,16 @@ def generation(cli, recomp, compiler, runner, bridge):
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert actual[key] == expected[key], key
+        # The report writer may move between translation units, but the
+        # serialized schema and diagnostic sections are runner contracts.
+        for result in (actual, expected):
+            assert result["schema"] == "ee-game-run-report-v1"
+            assert result["snapshot_kind"] == "stopped"
+            assert result["m2_gif_gs"]["schema"] == "ee-m2-gif-gs-v1"
+            assert result["m2_gif_paths"]["schema"] == "ee-gif-path-provenance-v1"
+            assert result["m2_vif1_producer"]["schema"] == "ee-vif1-graphics-producer-v1"
+            assert {"m2_iop_sio2", "syscall_history", "vu1_aot", "vu1_worker",
+                    "runtime_profile"} <= result.keys()
         # Fixed-generation RAM-only supervision: same runner and authenticated
         # original code. Compare plan bytes with the legacy ownership audit.
         patches = root / "patches"

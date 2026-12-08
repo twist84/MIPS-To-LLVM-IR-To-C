@@ -492,6 +492,42 @@ appropriate base branch and ancestry before publishing a separate
 R5900 branch/PR. No CPU branch or gitlink moved in this queued batch;
 both candidate source and parent test changes await validation.
 
+### C6.2 — Runner report serialization candidate
+
+Unpublished R5900 candidate 6afe9ea2c2882d6986082d13094b299f083ff35d,
+tree 87701b67745e1cc24b432532f47eb19b347a01f1, direct descendant of
+C6.1b 533f5dd8ef51008af5f519a20bf9882c6e03e797. Move report writers,
+exit/cycle labels, report sample records and the existing host CRT
+file-open helper to source-private ee_runner_report.cpp/.h and
+ee_runner_host_file.h. Original writer and helper bodies checked for
+byte-preserving relocation. Same 64-entry history, original format
+strings, report call sites, profile stop/serialization ordering,
+WebGPU compile guard, published counter reads and file error checks.
+No scheduler, worker, timing, IRQ/DMA or guest ABI change intended.
+Runner entry TU shrinks from 13,770 to 13,150 lines. CMake explicitly
+adds report TU to ee_game_runner, inheriting its existing feature
+defines, libraries and target-wide compilation options. Do not reuse
+an old host PGO profile without validation; new TU/symbol identities
+may require recapture. No new dependencies.
+
+Parent source-text RPC guard remains in the original runner; existing
+host compiler evidence checks still reference the retained entry TU
+and inventory the runtime target's compilation commands. New report
+TU is under src/tools (not guest lowering sources); preserve existing
+runner binary hash authentication. Parent test_native_generation.py
+now checks schema, final snapshot kind and required diagnostic sections
+for both actual supervised/direct reports, retaining all existing
+architectural comparison assertions. Runtime timing/profile values
+are not compared as deterministic data. No new fixture source path
+or build manifest needed in parent. Require R5900 baseline, C23,
+BACKEND native generation and native WebGPU build on the actual
+integrated candidate (GPU opt-in as applicable); no validation claimed.
+The current R5900 parent pin is the tip of feature/cpp23-backend-wgpu,
+four commits ahead of main. Resolve dependent PR base before publishing
+CPU work. No CPU refs or gitlinks changed. Continue with bounded
+memory lowering audit or cross-revision IR evidence, not broader
+scheduler refactoring until the current candidate is validated.
+
 ### Submodule PR workflow
 
 User authorised independent submodule PRs while parent pins remain fixed.
