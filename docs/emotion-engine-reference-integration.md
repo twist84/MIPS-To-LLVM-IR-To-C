@@ -329,3 +329,15 @@ ranges are excluded, and ordinary reads retain original bytes. The
 reference record parser is not a constant-read policy oracle. No Sony
 module relocation application, malformed input fixtures, retail files or
 production source changes. No new hosted execution claimed.
+
+## ER2.1a validation — MSVC CRT compatibility
+
+At 0462f7db, REFERENCE 48102285576 Linux passed all six CTests.
+EE and VU regression observations were zero; VU1 CFG 56/56 and literal
+admission 20/20 passed. ELF valid inventory reported eight cases,
+zero hard failures and four extended symbol stride observations.
+Windows stopped on C4996 for std::fopen in the existing imported loader.
+Use _CRT_SECURE_NO_WARNINGS only for that source in the optional
+consumer directory; retain /W4 /WX and all existing compiler checks
+otherwise. No production source change or Windows execution claim.
+The correction and ER2.1b remain pending hosted validation.

@@ -102,6 +102,10 @@ set_target_properties(ee_reference_elf_inventory PROPERTIES CXX_EXTENSIONS OFF)
 if(MSVC)
     # Existing aligned production state header, as in the VU consumers.
     target_compile_options(ee_reference_elf_inventory PRIVATE /W4 /WX /permissive- /wd4324)
+    # The pinned loader uses portable std::fopen. Scope the MSVC CRT
+    # compatibility definition to the imported loader in this directory.
+    set_property(SOURCE "${r5900_decoder_root}/src/elf/elf_loader.cpp"
+        APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
 else()
     target_compile_options(ee_reference_elf_inventory PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
