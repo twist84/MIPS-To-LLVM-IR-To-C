@@ -91,3 +91,18 @@ else()
     target_compile_options(ee_reference_vu1_lifter_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 add_test(NAME ee_reference_vu1_lifter COMMAND ee_reference_vu1_lifter_test)
+
+# Valid synthetic ELF inputs compare the actual loader with the reference.
+add_executable(ee_reference_elf_inventory elf_inventory.cpp
+    "${r5900_decoder_root}/src/elf/elf_loader.cpp")
+target_include_directories(ee_reference_elf_inventory PRIVATE "${r5900_decoder_root}/include/ee")
+target_link_libraries(ee_reference_elf_inventory PRIVATE ee_reference::ee_reference)
+target_compile_features(ee_reference_elf_inventory PRIVATE cxx_std_23)
+set_target_properties(ee_reference_elf_inventory PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    # Existing aligned production state header, as in the VU consumers.
+    target_compile_options(ee_reference_elf_inventory PRIVATE /W4 /WX /permissive- /wd4324)
+else()
+    target_compile_options(ee_reference_elf_inventory PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME ee_reference_elf_inventory COMMAND ee_reference_elf_inventory)

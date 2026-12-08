@@ -87,7 +87,7 @@ cmake -S ..\EmotionEngine-Reference -B build-reference-install -G Ninja -DCMAKE_
 cmake --install build-reference-install --prefix "%CD%\build-reference-prefix"
 cmake -S . -B build-reference-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON "-DCMAKE_PREFIX_PATH=%CD%\build-reference-prefix"
 cmake --build build-reference-consumer --parallel 2
-ctest --test-dir build-reference-consumer --verbose --output-on-failure --no-tests=error -R "^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter)$"
+ctest --test-dir build-reference-consumer --verbose --output-on-failure --no-tests=error -R "^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter|elf_inventory)$"
 ```
 
 Require the first command to match revision.txt; do not silently switch a
@@ -292,6 +292,20 @@ apply /wd4456 only to that imported source translation unit; retain
 new execution claim. Remove exception when the separately maintained
 production source is corrected and a qualified pin is adopted. Windows
 and the queued regression gates remain pending validation.
+
+## ER2.1a — Valid ELF segment and symbol inventory
+
+Compile the actual EE elf_loader.cpp against the installed independent
+reference. Eight fully synthetic ELF32/MIPS fixture combinations vary
+ET_REL/ET_EXEC, 32/40-byte program-header strides and 16/20-byte symbol
+strides. Compare entry/machine, PT_LOAD address/size/flags/alignment,
+file bytes, executable memory span and file-backed reads. Compare all
+symbol fields including undefined/function status and bounded names.
+Standard-stride symbol and segment differences are test failures;
+extended-stride symbol observations are reported separately for review.
+No proprietary input or relocation application. This is the initial
+valid-format comparison, not malformed-file acceptance or a full ELF
+loader correctness claim. Source-reviewed only, no execution yet.
 
 ## ER1.4a validation — Mnemonic content comparison correction
 
