@@ -1,5 +1,7 @@
 #include <ee_reference/discovery.hpp>
 #include <ee_reference/entry_patterns.hpp>
+#include <ee_reference/pointer_entries.hpp>
+#include <ee_reference/loaded_transfers.hpp>
 #include "ee_decoder.h"
 #include "elf_loader.h"
 #include "function_analyzer.h"
@@ -378,6 +380,139 @@ bool compare_pattern(std::uint32_t base, e_pattern pattern, bool alternative)
     }
     return actual == expected;
 }
+bool compare_loaded_pointer(std::uint32_t base, bool writable, bool extended)
+{
+    constexpr std::uint32_t data_offset = 0x340u;
+    const std::uint32_t data_address = base + 0x1000u;
+    const std::uint32_t target = base + 0x20u;
+    const std::uint32_t other_target = base + 0x40u;
+    auto bytes = make_image(base, 40u, 16u);
+    // Add a separate file-backed data segment and allocated data section.
+    // Keep image observations independent of the constant-read policy.
+    put(bytes, 44u, 2u, 2u);
+    put(bytes, 84u, 1u);
+    put(bytes, 88u, data_offset);
+    put(bytes, 92u, data_address);
+    put(bytes, 96u, data_address);
+    put(bytes, 100u, 16u);
+    put(bytes, 104u, 16u);
+    put(bytes, 108u, writable ? 6u : 4u);
+    put(bytes, 112u, 4u);
+    put(bytes, 48u, 5u, 2u);
+    constexpr auto data_section = sections_offset + 4u * 40u;
+    put(bytes, data_section + 4u, 1u);
+    put(bytes, data_section + 8u, writable ? 3u : 2u);
+    put(bytes, data_section + 12u, data_address);
+    put(bytes, data_section + 16u, data_offset);
+    put(bytes, data_section + 20u, 16u);
+    put(bytes, data_section + 32u, 4u);
+    put(bytes, data_offset, target);
+    put(bytes, data_offset + 4u, other_target);
+    put(bytes, data_offset + 8u, target);
+
+    for (std::uint32_t offset = 0u; offset < 0x20u; offset += 4u)
+    {
+        put(bytes, code_offset + offset, 0u);
+    }
+    // LUI t0, optional ORI t0,t0,0x1000; LW t9,offset(t0);
+    // JALR ra,t9; NOP; JR ra; NOP. No guest code is executed.
+    put(bytes, code_offset, 0x3c080000u | (data_address >> 16u));
+    const std::uint32_t load_offset = extended ? 8u : 4u;
+    const std::uint32_t jump_offset = load_offset + 4u;
+    if (extended)
+    {
+        put(bytes, code_offset + 4u, 0x35081000u);
+    }
+    put(bytes, code_offset + load_offset, extended ? 0x8d190000u : 0x8d191000u);
+    put(bytes, code_offset + jump_offset, 0x0320f809u);
+    put(bytes, code_offset + jump_offset + 8u, 0x03e00008u);
+
+    const auto file = ee_reference::elf::c_file::open(bytes);
+    ee::elf_loader loader;
+    if (!file || !loader.load_buffer(bytes.data(), bytes.size()))
+    {
+        return false;
+    }
+    const auto pointers = reference::discover_pointer_entries(*file);
+    const auto transfer = reference::inspect_loaded_transfer(*file, base);
+    if (!pointers || pointers->entries.size() != 3u ||
+        pointers->pointer_runs != 1u || pointers->sections_examined != 1u ||
+        pointers->words_examined != 4u || !transfer || !transfer->link ||
+        transfer->load_pc != base + load_offset ||
+        transfer->jump_pc != base + jump_offset ||
+        transfer->slot.address != data_address ||
+        transfer->slot.entries.size() != 1u)
+    {
+        return false;
+    }
+    const auto& slot = transfer->slot.entries.front();
+    if (slot.target != target || slot.raw != target ||
+        slot.status != reference::e_table_target_status::executable_mapping ||
+        transfer->slot.table_program_flags != (writable ? 6u : 4u))
+    {
+        return false;
+    }
+
+    const std::array<std::uint32_t, 3> expected_targets{target, other_target, target};
+    for (std::size_t index = 0u; index < expected_targets.size(); ++index)
+    {
+        const auto& pointer = pointers->entries[index];
+        const auto address = data_address + static_cast<std::uint32_t>(index * 4u);
+        std::uint32_t value = 0u;
+        std::uint32_t word = 0u;
+        if (pointer.source_address != address ||
+            pointer.run_address != data_address || pointer.run_words != 3u ||
+            pointer.target != expected_targets[index] ||
+            !loader.read32_at(address, &value) || value != pointer.target ||
+            !loader.read32_at(pointer.target, &word) || word != pointer.target_word)
+        {
+            return false;
+        }
+    }
+
+    std::uint32_t constant = 0u;
+    const bool admitted = loader.read32_const_at(data_address, &constant);
+    if (admitted == writable || (admitted && constant != target))
+    {
+        return false;
+    }
+    std::map<std::uint32_t, ee::s_ee_instruction> decoded;
+    for (std::uint32_t offset = 0u; offset < code_size; offset += 4u)
+    {
+        std::uint32_t word = 0u;
+        if (!loader.read32_at(base + offset, &word))
+        {
+            return false;
+        }
+        decoded.emplace(base + offset, ee::decode(base + offset, word));
+    }
+    const std::vector<std::uint32_t> entries{base, target, other_target};
+    std::vector<ee::s_static_jalr_site> audit;
+    const auto actual = ee::collect_static_jalr_targets(decoded, {base},
+        entries, nullptr, &audit, &loader);
+    const std::set<std::uint32_t> expected = writable
+        ? std::set<std::uint32_t>{} : std::set<std::uint32_t>{target};
+    if (actual != expected)
+    {
+        return false;
+    }
+    bool found = false;
+    for (const auto& site : audit)
+    {
+        if (site.m_caller_entry == base && site.m_pc == base + jump_offset)
+        {
+            if (site.m_source_register != 25u ||
+                site.m_source_known == writable ||
+                site.m_target_aligned == writable ||
+                (!writable && site.m_target != target))
+            {
+                return false;
+            }
+            found = true;
+        }
+    }
+    return found;
+}
 }
 
 int main()
@@ -414,7 +549,24 @@ int main()
             }
         }
     }
+    std::size_t pointer_cases = 0u;
+    for (const auto base : {0x00100000u, 0x80100000u})
+    {
+        for (const bool writable : {false, true})
+        {
+            for (const bool extended : {false, true})
+            {
+                const bool passed = compare_loaded_pointer(base, writable, extended);
+                ++pointer_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "Discovery loaded pointer base=" << base
+                          << " writable=" << writable << " extended=" << extended
+                          << " passed=" << passed << '\n';
+            }
+        }
+    }
     std::cout << "Discovery seed/CFG cases=" << cases << " pattern/CFG cases="
-              << pattern_cases << " failures=" << failures << '\n';
+              << pattern_cases << " loaded pointer cases=" << pointer_cases
+              << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }

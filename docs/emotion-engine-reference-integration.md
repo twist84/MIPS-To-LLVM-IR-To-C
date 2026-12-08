@@ -474,3 +474,25 @@ CFGs, not production entry-finder parity, automatic seed adoption or
 runtime ABI proof. No production or pin changes, no retail inputs.
 Retain ER3.1a's eight seed/CFG cases; 20 discovery fixtures planned.
 New candidate compilation and execution pending.
+
+## ER2 — Integrated acceptance and residual scope
+
+At a4f0af3f all 17 workflows completed successfully; actual baseline
+build and all three fast CTest shards passed (placeholder skipped),
+integration and both reference platform jobs accepted. The 48 ELF
+and 110 Sony fixtures are accepted on both platforms. General ERX
+application and unsupported format-policy conventions remain out of scope.
+
+## ER3.2a — Pointer observations versus production constant JALR recovery
+
+Add eight valid synthetic linked EE cases crossing two guest address
+regions, read-only/writable pointer storage, and direct/extended LUI-LW
+address construction. Compare three contiguous raw pointer observations
+and the loaded-transfer slot against actual ELF bytes and decoder-derived
+production static JALR site evidence. Require exact target recovery only
+for admitted read-only storage, and preserve unknown production values
+for writable storage even when linked-image evidence is present.
+This is a deliberate difference between structural observations and
+constant-read admission, not a reference regression. No execution of guest
+code, automatic seed adoption, production or pin changes, or retail inputs.
+28 discovery fixtures planned; candidate build and execution pending.
