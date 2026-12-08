@@ -57,8 +57,13 @@ sectionless reference seeds only the ELF entry, production also follows
 the direct call. Correct exact expected counts (one shared retained,
 one mapped production-only), assert provenance and keep full parity
 checks. Private-run helper ba347028 retained, six local mocked
-orchestration tests passed. Corrective hosted validation and private
-retail execution pending.
+orchestration tests passed. Corrective 0844df1a REFERENCE 48132002167
+passed both platforms (92 discovery fixtures, 8 CTests, 32 Python
+methods, four actual cold snapshot cases, four-build parity and two
+invalid-cache refusals); all 17 workflows passed. Private ZIP staging
+added with six local synthetic tests and successful actual archive
+preflight (four distinct ELF images). Actual retail reconciliation
+still pending; no private inputs committed.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

@@ -830,3 +830,40 @@ private retail execution are still outstanding; the local chat runtime
 has no pinned native binaries, cannot resolve GitHub for checkout, and
 has CMake 3.31.6 rather than the required 4.5.1. Do not infer retail
 results from these orchestration tests.
+
+## ER3.4c — Corrective acceptance and private archive preparation
+
+Published 0844df1a passed all 17 workflow conclusions. REFERENCE
+48132002167 actual Linux 147710433670 and Windows 147710433749:
+8/8 native CTests, 92/92 discovery fixtures, address/provenance
+parser controls, 19 adapter, seven review and six private-runner
+unittest methods, four actual cold snapshot fixtures, one four-build
+parity check and two invalid-cache refusals, all passed on each
+platform. R5900 baseline build and three fast shards passed;
+integration Linux passed. This qualifies capped discovery on the
+synthetic fixtures, not retail equivalence or complete discovery.
+
+The local private-run helper now optionally accepts --archive with
+a local ZIP. In this mode the four manifest elf values are exact
+ZIP member names, not filesystem paths; optional ledger paths
+remain external and relative to the manifest. Select four distinct
+members explicitly. For example:
+
+```bat
+python tests_reference/run_private_reconciliation.py --parent PARENT_CHECKOUT --reference REFERENCE_CHECKOUT --expected-parent FULL_COMMIT_SHA --manifest PRIVATE_MANIFEST --archive PRIVATE_ZIP
+```
+
+Only selected ELF32 little-endian MIPS ET_EXEC members are streamed
+to fixed temporary filenames, with declared size and distinct
+identity checks. No other archive member is extracted; original
+archive hash is checked before and after the run. Staging and builds
+are removed with the temporary workspace. The header check is a
+preflight, not a replacement for the actual loaders. Six new
+synthetic staging tests plus six existing orchestration tests passed
+locally under Python 3.13.5 with -W error and py_compile. The private
+four-image archive was preflighted locally using the actual staging
+helper: four distinct images, only four selected files staged, then
+removed. No private paths, member names, identities or bytes are
+committed. Actual retail discovery/reconciliation remains pending
+because native tools cannot run in this chat environment. New
+REFERENCE test step requires hosted validation; pins unchanged.
