@@ -1,3 +1,4 @@
+#include "native_cli_detail.h"
 #include "backend_path_detail.h"
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/file_lock.h"
@@ -18,46 +19,7 @@
 
 namespace
 {
-    template <typename Char>
-    unsigned parse_number(const Char* raw, unsigned maximum)
-    {
-        const auto text = std::filesystem::path(raw).u8string();
-        unsigned number{};
-        for (const auto ch : text)
-        {
-            if (ch < u8'0' || ch > u8'9' || number > maximum / 10)
-            {
-                throw std::runtime_error("invalid numeric argument");
-            }
-            number = number * 10 + static_cast<unsigned>(ch - u8'0');
-            if (number > maximum)
-            {
-                throw std::runtime_error("numeric argument exceeds limit");
-            }
-        }
-        if (text.empty())
-        {
-            throw std::runtime_error("empty numeric argument");
-        }
-        return number;
-    }
-
-    template <typename Char>
-    std::string argument_text(const Char* arg)
-    {
-        const auto raw = std::filesystem::path(arg).u8string();
-        return std::string(reinterpret_cast<const char*>(raw.data()), raw.size());
-    }
-
-    template <typename Char>
-    ps2_backend::t_json build_selection(const std::filesystem::path& workspace,
-        const Char* build_arg, const Char* config_arg)
-    {
-        const auto build = std::filesystem::absolute(workspace / build_arg).lexically_normal();
-        const auto build_text = build.u8string();
-        return {{"build", std::string(build_text.begin(), build_text.end())},
-            {"configuration", argument_text(config_arg)}};
-    }
+    using namespace ps2_backend::native_cli_detail;
 
     template <typename Char>
     int run(int argc, Char** argv)
@@ -67,113 +29,11 @@ namespace
             const auto command = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
             if (command == "probe-ntfs" && argc == 3)
             {
-                // Read-only diagnostic, independent of any persistent
-                // proof, generation activation or guest execution.
-                const auto started = std::chrono::steady_clock::now();
-                const auto baseline = ps2_backend::digest_regular_file(argv[2]);
-                const auto hashed = std::chrono::steady_clock::now();
-                const auto cold = ps2_backend::verify_incremental_file(argv[2], baseline.sha256);
-                const auto checkpointed = std::chrono::steady_clock::now();
-                const auto warm = ps2_backend::verify_incremental_file(argv[2], baseline.sha256, cold.stamp);
-                const auto finished = std::chrono::steady_clock::now();
-                const auto ms = [](auto duration)
-                {
-                    return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
-                };
-                const auto observation = [](const ps2_backend::s_ntfs_observation& detail)
-                {
-                    return ps2_backend::t_json{{"status", detail.status},
-                        {"win32_error", detail.win32_error}, {"record_version", detail.record_version},
-                        {"volume_method", detail.volume_method}, {"volume_attempts", detail.volume_attempts}};
-                };
-                std::cout << ps2_backend::t_json{
-                    {"schema", "ps2-ntfs-probe-v1"}, {"size", baseline.size},
-                    {"sha256", baseline.sha256}, {"checkpoint_available", cold.stamp.has_value()},
-                    {"warm_reused", warm.reused}, {"full_hash_ms", ms(hashed - started)},
-                    {"checkpoint_ms", ms(checkpointed - hashed)}, {"warm_check_ms", ms(finished - checkpointed)},
-                    {"cold_before", observation(cold.before)}, {"cold_after", observation(cold.after)},
-                    {"warm_before", observation(warm.before)}, {"warm_after", observation(warm.after)}
-                }.dump() << '\n';
-                return std::cout ? 0 : 1;
+                return probe_ntfs(argv);
             }
             if (command == "probe-ntfs-inventory" && (argc == 3 || argc == 4))
             {
-                // Compare the same flat inventory using the actual bounded
-                // parallel verifier. Never load or publish a proof, nor
-                // make a generation admission decision from these hashes.
-                const auto minimum_checkpoint_bytes = argc == 4 ?
-                    parse_number(argv[3], 1024u * 1024u * 1024u) : 0u;
-                const auto root = std::filesystem::absolute(argv[2]).lexically_normal();
-                std::vector<std::filesystem::path> paths;
-                for (const auto& entry : std::filesystem::directory_iterator(root))
-                {
-                    const auto ext = entry.path().extension();
-                    if (ext == ".ll" || ext == ".obj" || ext == ".o")
-                    {
-                        paths.push_back(entry.path());
-                    }
-                }
-                if (paths.empty())
-                {
-                    throw std::runtime_error("no IR or object files in diagnostic directory");
-                }
-                std::sort(paths.begin(), paths.end());
-                const auto started = std::chrono::steady_clock::now();
-                const auto baseline = ps2_backend::digest_regular_files(paths);
-                const auto hashed = std::chrono::steady_clock::now();
-                std::vector<ps2_backend::s_expected_file> expected;
-                expected.reserve(paths.size());
-                std::uint64_t bytes{}, candidate_bytes{};
-                std::size_t candidate_files{};
-                for (std::size_t i = 0; i < paths.size(); ++i)
-                {
-                    expected.push_back({paths[i], baseline[i].sha256});
-                    bytes += baseline[i].size;
-                    if (baseline[i].size >= minimum_checkpoint_bytes)
-                    {
-                        candidate_bytes += baseline[i].size;
-                        ++candidate_files;
-                    }
-                }
-                ps2_backend::c_incremental_inventory inventory({}, std::string(64, '0'));
-                const auto cold_started = std::chrono::steady_clock::now();
-                const auto cold = inventory.verify(expected, minimum_checkpoint_bytes);
-                const auto checkpointed = std::chrono::steady_clock::now();
-                const auto warm = inventory.verify(expected, minimum_checkpoint_bytes);
-                const auto finished = std::chrono::steady_clock::now();
-                if (inventory.publish())
-                {
-                    throw std::runtime_error("diagnostic inventory must not publish");
-                }
-                for (std::size_t i = 0; i < baseline.size(); ++i)
-                {
-                    if (cold.digests[i].sha256 != baseline[i].sha256 ||
-                        warm.digests[i].sha256 != baseline[i].sha256 ||
-                        cold.digests[i].size != baseline[i].size ||
-                        warm.digests[i].size != baseline[i].size)
-                    {
-                        throw std::runtime_error("diagnostic inventory digest differs");
-                    }
-                }
-                const auto ms = [](auto duration)
-                {
-                    return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
-                };
-                const auto counts = [](const ps2_backend::s_inventory_verification& result)
-                {
-                    return ps2_backend::t_json{{"reused", result.reused},
-                        {"hashed", result.hashed}, {"checkpointed", result.checkpointed}};
-                };
-                std::cout << ps2_backend::t_json{
-                    {"schema", "ps2-ntfs-inventory-probe-v1"}, {"files", paths.size()},
-                    {"bytes", bytes}, {"minimum_checkpoint_bytes", minimum_checkpoint_bytes},
-                    {"candidate_files", candidate_files}, {"candidate_bytes", candidate_bytes},
-                    {"full_hash_ms", ms(hashed - started)},
-                    {"checkpoint_ms", ms(checkpointed - cold_started)},
-                    {"warm_check_ms", ms(finished - checkpointed)},
-                    {"cold", counts(cold)}, {"warm", counts(warm)}
-                }.dump() << '\n';
-                return std::cout ? 0 : 1;
+                return probe_ntfs_inventory(argc, argv);
             }
             if (command == "build-vu1-static" && argc == 6)
             {
