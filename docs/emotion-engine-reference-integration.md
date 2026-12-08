@@ -736,6 +736,24 @@ native discovery fixtures. No private inputs in CI. Actual production
 qualification remains pending until executed; no retail run or production
 modifications.
 
+REFERENCE 48130183047 built all native tools and passed the native
+consumer and Python regression steps on Linux and Windows, but failed
+at the first synthetic same-image reconciliation assertion. The
+fixture deliberately has no section headers. Pinned reference
+discover_entries seeds the ELF entry from a program mapping, but
+discovers direct JAL targets only while scanning executable sections;
+entry patterns and pointer scans likewise require sections. Production
+follows the entry-point control flow in the executable segment and
+finds both entries. Correct the exact expected inventory to two
+production entries, one retained reference record/shared entry, one
+mapped production-only callee, zero remaining buckets, with entry and
+call provenance asserted separately. Keep byte-for-byte capped/full
+snapshot parity, exact two-versus-one emission counts, full aggregate
+equality and invalid-cache refusal unchanged. Failure diagnostics now
+print the synthetic expected/observed counts. Source-derived correction,
+not a change to either discovery implementation; corrected hosted
+execution still required.
+
 ## ER3.4c — Aggregate unmatched-entry review
 
 For a successfully completed private four-build reconciliation, save the

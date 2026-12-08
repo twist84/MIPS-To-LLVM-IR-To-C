@@ -91,11 +91,29 @@ def run(recompiler, audit, consumer):
             full_rows[key] = {'elf': elf, 'cache': full}
             cold_rows[key] = {'elf': elf}
             cap_summary = rd.reconcile({'elf': elf, 'cache': capped}, audit, consumer)
-            require(cap_summary['production_entries'] == 2
-                    and cap_summary['shared_retained'] == 2
-                    and cap_summary['production_only_mapped'] == 0
-                    and cap_summary['production_only_unmapped'] == 0,
-                    'Unexpected same-image reconciliation')
+            # These fixtures have no section headers. Production discovers
+            # both entries by traversing executable segments; the pinned
+            # reference seeds e_entry but scans sections for direct calls,
+            # patterns and pointers. The callee is therefore production-only
+            # mapped, not a missing or invalid production function.
+            expected_counts = {
+                'production_entries': 2,
+                'reference_records': 1,
+                'shared_retained': 1,
+                'shared_withheld': 0,
+                'shared_conflicting': 0,
+                'reference_only_retained': 0,
+                'reference_only_withheld': 0,
+                'reference_only_conflicting': 0,
+                'production_only_mapped': 1,
+                'production_only_unmapped': 0,
+                'shared_retained_reference_elf_entry': 1,
+                'shared_retained_elf_entry': 1,
+                'production_only_mapped_direct_call': 1,
+            }
+            observed_counts = {key: cap_summary[key] for key in expected_counts}
+            require(observed_counts == expected_counts,
+                    f'Unexpected sectionless reconciliation: {observed_counts}; expected {expected_counts}')
             require(cap_summary == rd.reconcile(full_rows[key], audit, consumer),
                     'Capped and uncapped reconciliation differs')
             print(f'cold_snapshot_fixture={index + 1} passed=1')

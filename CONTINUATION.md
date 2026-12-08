@@ -50,11 +50,15 @@ generation and the Python correction published at ffd3ce2a; 19 local
 unittest methods passed (36 case observations). REFERENCE Python 3.12
 gates passed on both platforms (92 discovery fixtures, 8 CTests,
 19 Python methods); all 17 workflows passed. Actual production cold/full
-parity and aggregate review published at 29d5d0ba; hosted gates pending.
-Next queued local private-run helper verifies exact parent/R5900/reference
-revisions, builds the tools in temporary directories, validates inputs
-and emits aggregate JSON. Six local orchestration tests passed; actual
-native build and private retail execution remain pending.
+parity and aggregate review published at 29d5d0ba. REFERENCE
+48130183047 both platforms built tools and passed native and Python
+regressions, but failed the first real same-image fixture assertion:
+sectionless reference seeds only the ELF entry, production also follows
+the direct call. Correct exact expected counts (one shared retained,
+one mapped production-only), assert provenance and keep full parity
+checks. Private-run helper ba347028 retained, six local mocked
+orchestration tests passed. Corrective hosted validation and private
+retail execution pending.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 
