@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "session_detail.h"
 #include "ps2_backend/session.h"
 #include "ps2_backend/disc.h"
@@ -28,8 +29,7 @@ namespace ps2_backend
 
         std::string utf8_path(const std::filesystem::path& path)
         {
-            const auto value = path.u8string();
-            return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+            return backend_detail::native_path_utf8(path);
         }
 
         std::filesystem::path home_directory()

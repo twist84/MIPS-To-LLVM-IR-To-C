@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/provenance.h"
 #include "ps2_backend/sha256.h"
@@ -26,8 +27,7 @@ namespace ps2_backend
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.generic_u8string();
-            return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+            return backend_detail::generic_path_utf8(path);
         }
 
         void fingerprint(s_fingerprints& result, const std::string& name,

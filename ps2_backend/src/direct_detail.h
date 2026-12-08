@@ -1,5 +1,7 @@
 #pragma once
 
+#include "backend_path_detail.h"
+
 #include "ps2_backend/direct.h"
 
 #include <span>
@@ -28,8 +30,7 @@ namespace ps2_backend::direct_detail
 
     inline std::string path_text(std::filesystem::path path)
     {
-        const auto value = path.make_preferred().u8string();
-        return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+        return backend_detail::preferred_path_utf8(std::move(path));
     }
 
     inline std::filesystem::path from_text(const std::string& value)
