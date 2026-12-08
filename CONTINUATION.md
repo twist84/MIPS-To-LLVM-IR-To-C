@@ -305,6 +305,18 @@ refusal coverage without emitting unsupported words. No debug-bank,
 active event timing or privilege qualification. No pin/production
 changes. Next ER4.4b TLB field operations and exception transitions.
 
+ER4.4b.1 local strict GCC C++23 (-Wshadow) isolated callback-only
+and retained O0/O3 harnesses pass 504 actual TLBWI/TLBR pairs:
+144 canonical matches, 216 VPN differences, 252 Global differences,
+108 overlap, 360 distinct discrepancies; raw readback preserved.
+Five refusal controls pass. All four TLB opcodes decoder UNSUPPORTED;
+initial emitter refusal respected, no new native modules, four native
+entry absence checks per level using retained specialized table.
+Exact reference TLB-fields and production TLB header blobs match.
+No hardware, scratchpad or native TLB execution claim. Integrated
+candidate validation pending, 941 modules unchanged, no pin or
+production changes. Next ER4.4b.2 complete-snapshot TLBP.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

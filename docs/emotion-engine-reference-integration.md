@@ -1972,3 +1972,40 @@ builds passed. Integrated inventory 941 modules, unchanged prior
 order; full integrated candidate build and transitive production
 header verification remain pending. No production or pin changes.
 Next ER4.4b TLB field projection and supported operations.
+
+
+## ER4.4b.1 — Ordinary TLBWI/TLBR field projections
+
+The exact pinned cop0_tlb_fields.hpp blob
+afa382a9a1aeb9d4776e36faf81add79c4fe20df and production ee_tlb.h
+7fd4262f9bad3d443b451eb7017097086e4ce38b match local files.
+The bounded RAM callback implements TLBWI/TLBR using raw entry storage.
+Compare actual writes and readbacks against specified_tlb_write_fields
+and specified_tlb_read_fields for seven page masks, three valid cache
+modes, four Global-bit combinations, both ignored-VPN patterns and
+slots 0/23/47. 504 paired operations (1008 retired instructions).
+Assert full raw storage and callback register state, exact retirement,
+PC, unchanged opcode, one write for TLBWI and zero for TLBR.
+144 canonical projections agree; 216 have VPN differences, 252 have
+Global differences, and 108 overlap (360 distinct differing cases).
+Production retains ignored VPN bits and unequal Global bits rather
+than normalizing the ordinary architectural register image. These
+are explicit discrepancy counts, not parity claims or new hardware
+measurements. Five refusal controls (unwritten TLBR, out-of-range
+TLBR/TLBWI, unsupported TLBWR, unsupported PageMask) pass, preserving
+checked CPU state and retained entry. No reserved-field or scratchpad
+legality claim.
+
+All four canonical TLB opcodes decode UNSUPPORTED in production.
+An initial isolated native emitter attempt correctly rejected the first
+TLBR; do not bypass decoder admission. The static lifter contains
+source-inspected no-op placeholders, not supported native execution.
+The new native harness checks absence of all four entries. No new
+native modules (941 candidate inventory). The strict local GCC C++23
+isolated callback-only and retained O0/O3 harnesses compiled with
+-Wshadow additionally enabled and each passed exact counts; the
+native entry lookup uses the previous specialized corpus table locally,
+not the full integrated generated table. Hosted integrated regression
+required. Production objects reused; other transitive header identities
+not independently reverified. No production or dependency changes.
+Next ER4.4b.2 complete-snapshot TLBP hit/miss/multiple disposition.
