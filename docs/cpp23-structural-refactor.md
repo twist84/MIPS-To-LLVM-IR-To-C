@@ -317,3 +317,12 @@ planning call the same private UTF-8 line splitting, packed-field, control
 validation and transport functions. Preserve Unicode whitespace handling,
 argument byte order, limits, all help text and legacy migration semantics.
 This is a responsibility split, not an argument protocol redesign. BACKEND required.
+
+## C1.10d — Separate Direct preparation planning
+
+Move Direct preparation argument interpretation, bounded numeric and input
+path checks, authenticated IRX list reading and preparation plan construction
+into direct_preparation.cpp. Keep runner invocation, session projection and
+process execution in direct.cpp. Preserve the option catalogue, exact plan
+fields, input authentication, argument ordering, defaults and errors.
+BACKEND validation required.

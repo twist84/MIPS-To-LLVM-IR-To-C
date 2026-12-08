@@ -54,7 +54,8 @@ C1.11b separates matched module and generation inventory verification.
 C1.11c separates incremental proof storage and batch verification.
 C1.10c moves Direct argument encoding/defaults/settings adaptation into direct_options.cpp.
 C1.10a–c/C1.11a–c form a combined implementation batch requiring fresh BACKEND validation.
-Next: review Direct planning and file-guard responsibilities, then finish C1 and review C2 priorities.
+C1.10d separates Direct preparation planning into direct_preparation.cpp.
+Next: review file-guard responsibilities, then finish C1 and review C2 priorities.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.
