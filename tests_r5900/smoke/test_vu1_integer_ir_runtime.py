@@ -225,13 +225,30 @@ define i32 @test_min(i32 %a, i32 %b) {
 
 
 def main():
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: test_vu1_integer_ir_runtime.py fixture [baseline_fixture]")
+    fixture = pathlib.Path(sys.argv[1]).resolve()
+    baseline = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None
+    if baseline is not None and (not baseline.is_file() or baseline == fixture):
+        raise AssertionError("baseline fixture must be a distinct existing executable")
     llvm.initialize_native_target()
     llvm.initialize_native_asmprinter()
     with tempfile.TemporaryDirectory() as directory:
         for case in ("integer", "normal", "wrap", "stores", "branches", "direct-branches", "branch-wrap", "acc", "acc-branches", "conversions", "flags", "q", "random"):
             path = pathlib.Path(directory) / f"{case}.ll"
             expected = list(map(int, subprocess.check_output(
-                [sys.argv[1], str(path), case], text=True).split()))
+                [str(fixture), str(path), case], text=True).split()))
+            repeat_path = pathlib.Path(directory) / f"{case}-repeat.ll"
+            repeat_expected = list(map(int, subprocess.check_output(
+                [str(fixture), str(repeat_path), case], text=True).split()))
+            assert repeat_expected == expected, (case, "repeated interpreter state differs")
+            assert repeat_path.read_bytes() == path.read_bytes(), (case, "repeated IR differs")
+            if baseline is not None:
+                baseline_path = pathlib.Path(directory) / f"{case}-baseline.ll"
+                baseline_expected = list(map(int, subprocess.check_output(
+                    [str(baseline), str(baseline_path), case], text=True).split()))
+                assert baseline_expected == expected, (case, "baseline interpreter state differs")
+                assert baseline_path.read_bytes() == path.read_bytes(), (case, "baseline IR differs")
             ir = path.read_text(encoding="utf-8")
             mask = int(os.environ.get("PS2_TEST_VU1_REGISTER_PILOTS", "0"))
             if mask & 16 and case == "acc-branches":
@@ -247,7 +264,7 @@ def main():
                 control_path = pathlib.Path(directory) / "control.ll"
                 env = dict(os.environ, PS2_TEST_VU1_REGISTER_PILOTS="0")
                 control_expected = subprocess.check_output(
-                    [sys.argv[1], str(control_path), case], text=True, env=env)
+                    [str(fixture), str(control_path), case], text=True, env=env)
                 assert list(map(int, control_expected.split())) == expected
                 control = control_path.read_text(encoding="utf-8").split("define dso_local i32 @ee_vu1_program(", 1)[1]
                 candidate = ir.split("define dso_local i32 @ee_vu1_program(", 1)[1]

@@ -133,6 +133,26 @@ def main():
         assert new_host != host and new_guest == guest
         invoke("verify-translation", args, False)
         host_path.write_bytes(files["src/runtime/host.h"])
+        # VU1-private helper IR belongs to the recursive host inventory,
+        # not EE guest lowering. AOT receipts separately bind vu1_recomp
+        # and the emitted VU1 module bytes.
+        helper_key = "src/runtime/ee_vu1_helper_ir.h"
+        helper = source / helper_key
+        helper.write_bytes(b"VU1 helper IR\n")
+        helper_host, helper_guest = maps()
+        assert set(helper_host) == set(host) | {helper_key}
+        assert all(helper_host[key] == value for key, value in host.items())
+        assert helper_guest == guest
+        invoke("verify-translation", args, False)
+        helper.write_bytes(b"changed VU1 helper IR\n")
+        changed_host, changed_guest = maps()
+        assert changed_host[helper_key] != helper_host[helper_key]
+        assert all(changed_host[key] == value for key, value in host.items())
+        assert changed_guest == guest
+        invoke("verify-translation", args, False)
+        helper.unlink()
+        assert maps() == (host, guest)
+        assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
         (source / "include/ee/guest.h").write_bytes(b"changed guest")
         invoke("verify-translation", args, False)
         (source / "include/ee/guest.h").write_bytes(b"guest\nline\n")

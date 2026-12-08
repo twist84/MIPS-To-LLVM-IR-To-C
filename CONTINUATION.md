@@ -814,3 +814,41 @@ workflows completed successfully, BACKEND/C23 pending at audit.
 No new publication or pin movement; C6.8a/C6.8b/C6.9 candidate builds
 remain unexecuted. Next C6.10: audit VU1 IR text/dependency boundaries
 and scope any extraction using actual generated-module comparisons.
+
+### C6.10 — VU1 embedded IR helper ownership
+
+Unpublished R5900 direct descendant of C6.9:
+`5721e11c91e9566ef1620bdbc17f34c1b38ae66e`,
+tree `b7e64d0cbd580f1ff6d0fddd793eeb9666bbd5ea`.
+Move the entire k_fp_ir raw string and its comment into private
+src/runtime/ee_vu1_helper_ir.h as an inline constexpr definition
+in ee::vu1_ir_detail. 154 lines relocated, ee_vu1_ir.cpp 2,747 ->
+2,594 lines. Ten internal LLVM functions covering flag history,
+DIV/SQRT/RSQRT, scalar scheduling and Q synchronization. Raw
+literal bytes and concatenation order checked exactly after remote
+retrieval; no new TU or CMake source list needed. Leave readiness,
+dynamic/straight-line emitter, issue/retire and publication untouched.
+
+Fingerprint audit: native provenance.cpp and legacy run_game.py
+recursively inventory src/runtime .h/.hpp/.cpp for host identity.
+The new VU1-only header is not an EE lowering input; shared
+ee_vu_fmac4_ir.h remains explicitly included in EE IR fingerprints.
+VU1 static and ordinary AOT receipts in build_vu1_aot.py record
+vu1_recomp SHA256 and actual IR/object/library hashes as applicable.
+Use a fresh authenticated recompiler and rebuild receipts when
+identity changes; source relocation does not authorize reuse.
+No fingerprint algorithm change required. Parent native provenance
+fixture checks addition, modification and removal of the new header,
+native/legacy agreement, host cache refusal and unchanged EE guest
+fingerprints.
+
+Parent test_vu1_integer_ir_runtime.py now checks exact repeat IR and
+interpreter output for all 13 existing cases, with optional distinct
+baseline executable:
+`python tests_r5900/smoke/test_vu1_integer_ir_runtime.py <candidate_fixture> <baseline_fixture>`.
+Use identical fixture source, host ABI, options and pilot environment;
+existing CTest register-pilot variants and O0/O3 JIT differential
+assertions retained. No cross-revision emitted module, compile or
+runtime evidence yet. Both published refs and pins remain fixed.
+Next review VU0 decoder dependency boundary and actual validation
+coverage before any additional extraction.
