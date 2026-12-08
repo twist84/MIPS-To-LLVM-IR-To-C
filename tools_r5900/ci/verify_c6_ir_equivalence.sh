@@ -89,7 +89,8 @@ for key in CMAKE_C_FLAGS CMAKE_CXX_FLAGS CMAKE_C_FLAGS_RELEASE CMAKE_CXX_FLAGS_R
 done
 cmake --build "$base_build" --parallel 2 --target \
     ee_mmi_ir_fixture ee_vu0_transfer_ir_fixture \
-    ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_vu1_ir_fixture
+    ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_vu1_ir_fixture \
+    ee_vu0_runtime_test
 
 smoke="$root/tests_r5900/smoke"
 unset PS2_TEST_EE_EXECUTION_PILOTS PS2_TEST_VU1_REGISTER_PILOTS
@@ -109,6 +110,14 @@ for mask in 0 124 256; do
         "$build/ee_vu1_ir_fixture" "$base_build/ee_vu1_ir_fixture"
 done
 echo "C6 cross-revision IR equivalence: PASS baseline=$baseline candidate=$candidate"
+
+# Compare every decoded opcode classification in the existing field sweep.
+"$base_build/ee_vu0_runtime_test" --decode-sweep > "$scratch/baseline-vu0.txt"
+"$build/ee_vu0_runtime_test" --decode-sweep > "$scratch/candidate-vu0.txt"
+test "$(wc -l < "$scratch/baseline-vu0.txt")" -eq 262144
+test "$(wc -l < "$scratch/candidate-vu0.txt")" -eq 262144
+cmp "$scratch/baseline-vu0.txt" "$scratch/candidate-vu0.txt"
+echo "C6 VU0 decoder classification equivalence: PASS (262144 pairs)"
 
 # The legacy direct compiler helper has its own source manifest. Build
 # and execute it independently so missing extracted TUs cannot be

@@ -1647,3 +1647,25 @@ missing inventory/report, duplicate/missing result, skip, disabled,
 failure/error, unknown status and valid passing result with unrelated
 skip. New tests prepared, not yet executed on the repository candidate.
 No additional R5900 work or pin changes. Head retains [BACKEND] [C23].
+
+### C6.17 — Complete VU0 decode classification comparison
+
+C6.11 field sweep checks operands, flags, raw words, PC wrap and
+cycle preservation but does not independently check all operation
+classification enums. Reuse that exact sweep in a fixture-private
+helper, with an optional --decode-sweep mode that emits one ordered
+text row for each primary/selector/FD tuple and both decoded opcode
+classification enum values. Normal no-argument CTest retains every
+existing assertion and does not emit the rows. Fail on validation
+or output errors. No production code or ABI changes.
+
+Add the baseline ee_vu0_runtime_test target to C6 build and compare
+the 262,144 emitted rows exactly between original and integrated
+candidate (524,288 classifications). Require both processes succeed
+and exact row counts before cmp. No padding, hash collision or
+partial-prefix acceptance. This establishes equivalence to the
+original decoder for this matrix, not independent ISA correctness.
+Keep selected opcode assertions and VU0/PCSX2 differential gates.
+Reject the additional PASS marker in negative guard tests.
+No candidate compile, cross-revision run, merge or pin change.
+Parent head retains [BACKEND] [C23], R5900 queue remains empty.
