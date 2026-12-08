@@ -53,6 +53,8 @@ grep -Fxq "FETCHCONTENT_SOURCE_DIR_MIPS_SHARED:PATH=$root" "$cache" ||
 # Fail if mandatory fixtures silently disappeared from the configured build.
 ctest --test-dir "$build" --show-only=json-v1 | "$python" "$root/tools_r5900/ci/c6_ctest_evidence.py"
 echo "C6 baseline=$baseline candidate=$candidate parent=$(git -C "$root" rev-parse HEAD)"
+echo "C6 candidate tree=$actual_tree"
+echo "C6 original tree will be resolved from the exact baseline commit"
 echo "C compiler=$cc C++ compiler=$cxx"
 "$cc" --version
 "$cxx" --version
@@ -77,6 +79,7 @@ if ! git -C "$source" cat-file -e "$baseline^{commit}" 2>/dev/null; then
 fi
 git -C "$source" worktree add --detach "$base_source" "$baseline"
 test "$(git -C "$base_source" rev-parse HEAD)" = "$baseline"
+echo "C6 baseline tree=$(git -C "$base_source" rev-parse 'HEAD^{tree}')"
 
 cmake -S "$base_source" -B "$base_build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
@@ -127,6 +130,11 @@ echo "C6 cross-revision IR equivalence: PASS baseline=$baseline candidate=$candi
 test "$(wc -l < "$scratch/baseline-vu0.txt")" -eq 262144
 test "$(wc -l < "$scratch/candidate-vu0.txt")" -eq 262144
 cmp "$scratch/baseline-vu0.txt" "$scratch/candidate-vu0.txt"
+echo "C6 VU0 decoder sweep SHA256:"
+(
+    cd "$scratch"
+    sha256sum baseline-vu0.txt candidate-vu0.txt
+)
 echo "C6 VU0 decoder classification equivalence: PASS (262144 pairs)"
 
 # The legacy direct compiler helper has its own source manifest. Build

@@ -1247,3 +1247,24 @@ success marker as well as existing acceptance markers. Preflight PASS
 means source admission only, never compiled or runtime equivalence.
 No new CI jobs, compilation, production changes or dependencies.
 Source-reviewed, unexecuted; no ref or pin moves. Retain [BACKEND] [C23].
+
+### C6.27 — Retain cross-revision acceptance transcript
+
+C6.22-C6.26 published at ad6a87191bbf6302d7d458d3767a52eb61b38830
+after BACKEND 48077181364 (15/15), C23 48077181605 (63/63),
+R5900 48077181336 (6 executed successes, optional game matrix skipped).
+Cumulative BACKEND 480/480 across 32 runs; both SDK native-object
+fixture steps executed successfully at the previous parent revision.
+New BACKEND 48080329481, C23 48080329566, R5900 48080329555.
+Queue a CI-only evidence change: print the exact baseline and candidate
+tree identities and SHA256 of both complete VU0 decoder sweep outputs
+after exact row-count and cmp checks. Keep the comparison itself
+unchanged; the digest is additional evidence, not a replacement.
+Capture stdout/stderr of the existing C6 equivalence command using tee
+with explicit pipefail so compiler/test failures cannot become success.
+Retain transcript for 30 days on explicitly selected C6, including
+failed comparisons where the step ran; preflight/build failure may
+leave no transcript, so upload warns rather than inventing evidence.
+No extra build, test execution, CI job, dependency or production edit.
+Source-reviewed, not executed. No branch or gitlink changes in this
+batch. Retain [BACKEND] [C23], and [C6] only upon authorized integration.

@@ -115,7 +115,19 @@ jobs:
 
       - name: Compare C6 integrated IR against original R5900 pin
         if: (github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)
-        run: bash tools_r5900/ci/verify_c6_ir_equivalence.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/build"
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools_r5900/ci/verify_c6_ir_equivalence.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/build" 2>&1 | tee "$RUNNER_TEMP/c6-equivalence.log"
+
+      - name: Retain C6 cross-revision evidence
+        if: always() && ((github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence))
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: c6-cross-revision-evidence
+          path: ${{ runner.temp }}/c6-equivalence.log
+          if-no-files-found: warn
+          retention-days: 30
 
       # Include the complete source tree: run_game.py fingerprints guest
       # translation inputs from src/{ee,elf,lift,llvm,tools}, not just
