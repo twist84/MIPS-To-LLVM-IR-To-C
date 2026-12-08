@@ -2,8 +2,25 @@
 
 #include "ps2_backend/direct.h"
 
+#include <span>
+
 namespace ps2_backend::direct_detail
 {
+    struct s_descriptor
+    {
+        std::string_view name, kind, initial, help, choices;
+    };
+
+    struct s_direct_option
+    {
+        std::string_view group;
+        const s_descriptor* descriptor;
+    };
+
+    inline constexpr std::string_view tools[]{"Boot session", "Game runner (Python)", "Native runner"};
+
+    std::span<const s_direct_option> options_for(std::string_view tool);
+
     inline std::string path_text(std::filesystem::path path)
     {
         const auto value = path.make_preferred().u8string();

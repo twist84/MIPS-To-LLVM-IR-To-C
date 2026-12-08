@@ -43,7 +43,8 @@ C1.9e–j collectively accepted at 859d367d135ac84444732b47e8a6fdc8e7f068ef:
 C1.9k separates authenticated patch-session preparation and combined RAM validation.
 C1.9l separates scheduled/live patch control preparation and acknowledgement collection.
 C1.10a separates Direct diagnostic output publication into direct_outputs.cpp.
-Validate C1.9k–l before advancing C1.10a; next split Direct option catalogue and inventory responsibilities.
+C1.10b separates the immutable Direct option catalogue.
+Validate C1.9k–l before advancing C1.10a–b; next split inventory responsibilities.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

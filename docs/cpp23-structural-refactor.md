@@ -266,3 +266,11 @@ helpers; share the existing preferred UTF-8 path spelling helpers without
 changing their semantics. The public output publication signature, lock,
 Windows/POSIX atomic replacement, sidecar naming and backup policy remain
 unchanged. No launcher/CLI behaviour changes. BACKEND required.
+
+## C1.10b — Separate Direct option catalogue
+
+Move the immutable Direct descriptors, option tables and tool lookup into
+private direct_options.cpp. Share descriptor types and exact legacy tool
+names through direct_detail.h; all parsing, defaults and settings consumers
+use the same ordered tables. No option strings, defaults, ordering, help
+text or public interfaces change. BACKEND required.
