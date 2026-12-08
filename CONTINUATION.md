@@ -149,9 +149,19 @@ and 27 scope controls). ER4.1b adds actual emitted IR and native execution:
 with unchanged production IR, 61440 three-way cases plus 120 storage
 controls at each level, 27 reference-only scope controls per run.
 Scalar corpus shared, interpreter-only index rotation retained.
-No native timing-counter comparison (null runtime); full integrated
-CMake/hosted validation pending. Next ER4.1c scope review for shifts,
-immediates, trapping scalar operations; then ER4.2 HI/LO.
+No native timing-counter comparison (null runtime). Hosted REFERENCE
+48154531986 Linux/Windows both passed interpreter and O0/O3 integrated
+tests at be1d3a72; remaining baseline pending at initial inspection.
+ER4.1c distinguishes reference decoder recognition from executable
+scope. All 29 shift/immediate/trapping arithmetic families recognized
+but outside pinned integer candidate execution. 11 families supported
+by RAM callback; 198 extra words, 3168 local native/interpreter parity
+cases per O0/O3, 288 fallback refusal cases per run; 318 emitted modules
+per level. Interpreter-only preservation and all prior scalar tests
+passed. No independent architectural result for the new families;
+trapping behavior and unsupported RAM paths not qualified. New
+integrated hosted validation pending. Next ER4.2 HI/LO evidence scope
+and actual lifted/native execution comparisons.
 No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.

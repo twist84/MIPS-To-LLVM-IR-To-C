@@ -1411,3 +1411,47 @@ Linux/Windows CMake execution remains pending. Next ER4.1c review
 reference support for shifts, immediate operations and trapping
 arithmetic; keep unsupported and exception evidence separate.
 No production changes or pin movement.
+
+## ER4.1c — Scalar scope and production-path agreement
+
+At be1d3a72, actual REFERENCE 48154531986 Linux 147790384947 and
+Windows 147790384891 passed all three integrated scalar execution
+tests with the previous exact counts, plus the existing consumer
+and parity checks. R5900 baseline 48154532224 remained active at
+initial inspection. Do not infer completion from a partial workflow.
+
+The pinned reference decoder describes 29 additional canonical
+scalar selectors: nine fixed shifts, six variable shifts, eight
+nontrapping immediate instructions, and six trapping arithmetic
+instructions. The pinned integer_candidate.hpp executable model
+does not implement any of them. Its unsupported return and unchanged
+GPR state are checked independently of production decoder validity.
+The reference must not be treated as an arithmetic oracle here.
+
+The bounded RAM callback executes SLL/SRL/SRA, ADDIU/DADDIU,
+SLTI/SLTIU, ANDI/ORI/XORI/LUI (11 selectors); the other 18 refuse.
+Extend the existing native fixture with 198 additional canonical
+words using four shift counts (0,1,16,31), five immediate fields
+(0,1,7fff,8000,ffff), destination/source alias and zero cases.
+LUI has canonical zero source only. Reuse the existing 16 edge
+operands and deterministic register initialization. For callback
+supported words compare interpreter/native both GPR limbs, PC and
+exit boundaries and preserved HI/LO pairs/SA. For interpreter-only
+configuration check preservation, not destination low64 correctness.
+For unsupported callback words check explicit refusal, no retirement,
+unchanged GPRs and HI/LO/SA. These are fallback capability observations,
+not architecture trap qualification or a verdict on native support.
+No native execution of the 18 refused words in this batch.
+
+Local GCC C++23 strict compile of new harness and fixture, actual
+production decoder and previous production objects; Clang 17 compiled
+318 unchanged emitted IR modules per O0/O3. Interpreter-only and
+both native executables passed all original scalar tests plus 3168
+supported and 288 refusal cases per run. 6336 additional native/
+interpreter comparisons total across levels; 3456 reference
+unsupported-state controls per run. No independent reference
+execution results for these 29 families and no physical measurements.
+The existing REFERENCE workflow runs the same three test targets;
+CMake increases generated object count to 318. Full integrated CI
+pending. No runtime modifications, dependency changes or vendored
+reference code. Next ER4.2 HI/LO evidence and native comparisons.

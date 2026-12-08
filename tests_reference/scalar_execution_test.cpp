@@ -109,9 +109,15 @@ bool compare_case(ee::ee_memory& memory, std::uint32_t selector,
 }
 }
 
+#include "scalar_scope_test.h"
+
 int main()
 {
     ee::ee_memory memory(0x2000u);
+    if (!compare_scalar_scope(memory))
+    {
+        return 1;
+    }
     std::uint64_t seed = 0x8355b7f4b9629a11ULL;
     std::size_t edge_cases = 0u, random_cases = 0u, zero_controls = 0u, reference_controls = 0u;
     for (const auto selector : selectors)
