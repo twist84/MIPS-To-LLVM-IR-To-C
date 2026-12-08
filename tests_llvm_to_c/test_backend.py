@@ -841,6 +841,9 @@ int main(void)
     print("IOP inventory:", inventory)
     iop_c = root / "iop.c"
     run(CONVERTER, str(iop), str(iop_c))
+    repeated_iop_c = root / "iop-repeat.c"
+    run(CONVERTER, str(iop), str(repeated_iop_c))
+    assert repeated_iop_c.read_bytes() == iop_c.read_bytes(), "IOP C emission changed on repeat"
     iop_driver = Path(__file__).with_name("iop_driver.c")
     iop_ref = root / ("iop-reference" + suffix)
     run(CLANG, "-std=c23", "-O2", str(iop), str(iop_driver), "-o", str(iop_ref))

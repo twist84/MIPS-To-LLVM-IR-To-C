@@ -21,6 +21,9 @@ public:
     c_emitter(const s_ir_module& module, std::string& out,
               const std::string& prefix, const std::vector<uint32_t>* pcs = nullptr);
 
+    void emit_function(const std::string& symbol);
+
+private:
     bool owns(uint32_t pc) const;
 
     void for_each_pc(const std::function<void(uint32_t)>& callback) const;
@@ -29,9 +32,6 @@ public:
 
     uint32_t word(uint32_t pc) const;
 
-    void emit_function(const std::string& symbol);
-
-private:
     void line(const std::string& text);
 
     std::string tmp() { return "%t" + std::to_string(m_counter++); }

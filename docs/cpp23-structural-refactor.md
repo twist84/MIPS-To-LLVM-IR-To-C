@@ -919,3 +919,19 @@ fixture alongside C5.7b's four-file split comparison. No existing
 assertion or public API change; no submodule changes. Candidate not
 compiled or hosted-validated. Next review common emitter boundaries
 and remaining LLVM-to-C orchestration for focused cleanup.
+
+C5.8 isolates LLVM-to-C module type declaration, prototype emission and
+function definition emission as three private orchestration functions.
+The original traversal loops roundtrip after indentation changes; the
+identical unused/supported-intrinsic declaration predicate is shared.
+Retain verifier, module/layout refusal, prelude, global construction,
+type/prototype/global/definition output ordering, per-function exception
+context, and final transactional output assignment. Restrict the common
+private emitter's PC ownership/iteration/read methods to its private
+section (only constructor and emit_function needed externally).
+Add byte-for-byte repeated IOP C conversion in the existing differential
+fixture. Existing assertions unchanged. No TU relocation or CMake/CI
+source-list changes needed; existing converter and common lifter CMake
+and direct IOP source entries audited. Both gitlinks unchanged.
+No candidate compile or hosted acceptance claimed. C5 acceptance needs
+all queued work published and validated before C6 submodule changes.

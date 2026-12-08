@@ -1250,6 +1250,82 @@ private:
     std::map<const llvm::Value*, std::string> m_values;
     std::map<const llvm::BasicBlock*, std::string> m_blocks;
 };
+
+// Production modules declare a superset of runtime helpers. An unused
+// declaration has no observable execution or ABI.
+bool omit_declaration(const llvm::Function& function)
+{
+    return function.isDeclaration() &&
+        (function.use_empty() || supported_intrinsic(&function));
+}
+
+void declare_ssa_types(const llvm::Module& module, std::ostringstream& out,
+    c_ssa_types& types)
+{
+    for (const auto& function : module)
+    {
+        if (omit_declaration(function))
+        {
+            continue;
+        }
+        types.declare(function.getReturnType(), out);
+        for (const auto& arg : function.args())
+        {
+            types.declare(arg.getType(), out);
+        }
+        for (const auto& block : function)
+        {
+            for (const auto& inst : block)
+            {
+                types.declare(inst.getType(), out);
+                for (const auto& use : inst.operands())
+                {
+                    types.declare(use->getType(), out);
+                }
+            }
+        }
+    }
+}
+
+void emit_prototypes(const llvm::Module& module, std::ostringstream& out,
+    const c_global_emitter& globals, const c_ssa_types& types)
+{
+    for (const auto& function : module)
+    {
+        try
+        {
+            if (omit_declaration(function))
+            {
+                continue;
+            }
+            c_function_emitter(function, out, globals, types).prototype();
+        }
+        catch (const std::exception& ex)
+        {
+            reject(function.getName().str() + ": " + ex.what());
+        }
+    }
+}
+
+void emit_definitions(const llvm::Module& module, std::ostringstream& out,
+    const c_global_emitter& globals, const c_ssa_types& types)
+{
+    for (const auto& function : module)
+    {
+        try
+        {
+            if (!function.isDeclaration())
+            {
+                c_function_emitter(function, out, globals, types).emit();
+            }
+        }
+        catch (const std::exception& ex)
+        {
+            reject(function.getName().str() + ": " + ex.what());
+        }
+    }
+}
+
 }
 
 bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
@@ -1278,65 +1354,12 @@ bool emit_c(const llvm::Module& module, std::string& output, std::string& error)
         detail::emit_runtime_prelude(out);
         c_global_emitter globals(module);
         c_ssa_types types;
-        for (const auto& function : module)
-        {
-            if (function.isDeclaration() &&
-                (function.use_empty() || supported_intrinsic(&function)))
-            {
-                continue;
-            }
-            types.declare(function.getReturnType(), out);
-            for (const auto& arg : function.args())
-            {
-                types.declare(arg.getType(), out);
-            }
-            for (const auto& block : function)
-            {
-                for (const auto& inst : block)
-                {
-                    types.declare(inst.getType(), out);
-                    for (const auto& use : inst.operands())
-                    {
-                        types.declare(use->getType(), out);
-                    }
-                }
-            }
-        }
+        declare_ssa_types(module, out, types);
         out << "\n";
-        for (const auto& function : module)
-        {
-            try
-            {
-                // Production modules declare a superset of runtime helpers.
-                // An unused declaration has no observable execution or ABI.
-                if (function.isDeclaration() &&
-                    (function.use_empty() || supported_intrinsic(&function)))
-                {
-                    continue;
-                }
-                c_function_emitter(function, out, globals, types).prototype();
-            }
-            catch (const std::exception& ex)
-            {
-                reject(function.getName().str() + ": " + ex.what());
-            }
-        }
+        emit_prototypes(module, out, globals, types);
         out << "\n";
         globals.emit(out);
-        for (const auto& function : module)
-        {
-            try
-            {
-                if (!function.isDeclaration())
-                {
-                    c_function_emitter(function, out, globals, types).emit();
-                }
-            }
-            catch (const std::exception& ex)
-            {
-                reject(function.getName().str() + ": " + ex.what());
-            }
-        }
+        emit_definitions(module, out, globals, types);
         output = out.str();
         error.clear();
         return true;
