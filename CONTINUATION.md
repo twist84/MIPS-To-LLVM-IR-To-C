@@ -206,3 +206,11 @@ body is moved without changing branch order, refusal text, attributes,
 operand evaluation or generated expressions. No source path changed in
 this increment; the C23 differential suite remains the validation gate.
 C5.1–2 require combined C23 hosted acceptance after publication.
+
+C5.3 separates load, store and GEP emission into private methods. Keep
+DataLayout acquisition and dispatch order unchanged; preserve each
+layout check, refusal, byte normalization, memcpy/memset and pointer
+expression. All moved bodies roundtrip exactly apart from indentation.
+No source relocation, manifest or fixture-path change in this batch.
+Validate against the existing C23 scalar/vector memory, layout, GEP and
+refusal differential fixtures; C5.3 is not yet hosted-validated.

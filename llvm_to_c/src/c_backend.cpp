@@ -1081,6 +1081,137 @@ private:
         return;
     }
 
+    void emit_load(const llvm::LoadInst* load, const llvm::DataLayout& layout)
+    {
+        if (load->isAtomic() || load->isVolatile())
+        {
+            reject("atomic or volatile load is unsupported");
+        }
+        (void)is_pointer(load->getPointerOperand()->getType());
+        (void)storage_size(load->getType(), layout);
+        if (load->getType()->isIntegerTy(1))
+        {
+            // LLVM i1 occupies one byte in memory. Do not copy a
+            // noncanonical byte directly into a C bool object.
+            m_out << "    {\n        uint8_t loaded_bits;\n"
+                  << "        memcpy(&loaded_bits, " << value(load->getPointerOperand())
+                  << ", 1u);\n        " << value(load)
+                  << " = (loaded_bits & 1u) != 0u;\n    }\n";
+            return;
+        }
+        m_out << "    memcpy(&" << value(load) << ", "
+              << value(load->getPointerOperand()) << ", sizeof("
+              << value(load) << "));\n";
+        return;
+    }
+
+    void emit_store(const llvm::StoreInst* store, const llvm::DataLayout& layout)
+    {
+        if (store->isAtomic() || store->isVolatile())
+        {
+            reject("atomic or volatile store is unsupported");
+        }
+        const auto* stored = store->getValueOperand();
+        (void)is_pointer(store->getPointerOperand()->getType());
+        if (stored->getType()->isArrayTy() &&
+            llvm::isa<llvm::ConstantAggregateZero>(stored))
+        {
+            // LLVM integer arrays have a byte-exact zero representation.
+            // Do not extend this to pointers, structs, arbitrary SSA
+            // aggregates or padded/sub-byte integer element layouts.
+            auto* element = stored->getType();
+            while (auto* array = llvm::dyn_cast<llvm::ArrayType>(element))
+            {
+                element = array->getElementType();
+            }
+            if (!element->isIntegerTy() || width(element) < 8u)
+            {
+                reject("unsupported zero array element type");
+            }
+            (void)storage_size(element, layout);
+            const auto size = gep_stride(stored->getType(), layout);
+            if (size == 0u || size > 1048576u)
+            {
+                reject("unsupported zero array store size");
+            }
+            m_out << "    memset(" << value(store->getPointerOperand())
+                  << ", 0, " << size << "u);\n";
+            return;
+        }
+        (void)storage_size(stored->getType(), layout);
+        if (stored->getType()->isIntegerTy(1))
+        {
+            m_out << "    {\n        const uint8_t stored_bits = "
+                  << m_types.convert(stored->getType(), value(stored))
+                  << " ? 1u : 0u;\n        memcpy("
+                  << value(store->getPointerOperand())
+                  << ", &stored_bits, 1u);\n    }\n";
+            return;
+        }
+        // A typed temporary also handles constants; memcpy avoids C
+        // aliasing and alignment assumptions for arbitrary LLVM storage.
+        m_out << "    {\n        " << m_types.name(stored->getType())
+              << " stored_value = " << m_types.convert(stored->getType(), value(stored))
+              << ";\n        memcpy(" << value(store->getPointerOperand())
+              << ", &stored_value, sizeof(stored_value));\n    }\n";
+        return;
+    }
+
+    void emit_gep(const llvm::Instruction& inst, const llvm::GetElementPtrInst* gep, const llvm::DataLayout& layout)
+    {
+        if (!is_pointer(gep->getType()))
+        {
+            reject("unsupported GEP result");
+        }
+        auto* current = gep->getSourceElementType();
+        std::string expression = "(uintptr_t)" + value(gep->getPointerOperand());
+        (void)gep_stride(current, layout);
+        bool first = true;
+        for (const auto& use : gep->indices())
+        {
+            const auto* index = use.get();
+            if (!first)
+            {
+                if (auto* structure = llvm::dyn_cast<llvm::StructType>(current))
+                {
+                    const auto* field = llvm::dyn_cast<llvm::ConstantInt>(index);
+                    if (field == nullptr || field->getZExtValue() >= structure->getNumElements())
+                    {
+                        reject("invalid GEP structure field");
+                    }
+                    const auto member = static_cast<unsigned>(field->getZExtValue());
+                    const auto offset = layout.getStructLayout(structure)->getElementOffset(member);
+                    expression += " + (uintptr_t)" + literal(offset.getFixedValue());
+                    current = structure->getElementType(member);
+                    continue;
+                }
+                if (auto* array = llvm::dyn_cast<llvm::ArrayType>(current))
+                {
+                    current = array->getElementType();
+                }
+                else if (current->isVectorTy())
+                {
+                    current = vector_type(current)->getElementType();
+                }
+                else
+                {
+                    reject("unsupported nested GEP type");
+                }
+            }
+            first = false;
+            const auto scale = gep_stride(current, layout);
+            const auto index_bits = width(index->getType());
+            // The DataLayout index width is 64; wider indices truncate.
+            const auto sign = sign_bit(index_bits > 64u ? 64u : index_bits);
+            const auto offset = "((" + wide(value(index)) + " ^ " + sign + ") - " + sign + ")";
+            expression += " + (uintptr_t)(" + offset + " * " + literal(scale) + ")";
+        }
+        // LLVM DataLayout owns the offsets, including aggregate padding.
+        // Pointer-width arithmetic preserves negative indices.
+        assign(inst, expression);
+        return;
+    }
+
     void emit_instruction(const llvm::Instruction& inst)
     {
         using I = llvm::Instruction;
@@ -1342,130 +1473,17 @@ private:
         const auto& layout = m_function.getParent()->getDataLayout();
         if (const auto* load = llvm::dyn_cast<llvm::LoadInst>(&inst))
         {
-            if (load->isAtomic() || load->isVolatile())
-            {
-                reject("atomic or volatile load is unsupported");
-            }
-            (void)is_pointer(load->getPointerOperand()->getType());
-            (void)storage_size(load->getType(), layout);
-            if (load->getType()->isIntegerTy(1))
-            {
-                // LLVM i1 occupies one byte in memory. Do not copy a
-                // noncanonical byte directly into a C bool object.
-                m_out << "    {\n        uint8_t loaded_bits;\n"
-                      << "        memcpy(&loaded_bits, " << value(load->getPointerOperand())
-                      << ", 1u);\n        " << value(load)
-                      << " = (loaded_bits & 1u) != 0u;\n    }\n";
-                return;
-            }
-            m_out << "    memcpy(&" << value(load) << ", "
-                  << value(load->getPointerOperand()) << ", sizeof("
-                  << value(load) << "));\n";
+            emit_load(load, layout);
             return;
         }
         if (const auto* store = llvm::dyn_cast<llvm::StoreInst>(&inst))
         {
-            if (store->isAtomic() || store->isVolatile())
-            {
-                reject("atomic or volatile store is unsupported");
-            }
-            const auto* stored = store->getValueOperand();
-            (void)is_pointer(store->getPointerOperand()->getType());
-            if (stored->getType()->isArrayTy() &&
-                llvm::isa<llvm::ConstantAggregateZero>(stored))
-            {
-                // LLVM integer arrays have a byte-exact zero representation.
-                // Do not extend this to pointers, structs, arbitrary SSA
-                // aggregates or padded/sub-byte integer element layouts.
-                auto* element = stored->getType();
-                while (auto* array = llvm::dyn_cast<llvm::ArrayType>(element))
-                {
-                    element = array->getElementType();
-                }
-                if (!element->isIntegerTy() || width(element) < 8u)
-                {
-                    reject("unsupported zero array element type");
-                }
-                (void)storage_size(element, layout);
-                const auto size = gep_stride(stored->getType(), layout);
-                if (size == 0u || size > 1048576u)
-                {
-                    reject("unsupported zero array store size");
-                }
-                m_out << "    memset(" << value(store->getPointerOperand())
-                      << ", 0, " << size << "u);\n";
-                return;
-            }
-            (void)storage_size(stored->getType(), layout);
-            if (stored->getType()->isIntegerTy(1))
-            {
-                m_out << "    {\n        const uint8_t stored_bits = "
-                      << m_types.convert(stored->getType(), value(stored))
-                      << " ? 1u : 0u;\n        memcpy("
-                      << value(store->getPointerOperand())
-                      << ", &stored_bits, 1u);\n    }\n";
-                return;
-            }
-            // A typed temporary also handles constants; memcpy avoids C
-            // aliasing and alignment assumptions for arbitrary LLVM storage.
-            m_out << "    {\n        " << m_types.name(stored->getType())
-                  << " stored_value = " << m_types.convert(stored->getType(), value(stored))
-                  << ";\n        memcpy(" << value(store->getPointerOperand())
-                  << ", &stored_value, sizeof(stored_value));\n    }\n";
+            emit_store(store, layout);
             return;
         }
         if (const auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(&inst))
         {
-            if (!is_pointer(gep->getType()))
-            {
-                reject("unsupported GEP result");
-            }
-            auto* current = gep->getSourceElementType();
-            std::string expression = "(uintptr_t)" + value(gep->getPointerOperand());
-            (void)gep_stride(current, layout);
-            bool first = true;
-            for (const auto& use : gep->indices())
-            {
-                const auto* index = use.get();
-                if (!first)
-                {
-                    if (auto* structure = llvm::dyn_cast<llvm::StructType>(current))
-                    {
-                        const auto* field = llvm::dyn_cast<llvm::ConstantInt>(index);
-                        if (field == nullptr || field->getZExtValue() >= structure->getNumElements())
-                        {
-                            reject("invalid GEP structure field");
-                        }
-                        const auto member = static_cast<unsigned>(field->getZExtValue());
-                        const auto offset = layout.getStructLayout(structure)->getElementOffset(member);
-                        expression += " + (uintptr_t)" + literal(offset.getFixedValue());
-                        current = structure->getElementType(member);
-                        continue;
-                    }
-                    if (auto* array = llvm::dyn_cast<llvm::ArrayType>(current))
-                    {
-                        current = array->getElementType();
-                    }
-                    else if (current->isVectorTy())
-                    {
-                        current = vector_type(current)->getElementType();
-                    }
-                    else
-                    {
-                        reject("unsupported nested GEP type");
-                    }
-                }
-                first = false;
-                const auto scale = gep_stride(current, layout);
-                const auto index_bits = width(index->getType());
-                // The DataLayout index width is 64; wider indices truncate.
-                const auto sign = sign_bit(index_bits > 64u ? 64u : index_bits);
-                const auto offset = "((" + wide(value(index)) + " ^ " + sign + ") - " + sign + ")";
-                expression += " + (uintptr_t)(" + offset + " * " + literal(scale) + ")";
-            }
-            // LLVM DataLayout owns the offsets, including aggregate padding.
-            // Pointer-width arithmetic preserves negative indices.
-            assign(inst, expression);
+            emit_gep(inst, gep, layout);
             return;
         }
         if (const auto* cmp = llvm::dyn_cast<llvm::ICmpInst>(&inst))
