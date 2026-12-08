@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/file_lock.h"
 #include "ps2_backend/live_miss.h"
@@ -404,8 +405,7 @@ namespace
                 const auto path = [&](const char* key)
                 {
                     const auto& value = ps2_backend::json_text(prepared.at(key));
-                    return std::filesystem::path(std::u8string(
-                        reinterpret_cast<const char8_t*>(value.data()), value.size()));
+                    return ps2_backend::backend_detail::path_from_utf8(value);
                 };
                 if (path("elf") != plan.elf || ps2_backend::plan_native_replay(replay, argv[12]) != plan)
                 {
@@ -606,8 +606,7 @@ namespace
                                 throw std::runtime_error("IOP bootstrap plan changed during guest replay");
                             }
                             const auto& capture = plan.environment.at("PS2_IOP_AOT_CAPTURE");
-                            const auto capture_path = std::filesystem::path(std::u8string(
-                                reinterpret_cast<const char8_t*>(capture.data()), capture.size()));
+                            const auto capture_path = ps2_backend::backend_detail::path_from_utf8(capture);
                             if (stream_output)
                             {
                                 std::cout << "Native backend: Building captured IOP modules after guest exit" << std::endl;

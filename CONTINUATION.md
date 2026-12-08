@@ -72,9 +72,15 @@ No separate intermediate acceptance is claimed.
 C1 scoped decomposition is complete; CLI/launcher/lifting responsibilities remain in C3–C5.
 C2.1: consolidate 29 identical require definitions into backend_detail.h (four commits).
 C2.2a–b: share ten UTF-8 encoders with distinct native/generic/preferred policies.
-The six-commit C2.1/C2.2a–b batch requires fresh BACKEND validation.
-Next: audit checked/unchecked path decoders, equivalent ASCII trim and other
-private helpers without changing input rejection or receipt spelling.
+C2.1/C2.2a–b collectively accepted at `4960ee13dd7f5b1a43f0d05d40b0a12afa99640d`:
+[BACKEND 48023127949](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48023127949),
+15/15 actual jobs passed; no individual intermediate acceptance claimed.
+C2.3a shares ten exact UTF-8 decoding sites in backend implementation files
+and private headers; C2.3b shares the three equivalent CLI conversion sites.
+Caller-specific empty/NUL rejection, diagnostics and validation order remain.
+Combined C2.3a–b requires fresh BACKEND validation.
+Next: independently review byte-iteration decoders/encoders, equivalent ASCII
+trim and membership, and other private utilities without changing admission.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

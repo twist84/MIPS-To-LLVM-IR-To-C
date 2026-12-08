@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "ps2_backend/disc.h"
 #include "ps2_backend/layout.h"
 #include "ps2_backend/options.h"
@@ -592,8 +593,7 @@ namespace
                     {
                         throw std::runtime_error("invalid process path");
                     }
-                    return std::filesystem::path(std::u8string(
-                        reinterpret_cast<const char8_t*>(text.data()), text.size()));
+                    return ps2_backend::backend_detail::path_from_utf8(text);
                 };
                 ps2_backend::s_process_request request;
                 request.executable = path(manifest.at("executable"));

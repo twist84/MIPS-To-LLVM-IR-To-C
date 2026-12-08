@@ -437,3 +437,19 @@ caller names and path argument validation. The preferred-path wrapper moves
 its already-owned path into the helper. The different iterator-based encoders
 and checked/unchecked decoders are reserved for a separate review. No receipt,
 cache identity or path normalisation change. BACKEND validation required.
+
+C2.1/C2.2a–b collectively accepted at `4960ee13dd7f5b1a43f0d05d40b0a12afa99640d`:
+[BACKEND 48023127949](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48023127949),
+15/15 actual jobs passed, including all Windows/Linux fixture shards.
+No separate intermediate acceptance is claimed.
+
+## C2.3a–b — Share exact UTF-8 path decoding
+
+Ten conversion sites in backend implementation files and private headers,
+and three CLI conversion sites now delegate to the source-private
+path_from_utf8 helper. The exact existing byte-counted char8_t conversion
+is retained. Checked callers keep their existing empty/NUL checks,
+exception messages and check ordering; unchecked callers remain unchecked
+at the conversion boundary. Byte-iteration decoders remain unchanged
+pending independent review. No path normalization or admission changes.
+Combined BACKEND validation required.
