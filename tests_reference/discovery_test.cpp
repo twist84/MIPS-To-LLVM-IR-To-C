@@ -1,4 +1,5 @@
 #include <ee_reference/discovery.hpp>
+#include "discovery_reconciliation.h"
 #include <ee_reference/entry_patterns.hpp>
 #include <ee_reference/ee_flow.hpp>
 #include <ee_reference/function_matching.hpp>
@@ -1226,10 +1227,86 @@ bool compare_call_context(std::uint32_t base, bool swapped, e_context_mode mode)
     }
     return anchor_count == expected_anchors && observed_pairs == expected_pairs;
 }
+bool compare_reconciliation(std::uint32_t base, unsigned mode)
+{
+    const auto bytes = make_image(base, 40u, 16u);
+    const auto file = ee_reference::elf::c_file::open(bytes);
+    if (!file)
+    {
+        return false;
+    }
+    const auto audit = reference::audit_entry_candidates(*file);
+    if (!audit || audit->retained != 3u || audit->withheld != 0u || audit->conflicts != 0u)
+    {
+        return false;
+    }
+    const std::set<std::uint32_t> known{base, base + 0x20u, base + 0x40u};
+    std::set<std::uint32_t> observed;
+    for (const auto& record : audit->records)
+    {
+        observed.insert(record.address);
+    }
+    if (observed != known)
+    {
+        return false;
+    }
+    // Fixture-declared production inventories; actual private production
+    // inventories are accepted only through the separate local CLI mode.
+    std::set<std::uint32_t> production;
+    if (mode == 0u || mode == 3u)
+    {
+        production = known;
+    }
+    else if (mode == 1u)
+    {
+        production.insert(base);
+    }
+    if (mode == 3u)
+    {
+        production.insert(base + 0x30u);
+        production.insert(base + 0x1000u);
+    }
+    const auto summary = reconciliation::compare(*file, *audit, production);
+    const std::size_t shared = mode == 0u || mode == 3u ? 3u : mode == 1u ? 1u : 0u;
+    if (!summary || summary->shared[0] != shared ||
+        summary->reference_only[0] != 3u - shared ||
+        summary->production_only_mapped != (mode == 3u ? 1u : 0u) ||
+        summary->production_only_unmapped != (mode == 3u ? 1u : 0u))
+    {
+        return false;
+    }
+    // Synthetic disposition controls exercise accounting without
+    // changing any reference-derived record or production entry.
+    reference::s_entry_audit control;
+    reference::s_entry_audit_record withheld{};
+    withheld.address = base + 0x30u;
+    withheld.disposition = reference::e_entry_disposition::withhold_data_hint;
+    reference::s_entry_audit_record conflict{};
+    conflict.address = base + 0x1000u;
+    conflict.disposition = reference::e_entry_disposition::conflicting_evidence;
+    control.records = {withheld, conflict};
+    control.withheld = 1u;
+    control.conflicts = 1u;
+    const auto dispositions = reconciliation::compare(*file, control, production);
+    const std::size_t count = mode == 3u ? 1u : 0u;
+    return dispositions && dispositions->shared[1] == count &&
+        dispositions->shared[2] == count &&
+        dispositions->reference_only[1] == 1u - count &&
+        dispositions->reference_only[2] == 1u - count;
+}
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc != 1)
+    {
+        if (argc == 4 && std::string_view(argv[1]) == "--reconcile")
+        {
+            return reconciliation::run(argv[2], argv[3]);
+        }
+        std::cerr << "Usage: ee_reference_discovery_test [--reconcile ELF entries.txt]\n";
+        return 2;
+    }
     std::size_t cases = 0u;
     std::size_t failures = 0u;
     for (const auto base : {0x00100000u, 0x80100000u})
@@ -1357,12 +1434,25 @@ int main()
             }
         }
     }
+    std::size_t reconciliation_cases = 0u;
+    for (const auto base : {0x00100000u, 0x80100000u})
+    {
+        for (unsigned mode = 0u; mode < 4u; ++mode)
+        {
+            const bool passed = compare_reconciliation(base, mode);
+            ++reconciliation_cases;
+            failures += passed ? 0u : 1u;
+        }
+    }
+    const bool parser = reconciliation::check_parser();
+    failures += parser ? 0u : 1u;
     std::cout << "Discovery seed/CFG cases=" << cases << " pattern/CFG cases="
               << pattern_cases << " loaded pointer cases=" << pointer_cases
               << " pointer family cases=" << family_cases << " guarded table cases="
               << table_cases << " object matching cases=" << object_cases
               << " linked matching cases=" << linked_cases
               << " call context cases=" << context_cases
-              << " failures=" << failures << '\n';
+              << " reconciliation cases=" << reconciliation_cases
+              << " parser passed=" << parser << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }

@@ -35,9 +35,12 @@ fixtures per platform at 73f39571; all 17 workflows accepted. ER3.2a/b
 published at d55ac0db, loaded JALR,
 fixed-stride pointer family and guarded table evidence comparisons.
 ER3.2a/b REFERENCE 48119024303 passed 8/8 and 48 discovery fixtures
-per platform at d55ac0db. ER3.3a/b/c queued ET_REL fingerprint/alias,
+per platform at d55ac0db; all 17 workflows accepted. ER3.3a/b/c
+published at 9a80cc51: ET_REL fingerprint/alias,
 bounded ET_EXEC linked shape and fixed-anchor incoming call context
-comparisons; no retail run claimed.
+comparisons; hosted validation pending. ER3.4a queued bounded local
+aggregate-only reconciliation of exported production entry inventory
+against the pinned reference audit. No retail run claimed.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

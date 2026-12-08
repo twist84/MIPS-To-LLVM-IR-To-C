@@ -576,3 +576,53 @@ and explicit-seed CFGs. This is a directed test-side model of the pinned
 reference's incoming context rule, not a full CLI run or production
 matching integration. 84 discovery fixtures planned; no production,
 pin or retail input changes. Candidate compilation/execution pending.
+
+## ER3.2 — Integrated acceptance
+
+At d55ac0db all 17 workflow conclusions passed, including actual
+baseline build and three fast CTest shards, integration and both platform
+REFERENCE jobs (48 discovery fixtures each). Placeholder shard skipped.
+
+## ER3.4a — Local aggregate-only discovery reconciliation
+
+Add a bounded optional mode to the existing reference discovery test
+executable: `--reconcile ELF entries.txt`. The entry inventory is a
+local ASCII one-address-per-line export from the existing production
+`ee_discovery_audit` JSON; do not pass a cache from a different image.
+The production audit validates the cache fingerprint against the ELF.
+The subsequent text export is not independently cryptographically bound
+to that ELF; keep the inputs together, do not edit or substitute either.
+The consumer does not reconstruct production discovery or import entries.
+It runs the pinned mixed-WAX reference audit and partitions the union
+by exact address and reference disposition, with production-only mapped
+and unmapped counts. Neither an unmatched entry nor a withheld record
+is a deletion instruction. No owner or code/data verdict is inferred.
+
+Use a locally built production audit executable and the matching original
+ELF plus existing discovery cache. Example PowerShell, with paths set to
+local files outside public repositories and CI artifacts:
+
+```powershell
+$productionAudit = 'C:\\path\\to\\ee_discovery_audit.exe'
+$consumer = 'C:\\path\\to\\ee_reference_discovery_test.exe'
+$elf = 'C:\\private\\game.elf'
+$cache = 'C:\\private\\ee_discovery_cache.bin'
+$entries = 'C:\\private\\entries.txt'
+$lines = & $productionAudit $elf $cache
+if ($LASTEXITCODE -ne 0) { throw 'Production audit failed' }
+$report = ($lines -join "\n") | ConvertFrom-Json
+if ($report.source -cne 'EEIDXC02') { throw 'Unexpected audit source' }
+$addresses = @($report.entry_sources.PSObject.Properties.Name)
+[System.IO.File]::WriteAllLines($entries, [string[]]$addresses, [System.Text.Encoding]::ASCII)
+& $consumer --reconcile $elf $entries
+if ($LASTEXITCODE -ne 0) { throw 'Reconciliation failed' }
+```
+
+Repeat for each original build with its own validated cache. Only
+aggregate counts are emitted; no addresses or private paths are emitted.
+Eight synthetic reconciliation cases (two regions and four explicit
+fixture inventory policies), separate disposition accounting controls
+and strict address-parser checks are included in the existing CTest.
+92 planned discovery fixtures plus parser checks. No private execution,
+new production dependency, pin change or automatic discovery adoption.
+Candidate compilation and execution pending.
