@@ -462,4 +462,48 @@ namespace launcher::app_detail
                          width - 158, 25, 16, ink);
         }
     }
+
+    void c_launcher::complete_direct_request(unsigned long code)
+    {
+        std::ifstream input(m_direct_path, std::ios::binary);
+        const auto result = code == 0 ? launcher::parse_direct_transport(input) : std::nullopt;
+        if (result && m_direct_pending == 1)
+        {
+            m_direct_args[static_cast<std::size_t>(m_direct_tool)] = *result;
+            m_direct_scroll = 0;
+            m_direct_preview.clear();
+            m_status = "Direct defaults loaded.";
+        }
+        else if (result && m_direct_pending == 3)
+        {
+            if (const auto options = launcher::parse_direct_options(*result))
+            {
+                m_direct_options[static_cast<std::size_t>(m_direct_tool)] = *options;
+                m_status = "Structured Direct options loaded.";
+            }
+            else
+            {
+                m_status = "Invalid Direct option metadata; use Literal argv.";
+                m_direct_structured = false;
+            }
+        }
+        else if (result && m_direct_pending == 2 && result->size() == 1)
+        {
+            m_direct_preview = result->front();
+            m_direct_preview_key = direct_key();
+            m_direct_preview_offset = 0;
+            m_status = "Direct invocation ready to copy.";
+        }
+        else
+        {
+            open_log(m_direct_path);
+            m_tab = 4;
+            m_status = "Direct request refused; see Output.";
+            if (m_direct_pending == 3)
+            {
+                m_direct_structured = false;
+            }
+        }
+        m_direct_pending = 0;
+    }
 }

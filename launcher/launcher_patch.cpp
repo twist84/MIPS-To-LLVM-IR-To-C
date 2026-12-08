@@ -274,4 +274,39 @@ namespace launcher::app_detail
             draw_text("No patch selected.", 20, details_y, 16, muted);
         }
     }
+
+    void c_launcher::complete_catalogue_refresh(unsigned long code)
+    {
+        std::ifstream input(m_catalogue_path);
+        const auto result = code == 0 ? launcher::parse_catalogue(input) : std::nullopt;
+        m_catalogue = result.value_or(launcher::s_catalogue{});
+        m_selected = -1;
+        m_status = result ? "Patch catalogue ready." : "Catalogue refused; see log.";
+        if (result)
+        {
+            if (!m_saved_groups.empty())
+            {
+                if (verified_selection())
+                {
+                    for (const auto& group : m_catalogue.groups)
+                    {
+                        if (is_selected(group.name) && !group.aspect.empty())
+                        {
+                            m_aspect = group.aspect;
+                        }
+                    }
+                }
+                else
+                {
+                    m_status = "Saved selection changed; reselect patches or choose Unpatched.";
+                }
+            }
+        }
+        if (!result)
+        {
+            open_log(m_catalogue_path);
+            m_tab = 4;
+        }
+        m_refreshing = false;
+    }
 }

@@ -56,6 +56,11 @@ namespace launcher::app_detail
     private:
         void trace(const std::string& message) const;
 
+        void complete_settings_import(unsigned long code);
+        void complete_direct_request(unsigned long code);
+        void complete_catalogue_refresh(unsigned long code);
+        void complete_session(unsigned long code);
+
         static bool supported(const launcher::s_patch_group& group);
 
         bool is_selected(std::string_view name) const;

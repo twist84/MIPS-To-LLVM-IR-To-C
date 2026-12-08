@@ -147,4 +147,27 @@ namespace launcher::app_detail
             m_status = "Importing existing Python settings...";
         }
     }
+
+    void c_launcher::complete_settings_import(unsigned long code)
+    {
+        m_importing = false;
+        std::ifstream input(m_import_path);
+        const auto imported = code == 0 ? launcher::read_settings(input) : std::nullopt;
+        if (imported)
+        {
+            apply_settings(*imported);
+            m_status = save_settings() ? "Imported supported Python launcher settings." :
+                "Imported settings, but could not save them.";
+            if (!m_saved_groups.empty())
+            {
+                refresh();
+            }
+        }
+        else
+        {
+            open_log(m_import_path);
+            m_tab = 4;
+            m_status = "Settings import refused; see output.";
+        }
+    }
 }

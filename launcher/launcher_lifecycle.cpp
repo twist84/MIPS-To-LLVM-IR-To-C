@@ -54,113 +54,19 @@ namespace launcher::app_detail
             trace("Child process exited: " + std::to_string(*code));
             if (m_importing)
             {
-                m_importing = false;
-                std::ifstream input(m_import_path);
-                const auto imported = *code == 0 ? launcher::read_settings(input) : std::nullopt;
-                if (imported)
-                {
-                    apply_settings(*imported);
-                    m_status = save_settings() ? "Imported supported Python launcher settings." :
-                        "Imported settings, but could not save them.";
-                    if (!m_saved_groups.empty())
-                    {
-                        refresh();
-                    }
-                }
-                else
-                {
-                    open_log(m_import_path);
-                    m_tab = 4;
-                    m_status = "Settings import refused; see output.";
-                }
+                complete_settings_import(*code);
             }
             else if (m_direct_pending != 0)
             {
-                std::ifstream input(m_direct_path, std::ios::binary);
-                const auto result = *code == 0 ? launcher::parse_direct_transport(input) : std::nullopt;
-                if (result && m_direct_pending == 1)
-                {
-                    m_direct_args[static_cast<std::size_t>(m_direct_tool)] = *result;
-                    m_direct_scroll = 0;
-                    m_direct_preview.clear();
-                    m_status = "Direct defaults loaded.";
-                }
-                else if (result && m_direct_pending == 3)
-                {
-                    if (const auto options = launcher::parse_direct_options(*result))
-                    {
-                        m_direct_options[static_cast<std::size_t>(m_direct_tool)] = *options;
-                        m_status = "Structured Direct options loaded.";
-                    }
-                    else
-                    {
-                        m_status = "Invalid Direct option metadata; use Literal argv.";
-                        m_direct_structured = false;
-                    }
-                }
-                else if (result && m_direct_pending == 2 && result->size() == 1)
-                {
-                    m_direct_preview = result->front();
-                    m_direct_preview_key = direct_key();
-                    m_direct_preview_offset = 0;
-                    m_status = "Direct invocation ready to copy.";
-                }
-                else
-                {
-                    open_log(m_direct_path);
-                    m_tab = 4;
-                    m_status = "Direct request refused; see Output.";
-                    if (m_direct_pending == 3)
-                    {
-                        m_direct_structured = false;
-                    }
-                }
-                m_direct_pending = 0;
+                complete_direct_request(*code);
             }
             else if (m_refreshing)
             {
-                std::ifstream input(m_catalogue_path);
-                const auto result = *code == 0 ? launcher::parse_catalogue(input) : std::nullopt;
-                m_catalogue = result.value_or(launcher::s_catalogue{});
-                m_selected = -1;
-                m_status = result ? "Patch catalogue ready." : "Catalogue refused; see log.";
-                if (result)
-                {
-                    if (!m_saved_groups.empty())
-                    {
-                        if (verified_selection())
-                        {
-                            for (const auto& group : m_catalogue.groups)
-                            {
-                                if (is_selected(group.name) && !group.aspect.empty())
-                                {
-                                    m_aspect = group.aspect;
-                                }
-                            }
-                        }
-                        else
-                        {
-                            m_status = "Saved selection changed; reselect patches or choose Unpatched.";
-                        }
-                    }
-                }
-                if (!result)
-                {
-                    open_log(m_catalogue_path);
-                    m_tab = 4;
-                }
-                m_refreshing = false;
+                complete_catalogue_refresh(*code);
             }
             else
             {
-                m_running = false;
-                m_session_embedded = false;
-                m_session_graphical = false;
-                m_session_direct = false;
-                m_live.reset();
-                m_live_requested.clear();
-                m_viewport.reset();
-                m_status = "Session exited: " + std::to_string(*code);
+                complete_session(*code);
             }
         }
         if (m_running)
@@ -213,6 +119,18 @@ namespace launcher::app_detail
         }
         update_log();
         layout_viewport();
+    }
+
+    void c_launcher::complete_session(unsigned long code)
+    {
+        m_running = false;
+        m_session_embedded = false;
+        m_session_graphical = false;
+        m_session_direct = false;
+        m_live.reset();
+        m_live_requested.clear();
+        m_viewport.reset();
+        m_status = "Session exited: " + std::to_string(code);
     }
 
     void c_launcher::layout_viewport()
