@@ -44,8 +44,8 @@ namespace launcher::app_detail
                 hover_tip.reset();
                 m_tab = tab_ids[i];
                 m_focus = -1;
-                if (m_tab == e_launcher_tab::direct && idle && m_direct_structured &&
-                    m_direct_options[static_cast<std::size_t>(m_direct_tool)].empty())
+                if (m_tab == e_launcher_tab::direct && idle && m_direct.structured &&
+                    m_direct.options[static_cast<std::size_t>(m_direct.tool)].empty())
                 {
                     request_direct(e_direct_request::options);
                 }

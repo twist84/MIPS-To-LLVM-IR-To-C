@@ -63,7 +63,7 @@ namespace launcher::app_detail
             {
                 complete_settings_import(*code);
             }
-            else if (m_direct_pending != e_direct_request::none)
+            else if (m_direct.pending != e_direct_request::none)
             {
                 complete_direct_request(*code);
             }
@@ -107,9 +107,9 @@ namespace launcher::app_detail
                 m_status = "Fullscreen request is unavailable or pending.";
             }
         }
-        if (m_direct_help_requested)
+        if (m_direct.help_requested)
         {
-            m_direct_help_requested = false;
+            m_direct.help_requested = false;
             launch_direct(true);
         }
         if (m_launch_requested)
@@ -290,29 +290,29 @@ namespace launcher::app_detail
 
     void c_launcher::launch_direct(bool help)
     {
-        if (!help && m_direct_structured)
+        if (!help && m_direct.structured)
         {
-            const auto tool = static_cast<std::size_t>(m_direct_tool);
-            if (m_direct_options[tool].empty())
+            const auto tool = static_cast<std::size_t>(m_direct.tool);
+            if (m_direct.options[tool].empty())
             {
                 m_status = "Load Direct options before launching the structured form.";
                 return;
             }
-            if (const auto error = launcher::direct_form_error(m_direct_options[tool], m_direct_args[tool]);
+            if (const auto error = launcher::direct_form_error(m_direct.options[tool], m_direct.arguments[tool]);
                 !error.empty())
             {
                 m_status = error;
                 return;
             }
         }
-        const auto& values = m_direct_args[static_cast<std::size_t>(m_direct_tool)];
+        const auto& values = m_direct.arguments[static_cast<std::size_t>(m_direct.tool)];
         const bool graphical = !help && launcher::contains_name(values, "--gs-webgpu-window");
         if (direct_preparation_selected())
         {
             if (help)
             {
                 start_session({MIPS_NATIVE_CATALOGUE_CLI, "direct-preparation-help",
-                    direct_tools[m_direct_tool]}, {.direct = true});
+                    direct_tools[m_direct.tool]}, {.direct = true});
             }
             else
             {
@@ -501,7 +501,7 @@ namespace launcher::app_detail
                 {
                     const auto dest = native_folder(true) / "replay";
                     args = ps2_backend::direct_preparation_invocation(std::filesystem::current_path(),
-                        direct_tools[m_direct_tool], MIPS_NATIVE_REPLAY_CLI, MIPS_NATIVE_REPLAY_COMPILER,
+                        direct_tools[m_direct.tool], MIPS_NATIVE_REPLAY_CLI, MIPS_NATIVE_REPLAY_COMPILER,
                         dest, args);
                     trace("Native Direct evidence: " + native_path_utf8(dest));
                 }

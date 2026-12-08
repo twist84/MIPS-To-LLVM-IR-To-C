@@ -12,6 +12,7 @@
 #include "text_edit.h"
 #include "session_status.h"
 #include "direct_options.h"
+#include "direct_settings.h"
 
 #include <algorithm>
 #include <array>
@@ -83,6 +84,20 @@ namespace launcher::app_detail
     {
         std::string aspect;
         int deinterlace{};
+    };
+
+    struct s_direct_state
+    {
+        int tool{};
+        e_direct_request pending = e_direct_request::none;
+        int scroll{};
+        bool help_requested{};
+        bool structured = true;
+        int group{};
+        std::array<std::vector<launcher::s_direct_option>, 3> options;
+        launcher::t_direct_arguments arguments;
+        std::string preview, preview_key;
+        std::size_t preview_offset{};
     };
 
     class c_launcher
@@ -248,16 +263,7 @@ namespace launcher::app_detail
         bool m_session_graphical{};
         bool m_session_direct{};
         s_published_presentation m_published_presentation;
-        int m_direct_tool{};
-        e_direct_request m_direct_pending = e_direct_request::none;
-        int m_direct_scroll{};
-        bool m_direct_help_requested{};
-        bool m_direct_structured = true;
-        int m_direct_group{};
-        std::array<std::vector<launcher::s_direct_option>, 3> m_direct_options;
-        std::array<std::vector<std::string>, 3> m_direct_args;
-        std::string m_direct_preview, m_direct_preview_key;
-        std::size_t m_direct_preview_offset{};
+        s_direct_state m_direct;
         launcher::t_settings m_runtime_options = launcher::runtime_defaults();
         std::array<int, 2> m_runtime_scroll{};
         bool m_running{};

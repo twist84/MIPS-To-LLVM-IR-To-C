@@ -16,12 +16,12 @@ namespace launcher::app_detail
             }
         };
         m_runtime_options = launcher::restore_runtime_settings(settings);
-        m_direct_tool = launcher::bounded_setting(settings, "direct_tool", 0, 0, 2);
-        m_direct_structured = launcher::bounded_setting(settings, "direct_structured", 1, 0, 1) != 0;
-        m_direct_group = 0;
-        launcher::restore_direct_arguments(settings, m_direct_args);
-        m_direct_preview.clear();
-        m_direct_scroll = 0;
+        m_direct.tool = launcher::bounded_setting(settings, "direct_tool", 0, 0, 2);
+        m_direct.structured = launcher::bounded_setting(settings, "direct_structured", 1, 0, 1) != 0;
+        m_direct.group = 0;
+        launcher::restore_direct_arguments(settings, m_direct.arguments);
+        m_direct.preview.clear();
+        m_direct.scroll = 0;
         read("disc", m_disc);
         read("patch", m_patch);
         read("runner", m_runner);
@@ -104,9 +104,9 @@ namespace launcher::app_detail
         {
             launcher::save_window_settings(settings, *placement);
         }
-        settings.emplace("direct_tool", std::to_string(m_direct_tool));
-        settings.emplace("direct_structured", std::to_string(m_direct_structured));
-        if (!launcher::append_direct_arguments(settings, m_direct_args))
+        settings.emplace("direct_tool", std::to_string(m_direct.tool));
+        settings.emplace("direct_structured", std::to_string(m_direct.structured));
+        if (!launcher::append_direct_arguments(settings, m_direct.arguments))
         {
             return false;
         }
