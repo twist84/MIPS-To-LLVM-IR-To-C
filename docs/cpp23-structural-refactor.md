@@ -1739,3 +1739,24 @@ checkout, production cache algorithms, dependencies or test inventory.
 Adds two links to the existing SDK fixture; no extra CTest job. Actual
 integrated header coverage depends on the qualified R5900 pin. New
 fixture unexecuted; retain [BACKEND] [C23], no ref or gitlink moves.
+
+### C6.21 — Failed native header compilation and recovery
+
+C6.18-C6.20 remain queued through
+e730763e28c4c90405cc5d97ed107c66e4797d8c; published parent
+385278f0b122dce9b45e03bd6aef02310cafcfeb unchanged. Parent R5900
+48074284926 passed; BACKEND 48074285039 and C23 48074284950 active
+at last check. Extend the disposable native-link fixture to append a
+deterministically failing static_assert to the included VU0 header.
+This must reach the real compiler rather than reuse its old object.
+Require exit 1, exact diagnostic marker, no receipt on stdout and
+removal of the entire failed destination. Verify the previous receipt,
+library and all seven objects retain their hashes. Restore exact header
+bytes in finally; link against the same previous receipt and require
+seven authenticated reused objects, unchanged header/source/compiler
+identity and successful guest exports. Recheck prior artifact hashes.
+No synthetic compiler results, production changes, extra CTest jobs
+or gitlink updates. Adds one expected failed link and one warm link.
+Source review only; new regression unexecuted. On original pin uses
+synthetic private VU0 header, on qualified integration uses real header.
+Keep [BACKEND] [C23] at publication and [C6] for integrated acceptance.

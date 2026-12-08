@@ -149,6 +149,53 @@ def verify_native_header_cache(root, source, used, unused, args, previous, old, 
     print("native per-object VU header invalidation and unrelated reuse passed")
 
 
+def verify_native_header_failure(root, used, args, previous, old, code):
+    # A changed included header must not silently reuse the old object
+    # when its new preprocessed contents cannot compile.
+    receipt_path = previous / "native-link.json"
+    previous_hash = digest(receipt_path)
+    prior_files = {path: digest(path) for path in (
+        receipt_path, previous / old["library"],
+        *(previous / row["object"] for row in old["runtime_objects"].values()),
+    )}
+    raw = used.read_bytes()
+    failed = root / "native header compile failure"
+    used.write_bytes(raw + b'\nstatic_assert(false, "C6_NATIVE_CACHE_HEADER_REFUSAL");\n')
+    try:
+        result = subprocess.run([*args, str(failed), str(previous), previous_hash],
+                                capture_output=True, encoding="utf-8", errors="replace")
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert not result.stdout.strip()
+        assert "native link command" in result.stderr
+        assert "C6_NATIVE_CACHE_HEADER_REFUSAL" in result.stderr
+        assert not failed.exists()
+        assert all(digest(path) == value for path, value in prior_files.items())
+    finally:
+        used.write_bytes(raw)
+
+    # Restoring the exact input must make the original generation reusable
+    # without any cache reset or repair of the previously published files.
+    restored = root / "native header restored"
+    result = subprocess.run([*args, str(restored), str(previous), previous_hash],
+                            capture_output=True, encoding="utf-8", errors="replace")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    receipt = json.loads(result.stdout)
+    assert receipt == json.loads((restored / "native-link.json").read_text())
+    for field in ("compile_identity", "source_sha256", "header_sha256", "batch_sha256"):
+        assert receipt[field] == old[field]
+    assert receipt["reused_runtime_objects"] == len(old["runtime_objects"]) == 7
+    assert set(receipt["runtime_objects"]) == set(old["runtime_objects"])
+    for key, row in receipt["runtime_objects"].items():
+        prior = old["runtime_objects"][key]
+        assert row["reused"] and row["identity"] == prior["identity"]
+        assert row["sha256"] == prior["sha256"] == digest(restored / row["object"])
+    library = restored / receipt["library"]
+    assert digest(library) == receipt["library_sha256"]
+    subprocess.run([sys.executable, "-c", code, str(library)], check=True)
+    assert all(digest(path) == value for path, value in prior_files.items())
+    print("native header compile failure and restored cache reuse passed")
+
+
 def main():
     cli = Path(sys.argv[1]).resolve()
     # Keep the clang++ spelling: resolving the symlink to clang loses C++ mode.
@@ -236,6 +283,9 @@ assert not resolve(0x12345678)
         verify_native_header_cache(root, source, used_header, unused_header,
                                    changed_args, changed_link, changed_receipt,
                                    code.replace("(0x1000, 17)", "(0x1000, 31)"))
+        verify_native_header_failure(root, used_header, changed_args, changed_link,
+                                     changed_receipt,
+                                     code.replace("(0x1000, 17)", "(0x1000, 31)"))
         row = next(iter(receipt["runtime_objects"].values()))
         prior_object = dest / row["object"]
         prior_object.write_bytes(b"bad")
