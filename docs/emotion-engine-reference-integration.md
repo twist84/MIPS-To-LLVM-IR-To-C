@@ -686,3 +686,33 @@ duplicate/malformed/unknown labels and addresses, and empty inventory.
 92 discovery fixtures plus parser controls remain planned. No ownership,
 production, dependency pin or private-input changes. Compilation and
 execution of this candidate pending.
+
+## ER3.4b follow-up — Historical ledger adapter and reference evidence
+
+Run the local-only PowerShell 7 adapter (no production dependency):
+
+```powershell
+./tests_reference/reconcile_discovery.ps1 -Elf $elf -Cache $cache -ProductionAudit $productionAudit -Consumer $consumer -Ledger $ledger
+```
+
+Omit -Ledger when historical evidence is unavailable. The adapter runs the
+actual cache-validating production audit, checks the existing ledger SHA256
+against the ELF, validates static and historical labels independently,
+rejects duplicate normalized addresses and labels, and merges historical
+labels only onto existing inventory rows. Historical-only addresses are
+counted separately; they are not presumed production entries. It checks
+ELF/cache SHA256 before and after audit, uses a temporary provenance export,
+and deletes it after consumer execution. Inputs must remain immutable;
+these checks do not authenticate externally edited ledger contents. Do not
+publish private paths, JSON, TSV or original inputs. The script is local-only
+and its execution has not been validated in this candidate.
+
+The consumer independently reports 16 reference evidence categories by
+shared/reference-only disposition, counting presence per record rather
+than pointer, symbol or call-site multiplicity. These are non-exclusive
+observations, separate from production provenance, and do not infer code
+or data truth. Existing eight reconciliation fixtures assert actual ELF
+entry evidence, synthetic overlapping evidence, counts rather than hits,
+and inconsistent-accounting refusal. Still 92 planned discovery fixtures
+plus controls. No production, pin, or ownership change; no private run or
+candidate compilation/execution claimed.

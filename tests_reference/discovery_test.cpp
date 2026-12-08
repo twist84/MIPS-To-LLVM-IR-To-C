@@ -1281,9 +1281,17 @@ bool compare_reconciliation(std::uint32_t base, unsigned mode)
     reference::s_entry_audit_record withheld{};
     withheld.address = base + 0x30u;
     withheld.disposition = reference::e_entry_disposition::withhold_data_hint;
+    withheld.pointers = 4u;
+    withheld.mixed_pointers = 2u;
+    withheld.pointer_only = true;
+    withheld.path_bytes = 12u;
     reference::s_entry_audit_record conflict{};
     conflict.address = base + 0x1000u;
     conflict.disposition = reference::e_entry_disposition::conflicting_evidence;
+    conflict.calls = 2u;
+    conflict.symbols = 3u;
+    conflict.section_conflicts = 1u;
+    conflict.identifier_bytes = 8u;
     control.records = {withheld, conflict};
     control.withheld = 1u;
     control.conflicts = 1u;
@@ -1335,7 +1343,35 @@ bool compare_reconciliation(std::uint32_t base, unsigned mode)
     {
         return false;
     }
-    return dispositions && dispositions->shared[1] == count &&
+    const auto evidence = reconciliation::classify_reference_evidence(*audit, production, *summary);
+    const auto control_evidence = reconciliation::classify_reference_evidence(control, production, *dispositions);
+    const auto withheld_bucket = mode == 3u ? 1u : 4u;
+    const auto conflict_bucket = mode == 3u ? 2u : 5u;
+    std::array<std::size_t, reconciliation::reference_evidence_names.size()> expected_withheld{};
+    expected_withheld[6] = 1u;
+    expected_withheld[9] = 1u;
+    expected_withheld[10] = 1u;
+    expected_withheld[11] = 1u;
+    std::array<std::size_t, reconciliation::reference_evidence_names.size()> expected_conflict{};
+    expected_conflict[1] = 1u;
+    expected_conflict[2] = 1u;
+    expected_conflict[13] = 1u;
+    expected_conflict[15] = 1u;
+    if (!evidence || !control_evidence ||
+        evidence->evidence[0][0] != has_base ||
+        evidence->evidence[3][0] != 1u - has_base ||
+        control_evidence->evidence[withheld_bucket] != expected_withheld ||
+        control_evidence->evidence[conflict_bucket] != expected_conflict)
+    {
+        return false;
+    }
+    auto inconsistent = *dispositions;
+    ++inconsistent.reference_only[0];
+    if (reconciliation::classify_reference_evidence(control, production, inconsistent))
+    {
+        return false;
+    }
+    return dispositions->shared[1] == count &&
         dispositions->shared[2] == count &&
         dispositions->reference_only[1] == 1u - count &&
         dispositions->reference_only[2] == 1u - count;

@@ -42,7 +42,8 @@ comparisons; all 17 workflows accepted at 9a80cc51. ER3.4a published
 at 504e3928: bounded local aggregate reconciliation; REFERENCE and
 baseline validation pending. ER3.4b queued provenance classification
 with the existing cache fingerprint consistency check and strict
-label parser; no automatic historical ledger import or private run.
+label parser. Follow-up queues local SHA256-checked historical ledger
+adapter and independent reference evidence counters; no private run.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 

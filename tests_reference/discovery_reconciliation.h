@@ -402,6 +402,72 @@ inline bool check_provenance_parser()
     return parse_provenance("EEIDXC02\taf63dc4c8601ec8c\n", expected).has_value();
 }
 
+constexpr std::array<std::string_view, 16> reference_evidence_names{
+    "elf_entry", "symbol", "call", "frame", "leaf", "tail_stub",
+    "pointer", "array_slot", "family_member", "mixed_pointer",
+    "pointer_only", "path_hint", "text_hint", "identifier_hint",
+    "small_scalar_hint", "section_conflict"};
+
+struct s_reference_evidence_summary
+{
+    // Shared retained/withheld/conflicting, followed by reference-only
+    // retained/withheld/conflicting. Columns count records, not hits.
+    std::array<std::size_t, 6> unique{};
+    std::array<std::array<std::size_t, reference_evidence_names.size()>, 6> evidence{};
+};
+
+inline std::optional<s_reference_evidence_summary> classify_reference_evidence(
+    const reference::s_entry_audit& audit, const std::set<std::uint32_t>& production,
+    const s_summary& summary)
+{
+    if (audit.records.size() > max_entries || production.size() > max_entries)
+    {
+        return std::nullopt;
+    }
+    s_reference_evidence_summary result;
+    std::set<std::uint32_t> seen;
+    for (const auto& record : audit.records)
+    {
+        std::size_t bucket = 0u;
+        switch (record.disposition)
+        {
+        case reference::e_entry_disposition::retain_candidate: bucket = 0u; break;
+        case reference::e_entry_disposition::withhold_data_hint: bucket = 1u; break;
+        case reference::e_entry_disposition::conflicting_evidence: bucket = 2u; break;
+        default: return std::nullopt;
+        }
+        if (!seen.insert(record.address).second)
+        {
+            return std::nullopt;
+        }
+        if (!production.contains(record.address))
+        {
+            bucket += 3u;
+        }
+        ++result.unique[bucket];
+        const std::array<bool, reference_evidence_names.size()> observed{
+            record.elf_entries != 0u, record.symbols != 0u, record.calls != 0u,
+            record.frames != 0u, record.leaves != 0u, record.tail_stubs != 0u,
+            record.pointers != 0u, record.array_slots != 0u,
+            record.family_memberships != 0u, record.mixed_pointers != 0u,
+            record.pointer_only, record.path_bytes.has_value(),
+            record.text_bytes.has_value(), record.identifier_bytes.has_value(),
+            record.small_scalar_words.has_value(), record.section_conflicts != 0u};
+        for (std::size_t index = 0u; index < observed.size(); ++index)
+        {
+            result.evidence[bucket][index] += observed[index] ? 1u : 0u;
+        }
+    }
+    const std::array<std::size_t, 6> expected{summary.shared[0], summary.shared[1],
+        summary.shared[2], summary.reference_only[0], summary.reference_only[1],
+        summary.reference_only[2]};
+    if (result.unique != expected)
+    {
+        return std::nullopt;
+    }
+    return result;
+}
+
 inline int run(const char* elf_path, const char* entry_path, bool with_provenance = false)
 {
     const auto bytes = read_bytes(elf_path, max_input);
@@ -451,6 +517,12 @@ inline int run(const char* elf_path, const char* entry_path, bool with_provenanc
         std::cerr << "Reconciliation accounting or mapping budget failed\n";
         return 1;
     }
+    const auto reference_evidence = classify_reference_evidence(*audit, *entries, *summary);
+    if (!reference_evidence)
+    {
+        std::cerr << "Reference evidence accounting failed\n";
+        return 1;
+    }
     std::optional<s_provenance_summary> classified;
     if (provenance)
     {
@@ -472,6 +544,19 @@ inline int run(const char* elf_path, const char* entry_path, bool with_provenanc
               << " reference_only_conflicting=" << summary->reference_only[2]
               << " production_only_mapped=" << summary->production_only_mapped
               << " production_only_unmapped=" << summary->production_only_unmapped << '\n';
+    constexpr std::array<std::string_view, 6> reference_buckets{
+        "shared_retained", "shared_withheld", "shared_conflicting",
+        "reference_only_retained", "reference_only_withheld", "reference_only_conflicting"};
+    for (std::size_t bucket = 0u; bucket < reference_buckets.size(); ++bucket)
+    {
+        for (std::size_t index = 0u; index < reference_evidence_names.size(); ++index)
+        {
+            std::cout << (index == 0u ? "" : " ") << reference_buckets[bucket]
+                      << "_reference_" << reference_evidence_names[index]
+                      << '=' << reference_evidence->evidence[bucket][index];
+        }
+        std::cout << '\n';
+    }
     if (classified)
     {
         constexpr std::array<std::string_view, 5> buckets{
