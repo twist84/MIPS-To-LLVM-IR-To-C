@@ -179,3 +179,14 @@ Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.
 No squash merge without explicit authorisation.
+
+## C5 initial audit
+
+C5.1 separates the fixed generated C23 runtime prelude from the LLVM-to-C
+module emitter. CMake lists the new source and the existing differential
+fixture checks its exact pre-refactor length and byte fingerprint. C23
+workflow directly compiles the common lifter; keep that path in scope
+for later lifter decomposition. C4 hosted acceptance is still pending;
+C5.1 requires fresh C23 validation after publication. Next isolate call,
+intrinsic, memory/GEP and vector/scalar lowering responsibilities; keep
+SSA and memory layouts distinct. See the structural roadmap.

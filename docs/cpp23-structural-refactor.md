@@ -766,3 +766,34 @@ LLVM-to-C structural cleanup. Audit CI source assumptions and build
 manifests for every subsequent source move. Retain existing guest/ABI,
 protocol and provenance guarantees. Interactive Windows visual and
 retail/performance qualification are not established by hosted tests.
+
+## C5 — Source audit and initial decomposition
+
+At the C4 candidate checkpoint the common IR lifter contains 977 source
+lines, including instruction classification, simple and control-flow
+lowering, textual runtime helpers, region dispatch and table generation.
+The LLVM-to-C emitter contains 1848 source lines; emit_instruction spans
+about 759 lines and combines control flow, vector/aggregate lowering,
+calls/intrinsics, memory/GEP and scalar operations. Global memory layouts
+and SSA aggregate representations are intentionally distinct.
+
+C5.1 isolates the fixed C23 target ABI and arithmetic prelude into a
+source-private emitter with no LLVM headers. The original stream insertion
+sequence is unchanged; the existing differential fixture now additionally
+checks the fixed prelude length and pre-refactor byte fingerprint. The
+converter CMake target explicitly lists the new source. Audited C23,
+R5900/R3000A, integration and native backend/launcher workflow definitions,
+converter/backend CMake manifests, and the converter and IOP fixtures:
+the C23 workflow directly compiles common/src/ir_lifter.cpp for its IOP
+fixture, but does not directly compile c_backend.cpp. The common lifter
+and submodule pins are unchanged in this batch.
+
+Next independently scoped work: separate call/intrinsic emission and
+memory/GEP from instruction dispatch, then scalar/vector lowering; review
+private type/global emission boundaries without conflating SSA and memory
+layouts; split common lifter helper templates and dispatch/table emission
+only after auditing the direct IOP build and pinned submodule manifests.
+Retain existing C23 differential, refusal, IOP registration and runtime
+bundle tests; use baseline CPU and BACKEND gates where shared lifter
+changes require them. C5.1 requires fresh C23 hosted validation; no
+acceptance or performance improvement claimed.

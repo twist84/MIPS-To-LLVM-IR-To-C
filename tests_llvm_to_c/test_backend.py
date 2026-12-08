@@ -314,6 +314,13 @@ with tempfile.TemporaryDirectory() as directory:
     driver.write_text(DRIVER, encoding="utf-8")
     run(CONVERTER, str(ir), str(source))
     first = source.read_bytes()
+    # Fixed prelude fingerprint from the pre-decomposition emitter.
+    # Generated files are written in binary mode on both platforms.
+    prelude = first[:5699]
+    fingerprint = 0xcbf29ce484222325
+    for byte in prelude:
+        fingerprint = ((fingerprint ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    assert len(prelude) == 5699 and fingerprint == 0x04ca00a08076e1f7
     assert b"bool llvm_to_c_v" in first and b"_Bool" not in first
     assert b"static_assert(" in first and b"alignas(" in first
     run(CONVERTER, str(ir), str(source))
