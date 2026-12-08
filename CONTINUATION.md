@@ -46,7 +46,8 @@ C1.10a separates Direct diagnostic output publication into direct_outputs.cpp.
 C1.10b separates the immutable Direct option catalogue.
 C1.11a separates historical IR backup inventory and staging.
 C1.11b separates matched module and generation inventory verification.
-Validate C1.9k–l before advancing C1.10a–b/C1.11a–b; next split incremental proof storage.
+C1.11c separates incremental proof storage and batch verification.
+Validate C1.9k–l before advancing C1.10a–b/C1.11a–c; next review Direct planning and file-guard responsibilities.
 Preserve public APIs,
 guest semantics, authentication, lock order, cache formats and dependencies.
 Keep both submodule pins unchanged until separately scoped.

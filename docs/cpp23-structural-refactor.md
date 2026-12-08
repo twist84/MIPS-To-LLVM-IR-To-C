@@ -293,3 +293,13 @@ inventory_matched.cpp. Reuse the existing private filesystem authentication
 functions and public digest functions. Preserve content-addressed paths,
 SHA-256 identity, ownership/size checks, all receipt rechecks and public
 signatures. No change in verification authority or schema. BACKEND required.
+
+## C1.11c — Separate incremental inventory proof storage
+
+Move the complete c_incremental_inventory implementation, its private
+state, DPAPI proof persistence and bounded parallel verification into
+inventory_incremental.cpp. Retain the original individual file guard and
+NTFS journal observation in inventory.cpp. Share filesystem checks via the
+private inventory detail interface. No proof identity, checkpoint policy,
+worker count, exception behaviour, trust or publication change. BACKEND
+validation required on Windows and Linux.
