@@ -1,3 +1,4 @@
+#include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/object_audit.h"
 #include "ps2_backend/binary_accounting.h"
@@ -26,8 +27,7 @@ namespace ps2_backend
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.u8string();
-            return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+            return backend_detail::native_path_utf8(path);
         }
 
         bool portable_name(std::string_view name, std::string_view suffix)
