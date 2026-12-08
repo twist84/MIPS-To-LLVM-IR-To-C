@@ -33,6 +33,21 @@ namespace ps2_backend::native_activation_detail
     }
 
 
+    // Borrow the session's original generation inputs; never own or normalize
+    // paths here. The original and canonical ELF paths remain explicit at
+    // each call site. This aggregate conveys no authentication or lock proof.
+    struct s_session_generation
+    {
+        const std::filesystem::path& metadata;
+        const std::filesystem::path& recompiler;
+        const std::filesystem::path& source;
+        const std::filesystem::path& tools;
+        const std::filesystem::path& compiler;
+        const std::filesystem::path& emitter;
+        const std::filesystem::path& cache;
+        unsigned profile;
+    };
+
     // Caller holds the shared IR lock and native active pointer lock.
     t_json select_native_generation_locked(const std::filesystem::path& elf,
         const std::filesystem::path& metadata, const std::filesystem::path& recompiler,

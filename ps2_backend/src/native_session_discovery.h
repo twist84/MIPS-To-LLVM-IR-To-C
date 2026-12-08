@@ -7,6 +7,7 @@
 namespace ps2_backend::native_session_discovery
 {
     using native_activation_detail::s_replacement_prefix;
+    using native_activation_detail::s_session_generation;
     using native_patch_detail::s_code_patch;
 
     struct s_cache_miss_request
@@ -85,11 +86,8 @@ namespace ps2_backend::native_session_discovery
         const s_elf_mapping& original_mapping);
 
     s_aot_miss_response stage_session_aot_miss(
-        const std::filesystem::path& executable_elf, const std::filesystem::path& metadata,
-        const std::filesystem::path& recompiler, const std::filesystem::path& source,
-        const std::filesystem::path& tools, const std::filesystem::path& compiler,
-        const std::filesystem::path& emitter, const std::filesystem::path& cache,
-        const std::filesystem::path& dest, unsigned profile, unsigned workers,
+        const std::filesystem::path& executable_elf, const s_session_generation& generation,
+        const std::filesystem::path& dest, unsigned workers,
         const std::string& elf_hash, unsigned sequence, const s_cache_miss_request& miss_request,
         unsigned table_limit, unsigned miss_budget, unsigned expanded_functions, bool stream_output,
         std::optional<c_sibling_tables>& sibling_tables, std::vector<s_replacement_prefix>& chain);

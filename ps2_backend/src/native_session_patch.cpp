@@ -49,11 +49,8 @@ namespace ps2_backend::native_session_patch
     }
 
     s_session_patch_stage prepare_session_patch_locked(const std::filesystem::path& elf,
-        const std::filesystem::path& executable_elf, const std::filesystem::path& metadata,
-        const std::filesystem::path& recompiler, const std::filesystem::path& source,
-        const std::filesystem::path& tools, const std::filesystem::path& compiler,
-        const std::filesystem::path& emitter, const std::filesystem::path& cache,
-        const std::filesystem::path& dest, unsigned profile, unsigned workers,
+        const std::filesystem::path& executable_elf, const s_session_generation& generation,
+        const std::filesystem::path& dest, unsigned workers,
         std::string_view runner_sha256, bool sparse_patch, bool overlay_patch, bool full_stage,
         bool stream_output, const std::optional<s_orc_bridge>& orc_bridge,
         const std::optional<s_native_replay_plan>& replay_plan,
@@ -62,6 +59,7 @@ namespace ps2_backend::native_session_patch
         const std::optional<s_code_patch>& code, const t_json& patch, const t_json& ram_patch,
         const t_json& selection, const t_json& session_inputs, s_process_request& request)
     {
+        const auto& [metadata, recompiler, source, tools, compiler, emitter, cache, profile] = generation;
         s_session_patch_stage stage;
         auto& [patch_plan, projected_link, stage_inputs, stage_cache, stage_cache_hit, raw_cache, ram_plan] = stage;
         patch_plan = dest / (code ? "code-vsync.txt" : "data-vsync.txt");

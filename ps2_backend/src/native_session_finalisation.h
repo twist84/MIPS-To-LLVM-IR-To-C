@@ -9,15 +9,12 @@
 namespace ps2_backend::native_session_finalisation
 {
     using native_activation_detail::s_replacement_prefix;
+    using native_activation_detail::s_session_generation;
     using native_session_patch::s_session_patch_stage;
 
     // Caller retains both generation locks through finalisation.
     t_json finalise_session_caches_locked(const std::filesystem::path& elf,
-        const std::filesystem::path& metadata, const std::filesystem::path& recompiler,
-        const std::filesystem::path& source, const std::filesystem::path& tools,
-        const std::filesystem::path& compiler, const std::filesystem::path& emitter,
-        const std::filesystem::path& cache, const std::filesystem::path& dest,
-        unsigned profile, const t_json& session_inputs, const t_json& selection,
+        const s_session_generation& generation, const std::filesystem::path& dest, const t_json& session_inputs, const t_json& selection,
         bool ordinary_discovery, bool stage_validation, bool successful_stop,
         const s_session_patch_stage& patch_stage,
         bool stream_output);
@@ -33,11 +30,7 @@ namespace ps2_backend::native_session_finalisation
     t_json publish_session_append_locked(bool persist_discovery,
         const std::vector<s_replacement_prefix>& chain, const s_process_result& result,
         const t_json& stopped, const s_process_request& request,
-        const std::filesystem::path& executable_elf, const std::filesystem::path& metadata,
-        const std::filesystem::path& recompiler, const std::filesystem::path& source,
-        const std::filesystem::path& tools, const std::filesystem::path& compiler,
-        const std::filesystem::path& emitter, const std::filesystem::path& cache,
-        unsigned profile, const t_json& selection,
+        const std::filesystem::path& executable_elf, const s_session_generation& generation, const t_json& selection,
         const std::optional<s_native_replay_request>& replay,
         const std::optional<s_direct_preparation_request>& direct);
 }

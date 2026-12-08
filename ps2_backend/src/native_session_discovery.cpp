@@ -342,15 +342,13 @@ namespace ps2_backend::native_session_discovery
 
     // Both generation locks are held by the session supervisor.
     s_aot_miss_response stage_session_aot_miss(
-        const std::filesystem::path& executable_elf, const std::filesystem::path& metadata,
-        const std::filesystem::path& recompiler, const std::filesystem::path& source,
-        const std::filesystem::path& tools, const std::filesystem::path& compiler,
-        const std::filesystem::path& emitter, const std::filesystem::path& cache,
-        const std::filesystem::path& dest, unsigned profile, unsigned workers,
+        const std::filesystem::path& executable_elf, const s_session_generation& generation,
+        const std::filesystem::path& dest, unsigned workers,
         const std::string& elf_hash, unsigned sequence, const s_cache_miss_request& miss_request,
         unsigned table_limit, unsigned miss_budget, unsigned expanded_functions, bool stream_output,
         std::optional<c_sibling_tables>& sibling_tables, std::vector<s_replacement_prefix>& chain)
     {
+        const auto& [metadata, recompiler, source, tools, compiler, emitter, cache, profile] = generation;
         const auto& address = miss_request.address;
         const auto pc = miss_request.pc;
         const auto stage = dest / ("miss-" + std::to_string(sequence));
