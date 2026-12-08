@@ -578,3 +578,43 @@ acceptance claimed yet. Require R5900, C23, BACKEND and GPU validation
 against the eventual new gitlink. Parent changes are queued while its
 current C23/BACKEND runs remain active. Next C6.4: audit register/SSA
 tracking dependencies before relocating complete member definitions.
+
+### C6.4 — Register and SSA tracking
+
+Backend correction: R5900 PR #16 passed standalone CI 48055668042 and
+was squash merged to `4d75137e0633e69eb34da29b0bf936675f7c1bc2`.
+Its tree `0732a6be4d819fe9123610cfb390c59a22cfb390` exactly equals
+the parent pin f1766b9ce3851f1471fb4dfb36668c4c5d3600aa; the original
+backend branch is retained. PR #15 now targets main. Historical
+pre-rebase hashes above are superseded by:
+533f5dd8 -> 20470c0304b964574700586a3358c5b6e18c56f5;
+6afe9ea2 -> 1165f466450925f8d280b2f9bd46ac3203162c6d;
+1050efb9 -> c44788af1e7c5f07f79542625ba224121fc9f8d8;
+0904cbab -> a9fc8fc6abffb289f044df8e12eea987be51835d.
+Every replayed tree is identical. Rebased standalone run 48056368710
+passed. C6.3 standalone run 48054633541 also passed.
+
+R5900 C6.4 candidate published:
+`4c95ae501a1fa0891a411e079b740aca7fbff0fc`,
+tree `7380d0141404dcddda2e62b60c70092ccd9079bb`.
+Move 30 complete member definitions and three TU-private helpers
+into src/llvm/module_builder_registers.cpp. Preserve all original
+register/SSA and COP1 cache logic, zero suppression, dirty upper
+half publication, known bits, V0 trace and temporary allocation.
+Retain block_label with CFG orchestration. Remote source comparison
+exact except removal of now-unused charconv include from original TU.
+Original builder 6,693 -> 6,335 lines. CMake and direct compiler list
+updated, no header or call site changes. New CI required.
+
+Parent trace-helper fixture retains O0-O3 repeat and LLVM verification
+and now optionally compares full IR to a distinct baseline fixture:
+`python tests_r5900/smoke/test_trace_helper_optimizer.py <candidate_mmi_fixture> <baseline_mmi_fixture>`.
+Both executables must use identical fixture sources, options and host ABI.
+Existing MMI/half-register, scalar facts, COP1 and alignment runtime
+fixtures remain required. Cross-revision evidence not yet executed.
+Parent published 67274ecb validation: BACKEND 15/15, C23 63/63,
+R5900 5 successful (one skipped), R3000A 2/2, integration 2/2.
+No parent gitlink change; cumulative BACKEND 375/375 before next batch.
+Next C6.5 MMI lowering; audit its file-local formatting helper before
+moving definitions. Keep independent standalone and integrated
+acceptance distinct.
