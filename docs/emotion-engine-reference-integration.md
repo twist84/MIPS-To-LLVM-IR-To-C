@@ -87,7 +87,7 @@ cmake -S ..\EmotionEngine-Reference -B build-reference-install -G Ninja -DCMAKE_
 cmake --install build-reference-install --prefix "%CD%\build-reference-prefix"
 cmake -S . -B build-reference-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON "-DCMAKE_PREFIX_PATH=%CD%\build-reference-prefix"
 cmake --build build-reference-consumer --parallel 2
-ctest --test-dir build-reference-consumer --verbose --output-on-failure --no-tests=error -R "^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter|elf_inventory)$"
+ctest --test-dir build-reference-consumer --verbose --output-on-failure --no-tests=error -R "^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter|elf_inventory|sony_module)$"
 ```
 
 Require the first command to match revision.txt; do not silently switch a
@@ -376,3 +376,19 @@ linked empty symbol/string tables, covering both file types and section
 stride variants; require unchanged load mapping and empty symbol lookup.
 Retain all eight ordinary relocation guard cases. No production or pin
 changes; candidate has not yet been compiled or executed.
+
+## ER2.4a — Sony module metadata and common IRX relocation comparison
+
+Add a seventh consumer using the actual IOP IRX loader and CPU RAM
+implementation, without EE core or LLVM. Thirty synthetic IRX cases
+cross both IOP module versions, three aligned load bases and five
+signed-low boundaries. Compare reference metadata/REL records, then
+actual loaded words for NONE, 32, 26 and adjacent HI16/LO16 using
+independent arithmetic with explicitly supplied load-base terms.
+Check module metadata and BSS. Two ERX variants are metadata and
+record inspection only, not an EE module loader. This is a common
+arithmetic subset, not general ordinary-ELF/Sony equivalence or
+complete relocation-format support. Source review only; hosted
+compilation, link closure and execution pending. No production or pin
+changes. At preceding 4473a122 all 17 workflow conclusions passed,
+including actual baseline build and three fast CTest shards.

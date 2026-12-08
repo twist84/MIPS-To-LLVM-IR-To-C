@@ -110,3 +110,25 @@ else()
     target_compile_options(ee_reference_elf_inventory PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 add_test(NAME ee_reference_elf_inventory COMMAND ee_reference_elf_inventory)
+
+# Real IOP loader and CPU/RAM implementation; no EE core or LLVM.
+set(reference_iop_root "${r5900_decoder_root}/src/iop")
+add_executable(ee_reference_sony_module_test sony_module_test.cpp
+    "${reference_iop_root}/irx_loader.cpp"
+    "${reference_iop_root}/iop_cpu.cpp"
+    "${reference_iop_root}/iop_hw.cpp"
+    "${reference_iop_root}/iop_aot.cpp"
+    "${reference_iop_root}/iop_memory_card.cpp"
+    "${reference_iop_root}/iop_spu2.cpp")
+target_include_directories(ee_reference_sony_module_test PRIVATE "${reference_iop_root}")
+target_link_libraries(ee_reference_sony_module_test PRIVATE ee_reference::ee_reference ${CMAKE_DL_LIBS})
+target_compile_features(ee_reference_sony_module_test PRIVATE cxx_std_23)
+set_target_properties(ee_reference_sony_module_test PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    # Match the production IOP library's MSVC warning and CRT policy.
+    target_compile_options(ee_reference_sony_module_test PRIVATE /W3 /WX /permissive-)
+    target_compile_definitions(ee_reference_sony_module_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(ee_reference_sony_module_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME ee_reference_sony_module COMMAND ee_reference_sony_module_test)
