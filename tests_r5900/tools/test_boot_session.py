@@ -567,9 +567,23 @@ def test_guest_rpc_snapshots_in_cached_probe():
               "ee_game_runner_main.cpp").read_text(encoding="utf-8")
     assert "if (report_path != nullptr &&\n            dispatched >= next_iop_guest_rpc_snapshot)" in runner
     assert "if (trace && report_path != nullptr &&\n            dispatched >= next_iop_guest_rpc_snapshot)" not in runner
-    assert "IOP guest RPC pending registers:" in runner
-    assert "IOP guest RPC pending stack:" in runner
-    assert "index < 129u" in runner
+    # The parent may still pin the pre-extraction runner. Check the
+    # implementation in its owning translation unit, not concatenated text.
+    diagnostics_path = ROOT / "r5900" / "src" / "tools" / "ee_runner_iop_diagnostics.cpp"
+    if diagnostics_path.is_file():
+        diagnostics = diagnostics_path.read_text(encoding="utf-8")
+        assert "void dump_pending_iop_guest_rpc(" not in runner
+        assert "void dump_iop_rpc_wait_threads(" not in runner
+        assert "dump_pending_iop_guest_rpc(" in runner
+        assert "dump_iop_rpc_wait_threads(" in runner
+    else:
+        diagnostics = runner
+    assert "void dump_pending_iop_guest_rpc(" in diagnostics
+    assert "void dump_iop_rpc_wait_threads(" in diagnostics
+    assert "IOP guest RPC pending registers:" in diagnostics
+    assert "IOP guest RPC pending stack:" in diagnostics
+    assert "index < 129u" in diagnostics
+    assert "sampled_opcode_windows < 2u" in diagnostics
 
 
 def test_replay_provenance():

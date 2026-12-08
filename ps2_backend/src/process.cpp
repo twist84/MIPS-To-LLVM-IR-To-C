@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/process.h"
 #include "ps2_backend/file_lock.h"
 #include "ps2_backend/inventory.h"
@@ -32,13 +33,7 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         bool runtime_key(std::string_view key)
         {

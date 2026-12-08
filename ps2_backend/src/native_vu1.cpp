@@ -1,3 +1,7 @@
+#include "backend_digest_detail.h"
+#include "backend_filesystem_detail.h"
+#include "backend_path_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/native_vu1.h"
 #include "ps2_backend/vu1_capture.h"
 #include "ps2_backend/inventory.h"
@@ -14,38 +18,26 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.u8string();
-            return std::string(value.begin(), value.end());
+            return backend_detail::native_path_utf8(path);
         }
 
         bool absent(const std::filesystem::path& path)
         {
-            return !std::filesystem::exists(path) &&
-                !std::filesystem::is_symlink(std::filesystem::symlink_status(path));
+            return !backend_detail::path_exists_or_symlink(path);
         }
 
         bool inside(const std::filesystem::path& parent, const std::filesystem::path& child)
         {
-            const auto relative = child.lexically_relative(parent);
-            return !relative.empty() && *relative.begin() != "..";
+            return backend_detail::lexical_path_contains(parent, child);
         }
 
         std::string hash_bytes(std::string_view bytes)
         {
-            c_sha256 hash;
-            hash.update(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()));
-            return hash.finish();
+            return backend_detail::sha256_text(bytes);
         }
 
         std::string read_bytes(const std::filesystem::path& path, std::uint64_t maximum)

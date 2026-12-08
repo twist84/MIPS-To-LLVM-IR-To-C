@@ -1,3 +1,6 @@
+#include "backend_input_detail.h"
+#include "backend_text_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/ee_instruction_trace.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/projection.h"
@@ -17,43 +20,17 @@ namespace ps2_backend
     namespace
     {
         constexpr std::size_t max_records = 1000000;
-        constexpr std::string_view whitespace = " \t\r\n\v\f";
 
-        void require(bool condition, const char* message)
+        using ps2_backend::backend_detail::require;
+
+        backend_detail::s_authenticated_input read_input(const std::filesystem::path& path)
         {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
-
-        struct s_input
-        {
-            std::vector<std::uint8_t> bytes;
-            std::string sha256;
-
-            std::string_view text() const
-            {
-                return {bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-            }
-        };
-
-        s_input read_input(const std::filesystem::path& path)
-        {
-            const auto before = digest_regular_file(path);
-            auto bytes = read_elf_bytes(path);
-            c_sha256 sha;
-            sha.update(bytes);
-            require(before.size == bytes.size() && before.sha256 == sha.finish(),
-                "instruction trace input changed");
-            return {std::move(bytes), before.sha256};
+            return backend_detail::read_authenticated_input(path, "instruction trace input changed");
         }
 
         std::string_view trim(std::string_view text)
         {
-            const auto first = text.find_first_not_of(whitespace);
-            const auto last = text.find_last_not_of(whitespace);
-            return first == text.npos ? std::string_view{} : text.substr(first, last - first + 1);
+            return backend_detail::trim_ascii(text);
         }
 
         std::string_view read_line(std::string_view text, std::size_t& offset)

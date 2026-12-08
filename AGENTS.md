@@ -36,6 +36,57 @@ checkpoints in the active PR or continuation prompt, not in this file.
   requesting normal validation. Never use this gate for code changes
   requiring validation.
 
+## Queue independent work during CI
+
+- Keep the published PR branch at the exact revision being validated while
+  relevant CI is active. Do not push incremental changes, edit the PR
+  title or description, or otherwise restart that validation merely to
+  publish progress. Use PR checkpoint comments instead.
+- Continue useful, independent work within the agreed scope. Prepare
+  coherent, unpublished Git commits as direct descendants of the live
+  HEAD or the last queued commit. Do not move the published branch to
+  create a queue. Keep each batch reviewable and independently
+  attributable, and include its required tests and build manifest changes.
+- Record the published HEAD, ordered queued commit hashes, candidate HEAD
+  and tree hash, changed paths, expected submodule pins, relevant CI
+  suites, completed source checks and outstanding validation in the active
+  PR checkpoint. Preserve these details in continuation prompts so the
+  queue can be recovered without relying on local state or chat history.
+- Before publication, re-read live HEAD and the queued commit ancestry.
+  Verify the candidate is a direct-descendant chain with no divergence,
+  review the changed paths and submodule pins, and check the actual
+  conclusions of all relevant workflows against the published revision.
+  If HEAD has changed unexpectedly, reconcile the queue before proceeding.
+- Once relevant CI passes, record the actual executed job outcomes and
+  tested revision. Publish the reviewed batch with an expected-HEAD,
+  non-force fast-forward (or an equivalent checked fast-forward operation).
+  Never overwrite concurrent work or force-push to recover a queue.
+  If validation fails, investigate the failure and keep acceptance blocked;
+  do not hide it by publishing unrelated queued changes.
+- Select the required CI gates for the entire published batch, not just
+  the newest commit's changes. A documentation-only commit still uses
+  [DOCS], but never publish a mixed code/documentation queue with a [DOCS]
+  head or title that suppresses required validation. Arrange the
+  documentation commit before a validation-requiring commit, or use a
+  verified explicit validation mechanism that covers the entire batch.
+  Confirm that the intended workflows run against the new published HEAD.
+- Keep published, queued and accepted revisions distinct. Source review,
+  mechanical equivalence checks and unpublished commits are not hosted
+  validation. Count only actual executed validation jobs; do not count
+  skipped jobs or transfer acceptance from an earlier HEAD to a candidate.
+  Continue preparing the next independent batch while the new gates run.
+- Develop submodule changes on separate scoped branches and pull requests
+  based on the exact parent-pinned revision. Run their CI independently;
+  do not move parent gitlinks or restart parent CI simply to expose progress.
+  Record companion PRs and candidate hashes in parent checkpoints, and
+  validate the actual integrated pins before claiming parent acceptance.
+  For stacked PRs, ensure the base excludes unrelated existing commits and
+  standalone validation covers the selected base. Merge only when authorised.
+- Respect explicit hold, publication and merge instructions. A request to
+  queue work does not authorise merging or bypassing CI. Audit relocated
+  source paths, CMake manifests, CI compiler commands and fixtures in the
+  same batch as implementation changes; preserve or strengthen assertions.
+
 ## C/C++ conventions
 
 - Use C++23 for native C++ work; respect existing language requirements for

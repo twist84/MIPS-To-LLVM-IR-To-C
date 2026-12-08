@@ -5167,6 +5167,28 @@ def main():
             kernel.write_bytes(struct.pack("<I", 0x12345678) + bytes(0x80000 - 4))
             archive_impostor = root / "wrong-snapshot.bin"
             archive_impostor.write_bytes(b"PK\x03\x04" + bytes(0x80000 - 4))
+            # Exercise the native loader directly, before opening any library.
+            # The wrapper's ZIP/length checks alone cannot validate this code.
+            short_snapshot = root / "short-kernel.bin"
+            short_snapshot.write_bytes(bytes(0x80000 - 1))
+            long_snapshot = root / "long-kernel.bin"
+            long_snapshot.write_bytes(bytes(0x80000 + 1))
+            for invalid_path, diagnostic in (
+                (root / "missing-kernel.bin", "could not open EE kernel RAM snapshot"),
+                (short_snapshot, "EE kernel RAM snapshot must be exactly 524288 bytes"),
+                (long_snapshot, "EE kernel RAM snapshot must be exactly 524288 bytes"),
+                (archive_impostor, "EE kernel RAM snapshot is a ZIP/savestate archive"),
+            ):
+                rejected = subprocess.run(
+                    [str(runner), str(elf), str(root / "unused-library.so"),
+                     "--kseg-ram", f"--kernel-ram={invalid_path}"],
+                    capture_output=True, text=True, check=False, timeout=30,
+                )
+                assert rejected.returncode == 1, rejected.stdout + rejected.stderr
+                assert diagnostic in rejected.stderr, rejected.stderr
+                assert "PT_LOAD 0x" not in rejected.stdout, rejected.stdout
+                assert "native module load failed" not in rejected.stderr, rejected.stderr
+
             report = root / "kernel-probe.json"
             cmd = [
                 sys.executable, str((Path(__file__).resolve().parents[2] / "tools_r5900") / "run_game.py"),

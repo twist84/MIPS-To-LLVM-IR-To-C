@@ -1,5 +1,6 @@
 #pragma once
 
+#include "path_text.h"
 #include "ps2_backend/session.h"
 #include "ps2_backend/inventory.h"
 
@@ -10,12 +11,6 @@
 
 namespace launcher
 {
-    inline std::string native_path_utf8(const std::filesystem::path& path)
-    {
-        const auto value = path.u8string();
-        return std::string(value.begin(), value.end());
-    }
-
     struct s_native_launch
     {
         std::filesystem::path cli, workspace, disc, recompiler, compiler, runner, session, settings;

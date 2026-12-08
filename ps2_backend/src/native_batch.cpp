@@ -1,3 +1,6 @@
+#include "backend_json_detail.h"
+#include "backend_path_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/native_emit.h"
 #include "ps2_backend/inventory.h"
 
@@ -14,25 +17,17 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::filesystem::path from_utf8(std::string_view text)
         {
             require(!text.empty() && text.find('\0') == text.npos, "invalid module path");
-            return std::filesystem::path(std::u8string(
-                reinterpret_cast<const char8_t*>(text.data()), text.size()));
+            return backend_detail::path_from_utf8(text);
         }
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto text = path.u8string();
-            return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+            return backend_detail::native_path_utf8(path);
         }
 
         std::string module_name(const std::filesystem::path& path)
@@ -68,10 +63,7 @@ namespace ps2_backend
 
         void write_receipt(const std::filesystem::path& path, const t_json& receipt)
         {
-            std::ofstream stream(path, std::ios::binary);
-            stream << receipt.dump(2) << '\n';
-            stream.close();
-            require(static_cast<bool>(stream), "batch receipt write failed");
+            backend_detail::write_indented_json(path, receipt, "batch receipt write failed");
         }
 
         void verify_row(const t_json& row, const s_module& module, const t_json& identity)

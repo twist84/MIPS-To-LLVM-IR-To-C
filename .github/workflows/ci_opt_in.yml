@@ -7,6 +7,10 @@ on:
         description: Suite tag without brackets, or BASELINE for an unconditional build
         required: true
         type: string
+      include_all:
+        description: Let the ALL tag select this suite (false for one-time acceptance gates)
+        type: boolean
+        default: true
     outputs:
       enabled:
         description: Whether the suite may run
@@ -38,6 +42,7 @@ jobs:
         env:
           SUITE: ${{ inputs.suite }}
           EVENT_NAME: ${{ github.event_name }}
+          INCLUDE_ALL: ${{ inputs.include_all }}
         run: |
           python3 - <<'PY'
           import json
@@ -59,15 +64,19 @@ jobs:
           assert tags("[c23] Fix") == set()
           assert tags("[JIT] Fix [ALL]") == {"JIT"}
 
-          def selection(title, subject, suite, event_name):
+          def selection(title, subject, suite, event_name, include_all=True):
               selected = tags(title) | tags(subject)
               # startsWith in Actions is case-insensitive; mirror the
               # early skip for a leading DOCS tag.
               docs = ("DOCS" in selected or title.upper().startswith("[DOCS]") or
                       subject.upper().startswith("[DOCS]"))
               baseline = not docs
+              # An explicitly selected integrated C6 acceptance needs all
+              # documented companion gates on the same candidate revision.
+              if "C6" in selected:
+                  selected.update(("BACKEND", "C23", "GPU", "VU0"))
               enabled = baseline and (suite == "BASELINE" or suite in selected or
-                                      "ALL" in selected or event_name == "workflow_dispatch")
+                                      (include_all and "ALL" in selected) or event_name == "workflow_dispatch")
               return baseline, enabled
 
           assert selection("[BACKEND] Work", "[DOCS] Notes", "BACKEND", "pull_request") == (False, False)
@@ -81,12 +90,27 @@ jobs:
           assert selection("", "Fix", "GAME", "workflow_dispatch") == (True, True)
           assert selection("[ALL] Work", "Fix", "JIT", "pull_request") == (True, True)
 
+          assert selection("[ALL] Work", "Fix", "C6", "pull_request", False) == (True, False)
+          assert selection("[ALL] Work", "[C6] Fix", "C6", "pull_request", False) == (True, True)
+          assert selection("[C6] Work", "[DOCS] Notes", "C6", "pull_request", False) == (False, False)
+
+          for suite in ("BACKEND", "C23", "GPU", "VU0"):
+              assert selection("", "[C6] Integrate", suite, "pull_request") == (True, True)
+              assert selection("[C6] Integrate", "", suite, "pull_request") == (True, True)
+              assert selection("", "[C6] Integrate", suite, "push") == (True, True)
+              assert selection("[C6] Integrate", "[DOCS] Notes", suite, "pull_request") == (False, False)
+              assert selection("", "Fix", suite, "pull_request") == (True, False)
+              assert selection("", "Fix [C6]", suite, "pull_request") == (True, False)
+          for suite in ("PATCH", "JIT", "SIF", "GAME"):
+              assert selection("", "[C6] Integrate", suite, "pull_request") == (True, False)
+
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
           title = event.get("pull_request", {}).get("title", "")
           subject = subprocess.check_output(["git", "log", "-1", "--format=%s"],
                                             text=True, encoding="utf-8").rstrip("\n")
           suite = os.environ["SUITE"]
-          baseline, enabled = selection(title, subject, suite, os.environ["EVENT_NAME"])
+          baseline, enabled = selection(title, subject, suite, os.environ["EVENT_NAME"],
+                                        os.environ["INCLUDE_ALL"].lower() == "true")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print(f"baseline={str(baseline).lower()}", file=output)
               print(f"enabled={str(enabled).lower()}", file=output)

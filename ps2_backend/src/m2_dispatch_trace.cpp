@@ -1,3 +1,7 @@
+#include "backend_input_detail.h"
+#include "backend_path_detail.h"
+#include "backend_text_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/m2_dispatch_trace.h"
 #include "ps2_backend/runtime_report.h"
 #include "ps2_backend/inventory.h"
@@ -21,43 +25,18 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
-        struct s_input
+        backend_detail::s_authenticated_input read_input(const std::filesystem::path& path)
         {
-            std::vector<std::uint8_t> bytes;
-            std::string sha256;
-
-            std::string_view text() const
-            {
-                return {bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-            }
-        };
-
-        s_input read_input(const std::filesystem::path& path)
-        {
-            const auto before = digest_regular_file(path);
-            auto bytes = read_elf_bytes(path);
-            c_sha256 sha;
-            sha.update(bytes);
-            require(before.size == bytes.size() && before.sha256 == sha.finish(),
-                "M2 trace input changed");
-            return {std::move(bytes), before.sha256};
+            return backend_detail::read_authenticated_input(path, "M2 trace input changed");
         }
 
         constexpr std::string_view whitespace = " \t\r\n\v\f";
 
         std::string_view trim(std::string_view line)
         {
-            const auto first = line.find_first_not_of(whitespace);
-            const auto last = line.find_last_not_of(whitespace);
-            return first == line.npos ? std::string_view{} : line.substr(first, last - first + 1);
+            return backend_detail::trim_ascii(line);
         }
 
         bool consume(std::string_view& line, std::string_view prefix)
@@ -221,8 +200,7 @@ namespace ps2_backend
 
         std::string basename(const std::filesystem::path& path)
         {
-            const auto name = path.filename().u8string();
-            return {name.begin(), name.end()};
+            return backend_detail::native_path_utf8(path.filename());
         }
     }
 

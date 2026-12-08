@@ -1,3 +1,7 @@
+#include "backend_digest_detail.h"
+#include "backend_json_detail.h"
+#include "backend_path_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/live_miss.h"
 #include "ps2_backend/process.h"
 #include "ps2_backend/projection.h"
@@ -15,25 +19,17 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.u8string();
-            return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+            return backend_detail::native_path_utf8(path);
         }
 
         std::filesystem::path from_utf8(std::string_view text)
         {
             require(!text.empty() && text.find('\0') == text.npos, "invalid staged path");
-            return std::filesystem::path(std::u8string(
-                reinterpret_cast<const char8_t*>(text.data()), text.size()));
+            return backend_detail::path_from_utf8(text);
         }
 
         std::uint32_t address(const t_json& value)
@@ -93,18 +89,12 @@ namespace ps2_backend
 
         std::string hash_text(std::string_view value)
         {
-            c_sha256 hash;
-            hash.update(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(value.data()), value.size()));
-            return hash.finish();
+            return backend_detail::sha256_text(value);
         }
 
         void write_json(const std::filesystem::path& path, const t_json& value)
         {
-            std::ofstream stream(path, std::ios::binary);
-            stream << value.dump(2) << '\n';
-            stream.close();
-            require(static_cast<bool>(stream), "staged append write failed");
+            backend_detail::write_indented_json(path, value, "staged append write failed");
         }
     }
 
@@ -596,8 +586,7 @@ namespace ps2_backend
         require(!relative.has_root_path() && relative == relative.lexically_normal() &&
             relative.filename() == "translation-cache.json" &&
             is_ir_backup_file(relative), "invalid backup recovery manifest path");
-        const auto generic = relative.generic_u8string();
-        require(std::string(generic.begin(), generic.end()) == name,
+        require(backend_detail::generic_path_utf8(relative) == name,
             "noncanonical backup recovery manifest path");
         const auto manifest = backup / relative;
         const auto& record = files.at(name);

@@ -1,5 +1,7 @@
 #include "protocol.h"
 #include "settings.h"
+#include "direct_settings.h"
+#include "path_text.h"
 #include "log_buffer.h"
 #include "live_patch_control.h"
 #include "runtime_settings.h"
@@ -373,6 +375,44 @@ int main()
         project_direct(*metadata, {"game.elf", "lib.dll", "--trace", "--trace"}) ||
         project_direct(*metadata, {"game.elf", "lib.dll", "--"}) ||
         form != std::vector<std::string>{"game.elf", "lib.dll", "--custom=foo", "--iop-irx=b.irx", "--mode=b"})
+    {
+        return 1;
+    }
+    t_direct_arguments saved_arguments;
+    saved_arguments[0] = {"", "--trace", "--trace", "\xc3\xa9"};
+    saved_arguments[1] = std::vector<std::string>(256, "");
+    saved_arguments[2] = {std::string(8187, 'x')};
+    t_settings direct_saved;
+    if (!append_direct_arguments(direct_saved, saved_arguments) ||
+        direct_saved.at("direct_argv_2").size() != 8192)
+    {
+        return 1;
+    }
+    t_direct_arguments restored_arguments;
+    restore_direct_arguments(direct_saved, restored_arguments);
+    if (restored_arguments != saved_arguments)
+    {
+        return 1;
+    }
+    direct_saved["direct_argv_0"] = "3:x";
+    direct_saved["direct_argv_1"] = pack_names(std::vector<std::string>(257, ""));
+    direct_saved.erase("direct_argv_2");
+    restore_direct_arguments(direct_saved, restored_arguments);
+    if (!restored_arguments[0].empty() || !restored_arguments[1].empty() ||
+        !restored_arguments[2].empty())
+    {
+        return 1;
+    }
+    saved_arguments[2].front().push_back('x');
+    t_settings oversized_arguments;
+    if (append_direct_arguments(oversized_arguments, saved_arguments) ||
+        oversized_arguments.contains("direct_argv_2"))
+    {
+        return 1;
+    }
+    const auto unicode_path = std::filesystem::path(u8"relative/\u00e9-\u65e5");
+    const auto path_bytes = unicode_path.u8string();
+    if (native_path_utf8(unicode_path) != std::string(path_bytes.begin(), path_bytes.end()))
     {
         return 1;
     }

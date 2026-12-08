@@ -50,12 +50,25 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def run_case(fixture_exe, temp_dir, target, retained, mode, function_name, setup, verify, expected_exit=3):
+def emit_fixture_ir(fixture_exe, mode, ir_path, baseline_fixture=None):
+    subprocess.run([str(fixture_exe), mode, str(ir_path)], check=True)
+    repeated = ir_path.with_suffix(".repeat.ll")
+    subprocess.run([str(fixture_exe), mode, str(repeated)], check=True)
+    require(ir_path.read_bytes() == repeated.read_bytes(),
+            f"{mode}: repeated control-flow IR differs")
+    if baseline_fixture is not None:
+        baseline = ir_path.with_suffix(".baseline.ll")
+        subprocess.run([str(baseline_fixture), mode, str(baseline)], check=True)
+        require(ir_path.read_bytes() == baseline.read_bytes(),
+                f"{mode}: cross-revision control-flow IR differs")
+
+
+def run_case(emit_ir, temp_dir, target, retained, mode, function_name, setup, verify, expected_exit=3):
     print(f"control-flow case: {mode}", flush=True)
     target_machine = target.create_target_machine(opt=0)
     retained.append(target_machine)
     ir_path = temp_dir / f"{mode}.ll"
-    subprocess.run([str(fixture_exe), mode, str(ir_path)], check=True)
+    emit_ir(mode, ir_path)
 
     ir_text = ir_path.read_text(encoding="utf-8")
     if mode in ("jr", "jrra", "jr_daddu", "beq_taken", "beq_not_taken"):
@@ -110,10 +123,17 @@ def run_case(fixture_exe, temp_dir, target, retained, mode, function_name, setup
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: test_control_flow_ir_runtime.py fixture_executable")
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: test_control_flow_ir_runtime.py fixture_executable [baseline_fixture]")
 
     fixture_exe = pathlib.Path(sys.argv[1]).resolve()
+    baseline_fixture = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None
+    if baseline_fixture is not None:
+        require(baseline_fixture.is_file() and baseline_fixture != fixture_exe,
+                "baseline fixture must be a distinct existing executable")
+
+    def emit_ir(mode, ir_path):
+        emit_fixture_ir(fixture_exe, mode, ir_path, baseline_fixture)
     llvm.initialize_native_target()
     llvm.initialize_native_asmprinter()
     register_ee_diagnostic_stubs()
@@ -143,7 +163,7 @@ def main():
             require(state.gpr[2].hi == 0x2222333344445555,
                     "beq taken: delay slot clobbered upper GPR half")
 
-        run_case(fixture_exe, temp_dir, target, retained, "beq_taken",
+        run_case(emit_ir, temp_dir, target, retained, "beq_taken",
                  "guest_beq_taken_delay_test", check_beq_taken, verify_beq_taken)
 
         def check_beq_not_taken(state):
@@ -158,7 +178,7 @@ def main():
             require(state.gpr[2].hi == 0x2222333344445555,
                     "beq not-taken: delay slot clobbered upper GPR half")
 
-        run_case(fixture_exe, temp_dir, target, retained, "beq_not_taken",
+        run_case(emit_ir, temp_dir, target, retained, "beq_not_taken",
                  "guest_beq_not_taken_delay_test", check_beq_not_taken, verify_beq_not_taken)
 
         for mode in ("nested_beq", "nested_bc1t", "nested_bc1tl"):
@@ -186,7 +206,7 @@ def main():
                     require(state.gpr[4].hi == 0x4444555566667777,
                             f"{mode}: upper half changed")
 
-                run_case(fixture_exe, temp_dir, target, retained, mode,
+                run_case(emit_ir, temp_dir, target, retained, mode,
                          "guest_nested_branch_test", setup_nested, verify_nested)
 
         for mode, fcc, expected_pc, expected_gpr in (
@@ -207,7 +227,7 @@ def main():
                 require(state.gpr[4].hi == 0x4444555566667777,
                         f"{mode}/{fcc}: upper half changed")
 
-            run_case(fixture_exe, temp_dir, target, retained, mode,
+            run_case(emit_ir, temp_dir, target, retained, mode,
                      "guest_nested_branch_test", setup_cop1_chain,
                      verify_cop1_chain)
 
@@ -232,7 +252,7 @@ def main():
                     require(state.gpr[2].hi == 0x2222333344445555,
                             f"{mode}/{value}: upper GPR changed")
 
-                run_case(fixture_exe, temp_dir, target, retained, mode,
+                run_case(emit_ir, temp_dir, target, retained, mode,
                          "guest_bc0_delay_test", setup_bc0, verify_bc0,
                          expected_exit=4 if unavailable else 3)
 
@@ -248,7 +268,7 @@ def main():
             require(state.gpr[2].hi == 0x2222333344445555,
                     "jr: delay slot clobbered the upper GPR half")
 
-        run_case(fixture_exe, temp_dir, target, retained, "jr",
+        run_case(emit_ir, temp_dir, target, retained, "jr",
                  "guest_jr_delay_test", check_jr, verify_jr)
 
         def check_jrra(state):
@@ -263,7 +283,7 @@ def main():
             require(state.gpr[31].hi == 0x3131313131313131,
                     "jr $ra: delay slot clobbered the upper GPR half")
 
-        run_case(fixture_exe, temp_dir, target, retained, "jrra",
+        run_case(emit_ir, temp_dir, target, retained, "jrra",
                  "guest_jr_return_test", check_jrra, verify_jrra, expected_exit=0)
 
         def check_jr_daddu(state):
@@ -281,7 +301,7 @@ def main():
             require(state.gpr[2].hi == 0x2222333344445555,
                     "DADDU return: upper V0 register half was overwritten")
 
-        run_case(fixture_exe, temp_dir, target, retained, "jr_daddu",
+        run_case(emit_ir, temp_dir, target, retained, "jr_daddu",
                  "guest_jr_daddu_return_test", check_jr_daddu, verify_jr_daddu,
                  expected_exit=0)
 
@@ -302,7 +322,7 @@ def main():
             require(state.gpr[17].lo == 0x66,
                     f"BEQL used stale V0 / wrong route: s1=0x{state.gpr[17].lo:x}")
 
-        run_case(fixture_exe, temp_dir, target, retained, "branch_liveness",
+        run_case(emit_ir, temp_dir, target, retained, "branch_liveness",
                  "guest_branch_liveness_test", check_branch_liveness,
                  verify_branch_liveness, expected_exit=0)
 
@@ -321,7 +341,7 @@ def main():
                     "value killed only by an annulled BEQL slot was lost: "
                     f"s0=0x{state.gpr[16].lo:x}")
 
-        run_case(fixture_exe, temp_dir, target, retained, "branch_likely_kill",
+        run_case(emit_ir, temp_dir, target, retained, "branch_likely_kill",
                  "guest_branch_likely_kill_test", check_branch_likely_kill,
                  verify_branch_likely_kill, expected_exit=0)
 
@@ -340,7 +360,7 @@ def main():
                     "packed/scalar CFG: scalar overwrite killed live upper half")
             require(state.gpr[18].lo == 0x55, "packed/scalar CFG: JR slot lost")
 
-        run_case(fixture_exe, temp_dir, target, retained, "gpr_high_liveness",
+        run_case(emit_ir, temp_dir, target, retained, "gpr_high_liveness",
                  "guest_gpr_high_liveness_test", check_gpr_high_liveness,
                  verify_gpr_high_liveness, expected_exit=0)
 
@@ -362,11 +382,11 @@ def main():
             require(state.gpr[18].lo == 0x55,
                     "conditional move JR delay slot did not execute")
 
-        run_case(fixture_exe, temp_dir, target, retained, "movz_liveness",
+        run_case(emit_ir, temp_dir, target, retained, "movz_liveness",
                  "guest_movz_liveness_test",
                  lambda state: check_mov_liveness(state, 0),
                  verify_mov_liveness, expected_exit=0)
-        run_case(fixture_exe, temp_dir, target, retained, "movn_liveness",
+        run_case(emit_ir, temp_dir, target, retained, "movn_liveness",
                  "guest_movn_liveness_test",
                  lambda state: check_mov_liveness(state, 1),
                  verify_mov_liveness, expected_exit=0)
@@ -387,7 +407,7 @@ def main():
             require(state.gpr[2].hi == 0x2222333344445555,
                     "SRAV overwrote upper register half")
 
-        run_case(fixture_exe, temp_dir, target, retained, "srav_liveness",
+        run_case(emit_ir, temp_dir, target, retained, "srav_liveness",
                  "guest_srav_liveness_test", check_srav_liveness,
                  verify_srav_liveness, expected_exit=0)
 
@@ -406,7 +426,7 @@ def main():
             require(state.gpr[8].lo == 0x00100008,
                     f"jal: delay slot did not observe PC+8: 0x{state.gpr[8].lo:x}")
 
-        run_case(fixture_exe, temp_dir, target, retained, "jal",
+        run_case(emit_ir, temp_dir, target, retained, "jal",
                  "guest_jal_delay_test", check_jal, verify_jal)
 
         def check_jalr(state):
@@ -424,7 +444,7 @@ def main():
             require(state.gpr[9].lo == 0x00100009,
                     f"jalr: delay slot did not observe new link: 0x{state.gpr[9].lo:x}")
 
-        run_case(fixture_exe, temp_dir, target, retained, "jalr",
+        run_case(emit_ir, temp_dir, target, retained, "jalr",
                  "guest_jalr_delay_test", check_jalr, verify_jalr)
 
         def check_jalr_rd(state):
@@ -448,7 +468,7 @@ def main():
                     state.gpr[31].hi == 0x3131313131313131,
                     "jalr rd: non-$ra destination incorrectly modified $ra")
 
-        run_case(fixture_exe, temp_dir, target, retained, "jalr_rd",
+        run_case(emit_ir, temp_dir, target, retained, "jalr_rd",
                  "guest_jalr_rd_delay_test", check_jalr_rd, verify_jalr_rd)
 
         def check_beq_taken(state):
@@ -460,7 +480,7 @@ def main():
             require(state.gpr[2].lo == 1,
                     "beq_taken: delay-slot ADDIU did not execute")
 
-        run_case(fixture_exe, temp_dir, target, retained, "beq_taken",
+        run_case(emit_ir, temp_dir, target, retained, "beq_taken",
                  "guest_beq_taken_delay_test", check_beq_taken, verify_beq_taken)
 
         def check_beq_not_taken(state):
@@ -472,7 +492,7 @@ def main():
             require(state.gpr[2].lo == 0,
                     "beq_not_taken: delay-slot ADDIU did not execute")
 
-        run_case(fixture_exe, temp_dir, target, retained, "beq_not_taken",
+        run_case(emit_ir, temp_dir, target, retained, "beq_not_taken",
                  "guest_beq_not_taken_delay_test", check_beq_not_taken,
                  verify_beq_not_taken)
 
@@ -498,7 +518,7 @@ def main():
                 check_link(state, taken)
             def verify(state, taken=taken):
                 verify_bltzal(state, taken)
-            run_case(fixture_exe, temp_dir, target, retained, "bltzal",
+            run_case(emit_ir, temp_dir, target, retained, "bltzal",
                      "guest_bltzal_delay_test", setup, verify)
 
         def verify_bltzall(state, taken):
@@ -518,7 +538,7 @@ def main():
                 check_link(state, taken)
             def verify(state, taken=taken):
                 verify_bltzall(state, taken)
-            run_case(fixture_exe, temp_dir, target, retained, "bltzall",
+            run_case(emit_ir, temp_dir, target, retained, "bltzall",
                      "guest_bltzall_delay_test", setup, verify)
 
         def check_bgez_link(state, taken):
@@ -543,7 +563,7 @@ def main():
                 check_bgez_link(state, taken)
             def verify(state, taken=taken):
                 verify_bgezal(state, taken)
-            run_case(fixture_exe, temp_dir, target, retained, "bgezal",
+            run_case(emit_ir, temp_dir, target, retained, "bgezal",
                      "guest_bgezal_delay_test", setup, verify)
 
         def verify_bgezall(state, taken):
@@ -563,7 +583,7 @@ def main():
                 check_bgez_link(state, taken)
             def verify(state, taken=taken):
                 verify_bgezall(state, taken)
-            run_case(fixture_exe, temp_dir, target, retained, "bgezall",
+            run_case(emit_ir, temp_dir, target, retained, "bgezall",
                      "guest_bgezall_delay_test", setup, verify)
 
 
@@ -571,7 +591,7 @@ def main():
             target_machine = target.create_target_machine(opt=0)
             retained.append(target_machine)
             ir_path = temp_dir / f"{mode}_reentry.ll"
-            subprocess.run([str(fixture_exe), mode, str(ir_path)], check=True)
+            emit_ir(mode, ir_path)
             module = llvm.parse_assembly(ir_path.read_text(encoding="utf-8"))
             module.verify()
             module.triple = llvm.get_default_triple()

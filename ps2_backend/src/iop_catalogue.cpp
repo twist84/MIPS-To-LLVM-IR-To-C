@@ -1,3 +1,4 @@
+#include "backend_detail.h"
 #include "ps2_backend/iop_catalogue.h"
 #include "ps2_backend/disc.h"
 #include "ps2_backend/inventory.h"
@@ -20,13 +21,7 @@ namespace ps2_backend
         using t_bytes = std::span<const std::uint8_t>;
         constexpr std::size_t max_irx_bytes = 2u * 1024u * 1024u;
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::uint32_t word(t_bytes bytes, std::size_t pos)
         {

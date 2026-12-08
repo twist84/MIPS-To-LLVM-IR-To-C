@@ -133,9 +133,90 @@ def main():
         assert new_host != host and new_guest == guest
         invoke("verify-translation", args, False)
         host_path.write_bytes(files["src/runtime/host.h"])
+        # Both private VU headers belong to the host inventory, not EE
+        # guest lowering. The legacy direct-runtime compiler also fingerprints
+        # project headers, so neither addition nor modification may reuse
+        # its old aggregate object-cache identity.
+        from link_native_objects import runtime_cache_key
+        runtime_sources = [source / "src/ee/ee_dispatcher.cpp",
+                           source / "src/ee/recompiled_functions.cpp"]
+        def runtime_key():
+            return runtime_cache_key(runtime_sources, source, "test-c++", ["-std=c++23"])
+
+        base_runtime = runtime_key()
+        for helper_key in ("src/runtime/ee_vu1_helper_ir.h",
+                           "src/runtime/ee_vu0_micro_decode.h"):
+            helper = source / helper_key
+            helper.write_bytes(b"private VU implementation\n")
+            helper_host, helper_guest = maps()
+            assert set(helper_host) == set(host) | {helper_key}
+            assert all(helper_host[key] == value for key, value in host.items())
+            assert helper_guest == guest
+            added_runtime = runtime_key()
+            assert added_runtime != base_runtime
+            assert added_runtime.legacy.isdisjoint(base_runtime.legacy)
+            invoke("verify-translation", args, False)
+
+            helper.write_bytes(b"private VU implementation\r\n")
+            assert maps() == (helper_host, helper_guest)
+            assert runtime_key() == added_runtime
+
+            helper.write_bytes(b"changed private VU implementation\n")
+            changed_host, changed_guest = maps()
+            assert changed_host[helper_key] != helper_host[helper_key]
+            assert all(changed_host[key] == value for key, value in host.items())
+            assert changed_guest == guest
+            changed_runtime = runtime_key()
+            assert changed_runtime not in (base_runtime, added_runtime)
+            assert changed_runtime.legacy.isdisjoint(added_runtime.legacy | base_runtime.legacy)
+            invoke("verify-translation", args, False)
+
+            helper.unlink()
+            assert maps() == (host, guest)
+            restored_runtime = runtime_key()
+            assert restored_runtime == base_runtime
+            assert restored_runtime.legacy == base_runtime.legacy
+            assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
         (source / "include/ee/guest.h").write_bytes(b"changed guest")
         invoke("verify-translation", args, False)
         (source / "include/ee/guest.h").write_bytes(b"guest\nline\n")
+        # A new translation unit under src/llvm is a guest lowering input,
+        # even if it only relocates unchanged implementation text.
+        lowering = source / "src/llvm/module_builder_optimize.cpp"
+        lowering.parent.mkdir(parents=True, exist_ok=True)
+        lowering.write_bytes(b"extracted optimiser\n")
+        added_host, added_guest = maps()
+        key = "src/llvm/module_builder_optimize.cpp"
+        assert added_host == host
+        assert set(added_guest) == set(guest) | {key}
+        assert all(added_guest[name] == value for name, value in guest.items())
+        invoke("verify-translation", args, False)
+        # Authenticate the new source inventory, then refuse changed or
+        # missing contents even though the existing IR bytes are unchanged.
+        try:
+            reference.shared_ir.publish(metadata, added_guest, hashes)
+        except ValueError as error:
+            assert "may only extend a verified function map" in str(error)
+        else:
+            raise AssertionError("existing receipt accepted a changed source inventory")
+        assert state.read_bytes() == before[state]
+        # A fresh synthetic generation requires a new receipt. Do not
+        # migrate or replace an existing generation across source identities.
+        state.unlink()
+        write(cache, dict(snapshot, ir_sources=added_guest))
+        reference.shared_ir.publish(metadata, added_guest, hashes)
+        assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
+        lowering.write_bytes(b"changed optimiser\n")
+        changed_host, changed_guest = maps()
+        assert changed_host == host
+        assert set(changed_guest) == set(added_guest)
+        assert {name for name in added_guest if added_guest[name] != changed_guest[name]} == {key}
+        invoke("verify-translation", args, False)
+        lowering.unlink()
+        assert maps() == (host, guest)
+        invoke("verify-translation", args, False)
+        cache.write_bytes(before[cache])
+        state.write_bytes(before[state])
         invoke("verify-translation", [*args[:-1], "5"], False)
         assert invoke("verify-translation", args) == dict(expected, shared_ir=True)
         assert all(path.read_bytes() == raw for path, raw in before.items())

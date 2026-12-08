@@ -1,0 +1,38 @@
+#pragma once
+
+#include "native_activation_detail.h"
+#include "native_session_patch.h"
+#include "ps2_backend/process.h"
+
+#include <chrono>
+
+namespace ps2_backend::native_session_finalisation
+{
+    using native_activation_detail::s_replacement_prefix;
+    using native_activation_detail::s_session_generation;
+    using native_session_patch::s_session_patch_stage;
+
+    // Caller retains both generation locks through finalisation.
+    t_json finalise_session_caches_locked(const std::filesystem::path& elf,
+        const s_session_generation& generation_inputs, const std::filesystem::path& dest,
+        const t_json& session_inputs, const t_json& selection,
+        bool ordinary_discovery, bool stage_validation, bool successful_stop,
+        const s_session_patch_stage& patch_stage,
+        bool stream_output);
+
+    void publish_session_receipt(const std::filesystem::path& dest, const t_json& receipt,
+        std::chrono::steady_clock::time_point finishing_started, bool stream_output);
+
+    t_json validate_replacement_chain(const std::vector<s_replacement_prefix>& chain,
+        const std::filesystem::path& executable_elf, const std::filesystem::path& metadata,
+        const std::filesystem::path& recompiler, const std::filesystem::path& source,
+        const std::filesystem::path& tools);
+
+    t_json publish_session_append_locked(bool persist_discovery,
+        const std::vector<s_replacement_prefix>& chain, const s_process_result& result,
+        const t_json& stopped, const s_process_request& request,
+        const std::filesystem::path& executable_elf, const s_session_generation& generation_inputs,
+        const t_json& selection,
+        const std::optional<s_native_replay_request>& replay,
+        const std::optional<s_direct_preparation_request>& direct);
+}

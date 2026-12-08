@@ -4,6 +4,7 @@
 #include <iostream>
 #include <filesystem>
 #include <fstream>
+#include <string_view>
 
 int main(int argc, char** argv)
 {
@@ -55,16 +56,23 @@ int main(int argc, char** argv)
             module.m_text.push_back(static_cast<uint8_t>(word >> shift));
         }
     }
-    if (argc == 1)
+    mips::e_ir_target target = mips::e_ir_target::iop;
+    int argument = 1;
+    if (argc > argument && std::string_view(argv[argument]) == "--r3000a")
     {
-        std::cout << mips::lift_module_ir(mips::e_ir_target::iop, module, "guest_entry");
+        target = mips::e_ir_target::r3000a;
+        ++argument;
+    }
+    if (argc == argument)
+    {
+        std::cout << mips::lift_module_ir(target, module, "guest_entry");
         return 0;
     }
-    if (argc != 2)
+    if (argc != argument + 1)
     {
         return 1;
     }
-    const std::filesystem::path directory(argv[1]);
+    const std::filesystem::path directory(argv[argument]);
     // Split the DIV sequence across two regions so a real cross-region
     // transfer exercises the independently generated dispatcher.
     std::vector<std::vector<uint32_t>> regions(2);
@@ -74,7 +82,7 @@ int main(int argc, char** argv)
     }
     std::vector<std::string> code;
     std::string dispatcher;
-    if (!mips::lift_regions_ir(mips::e_ir_target::iop, module, regions,
+    if (!mips::lift_regions_ir(target, module, regions,
                               "guest_entry", &code, &dispatcher))
     {
         return 2;
@@ -99,7 +107,7 @@ int main(int argc, char** argv)
     // Multiple descriptors exercise array stride, independent string
     // relocations and 64-bit hash initializers with the high bit set.
     std::ofstream table(directory / "table.ll");
-    table << mips::table_module_ir(mips::e_ir_target::iop,
+    table << mips::table_module_ir(target,
         {{"synthetic", module.m_base, static_cast<uint32_t>(module.m_text.size()),
           UINT64_C(0x89abcdef01234567), "guest_entry"},
          {"region-alias", 0x10014u, 4u, UINT64_C(0xfedcba9876543210), "guest_entry_region_1"}},

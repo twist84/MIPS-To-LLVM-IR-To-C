@@ -1,3 +1,5 @@
+#include "backend_input_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/ee_pc_profile.h"
 #include "ps2_backend/function_ownership.h"
 #include "ps2_backend/inventory.h"
@@ -28,33 +30,11 @@ namespace ps2_backend
         constexpr std::string_view csv_header =
             "pc,calls,dispatches,instructions,idle_charged,native_boundary_ns,nested_ns";
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
-        struct s_input
+        backend_detail::s_authenticated_input read_input(const std::filesystem::path& path)
         {
-            std::vector<std::uint8_t> bytes;
-            std::string sha256;
-
-            std::string_view text() const
-            {
-                return {bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-            }
-        };
-
-        s_input read_input(const std::filesystem::path& path)
-        {
-            const auto before = digest_regular_file(path);
-            auto bytes = read_elf_bytes(path);
-            c_sha256 sha;
-            sha.update(bytes);
-            require(before.size == bytes.size() && before.sha256 == sha.finish(), "profile input changed");
-            return {std::move(bytes), before.sha256};
+            return backend_detail::read_authenticated_input(path, "profile input changed");
         }
 
         std::string_view line_at(std::string_view text, std::size_t& offset)

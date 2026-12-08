@@ -26,10 +26,13 @@ TRACE_DEFINITIONS = (
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: test_trace_helper_optimizer.py ee_mmi_ir_fixture")
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: test_trace_helper_optimizer.py ee_mmi_ir_fixture [baseline_fixture]")
 
     fixture = pathlib.Path(sys.argv[1]).resolve()
+    baseline_fixture = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None
+    if baseline_fixture is not None and (not baseline_fixture.is_file() or baseline_fixture == fixture):
+        raise AssertionError("baseline fixture must be a distinct existing executable")
     with tempfile.TemporaryDirectory(prefix="ee-trace-opt-") as temporary:
         for level in range(4):
             ir_path = pathlib.Path(temporary) / f"trace-opt-{level}.ll"
@@ -37,6 +40,18 @@ def main():
                 [str(fixture), str(ir_path), str(level)],
                 check=True,
             )
+            repeated_path = pathlib.Path(temporary) / f"trace-opt-{level}-repeat.ll"
+            subprocess.run(
+                [str(fixture), str(repeated_path), str(level)],
+                check=True,
+            )
+            if repeated_path.read_bytes() != ir_path.read_bytes():
+                raise AssertionError(f"O{level}: emitted IR differs between identical lifts")
+            if baseline_fixture is not None:
+                baseline_path = pathlib.Path(temporary) / f"trace-opt-{level}-baseline.ll"
+                subprocess.run([str(baseline_fixture), str(baseline_path), str(level)], check=True)
+                if baseline_path.read_bytes() != ir_path.read_bytes():
+                    raise AssertionError(f"O{level}: cross-revision register/MMI IR differs")
             ir = ir_path.read_text(encoding="utf-8")
             for instruction in TRACE_DEFINITIONS:
                 if ir.count(instruction) != 1:
@@ -48,7 +63,8 @@ def main():
             module = llvm.parse_assembly(ir)
             module.verify()
 
-    print("trace_helper_optimizer: PASS (O0-O3; named trace SSA preserved)")
+    print("trace_helper_optimizer: PASS (O0-O3; named trace SSA preserved)"
+          + ("; 4 baseline comparisons" if baseline_fixture is not None else ""))
     return 0
 
 

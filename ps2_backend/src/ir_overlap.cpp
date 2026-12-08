@@ -1,3 +1,5 @@
+#include "backend_path_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/ir_overlap.h"
 #include "ps2_backend/ir_diagnostics.h"
 #include "ps2_backend/inventory.h"
@@ -56,13 +58,7 @@ namespace ps2_backend
             t_graph graph;
         };
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         bool subset(const t_pcs& left, const t_pcs& right)
         {
@@ -187,8 +183,7 @@ namespace ps2_backend
             {
                 if (entry.path().extension() == ".ll")
                 {
-                    const auto u8 = entry.path().filename().u8string();
-                    const std::string name(u8.begin(), u8.end());
+                    const auto name = backend_detail::native_path_utf8(entry.path().filename());
                     paths.emplace(name, entry.path());
                 }
             }

@@ -1,3 +1,5 @@
+#include "backend_path_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/vu1_capture.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/sha256.h"
@@ -12,18 +14,11 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.u8string();
-            return std::string(value.begin(), value.end());
+            return backend_detail::native_path_utf8(path);
         }
     }
 

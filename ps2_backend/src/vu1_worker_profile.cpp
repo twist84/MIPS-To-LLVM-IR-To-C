@@ -1,3 +1,5 @@
+#include "backend_input_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/vu1_worker_profile.h"
 #include "ps2_backend/inventory.h"
 #include "ps2_backend/projection.h"
@@ -21,13 +23,7 @@ namespace ps2_backend
             {0x0130, "d24243d85623a7b6"}, {0x0420, "98852bb5a156b5ea"},
             {0x05a0, "bf5c11d796155398"}};
 
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         struct s_program
         {
@@ -44,14 +40,8 @@ namespace ps2_backend
 
         s_profile read_profile(const std::filesystem::path& path)
         {
-            const auto before = digest_regular_file(path);
-            const auto bytes = read_elf_bytes(path);
-            c_sha256 sha;
-            sha.update(bytes);
-            require(before.size == bytes.size() && before.sha256 == sha.finish(),
-                "worker profile input changed");
-            const auto data = parse_json(std::string_view(bytes.empty() ? "" :
-                reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+            const auto before = backend_detail::read_authenticated_input(path, "worker profile input changed");
+            const auto data = parse_json(before.text());
             const auto& rows = json_array(data.at("program_deltas"));
             require(rows.size() <= 1000000, "too many worker profile rows");
             (void)json_array(data.at("checkpoints"));

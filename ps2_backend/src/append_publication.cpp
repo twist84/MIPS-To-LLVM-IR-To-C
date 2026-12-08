@@ -1,3 +1,8 @@
+#include "backend_digest_detail.h"
+#include "backend_json_detail.h"
+#include "backend_filesystem_detail.h"
+#include "backend_path_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/append_publication.h"
 #include "ps2_backend/provenance.h"
 #include "ps2_backend/sha256.h"
@@ -15,18 +20,11 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.generic_u8string();
-            return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+            return backend_detail::generic_path_utf8(path);
         }
 
         std::filesystem::path module_name(std::string_view name)
@@ -43,16 +41,12 @@ namespace ps2_backend
         std::string map_digest(const t_json& meta)
         {
             const auto data = canonical_json(meta);
-            c_sha256 hash;
-            hash.update(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(data.data()), data.size()));
-            return hash.finish();
+            return backend_detail::sha256_text(data);
         }
 
         bool present(const std::filesystem::path& path)
         {
-            return std::filesystem::exists(path) ||
-                std::filesystem::is_symlink(std::filesystem::symlink_status(path));
+            return backend_detail::path_exists_or_symlink(path);
         }
 
         void copy_verified(const std::filesystem::path& source, const std::filesystem::path& dest,
@@ -67,10 +61,7 @@ namespace ps2_backend
         void write_json(const std::filesystem::path& path, const t_json& value)
         {
             require(!present(path), "append journal file exists");
-            std::ofstream stream(path, std::ios::binary);
-            stream << value.dump(2) << '\n';
-            stream.close();
-            require(static_cast<bool>(stream), "append journal write failed");
+            backend_detail::write_indented_json(path, value, "append journal write failed");
         }
 
         void replace(const std::filesystem::path& source, const std::filesystem::path& dest)

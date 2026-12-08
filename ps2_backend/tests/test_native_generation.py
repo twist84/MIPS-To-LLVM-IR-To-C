@@ -191,6 +191,16 @@ def generation(cli, recomp, compiler, runner, bridge):
         for key in ("entry_pc", "final_pc", "dispatches", "exit_reason", "dispatch_status",
                     "guest_instruction_attempts", "gpr_lo", "history"):
             assert actual[key] == expected[key], key
+        # The report writer may move between translation units, but the
+        # serialized schema and diagnostic sections are runner contracts.
+        for result in (actual, expected):
+            assert result["schema"] == "ee-game-run-report-v1"
+            assert result["snapshot_kind"] == "stopped"
+            assert result["m2_gif_gs"]["schema"] == "ee-m2-gif-gs-v1"
+            assert result["m2_gif_paths"]["schema"] == "ee-gif-path-provenance-v1"
+            assert result["m2_vif1_producer"]["schema"] == "ee-vif1-graphics-producer-v1"
+            assert {"m2_iop_sio2", "syscall_history", "vu1_aot", "vu1_worker",
+                    "runtime_profile"} <= result.keys()
         # Fixed-generation RAM-only supervision: same runner and authenticated
         # original code. Compare plan bytes with the legacy ownership audit.
         patches = root / "patches"
@@ -2078,6 +2088,25 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         bad_config[5] = "../wrong"
         denied = subprocess.run([str(x) for x in bad_config], capture_output=True)
         assert denied.returncode != 0 and not auto_dest.exists()
+        # Both adapters borrow the same named session arguments. Invalid
+        # profile/worker/budget values must fail identically before any
+        # preparation, even through the streaming command aliases.
+        for stream in (False, True):
+            for direct_index, configured_index in ((8, 11), (9, 12), (14, 13)):
+                direct_bad = list(auto_command)
+                configured_bad = list(config_command)
+                if stream:
+                    direct_bad[1] += "-stream"
+                    configured_bad[1] += "-stream"
+                direct_bad[direct_index] = "invalid"
+                configured_bad[configured_index] = "invalid"
+                a = subprocess.run([str(x) for x in direct_bad], capture_output=True)
+                b = subprocess.run([str(x) for x in configured_bad], capture_output=True)
+                assert a.returncode == b.returncode == 1 and not a.stdout and not b.stdout
+                assert a.stderr == b.stderr
+                assert a.stderr.rstrip() == b"Native LLVM emission refused: invalid numeric argument"
+                assert not auto_dest.exists()
+                assert not (root / "generated" / game / "ee/ir").exists()
         auto = json.loads(run(config_command))
         assert auto["automatic_selection"] == "Full replay"
         assert not auto["session"]["replay_plan"]["quick_probe"]

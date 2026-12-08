@@ -757,7 +757,7 @@ fallback:
     @staticmethod
     def shared_memory_fixture():
         common_dir = Path(os.environ.get("MIPS_COMMON_SOURCE_DIR", TOOLS.parent.parent / "common"))
-        source = (common_dir / "src/ir_lifter.cpp").read_text(encoding="utf-8")
+        source = (common_dir / "src/ir_runtime_helpers.cpp").read_text(encoding="utf-8")
         prefix = source.split('constexpr std::string_view k_helpers = R"IR(', 1)[1].split(')IR";', 1)[0]
         prefix = prefix.replace("@mips_", "@iop_")
         regions = []

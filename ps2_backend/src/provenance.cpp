@@ -1,3 +1,6 @@
+#include "backend_digest_detail.h"
+#include "backend_path_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/provenance.h"
 #include "ps2_backend/sha256.h"
 #include "ps2_backend/projection.h"
@@ -13,26 +16,16 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::string hash_text(std::string_view text)
         {
-            c_sha256 sha;
-            sha.update(std::span<const std::uint8_t>(
-                reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
-            return sha.finish();
+            return backend_detail::sha256_text(text);
         }
 
         std::string utf8(const std::filesystem::path& path)
         {
-            const auto value = path.generic_u8string();
-            return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+            return backend_detail::generic_path_utf8(path);
         }
 
         void fingerprint(s_fingerprints& result, const std::string& name,
@@ -138,12 +131,7 @@ namespace ps2_backend
             for (const auto& function : functions)
             {
                 const auto& name = json_text(function.at("ir_path"));
-                std::u8string path_text;
-                for (unsigned char ch : name)
-                {
-                    path_text.push_back(static_cast<char8_t>(ch));
-                }
-                const std::filesystem::path path(path_text);
+                const auto path = backend_detail::path_from_utf8(name);
                 // Canonical cache metadata is manifest-relative. Accept legacy
                 // absolute paths only when they are owned by this directory.
                 const auto module = path.is_absolute() ? path.lexically_normal() :
@@ -256,8 +244,7 @@ namespace ps2_backend
         require(meta.at("path_format") == "manifest-relative-v1", "canonical shared metadata required");
         const auto& elf_name = json_text(meta.at("elf"));
         require(!elf_name.empty() && elf_name.find('\0') == elf_name.npos, "invalid metadata ELF path");
-        const std::filesystem::path relative(std::u8string(
-            reinterpret_cast<const char8_t*>(elf_name.data()), elf_name.size()));
+        const auto relative = backend_detail::path_from_utf8(elf_name);
         require(std::filesystem::canonical(path.parent_path() / relative) == executable,
             "metadata refers to a different ELF");
         const auto identity = game_identity(executable);
@@ -356,8 +343,7 @@ namespace ps2_backend
         for (auto& fn : functions)
         {
             const auto& name = json_text(fn.at("ir_path"));
-            const auto path = std::filesystem::path(std::u8string(
-                reinterpret_cast<const char8_t*>(name.data()), name.size()));
+            const auto path = backend_detail::path_from_utf8(name);
             const auto filename = utf8(path.filename());
             require(hashes.contains(filename), "initial IR ownership differs");
             fn["ir_path"] = filename;

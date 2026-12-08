@@ -195,3 +195,30 @@ The Direct raw Native runner also uses the C++ supervisor; no Python
 wrapper is invoked. Tool help, preview, execution, presentation and
 embedding retain their native transport paths. Unsupported legacy
 requests refuse without an automatic fallback.
+
+## C4 structural decomposition
+
+The launcher entry point retains the existing frame/event loop. Private
+implementation files separate UI primitives, lifecycle, settings, patch
+selection, Direct commands, view rendering and output. The launcher
+continues to own the same process, viewport and live patch controller in
+the same member order. The C4.1–2 checkpoint requires hosted BACKEND and
+GPU launcher validation; interactive Windows visual qualification is
+separate. No new production dependencies or transport formats.
+
+C4.1–7 hosted acceptance: BACKEND 48039402217 (15/15) and GPU
+48039402317 (2/2), including production cold/warm replay and protocol
+transport. C4.8–13 narrow private dependencies, share native path
+encoding, isolate Direct settings codec and state, type navigation and
+encapsulate drawing state. New protocol boundary tests and recursive
+production source checks remain enabled. Final combined validation
+pending; no interactive Windows visual qualification claimed.
+
+C4.8–13 collectively accepted for hosted validation at `77699fee3f7747f4d17da591d3c680fbe62a1284`:
+[BACKEND 48041427655](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48041427655)
+15/15 actual jobs passed; [GPU 48041427670](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48041427670)
+2/2 actual jobs passed, including the early recursive source guard, unified
+Windows production host, cold/warm replay without executable Python
+references, launcher protocol build and transport tests. Cumulative BACKEND:
+300/300 jobs across 20 successful runs. C4 hosted scope is accepted;
+interactive Windows visual and retail/performance validation remain separate.

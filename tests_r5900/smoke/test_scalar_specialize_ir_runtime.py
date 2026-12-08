@@ -17,13 +17,20 @@ ENTRY = 0x00120000
 RESUME = ENTRY + 22 * 4
 
 
-def run(fixture):
+def run(fixture, baseline_fixture=None):
     llvm.initialize_native_target()
     llvm.initialize_native_asmprinter()
     register_ee_diagnostic_stubs()
     with tempfile.TemporaryDirectory(prefix="ee-scalar-specialize-") as temp:
         path = pathlib.Path(temp) / "fixture.ll"
         subprocess.run([fixture, str(path)], check=True)
+        repeated = pathlib.Path(temp) / "fixture-repeated.ll"
+        subprocess.run([fixture, str(repeated)], check=True)
+        assert path.read_bytes() == repeated.read_bytes(), "scalar IR repeat differs"
+        if baseline_fixture is not None:
+            baseline = pathlib.Path(temp) / "fixture-baseline.ll"
+            subprocess.run([baseline_fixture, str(baseline)], check=True)
+            assert path.read_bytes() == baseline.read_bytes(), "cross-revision scalar IR differs"
         source = path.read_text(encoding="utf-8")
         # Folded instructions must not leave arithmetic/comparison SSA,
         # even when the counted run emits separate fast/observed copies.
@@ -120,8 +127,15 @@ def run(fixture):
                     assert state.gpr[reg].lo == expected.get(reg, initial[reg]), (reg, resume, hex(x))
                     assert state.gpr[reg].hi == 0xA500000000000000 | reg
                 _ = backing
-    print("scalar_specialize_ir_runtime: PASS")
+    print("scalar_specialize_ir_runtime: PASS"
+          + (" (baseline IR identical)" if baseline_fixture is not None else ""))
 
 
 if __name__ == "__main__":
-    run(str(pathlib.Path(sys.argv[1]).resolve()))
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: test_scalar_specialize_ir_runtime.py fixture [baseline_fixture]")
+    fixture = pathlib.Path(sys.argv[1]).resolve()
+    baseline = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None
+    if baseline is not None and (not baseline.is_file() or baseline == fixture):
+        raise AssertionError("baseline fixture must be a distinct existing executable")
+    run(str(fixture), str(baseline) if baseline is not None else None)

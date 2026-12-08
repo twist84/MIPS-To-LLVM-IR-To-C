@@ -1,3 +1,4 @@
+#include "backend_text_detail.h"
 #include "ps2_backend/options.h"
 #include "ps2_backend/json.h"
 #include "ps2_backend/settings.h"
@@ -75,12 +76,7 @@ namespace ps2_backend
 
         std::string_view trim(std::string_view value)
         {
-            const auto first = value.find_first_not_of(" \t\r\n\v\f");
-            if (first == value.npos)
-            {
-                return {};
-            }
-            return value.substr(first, value.find_last_not_of(" \t\r\n\v\f") - first + 1);
+            return backend_detail::trim_ascii(value);
         }
 
         std::vector<std::string_view> split(std::string_view value, char separator)

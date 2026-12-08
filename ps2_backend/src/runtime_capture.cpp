@@ -1,3 +1,5 @@
+#include "backend_input_detail.h"
+#include "backend_detail.h"
 #include "ps2_backend/runtime_capture.h"
 #include "ps2_backend/runtime_report.h"
 #include "ps2_backend/runtime_timing.h"
@@ -13,13 +15,7 @@ namespace ps2_backend
 {
     namespace
     {
-        void require(bool condition, const char* message)
-        {
-            if (!condition)
-            {
-                throw std::runtime_error(message);
-            }
-        }
+        using ps2_backend::backend_detail::require;
 
         std::string_view header_line(std::string_view& bytes)
         {
@@ -53,12 +49,8 @@ namespace ps2_backend
 
     t_json inspect_runtime_ppm(const std::filesystem::path& path)
     {
-        const auto digest = digest_regular_file(path);
-        const auto bytes = read_elf_bytes(path);
-        c_sha256 sha;
-        sha.update(bytes);
-        require(digest.size == bytes.size() && digest.sha256 == sha.finish(), "PPM changed during read");
-        std::string_view pixels(bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        const auto digest = backend_detail::read_authenticated_input(path, "PPM changed during read");
+        std::string_view pixels = digest.text();
         require(header_line(pixels) == "P6", "expected runtime P6 PPM");
         auto dimensions = header_line(pixels);
         const auto width = dimension(dimension_token(dimensions));

@@ -7,6 +7,11 @@ on:
     branches: [main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
+    inputs:
+      c6_equivalence:
+        description: Compare integrated C6 candidate against the original pin
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -21,14 +26,24 @@ jobs:
     with:
       suite: GAME
 
+  c6-opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: C6
+      include_all: false
+
   build:
-    needs: opt-in
+    needs: [opt-in, c6-opt-in]
     if: needs.opt-in.outputs.baseline == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
+
+      - name: Preflight integrated C6 source revision
+        if: (github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)
+        run: bash tools_r5900/ci/verify_c6_ir_equivalence.sh "$GITHUB_WORKSPACE" --preflight
 
       - name: Set up CMake 4.5.1 (cache-first)
         uses: ./.github/actions/setup-cmake
@@ -84,6 +99,13 @@ jobs:
           c++ -std=c++23 -O2 -Wall -Wextra -Werror -I r5900/src/runtime tests_r5900/tools/ee_vu1_ready_plan_test.cpp -o /tmp/ee-vu1-ready-plan-test
           /tmp/ee-vu1-ready-plan-test
 
+      - name: Validate C6 acceptance refusal guards
+        run: |
+          bash tools_r5900/ci/test_c6_acceptance_guards.sh "$GITHUB_WORKSPACE"
+          python3 tools_r5900/ci/test_c6_ctest_evidence.py
+          python3 tools_r5900/ci/test_native_object_fixtures.py
+          python3 tools_r5900/ci/test_c6_ctest_shards.py
+
       - name: Configure
         run: |
           cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -91,6 +113,22 @@ jobs:
 
       - name: Build
         run: cmake --build build --parallel 2
+
+      - name: Compare C6 integrated IR against original R5900 pin
+        if: (github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools_r5900/ci/verify_c6_ir_equivalence.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/build" 2>&1 | tee "$RUNNER_TEMP/c6-equivalence.log"
+
+      - name: Retain C6 cross-revision evidence
+        if: always() && ((github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence))
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: c6-cross-revision-evidence
+          path: ${{ runner.temp }}/c6-equivalence.log
+          if-no-files-found: warn
+          retention-days: 30
 
       # Include the complete source tree: run_game.py fingerprints guest
       # translation inputs from src/{ee,elf,lift,llvm,tools}, not just
@@ -126,7 +164,7 @@ jobs:
 
   tests:
     name: "CTest (${{ matrix.shard }})"
-    needs: build
+    needs: [build, c6-opt-in]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -150,7 +188,7 @@ jobs:
         run: tar -xzf ee-ctest-build.tar.gz
 
       - name: Run CTest shard
-        run: python3 tools_r5900/ci/ctest_shard.py --build-dir build --shard "${{ matrix.shard }}"
+        run: python3 tools_r5900/ci/ctest_shard.py --build-dir build --shard "${{ matrix.shard }}" ${{ ((github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)) && '--require-c6' || '' }}
 
       - name: Upload CTest failure reports
         if: always()
@@ -165,8 +203,8 @@ jobs:
 
   game-tests:
     name: "CTest (${{ matrix.shard }})"
-    needs: [build, opt-in]
-    if: needs.opt-in.outputs.enabled == 'true'
+    needs: [build, opt-in, c6-opt-in]
+    if: needs.opt-in.outputs.enabled == 'true' || (github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -190,7 +228,7 @@ jobs:
         run: tar -xzf ee-ctest-build.tar.gz
 
       - name: Run CTest shard
-        run: python3 tools_r5900/ci/ctest_shard.py --build-dir build --shard "${{ matrix.shard }}"
+        run: python3 tools_r5900/ci/ctest_shard.py --build-dir build --shard "${{ matrix.shard }}" ${{ ((github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)) && '--require-c6' || '' }}
 
       - name: Upload CTest failure reports
         if: always()

@@ -314,6 +314,13 @@ with tempfile.TemporaryDirectory() as directory:
     driver.write_text(DRIVER, encoding="utf-8")
     run(CONVERTER, str(ir), str(source))
     first = source.read_bytes()
+    # Fixed prelude fingerprint from the pre-decomposition emitter.
+    # Generated files are written in binary mode on both platforms.
+    prelude = first[:5699]
+    fingerprint = 0xcbf29ce484222325
+    for byte in prelude:
+        fingerprint = ((fingerprint ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    assert len(prelude) == 5699 and fingerprint == 0x04ca00a08076e1f7
     assert b"bool llvm_to_c_v" in first and b"_Bool" not in first
     assert b"static_assert(" in first and b"alignas(" in first
     run(CONVERTER, str(ir), str(source))
@@ -816,6 +823,19 @@ int main(void)
     # Inventory the actual existing IOP lifter, not a hand-written proxy.
     iop = root / "iop.ll"
     iop.write_bytes(run(IOP_FIXTURE).stdout)
+    assert run(IOP_FIXTURE).stdout == iop.read_bytes(), "monolithic IOP IR changed on repeat"
+    # Both public target modes share the lifter; only the documented names differ.
+    r3000a_ir = run(IOP_FIXTURE, "--r3000a").stdout
+    assert r3000a_ir == iop.read_bytes().replace(b"IOP", b"R3000A").replace(b"iop_", b"r3000a_")
+    # Check the emitted runtime template against its pre-refactor bytes.
+    # The fixture uses stdout, which may translate LF to CRLF on Windows.
+    iop_text = iop.read_bytes().replace(b"\r\n", b"\n")
+    helper_start = iop_text.index(b"declare {i32, i1} @llvm.sadd.with.overflow.i32")
+    helpers = iop_text[helper_start:helper_start + 3635]
+    helper_fingerprint = 0xcbf29ce484222325
+    for byte in helpers:
+        helper_fingerprint = ((helper_fingerprint ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    assert len(helpers) == 3635 and helper_fingerprint == 0xd7985a8595d42743
     inventory = dict(line.split("\t") for line in
                      run(CONVERTER, "--inventory", str(iop)).stdout.decode().splitlines())
     for key in ("opcode.load", "opcode.store", "opcode.getelementptr",
@@ -824,6 +844,9 @@ int main(void)
     print("IOP inventory:", inventory)
     iop_c = root / "iop.c"
     run(CONVERTER, str(iop), str(iop_c))
+    repeated_iop_c = root / "iop-repeat.c"
+    run(CONVERTER, str(iop), str(repeated_iop_c))
+    assert repeated_iop_c.read_bytes() == iop_c.read_bytes(), "IOP C emission changed on repeat"
     iop_driver = Path(__file__).with_name("iop_driver.c")
     iop_ref = root / ("iop-reference" + suffix)
     run(CLANG, "-std=c23", "-O2", str(iop), str(iop_driver), "-o", str(iop_ref))
@@ -852,6 +875,20 @@ int main(void)
     run(IOP_FIXTURE, str(split))
     modules = sorted(split.glob("*.ll"))
     assert len(modules) == 4
+    # Independent second lift must reproduce every region, dispatcher and table.
+    repeated_split = root / "split-repeat"
+    repeated_split.mkdir()
+    run(IOP_FIXTURE, str(repeated_split))
+    assert sorted(path.name for path in repeated_split.glob("*.ll")) == [path.name for path in modules]
+    for module in modules:
+        assert (repeated_split / module.name).read_bytes() == module.read_bytes(), module.name
+    r3000a_split = root / "r3000a-split"
+    r3000a_split.mkdir()
+    run(IOP_FIXTURE, "--r3000a", str(r3000a_split))
+    assert sorted(path.name for path in r3000a_split.glob("*.ll")) == [path.name for path in modules]
+    for module in modules:
+        expected = module.read_bytes().replace(b"IOP", b"R3000A").replace(b"iop_", b"r3000a_")
+        assert (r3000a_split / module.name).read_bytes() == expected, module.name
     split_ref = root / ("split-reference" + suffix)
     run(CLANG, "-std=c23", "-O2", *map(str, modules), str(iop_driver), "-o", str(split_ref))
     expected_split = run(str(split_ref)).stdout
