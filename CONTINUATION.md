@@ -852,3 +852,39 @@ assertions retained. No cross-revision emitted module, compile or
 runtime evidence yet. Both published refs and pins remain fixed.
 Next review VU0 decoder dependency boundary and actual validation
 coverage before any additional extraction.
+
+### C6.11 — VU0 microinstruction decoder ownership
+
+C6.8a-C6.10 published: R5900 5721e11c91e9566ef1620bdbc17f34c1b38ae66e,
+parent ff1052fda96bf6a19b8604e3c4d127630b38604e. Previous BACKEND
+15/15, C23 63/63, R5900 5 executed successful (1 skipped), R3000A 2/2,
+integration 2/2; cumulative BACKEND 405/405 across 27 runs.
+R5900 standalone C6.8a-C6.10 run 48067293354 passed. Parent candidate
+workflows run against the unchanged original gitlinks.
+
+Unpublished R5900 direct descendant:
+`2507828b8cd599ddb3a8956d7caaf1b8be9e6df5`,
+tree `55c3c9c89165b61f2de6cc7c05dd639abfe50b22`.
+Move six private functions (read_le32, lower/upper primary and
+secondary decode, decode_micro_op_fields) to ee_vu0_micro_decode.h.
+312 lines relocated, ee_vu0.cpp 3,619 -> 3,308 lines. Retain the
+unnamed namespace and same translation unit; only ee_vu0.cpp includes
+the private implementation fragment. This avoids a separate hot
+fetch/decode call boundary and preserves the direct ee_vu0_jit_helpers
+shared-library build. Exact retrieved source comparison passed.
+Public ee_vu0_fetch_micro_instruction and all callers unchanged.
+No opcode table, operand extraction, issue/retire, scheduling, cycle
+accounting, ABI, or synchronization changes. Existing recursive host
+fingerprints cover the new header; no EE lowering-source change.
+
+Parent vu0_runtime_test.cpp adds a 262,144-pair sweep (128 primary x
+64 selectors x 32 FD values) for independently constructed decoded
+operand fields, upper flags, little-endian word order, final-slot PC
+wrap and unchanged cycle count. Existing selected opcode-classification
+and runtime execution checks remain. The sweep is not an independent
+oracle for every opcode classification; retain the existing VU0
+interpreter/PCSX2 differential gates. Candidate build and expanded test
+not executed. Both published branches and gitlinks remain fixed.
+Next review C6 acceptance boundaries: actual new-pin integrated builds,
+cross-revision IR evidence, GPU build and remaining source manifests;
+do not split additional device hot paths without a concrete benefit.

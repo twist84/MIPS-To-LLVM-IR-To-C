@@ -1171,6 +1171,61 @@ int main()
         );
     }
 
+    // Sweep all primary/selector values and FD fields, including both
+    // defined and reserved encodings. Expected fields are constructed
+    // independently of the production decoder.
+    {
+        ee::s_ee_vu0_state state{};
+        state.m_cycle = 123u;
+        bool valid = true;
+        const auto fields_match = [](const ee::s_ee_vu0_micro_op_fields& fields,
+            uint32_t opcode, uint32_t ft, uint32_t fs, uint32_t fd, uint32_t lanes)
+        {
+            return fields.m_opcode == opcode &&
+                fields.m_ft == ft && fields.m_fs == fs && fields.m_fd == fd &&
+                fields.m_it == (ft & 15u) && fields.m_is == (fs & 15u) &&
+                fields.m_id == (fd & 15u) && fields.m_xyzw == lanes;
+        };
+        for (uint32_t primary = 0u; primary < 128u && valid; ++primary)
+        {
+            for (uint32_t selector = 0u; selector < 64u && valid; ++selector)
+            {
+                for (uint32_t fd = 0u; fd < 32u && valid; ++fd)
+                {
+                    const uint32_t ft = (primary + fd) & 31u;
+                    const uint32_t fs = (selector ^ fd) & 31u;
+                    const uint32_t lanes = (primary ^ selector ^ fd) & 15u;
+                    const uint32_t flags = (primary + selector + fd) & 31u;
+                    uint32_t upper_flags = 0u;
+                    for (uint32_t bit = 0u; bit < 5u; ++bit)
+                    {
+                        upper_flags |= ((flags >> bit) & 1u) << (31u - bit);
+                    }
+                    const uint32_t operands =
+                        (lanes << 21u) | (ft << 16u) | (fs << 11u) | (fd << 6u);
+                    const uint32_t lower = (primary << 25u) | operands | selector;
+                    const uint32_t upper = upper_flags | operands | selector;
+                    install_vu0_pair(&state, 511u, lower, upper);
+                    state.m_micro_pc = 0xff8u;
+                    ee::s_ee_vu0_micro_instruction decoded{};
+                    valid = ee::ee_vu0_fetch_micro_instruction(&state, &decoded) ==
+                        static_cast<uint32_t>(e_ee_vu0_sync_result::COMPLETE) &&
+                        decoded.m_pc == 0xff8u && decoded.m_lower == lower &&
+                        decoded.m_upper == upper && decoded.m_flags == flags &&
+                        fields_match(decoded.m_lower_fields, primary, ft, fs, fd, lanes) &&
+                        fields_match(decoded.m_upper_fields, selector, ft, fs, fd, lanes) &&
+                        state.m_micro_pc == 0u && state.m_cycle == 123u;
+                    if (!valid)
+                    {
+                        std::printf("VU0 decode sweep failed: primary=%u selector=%u fd=%u\n",
+                            primary, selector, fd);
+                    }
+                }
+            }
+        }
+        check(valid, "VU0 fetch fields/flags and PC wrap across 262144 selector pairs");
+    }
+
     check(
         ee::ee_vu0_transfer_sync_mode(
             e_ee_vu0_transfer_direction::FROM_VU0, false
