@@ -1,3 +1,4 @@
+#include "backend_filesystem_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/append_publication.h"
@@ -46,8 +47,7 @@ namespace ps2_backend
 
         bool present(const std::filesystem::path& path)
         {
-            return std::filesystem::exists(path) ||
-                std::filesystem::is_symlink(std::filesystem::symlink_status(path));
+            return backend_detail::path_exists_or_symlink(path);
         }
 
         void copy_verified(const std::filesystem::path& source, const std::filesystem::path& dest,

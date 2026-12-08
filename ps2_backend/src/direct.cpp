@@ -1,3 +1,4 @@
+#include "backend_filesystem_detail.h"
 #include "direct_detail.h"
 #include "ps2_backend/direct.h"
 #include "ps2_backend/disc.h"
@@ -341,8 +342,7 @@ namespace ps2_backend
         const auto layout = inspect_game_layout(root, elf);
         const auto inside = [](const std::filesystem::path& path, const std::filesystem::path& parent)
         {
-            const auto relative = path.lexically_relative(parent);
-            return !relative.empty() && *relative.begin() != "..";
+            return backend_detail::lexical_path_contains(parent, path);
         };
         t_json targets = plan.at("outputs");
         if (targets.contains("--report"))

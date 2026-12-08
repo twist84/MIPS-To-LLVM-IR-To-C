@@ -1,3 +1,4 @@
+#include "backend_filesystem_detail.h"
 #include "backend_path_detail.h"
 #include "session_detail.h"
 #include "ps2_backend/session.h"
@@ -591,8 +592,7 @@ namespace ps2_backend
             const auto layout = inspect_game_layout(root, plan.elf);
             const auto inside = [](const std::filesystem::path& parent, const std::filesystem::path& child)
             {
-                const auto relative = child.lexically_relative(parent);
-                return !relative.empty() && *relative.begin() != "..";
+                return backend_detail::lexical_path_contains(parent, child);
             };
             const auto overlaps = [&](const std::filesystem::path& path)
             {

@@ -1,3 +1,4 @@
+#include "backend_filesystem_detail.h"
 #include "native_session_patch.h"
 #include "native_activation_detail.h"
 #include "ps2_backend/catalogue.h"
@@ -247,8 +248,8 @@ namespace ps2_backend::native_session_patch
     {
         auto temporary = path;
         temporary += ".tmp";
-        require(!std::filesystem::exists(path) && !std::filesystem::is_symlink(std::filesystem::symlink_status(path)) &&
-            !std::filesystem::exists(temporary) && !std::filesystem::is_symlink(std::filesystem::symlink_status(temporary)),
+        require(!backend_detail::path_exists_or_symlink(path) &&
+            !backend_detail::path_exists_or_symlink(temporary),
             "live control output already exists");
         std::ofstream output(temporary, std::ios::binary);
         output << bytes;

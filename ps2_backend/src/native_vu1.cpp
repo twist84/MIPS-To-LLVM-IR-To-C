@@ -1,3 +1,4 @@
+#include "backend_filesystem_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/native_vu1.h"
@@ -25,14 +26,12 @@ namespace ps2_backend
 
         bool absent(const std::filesystem::path& path)
         {
-            return !std::filesystem::exists(path) &&
-                !std::filesystem::is_symlink(std::filesystem::symlink_status(path));
+            return !backend_detail::path_exists_or_symlink(path);
         }
 
         bool inside(const std::filesystem::path& parent, const std::filesystem::path& child)
         {
-            const auto relative = child.lexically_relative(parent);
-            return !relative.empty() && *relative.begin() != "..";
+            return backend_detail::lexical_path_contains(parent, child);
         }
 
         std::string hash_bytes(std::string_view bytes)
