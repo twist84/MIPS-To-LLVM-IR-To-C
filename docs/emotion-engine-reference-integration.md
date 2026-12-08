@@ -1101,3 +1101,63 @@ downloaded production artifact. This explains the accounting discrepancy
 without a format change, defect claim or pin update. Prior full-audit
 acceptance and truncation/extension refusals remain required; this
 source accounting does not replace the validator.
+
+## ER3.5c.1/c.2 — Four-build decoded membership and pointer evidence
+
+At 4ef8503c, all 17 workflows completed successfully. REFERENCE
+48145903411 actual Linux 147759783835 and Windows 147759783469
+each passed 8 native CTests, 13 direct-call and 10 decoded-residual
+contract observations; actual cold/full synthetic parity steps passed.
+R5900 baseline build and three fast shards and integration passed.
+
+Recreated four private cold production snapshots (limited IR emission
+only) with the previously qualified native artifact. Rebuilt the
+production cache audit locally; all six relevant R5900 source blobs
+verified against the exact parent pin. Used a standalone local
+aggregate harness with the exact published decoded-residual header
+and new pointer-residual header, requiring successful full production
+audit, fingerprint and exact entry-set equality, unchanged SHA256
+of ELF/cache before and after. This is local header execution with
+an independent prefix harness, not execution of the newly extended
+canonical CLI/wrapper. Previous counts reproduced.
+
+| Build | Frame/leaf/tail total | Decoded | Absent | Pointer-only total | Decoded | Absent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| USA retail | 1435 | 1434 | 1 | 7250 | 2479 | 4771 |
+| Europe retail | 1431 | 1430 | 1 | 7294 | 2458 | 4836 |
+| Europe beta | 1430 | 1429 | 1 | 7136 | 2438 | 4698 |
+| Japan retail | 1429 | 1428 | 1 | 7668 | 2424 | 5244 |
+| Total | 5725 | 5721 | 4 | 29348 | 9799 | 19549 |
+
+The four absent positive candidates are frame-only. All absent
+positive/pointer candidates had neither adjacent decoded word.
+Pointer-only exact presence-mask partition (all have mixed-section
+source evidence; array/family flags may overlap at the candidate level):
+
+| Mixed evidence | Array slots | Family memberships | Total | Decoded | Absent |
+| --- | --- | --- | ---: | ---: | ---: |
+| Yes | Yes | Yes | 297 | 90 | 207 |
+| Yes | Yes | No | 21651 | 7256 | 14395 |
+| Yes | No | Yes | 2612 | 501 | 2111 |
+| Yes | No | No | 4788 | 1952 | 2836 |
+| Total | | | 29348 | 9799 | 19549 |
+
+Pointer bounded-flow totals exactly reproduce ER3.5a: 4324 return,
+19359 incomplete, 4926 node limit, 739 unresolved. Positive
+frame/leaf/tail totals: 4988 return, 48 incomplete, 673 node limit,
+16 unresolved. All global and per-group partition sums checked.
+No inference of function ownership, source intent, or reachability.
+
+Extend the same reviewer/wrapper with --pointer-membership, using
+the pinned audit record fields mixed_pointers, array_slots,
+family_memberships and existing pointer_flow; no repeat flow walk.
+The 8 exact evidence masks x 4 membership states x 6 flow outcomes
+are independently exercised on synthetic audit records (192 cells)
+with four exclusion controls. Exact new headers compiled locally
+GCC 14.2 C++23 -Wall -Wextra -Wpedantic -Werror; native contract
+passed. Existing Python CI contract extends the wrapper/CLI checks
+and aggregate parser refusal tests. Integrated CLI/wrapper tests
+for this revision remain outstanding. No production changes, no
+private inventories/addresses published. Next ER3.5c.3 production-only
+evidence review and ER3.6 cross-build disposition; do not promote
+any entry automatically.

@@ -1,5 +1,5 @@
 #include "discovery_reconciliation.h"
-#include "decoded_residual_membership.h"
+#include "pointer_residual_membership_test.h"
 #include <limits>
 #include <string>
 
@@ -65,8 +65,13 @@ std::optional<s_snapshot> read_snapshot(std::span<const std::uint8_t> bytes, std
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--pointer-membership-contract")
+    {
+        return decoded_residual::check_pointer_membership() ? 0 : 1;
+    }
     const bool membership = argc == 5 && std::string_view(argv[4]) == "--residual-membership";
-    if (argc != 4 && !membership)
+    const bool pointer_membership = argc == 5 && std::string_view(argv[4]) == "--pointer-membership";
+    if (argc != 4 && !membership && !pointer_membership)
     {
         return 1;
     }
@@ -98,6 +103,15 @@ int main(int argc, char** argv)
     if (!audit)
     {
         return 1;
+    }
+    if (pointer_membership)
+    {
+        for (const auto& [key, value] : decoded_residual::review_pointers(*audit,
+            snapshot->instructions, snapshot->entries))
+        {
+            std::cout << key << '=' << value << '\n';
+        }
+        return 0;
     }
     if (membership)
     {

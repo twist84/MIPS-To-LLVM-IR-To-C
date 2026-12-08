@@ -47,19 +47,39 @@ MEMBERSHIP_KEYS = ('targets',) + tuple(
         f'{group}_{membership}_{flow}' for membership in MEMBERSHIPS for flow in FLOWS)))
 
 
-def read_membership_counts(data):
-    counts = parse_counts(data, MEMBERSHIP_KEYS)
-    if counts['targets'] != sum(counts.get(f'{group}_total', 0) for group in GROUPS):
+POINTER_GROUPS = tuple(f'{mixed}_{array}_{family}'
+                       for mixed in ('mixed', 'not_mixed')
+                       for array in ('array', 'no_array')
+                       for family in ('family', 'no_family'))
+POINTER_FLOWS = (*FLOWS, 'not_examined')
+POINTER_KEYS = ('targets',) + tuple(
+    key for group in POINTER_GROUPS for key in (f'{group}_total', *(
+        f'{group}_{membership}_{flow}' for membership in MEMBERSHIPS for flow in POINTER_FLOWS)))
+
+
+def read_partition(data, keys, groups, flows):
+    counts = parse_counts(data, keys)
+    if counts['targets'] != sum(counts.get(f'{group}_total', 0) for group in groups):
         raise ValueError('Residual membership total mismatch')
-    for group in GROUPS:
+    for group in groups:
         if counts.get(f'{group}_total', 0) != sum(
                 counts.get(f'{group}_{membership}_{flow}', 0)
-                for membership in MEMBERSHIPS for flow in FLOWS):
+                for membership in MEMBERSHIPS for flow in flows):
             raise ValueError('Residual membership partition mismatch')
     return counts
 
 
-def review(elf, cache, audit, reviewer, *, membership=False):
+def read_membership_counts(data):
+    return read_partition(data, MEMBERSHIP_KEYS, GROUPS, FLOWS)
+
+
+def read_pointer_counts(data):
+    return read_partition(data, POINTER_KEYS, POINTER_GROUPS, POINTER_FLOWS)
+
+
+def review(elf, cache, audit, reviewer, *, membership=False, pointer_membership=False):
+    if membership and pointer_membership:
+        raise ValueError('Conflicting review modes')
     row = {'elf': elf, 'cache': cache}
     before = rd.identities(row)
     fingerprint = rd.read_cache_fingerprint(cache)
@@ -76,8 +96,14 @@ def review(elf, cache, audit, reviewer, *, membership=False):
         if len(data) > rd.MAX_LIST:
             raise ValueError('Provenance export exceeds limit')
         export.write_bytes(data)
-        arguments = (elf, cache, export, '--residual-membership') if membership else (elf, cache, export)
-        parser = read_membership_counts if membership else read_counts
+        arguments = (elf, cache, export)
+        parser = read_counts
+        if membership:
+            arguments += ('--residual-membership',)
+            parser = read_membership_counts
+        elif pointer_membership:
+            arguments += ('--pointer-membership',)
+            parser = read_pointer_counts
         counts = parser(rd.run_tool(reviewer, arguments, 'Residual review failed'))
     rd.require_unchanged(row, before)
     return counts
@@ -89,11 +115,13 @@ def main():
     parser.add_argument('--cache', type=Path, required=True)
     parser.add_argument('--production-audit', required=True)
     parser.add_argument('--reviewer', required=True)
-    parser.add_argument('--residual-membership', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--residual-membership', action='store_true')
+    modes.add_argument('--pointer-membership', action='store_true')
     args = parser.parse_args()
     try:
         counts = review(args.elf, args.cache, [args.production_audit], [args.reviewer],
-                        membership=args.residual_membership)
+                        membership=args.residual_membership, pointer_membership=args.pointer_membership)
     except (OSError, ValueError, RecursionError):
         print('Residual review failed', file=sys.stderr)
         return 1

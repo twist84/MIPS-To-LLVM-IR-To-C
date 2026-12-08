@@ -92,14 +92,25 @@ integration. ER3.5c.1 extends the existing audit-first tool with exact
 frame/leaf/tail evidence masks, pointer corroboration, decoded and
 adjacent membership and bounded flow partitions. New native headers
 compiled locally against 13/13 verified pinned reference header blobs;
-plain and mixed synthetic cases passed. Integrated wrapper/hosted tests
-and actual four-build membership review remain outstanding.
+plain and mixed synthetic cases passed. 4ef8503c passed all 17
+workflows; actual REFERENCE 48145903411 Linux/Windows each passed
+8 CTests, 13 direct-call and 10 decoded membership contracts.
+ER3.5c.1/c.2 local four-build cold review: positive 5725 (5721 decoded,
+4 frame-only absent), pointer-only 29348 (9799 decoded, 19549 absent).
+All absent lack adjacent decoded words. Pointer exact masks (all mixed):
+array+family 297, array alone 21651, family alone 2612, neither 4788.
+Pointer flow totals reproduce ER3.5a. Full production audit, exact entry
+membership, stable hashes, six R5900 source blobs verified; standalone
+local header harness, not newly extended canonical CLI/wrapper.
+Pointer reviewer and native synthetic contract compiled locally;
+192 partition cells and 4 exclusion controls passed. New hosted
+CLI/wrapper and parser contracts pending.
 ER3.5c.4 cache layout resolved by exact pinned source: m_source_value
 is uint64_t; each site occupies 32 not 28 bytes. 6734*4 = 26936;
 7138856+26936=7165792 exactly matches observed size. Both relevant
 R5900 source blobs match the downloaded production artifact. No format
-or pin changes. Next actual ER3.5c.1 review, pointer-only and
-production-only residuals, ER3.6 cross-build evidence, then ER4.
+or pin changes. Next ER3.5c.3 production-only residuals, ER3.6
+cross-build evidence and acceptance, then ER4.
 No ownership changes.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.

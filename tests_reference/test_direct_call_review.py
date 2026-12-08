@@ -163,9 +163,44 @@ def run_membership(tool):
     print('decoded_residual_membership_cases=10 failures=0')
 
 
+def run_pointer_membership(tool):
+    subprocess.run([tool, '--pointer-membership-contract'], check=True)
+    with tempfile.TemporaryDirectory(prefix='ee-pointer-membership-') as directory:
+        root = Path(directory)
+        elf, cache, inventory = root / 'synthetic.elf', root / 'cache.bin', root / 'inventory.tsv'
+        fingerprint = make_elf(elf)
+        inventory.write_bytes(f'EEIDXC02\t{fingerprint:016x}\n0x{CALLER:08x}\telf_entry\n'.encode('ascii'))
+        cache.write_bytes(snapshot(fingerprint, [(TARGET, 0x24020007)]))
+        command = [tool, str(elf), str(cache), str(inventory), '--pointer-membership']
+        expected = {'targets': 0}
+        if review.read_pointer_counts(subprocess.run(command, capture_output=True, check=True).stdout) != expected:
+            raise ValueError('Unexpected synthetic pointer-only candidate')
+        mock = root / 'audit.py'
+        mock.write_text("print('{\"source\":\"EEIDXC02\",\"entry_sources\":{\"0x00100008\":[\"elf_entry\"]}}')\n",
+                        encoding='utf-8')
+        if review.review(elf, cache, [sys.executable, str(mock)], [tool], pointer_membership=True) != expected:
+            raise ValueError('Pointer membership adapter mismatch')
+        cache.write_bytes(cache.read_bytes()[:-1])
+        refused = subprocess.run(command, capture_output=True, check=False)
+        if refused.returncode == 0 or refused.stdout:
+            raise ValueError('Truncated pointer membership prefix accepted')
+    valid = b'targets=1\nmixed_array_family_total=1\nmixed_array_family_decoded_adjacent_return_candidate=1\n'
+    if review.read_pointer_counts(valid)['targets'] != 1:
+        raise ValueError('Valid pointer partition refused')
+    for invalid in (b'targets=1\n', b'targets=0\nprivate_address=1\n',
+                    b'targets=1\nmixed_array_family_total=1\n', b'targets=0\ntargets=0\n'):
+        try:
+            review.read_pointer_counts(invalid)
+        except ValueError:
+            continue
+        raise ValueError('Invalid pointer membership aggregate accepted')
+    print('pointer_membership_cases=9 partition_cells=192 exclusion_controls=4 failures=0')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reviewer', required=True)
     args = parser.parse_args()
     run(args.reviewer)
     run_membership(args.reviewer)
+    run_pointer_membership(args.reviewer)
