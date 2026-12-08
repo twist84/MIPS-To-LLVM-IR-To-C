@@ -26,6 +26,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
+      - name: Check native launcher production source boundaries
+        run: python ps2_backend/tests/test_native_production.py --source-only
       - uses: ./.github/actions/setup-msvc
       - uses: ./.github/actions/setup-cmake
       - uses: ./.github/actions/setup-backend-llvm

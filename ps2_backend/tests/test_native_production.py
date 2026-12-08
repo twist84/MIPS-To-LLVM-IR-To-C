@@ -11,7 +11,33 @@ sys.path.insert(0, str(ROOT / "tests_r5900/tools"))
 from test_ee_patch_vsync import make_elf
 
 
+def check_launcher_sources():
+    # Inspect production implementation and headers, not just the entry
+    # point. A source split must neither hide a Python fallback nor make
+    # the check depend on which translation unit owns a native command.
+    directory = ROOT / "launcher"
+    sources = {path: path.read_text(encoding="utf-8")
+               for path in sorted(directory.rglob("*"))
+               if path.is_file() and path.suffix in (".cpp", ".h")
+               and not path.stem.endswith("_test")}
+    assert directory / "main.cpp" in sources, "launcher entry point missing"
+    for forbidden in ("m_python", "m_native_replay", "native_launcher_backend.py",
+                      "C++23 replay: Off", "Python (legacy)"):
+        for path, source in sources.items():
+            assert forbidden not in source, f"{path.relative_to(ROOT)}: {forbidden}"
+    implementations = [source for path, source in sources.items()
+                       if path.suffix == ".cpp"]
+    for required in ('"launcher-catalogue"', '"launcher-import-settings"',
+                     '"direct-runner-launch"', '"direct-runner-preview"',
+                     "direct_preparation_invocation", "native_replay_arguments"):
+        assert any(required in source for source in implementations), required
+
+
 def main():
+    check_launcher_sources()
+    if sys.argv[1:] == ["--source-only"]:
+        print("Native launcher production source checks passed")
+        return
     cli, build, compiler = (Path(value).absolute() for value in sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="native-production-") as temp:
         root = Path(temp).resolve()
@@ -36,15 +62,6 @@ def main():
         env["PYTHONHOME"] = str(root / "nonexistent-python-home")
         # The already-running test harness is Python, not the child backend.
         # A subprocess that tries to start Python will lack a valid stdlib.
-        # A launcher build must have no executable Python fallback.
-        launcher = (ROOT / "launcher/main.cpp").read_text(encoding="utf-8")
-        for forbidden in ("m_python", "m_native_replay", "native_launcher_backend.py",
-                          "C++23 replay: Off", "Python (legacy)"):
-            assert forbidden not in launcher, forbidden
-        for required in ('"launcher-catalogue"', '"launcher-import-settings"',
-                         '"direct-runner-launch"', '"direct-runner-preview"',
-                         "direct_preparation_invocation", "native_replay_arguments"):
-            assert required in launcher, required
         catalogue_cli = cli.with_name(cli.name.replace("_llvm_cli", "_cli"))
         runner = build / ("ee_game_runner.exe" if os.name == "nt" else "ee_game_runner")
         direct_root = root / "direct"
