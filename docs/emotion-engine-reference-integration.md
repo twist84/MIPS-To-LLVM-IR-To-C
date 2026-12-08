@@ -2134,3 +2134,52 @@ regression pending. No new hardware, delivery/timing, or Level-2
 qualification. No production or dependency edits.
 Next ER4.4c.2 interrupt eligibility and recognized address fault
 register projections, then Level-2 scoped transitions.
+
+
+## ER4.4c.2 — Interrupt eligibility and strict memory-fault transitions
+
+Compare actual ee_interrupts_enabled with specified_pending_irq over
+all sixteen IE/EIE/EXL/ERL combinations, all 256 interrupt masks and
+all 256 pending patterns: 1048576 cases. The raw ee_pending_interrupts
+API deliberately reports the hardware-line intersection independently
+of eligibility. Separately exercise ee_check_interrupts for all
+hardware-line mask/pending combinations, both BEV and delay states,
+and sixteen control combinations: 148 eligible entries and 3948
+ineligible refusals. Check full selected architectural register
+storage, PC, exit, trap PC and state preservation on refusal. Null
+CPU controls pass. Supplied pending bits, not real device signalling.
+
+Compare ee_plan_memory_fault with specified_address_fault for seven
+defined fault/direction pairs, eight addresses, four prior Context
+values, four ASIDs and four BEV/EXL states: 3584 exact projections.
+A modification fault on a load refuses. Context/EntryHi undefined
+for address errors, so no architectural preservation claim there.
+Exercise the existing strict ee_commit_memory_fault_at_boundary
+using actual ordinary table entries or misaligned word requests:
+112 commits, both page halves, BEV/EXL and delay states, seven
+fault/direction pairs. All reference-defined entry and fault fields
+agree. Undefined address-error TLB fields retain production storage.
+112 corresponding unsafe-boundary refusals preserve state and the
+caller-owned delay flag. The strict path correctly distinguishes
+invalid matched entries from refills, unlike the legacy code-only
+ee_raise_exception path characterized in ER4.4c.1. No changes to
+production. These tests supply the architectural-restoration evidence;
+they do not prove caller rollback, actual pipeline detection, clock
+accounting, arbitrary privilege routing or hardware delivery.
+
+Actual GCC strict C++23 -O2 -Wall -Wextra -Wpedantic -Werror -Wshadow
+compiled the isolated harness linked real production objects. Callback-only
+and retained ERET native O0/O3 configurations each ran exact
+1048576/148/3948/3584/112/112 counts and previous ER4.4c.1
+regression. No new native IR (942 candidate modules); repeated runtime
+tests, not independent native fault instruction executions.
+Local exact pinned ee_memory_fault_commit.h
+9b2a44b3568097477190cddc8575ba507bbe82c6, ee_memory_fault.h
+f6efdfdb0352b9a73bab675c40a4c0c94b0c34b4, ee_interrupt_fast.h
+86f89aac7f2434270336105d15aa02bc94e5e4bc, ee_address_route.h
+edd40b26c15495b7ca247581596cd93a29f20da3, ee_exceptions.cpp
+4de513e3abfaf765987b266608f043dc6042980f and pinned reference
+primary_constraints.hpp 333fba719a788980f712a66f2d0e2e324a164669
+match recorded blobs. Other transitive header identities not
+independently reverified. Integrated candidate regression pending.
+Next ER4.4c.3 Level-2 scoped transitions and reset projections.

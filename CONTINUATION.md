@@ -356,6 +356,20 @@ production changes. Integrated candidate regression pending.
 Next ER4.4c.2 IRQ eligibility and recognized address fault projection,
 then Level-2 scoped transitions.
 
+ER4.4c.2 direct IRQ eligibility sweep 1048576 cases, actual check
+148 entries/3948 refusals. 3584 address-fault plans, 112 actual
+strict boundary commits, 112 unsafe-boundary refusals all pass.
+Strict path distinguishes refill/invalid vectors correctly and
+projects defined Context/EntryHi/BadVAddr; prior legacy helper
+discrepancy remains separate. Null CPU and modified-load guards pass.
+Actual strict isolated callback-only and retained ERET O0/O3
+harnesses each passed counts and prior exception regression.
+Six exact source/model identities verified; other transitive headers
+not independently reverified. No new native modules (942), no
+production or pin changes. Integrated candidate validation pending.
+No real clock/device delivery, rollback or hardware claim.
+Next ER4.4c.3 Level-2 scoped transitions and reset projections.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---
