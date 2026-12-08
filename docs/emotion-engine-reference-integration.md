@@ -537,3 +537,26 @@ Track implicit fields and explicit addend differences separately.
 No linked executable matching, semantic equivalence, retail inputs or
 production ownership changes claimed. 60 discovery fixtures planned,
 compilation and execution pending. All pins unchanged.
+
+## ER3.2a/b — Hosted reference acceptance
+
+At d55ac0db, REFERENCE 48119024303 actual Linux and Windows jobs
+147664438159 and 147664438185 each passed 8/8 CTests and all 48
+discovery fixtures: 8 seed/CFG, 12 pattern/CFG, 8 loaded pointer,
+12 pointer family and 8 guarded table cases. Zero failures. Baseline
+and integration remain independent gates.
+
+## ER3.3b — Linked-image candidate shape comparisons
+
+Add 12 paired synthetic ET_EXEC observations across two address
+regions, moved or unchanged relative callee layout, and relocation-only,
+changed literal or changed delay-slot variants. Use the reference bounded
+intraprocedural walk, compare decoded words, explicit-seed production
+CFG PCs and production successor observations. Compare full shape
+vectors, masking only direct J/JAL destination fields, retaining delay
+words and edge ordinals; separately record distinct call targets.
+Four relocation-only pairs must match shape and eight changed-body or
+delay pairs must not. This is a directed fixture comparison, not the
+full reference multi-image CLI, retail cross-build analysis, automatic
+function discovery, or semantic identity. 72 planned discovery fixtures,
+no production/pin changes; candidate compilation and execution pending.

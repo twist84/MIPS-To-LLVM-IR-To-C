@@ -1,5 +1,6 @@
 #include <ee_reference/discovery.hpp>
 #include <ee_reference/entry_patterns.hpp>
+#include <ee_reference/ee_flow.hpp>
 #include <ee_reference/function_matching.hpp>
 #include <ee_reference/pointer_entries.hpp>
 #include <ee_reference/loaded_transfers.hpp>
@@ -824,6 +825,159 @@ bool compare_object_pair(bool explicit_addend, e_target_relation relation, bool 
     }
     return true;
 }
+enum class e_linked_variant
+{
+    relocated,
+    literal,
+    delay
+};
+
+struct s_linked_observation
+{
+    std::vector<std::uint32_t> raw;
+    std::vector<std::uint32_t> shape;
+    std::vector<std::uint32_t> calls;
+};
+
+std::optional<s_linked_observation> observe_linked(std::uint32_t base,
+    std::uint32_t target_offset, e_linked_variant variant)
+{
+    auto bytes = make_image(base, 40u, 16u);
+    for (std::uint32_t offset = 0u; offset < code_size; offset += 4u)
+    {
+        put(bytes, code_offset + offset, 0u);
+    }
+    const auto target = base + target_offset;
+    put(bytes, code_offset, 0x0c000000u | ((target >> 2u) & 0x03ffffffu));
+    put(bytes, code_offset + 4u,
+        variant == e_linked_variant::delay ? 0x24840002u : 0x24840001u);
+    put(bytes, code_offset + 8u,
+        variant == e_linked_variant::literal ? 0x24020002u : 0x24020001u);
+    put(bytes, code_offset + 12u, 0x03e00008u);
+    put(bytes, code_offset + target_offset, 0x03e00008u);
+
+    const auto file = ee_reference::elf::c_file::open(bytes);
+    ee::elf_loader loader;
+    if (!file || !loader.load_buffer(bytes.data(), bytes.size()))
+    {
+        return std::nullopt;
+    }
+    const auto flow = reference::inspect_ee_elf_flow(*file, base, {}, 256u,
+        16000000u, reference::e_ee_flow_policy::intraprocedural_candidates);
+    if (!flow || flow->nodes.size() != 3u)
+    {
+        return std::nullopt;
+    }
+    std::map<std::uint32_t, ee::s_ee_instruction> decoded;
+    for (std::uint32_t offset = 0u; offset < code_size; offset += 4u)
+    {
+        std::uint32_t word = 0u;
+        if (!loader.read32_at(base + offset, &word))
+        {
+            return std::nullopt;
+        }
+        decoded.emplace(base + offset, ee::decode(base + offset, word));
+    }
+    const std::vector<std::uint32_t> seeds{base, target};
+    ee::function_analyzer analyzer;
+    const auto functions = analyzer.analyze(decoded, seeds, seeds);
+    if (functions.size() != seeds.size() || functions.front().entry_pc != base)
+    {
+        return std::nullopt;
+    }
+    std::set<std::uint32_t> production_pcs;
+    for (const auto& block : functions.front().blocks)
+    {
+        for (const auto pc : block.insn_indices)
+        {
+            production_pcs.insert(static_cast<std::uint32_t>(pc));
+        }
+    }
+    s_linked_observation result;
+    std::set<std::uint32_t> reference_pcs;
+    std::map<std::uint32_t, std::uint32_t> ordinals;
+    for (std::size_t index = 0u; index < flow->nodes.size(); ++index)
+    {
+        ordinals.emplace(flow->nodes[index].pc, static_cast<std::uint32_t>(index));
+    }
+    for (const auto& node : flow->nodes)
+    {
+        if (!node.word || !decoded.contains(node.pc))
+        {
+            return std::nullopt;
+        }
+        const auto& ins = decoded.at(node.pc);
+        if (ins.valid != ee::e_ee_valid::VALID || ins.opcode_word != *node.word)
+        {
+            return std::nullopt;
+        }
+        reference_pcs.insert(node.pc);
+        result.raw.push_back(*node.word);
+        const auto op = *node.word >> 26u;
+        result.shape.push_back((op == 2u || op == 3u)
+            ? *node.word & 0xfc000000u : *node.word);
+        result.shape.push_back(static_cast<std::uint32_t>(node.boundary));
+        result.shape.push_back(node.delay_word.has_value() ? 1u : 0u);
+        if (node.delay_word)
+        {
+            if (!node.delay_pc || !decoded.contains(*node.delay_pc) ||
+                decoded.at(*node.delay_pc).opcode_word != *node.delay_word)
+            {
+                return std::nullopt;
+            }
+            reference_pcs.insert(*node.delay_pc);
+            result.raw.push_back(*node.delay_word);
+            result.shape.push_back(*node.delay_word);
+        }
+        result.shape.push_back(static_cast<std::uint32_t>(node.successors.size()));
+        const auto successors = ee::collect_successors(ins);
+        for (const auto& edge : node.successors)
+        {
+            if (!successors.contains(edge.target))
+            {
+                return std::nullopt;
+            }
+            result.shape.push_back(static_cast<std::uint32_t>(edge.kind));
+            result.shape.push_back(edge.executes_delay ? 1u : 0u);
+            if (edge.kind == reference::e_ee_edge::call_target)
+            {
+                result.shape.push_back(0xffffffffu);
+                result.calls.push_back(edge.target);
+            }
+            else
+            {
+                if (!ordinals.contains(edge.target))
+                {
+                    return std::nullopt;
+                }
+                result.shape.push_back(ordinals.at(edge.target));
+            }
+        }
+    }
+    const std::set<std::uint32_t> expected_pcs{
+        base, base + 4u, base + 8u, base + 12u, base + 16u
+    };
+    if (reference_pcs != expected_pcs || production_pcs != expected_pcs ||
+        result.calls != std::vector<std::uint32_t>{target})
+    {
+        return std::nullopt;
+    }
+    return result;
+}
+
+bool compare_linked_pair(std::uint32_t base, bool moved_target, e_linked_variant variant)
+{
+    const auto left = observe_linked(base, 0x20u, e_linked_variant::relocated);
+    const auto right = observe_linked(base + 0x10000u,
+        moved_target ? 0x40u : 0x20u, variant);
+    if (!left || !right || left->raw == right->raw || left->calls == right->calls)
+    {
+        return false;
+    }
+    // Full-vector comparison, preserving literal and delay words.
+    // Equal shape is evidence, never a semantic or exclusive match.
+    return (left->shape == right->shape) == (variant == e_linked_variant::relocated);
+}
 }
 
 int main()
@@ -919,10 +1073,29 @@ int main()
             }
         }
     }
+    std::size_t linked_cases = 0u;
+    for (const auto base : {0x00100000u, 0x80100000u})
+    {
+        for (const bool moved_target : {false, true})
+        {
+            for (const auto variant : {e_linked_variant::relocated,
+                e_linked_variant::literal, e_linked_variant::delay})
+            {
+                const bool passed = compare_linked_pair(base, moved_target, variant);
+                ++linked_cases;
+                failures += passed ? 0u : 1u;
+                std::cout << "Discovery linked pair base=" << base
+                          << " moved_target=" << moved_target
+                          << " variant=" << static_cast<unsigned>(variant)
+                          << " passed=" << passed << '\n';
+            }
+        }
+    }
     std::cout << "Discovery seed/CFG cases=" << cases << " pattern/CFG cases="
               << pattern_cases << " loaded pointer cases=" << pointer_cases
               << " pointer family cases=" << family_cases << " guarded table cases="
               << table_cases << " object matching cases=" << object_cases
+              << " linked matching cases=" << linked_cases
               << " failures=" << failures << '\n';
     return failures == 0u ? 0 : 1;
 }
