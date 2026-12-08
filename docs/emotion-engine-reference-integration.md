@@ -2561,3 +2561,27 @@ rows. No new local C++ build or integrated execution; no production
 changes, dependency movement or hardware claims. Next ER4.5d.2
 MADD/MSUB with independent prior ACC latch and product overflow priority.
 
+
+## ER4.5d.2 — FPR-destination MAC comparisons
+
+ER4.5d.2 MADD/MSUB: 40 directed product/ACC/latch scenarios each
+for two operations, six destination/source layouts and four canonical
+FCSR states. Exact source-derived staged projections: reuse accepted
+MUL result/cause rows, cross-check mathematical unpack/align/pack
+and production one-guard-bit ADD projections against all 92 accepted
+ADD/SUB cases, plus mathematical MUL against 53 accepted rows.
+Separate product-overflow priority, latched ACC priority, non-fused
+sum, intermediate underflow sticky, and numerical/flag differences.
+ACC and explicit prior latch preserved for FPR destination. Twelve
+reference unusable and twelve inconsistent-latch refusal controls;
+nonmaximum ACC with set latch is outside the reference contract,
+not a production execution claim. Expected MADD match/precision/
+flags/combined 708/144/0/0; MSUB 684/168/0/0;
+1704 RAM refusals and native cases per level, 128 product
+underflow sticky-only cases. Projected priority subsets product
+overflow without/with prior latch, prior latch alone, ordinary sum:
+80/80/256/1288. Twelve new modules, 1182 total. Source-derived
+projection and mechanical inventory checks only; new local C++,
+MAC helper and integrated execution not run. No production edits,
+hardware claims or pin changes. Next ER4.5d.3 MADDA/MSUBA.
+
