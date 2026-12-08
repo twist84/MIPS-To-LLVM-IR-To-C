@@ -291,6 +291,20 @@ production or pin changes. Integrated qualification pending. Next
 ER4.4a.3 specialized COP0 transfer classification and runtime effects;
 retain Context/Config and legacy timer discrepancy dispositions.
 
+ER4.4a.1 Windows C4459 corrected in 5720e4d6 (edges -> cop0_edges);
+previous Linux REFERENCE, baseline and integration passed. Correction
+published independently; MSVC retry pending. ER4.4a.2 queued on
+corrected parent. ER4.4a.3 adds 60 canonical specialized COP0 words,
+24 admitted native modules (941 integrated total). Strict local
+callback-only and O0/O3 passed 480 classified cases each, including
+48 debug selector-zero storage cases, 288 unsupported debug cases,
+144 inactive performance transfers and 480 callback refusals.
+192 native executions per level; 48 active counter projections only.
+Initial emitter stopped at unsupported debug selector, then retained
+refusal coverage without emitting unsupported words. No debug-bank,
+active event timing or privilege qualification. No pin/production
+changes. Next ER4.4b TLB field operations and exception transitions.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

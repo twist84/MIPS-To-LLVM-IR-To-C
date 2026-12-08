@@ -1933,3 +1933,42 @@ full integrated CMake candidate regression remains pending. No
 production or dependency edits. Next ER4.4a.3 specialized COP0
 debug/performance transfer classification and supported runtime effects.
 Context/Config and legacy timer differences remain explicitly open.
+
+## ER4.4a.3 — Specialized COP0 transfer scope
+
+ER4.4a.1 Windows REFERENCE failed C4459 (local edges shadows scalar
+corpus global). Corrective 5720e4d6 renames it cop0_edges, no assertion
+or warning-policy changes. Linux actual 8+3 tests, baseline build and
+three fast shards, and integration passed at e08fdccf. Correction
+published independently; new hosted qualification pending.
+
+Use the pinned classify_cop0_transfer and project_cop0_transfer_value
+APIs for all seven recognized debug selector values and three
+performance selector values, both directions and rt=0/3/31: 60
+canonical words and eight data patterns each. The production decoder
+admits only debug selector zero (six words) and the three performance
+selectors (18 words). The six other debug selectors (36 words) are
+explicitly UNSUPPORTED; do not emit them or claim debug execution.
+The initial local emission attempt stopped at the first such word;
+restrict emission to the admitted set while retaining refusal checks.
+
+24 new unmodified native modules compiled at Clang17 O0/O3; strict
+GCC14.2 C++23 isolated callback-only and native harnesses each passed
+480 classified cases: 48 debug selector-zero storage cases, 288
+unsupported debug cases, 144 inactive performance transfer cases.
+All 480 RAM callback refusals preserve checked state and retire zero.
+The two native harnesses execute the 192 admitted cases per level;
+unsupported native entries are absent. Performance transfers also
+execute the actual ee_cop0_perf_transfer helper in each configuration.
+Check both runtime performance counters, control mask (CTE clear),
+GPR low sign extension and high preservation, unrelated COP0 storage,
+HI/LO, SA and dispatch. Debug selector zero uses ordinary COP0[24]
+backing; this is not an independent debug-bank or breakpoint model.
+48 active-counter write projections classify value undefined; no
+active counter execution or event timing qualification. No privileged
+exception or invalid-special-selector execution claims. Initial
+isolated harness missing decoder include corrected; final strict
+builds passed. Integrated inventory 941 modules, unchanged prior
+order; full integrated candidate build and transitive production
+header verification remain pending. No production or pin changes.
+Next ER4.4b TLB field projection and supported operations.
