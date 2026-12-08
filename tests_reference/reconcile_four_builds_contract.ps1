@@ -79,7 +79,7 @@ function Read-Aggregate([string[]]$Lines) {
     return $ordered
 }
 
-function Read-BuildManifest([string]$Text) {
+function Read-BuildManifest([string]$Text, [switch]$Cold) {
     $document = [System.Text.Json.JsonDocument]::Parse($Text)
     try {
         if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
@@ -95,7 +95,8 @@ function Read-BuildManifest([string]$Text) {
             $row = [System.Collections.Generic.Dictionary[string,string]]::new(
                 [System.StringComparer]::Ordinal)
             foreach ($field in $entry.Value.EnumerateObject()) {
-                if (@('elf', 'cache', 'ledger') -cnotcontains $field.Name -or
+                $fields = if ($Cold) { @('elf', 'ledger') } else { @('elf', 'cache', 'ledger') }
+                if ($fields -cnotcontains $field.Name -or
                     $row.ContainsKey($field.Name) -or
                     $field.Value.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
                     [string]::IsNullOrWhiteSpace($field.Value.GetString())) {
@@ -103,8 +104,9 @@ function Read-BuildManifest([string]$Text) {
                 }
                 $row.Add($field.Name, $field.Value.GetString())
             }
-            if (-not $row.ContainsKey('elf') -or -not $row.ContainsKey('cache')) {
-                throw 'Build lacks ELF or cache'
+            if (-not $row.ContainsKey('elf') -or
+                (-not $Cold -and -not $row.ContainsKey('cache'))) {
+                throw 'Build lacks required input'
             }
             $rows.Add($entry.Name, $row)
         }

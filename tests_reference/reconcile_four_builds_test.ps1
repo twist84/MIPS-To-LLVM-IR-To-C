@@ -55,5 +55,15 @@ Expect-Rejection { Read-Aggregate ($lines -replace '^historical_matched=1$', 'hi
 Expect-Rejection { Read-Aggregate ($lines -replace '^shared_retained_reference_elf_entry=1$', 'shared_retained_reference_elf_entry=3') }
 Expect-Rejection { Read-Aggregate ($lines -replace '^shared_retained_unattributed=1$', 'shared_retained_unattributed=2') }
 Expect-Rejection { Read-Aggregate ($lines -replace '^production_entries=3$', 'production_entries=-3') }
-if ($cases -ne 15) { throw 'Unexpected synthetic case count' }
+$cold_manifest = '{"usa_retail":{"elf":"a"},"europe_retail":{"elf":"c"},"europe_beta":{"elf":"e"},"japan_retail":{"elf":"g","ledger":"i"}}'
+$cold = Read-BuildManifest $cold_manifest -Cold
+if ($cold.Count -ne 4 -or $cold['japan_retail']['ledger'] -cne 'i' -or
+    $cold['usa_retail'].ContainsKey('cache')) {
+    throw 'Cold manifest fields not preserved'
+}
+$cases++
+Expect-Rejection { Read-BuildManifest $cold_manifest }
+Expect-Rejection { Read-BuildManifest $manifest -Cold }
+Expect-Rejection { Read-BuildManifest ($cold_manifest.Replace('"elf":"e"', '"cache":"f"')) -Cold }
+if ($cases -ne 19) { throw 'Unexpected synthetic case count' }
 Write-Output "four_build_contract_cases=$cases failures=0"

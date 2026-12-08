@@ -771,3 +771,32 @@ checks are added to REFERENCE on both platforms, distinct from 13 adapter
 contracts and 92 native discovery fixtures. No private execution or
 candidate execution claimed. Cross-image shape, alias and CFG comparisons
 remain subsequent work.
+
+## ER3.4c — Cold production snapshot generation
+
+The pinned R5900 ee_recomp writes its EEIDXC02 snapshot after normal
+fixed-point discovery and before the max_functions emission loop.
+The local cold runner therefore uses only --max-functions=1 and a fresh
+output directory per original ELF. Do not pass explicit function seeds,
+a reused cache or a pilot: those may change discovery inputs or scope.
+The emission cap is not a discovery cap. The existing audit subsequently
+validates the complete snapshot fingerprint against the same ELF.
+
+Supply the four-build manifest described above, but omit each cache field
+(the cold runner refuses supplied cache paths). Optional ledger remains
+per image. Run locally with the pinned production ee_recomp and
+ ee_discovery_audit binaries, and the built reference consumer:
+
+```powershell
+./tests_reference/reconcile_four_builds_cold.ps1 -Manifest $manifest -Recompiler $eeRecomp -ProductionAudit $productionAudit -Consumer $consumer
+```
+
+All four ELF identities must be distinct and stable across discovery and
+comparison. The runner uses a unique temporary directory for generated
+IR, cache and manifest, suppresses raw recompiler output, invokes the
+existing aggregate-only four-build runner, and removes generated files
+on success or failure. No retail files, caches, generated IR or logs
+belong in hosted CI. Four additional synthetic manifest contract cases
+are included (19 total, plus 13 adapter contracts and 92 native cases).
+This is source-verified against the pinned implementation, not an
+executed cold-discovery parity test or a completed retail comparison.

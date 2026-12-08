@@ -42,9 +42,11 @@ comparisons; all 17 workflows accepted at 9a80cc51. ER3.4a published
 at 504e3928: 92/92 discovery cases and 8/8 CTests per platform;
 all 17 workflows passed. ER3.4b published at 8ed30e15: provenance,
 historical ledger adapter and independent reference evidence; hosted
-validation pending. Next queued follow-up adds 13 synthetic adapter
-cases to REFERENCE on both platforms. ER3.4c queued four-build private
-manifest runner and 15 synthetic aggregate/manifest checks. No private run.
+validation passed (92 discovery and 8/8 CTests per platform, all 17
+workflows). ER3.4b/c adapter and four-build runner published at 5dfdd9b3;
+hosted validation pending. Next queued cold snapshot generation reuses
+pinned ee_recomp with emission cap only and extends manifest contracts
+to 19 cases. No private run.
 No automatic discovery or ownership changes. Recheck CI and exact queue
 before publishing.
 
