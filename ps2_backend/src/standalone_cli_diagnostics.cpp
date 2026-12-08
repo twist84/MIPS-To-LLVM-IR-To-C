@@ -124,12 +124,7 @@ namespace ps2_backend::standalone_cli_detail
     int stopped_report(t_cli_char** argv)
     {
         const auto value = utf8_argument(argv[3]);
-        std::uint64_t maximum{};
-        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), maximum);
-        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
-        {
-            throw std::runtime_error("invalid maximum dispatch count");
-        }
+        const auto maximum = parse_decimal(value, "invalid maximum dispatch count");
         std::cout << ps2_backend::read_stopped_runtime_report(argv[2], maximum).dump() << '\n';
         return std::cout ? 0 : 1;
     }
@@ -138,13 +133,7 @@ namespace ps2_backend::standalone_cli_detail
     {
         const auto parse = [](std::string_view value)
         {
-            std::uint64_t result{};
-            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
-            {
-                throw std::runtime_error("invalid dispatch window");
-            }
-            return result;
+            return parse_decimal(value, "invalid dispatch window");
         };
         const bool capture = command == "runtime-capture";
         const int window = capture ? 7 : 5;
@@ -226,13 +215,7 @@ namespace ps2_backend::standalone_cli_detail
     {
         const auto parse = [](std::string_view value)
         {
-            std::uint64_t result{};
-            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
-            {
-                throw std::runtime_error("invalid M2 trace limit");
-            }
-            return result;
+            return parse_decimal(value, "invalid M2 trace limit");
         };
         const auto top = argc >= 6 ? parse(utf8_argument(argv[4])) : 12u;
         const auto maximum = argc >= 6 ? parse(utf8_argument(argv[5])) : 200000u;
@@ -268,13 +251,7 @@ namespace ps2_backend::standalone_cli_detail
         }
         const auto parse = [](std::string_view value)
         {
-            std::uint64_t result{};
-            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
-            {
-                throw std::runtime_error("invalid dispatch window");
-            }
-            return result;
+            return parse_decimal(value, "invalid dispatch window");
         };
         const auto first = argc > mode_index + 1 ? parse(utf8_argument(argv[mode_index + 1])) : 35000000u;
         const auto last = argc > mode_index + 1 ? parse(utf8_argument(argv[mode_index + 2])) : 39500000u;

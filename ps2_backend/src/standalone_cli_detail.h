@@ -1,8 +1,12 @@
 #pragma once
 
+#include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 namespace ps2_backend::standalone_cli_detail
@@ -27,6 +31,17 @@ namespace ps2_backend::standalone_cli_detail
         {
             return value;
         }
+    }
+
+    inline std::uint64_t parse_decimal(std::string_view value, const char* message)
+    {
+        std::uint64_t result{};
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
+        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+        {
+            throw std::runtime_error(message);
+        }
+        return result;
     }
 
     int table_siblings(t_cli_char** argv);
