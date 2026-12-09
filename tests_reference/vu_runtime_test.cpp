@@ -2,6 +2,7 @@
 #include <ee_reference/vu_state.hpp>
 #include "vu_integer_corpus.h"
 #include "vu_transfer_corpus.h"
+#include "vu_special_corpus.h"
 #include "ee_runtime.h"
 
 #include <array>
@@ -282,6 +283,75 @@ bool check_transfers()
     std::cout << "VU0 transfer cases=" << cases << " failures=" << failures << '\n';
     return cases == 832u && failures == 0u;
 }
+
+bool check_special_registers()
+{
+    std::size_t random_cases = 0u, conversion_cases = 0u, failures = 0u;
+    std::size_t rnext_zero_observations = 0u, rnext_zero_differences = 0u;
+    vu_special_corpus::visit([&](const vu_special_corpus::s_case& item)
+    {
+        ee::s_ee_cpu_state cpu{};
+        ee::s_ee_vu0_state state{};
+        ee::s_ee_vu0_ialu_engine engine{};
+        state.m_vpu_status = 1u;
+        state.m_acc = {0x1122334455667788ull, 0x99aabbccddeeff00ull};
+        const auto acc = state.m_acc;
+        for (unsigned reg = 0u; reg < item.initial.vf.size(); ++reg)
+        {
+            cpu.m_vu0[reg] = pack_vector(item.initial.vf[reg]);
+        }
+        for (unsigned reg = 0u; reg < item.initial.vi.size(); ++reg)
+        {
+            state.m_vi[reg] = item.initial.vi[reg];
+        }
+        state.m_vi[20] = reference::specified_vu_rget(item.initial_r);
+        install_pair(state, 0u, item.lower, item.upper);
+        const auto decoded = reference::decode_vu_pair(item.lower, item.upper);
+        const auto* instruction = item.random ? decoded.lower.instruction : decoded.upper.instruction;
+        const auto status = ee::ee_vu0_execute_ialu_callback(
+            &engine, &cpu, &state, 1u, ee::EE_VU0_EXECUTE_EXACT_CYCLES, 0u);
+        const auto expected_r = reference::specified_vu_rget(item.expected_r);
+        bool r_matches = state.m_vi[20] == expected_r;
+        if (item.vu0_rnext_zero_destination)
+        {
+            ++rnext_zero_observations;
+            // Pinned production explicitly skips RNEXT when Ft=0.
+            // Preserve this separately identified discrepancy, not a
+            // general tolerance or an assertion of hardware behaviour.
+            if (!r_matches && state.m_vi[20] == reference::specified_vu_rget(item.initial_r))
+            {
+                ++rnext_zero_differences;
+                r_matches = true;
+            }
+        }
+        bool passed = instruction != nullptr && instruction->name == item.name &&
+            status == complete && state.m_micro_pc == 8u && state.m_tpc == 1u &&
+            r_matches && state.m_acc.m_lo == acc.m_lo && state.m_acc.m_hi == acc.m_hi;
+        for (unsigned reg = 0u; reg < item.expected.vf.size(); ++reg)
+        {
+            const auto value = pack_vector(item.expected.vf[reg]);
+            passed = (cpu.m_vu0[reg].m_lo == value.m_lo &&
+                      cpu.m_vu0[reg].m_hi == value.m_hi) && passed;
+        }
+        for (unsigned reg = 0u; reg < item.expected.vi.size(); ++reg)
+        {
+            passed = (state.m_vi[reg] == item.expected.vi[reg]) && passed;
+        }
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU0 special mismatch lower=" << std::hex << item.lower
+                      << " upper=" << item.upper << std::dec << " name=" << item.name << '\n';
+        }
+        item.random ? ++random_cases : ++conversion_cases;
+        failures += passed ? 0u : 1u;
+    });
+    std::cout << "VU0 special random=" << random_cases << " conversion=" << conversion_cases
+              << " rnext_zero_observations=" << rnext_zero_observations
+              << " rnext_zero_differences=" << rnext_zero_differences
+              << " unexpected_failures=" << failures << '\n';
+    return random_cases == 640u && conversion_cases == 1024u &&
+        rnext_zero_observations == 128u && failures == 0u;
+}
 }
 
 int main()
@@ -291,5 +361,6 @@ int main()
     const bool branch = check_branches();
     const bool integer = check_integer_execution();
     const bool transfers = check_transfers();
-    return fetch && literal && branch && integer && transfers ? 0 : 1;
+    const bool special = check_special_registers();
+    return fetch && literal && branch && integer && transfers && special ? 0 : 1;
 }

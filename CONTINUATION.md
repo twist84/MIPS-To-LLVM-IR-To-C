@@ -2265,3 +2265,14 @@ and upper VI halves retained, canonical VU1 zero storage. Source
 review only, hosted validation pending. No timing, dual-issue or
 native claim, no production/pin changes. Next ER5.2d random and
 conversion boundaries.
+
+
+ER5.2d: REFERENCE workflow repaired from 14429a4f baseline (only
+one target addition + five VU1 test step lines); malformed earlier
+workflow meant missing validation at 5e715cf3. Acceptance blocked
+until both platforms execute. Shared random and exact fixed conversion
+corpus adds 640 random + 1024 conversion calls per unit; 128 VU0
+RNEXT VF0 observations, source predicts 112 unchanged-R differences,
+tracked separately from unexpected failures. No production/pin
+changes. Expected total ER5.2 16256. Source review only. Next
+ER5.2 acceptance and ER5.3 numerical FMAC.

@@ -2,6 +2,7 @@
 #include <ee_reference/vu_state.hpp>
 #include "vu_integer_corpus.h"
 #include "vu_transfer_corpus.h"
+#include "vu_special_corpus.h"
 #include "ee_vu1.h"
 
 #include <array>
@@ -48,13 +49,13 @@ ee::s_ee_vu1_state initial_state()
 }
 
 // Explicit interpreter slices avoid silently exercising an AOT entry.
-bool execute(ee::s_ee_vu1_state& state, std::uint32_t word)
+bool execute(ee::s_ee_vu1_state& state, std::uint32_t word, std::uint32_t upper = upper_nop)
 {
     t_memory code{};
     t_memory data{};
     data.fill(0xa5u);
     const auto previous_data = data;
-    install_pair(code, 0u, word, upper_nop | 0x40000000u);
+    install_pair(code, 0u, word, upper | 0x40000000u);
     install_pair(code, 8u, lower_nop, upper_nop);
     std::vector<std::uint8_t> path1;
     ee::s_ee_vu1_issue issue{};
@@ -202,6 +203,35 @@ bool check_integer_vector_transfers()
     std::cout << "VU1 integer/vector transfer cases=" << cases << " failures=" << failures << '\n';
     return cases == 640u && failures == 0u;
 }
+
+bool check_special_registers()
+{
+    std::size_t random_cases = 0u, conversion_cases = 0u, failures = 0u;
+    vu_special_corpus::visit([&](const vu_special_corpus::s_case& item)
+    {
+        auto state = initial_state();
+        state.m_vf = item.initial.vf;
+        state.m_vi = item.initial.vi;
+        state.m_r = item.initial_r;
+        const auto acc = state.m_acc;
+        const auto decoded = reference::decode_vu_pair(item.lower, item.upper);
+        const auto* instruction = item.random ? decoded.lower.instruction : decoded.upper.instruction;
+        const bool completed = execute(state, item.lower, item.upper);
+        const bool passed = instruction != nullptr && instruction->name == item.name &&
+            completed && state.m_vf == item.expected.vf && state.m_vi == item.expected.vi &&
+            state.m_acc == acc && state.m_r == item.expected_r;
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU1 special mismatch lower=" << std::hex << item.lower
+                      << " upper=" << item.upper << std::dec << " name=" << item.name << '\n';
+        }
+        item.random ? ++random_cases : ++conversion_cases;
+        failures += passed ? 0u : 1u;
+    });
+    std::cout << "VU1 special random=" << random_cases << " conversion=" << conversion_cases
+              << " failures=" << failures << '\n';
+    return random_cases == 640u && conversion_cases == 1024u && failures == 0u;
+}
 }
 
 int main()
@@ -209,5 +239,6 @@ int main()
     const bool integer = check_integer_execution();
     const bool transfers = check_vector_transfers();
     const bool integer_vector = check_integer_vector_transfers();
-    return integer && transfers && integer_vector ? 0 : 1;
+    const bool special = check_special_registers();
+    return integer && transfers && integer_vector && special ? 0 : 1;
 }

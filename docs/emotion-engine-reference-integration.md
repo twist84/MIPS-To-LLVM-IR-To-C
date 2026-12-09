@@ -3157,3 +3157,38 @@ Same CMake/CI registrations as ER5.2b, no production or pin changes.
 New source reviewed, not compiled/executed. Next ER5.2d random
 register and conversion boundaries (separate from FMAC numerical
 qualification).
+
+
+## ER5.2d — Random register and exact fixed-point conversion boundaries
+
+REFERENCE workflow repair is prerequisite: ER5.2b insertion
+interpreted a dollar-apostrophe as a replacement token and duplicated
+the trailing workflow text into the CTest command. Restore the last
+accepted 142-line workflow plus exactly five lines for the VU1 CTest
+and one build-target change; require actual Linux and Windows jobs.
+Missing REFERENCE run at 5e715cf3 is not acceptance.
+
+Shared vu_special_corpus.h: expected 640 RINIT/RXOR/RGET/RNEXT
+invocations per unit, eight R seeds, VF0/VF31, all source components
+and destination masks. Compare reference specified_vu_r* projections
+with production VU0 exponent-bearing R backing and VU1 mantissa-only
+R backing. Pinned VU0 lower RNEXT skips R update for VF0 destination
+while VU1 advances R; reference advances R regardless. 128 explicit
+VU0 RNEXT VF0 observations, separately count exact unchanged-R
+differences (source predicts 112); accept only the exact known source
+alternative, not arbitrary discrepancies. Keep production unchanged
+until independently adjudicated. Includes zero mask with nonzero
+destination; not a hardware verdict.
+
+Expected 1024 fixed conversion comparisons per unit: ITOF/FTOI
+scales 0/4/12/15, four layouts, two four-lane snapshots, all masks.
+ITOF inputs exactly representable; FTOI includes signed zero,
+subnormal, fractional and saturation boundaries. Use pinned
+evaluate_vu_fixed_candidate and specified_vu_vector_write.
+Preserve ordinary VI, all VF, ACC and R; VU1 same E-delay, RAM and
+PATH1 checks. VU0 isolated upper pair writes forward immediately.
+No rounding-sensitive ITOF claim or new native/timing assertion.
+3328 expected additional invocations across both units; ER5.2 total
+16256 (including explicit random-register residual observations).
+Source-reviewed, no local build or hosted validation. Next ER5.2
+combined acceptance once actual CI executes, then ER5.3 numerical FMAC.
