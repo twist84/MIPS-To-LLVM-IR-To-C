@@ -1,3 +1,11 @@
+# Continuation — Selective reference adoption: A3.3
+
+**Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A3.3 legacy timer: existing scheduler-backed Count/Compare path is correct and unchanged. Search of both repositories found only test callers of ee_timer_tick plus declaration/definition and documentation; no demonstrated retail impact, no exhaustive proof of absence of external callers. Preserve exported helper ABI. Starting Count == Compare requires 2^32 positive increments to match; uint32_t elapsed cannot represent that interval. Remove premature UINT32_MAX shortcut and redundant exact-match request. Preserve pending IP7, zero/null behavior and other cause bits. Companion candidate a80029f6266cc641800185edef1c73b113e353de (tree 532c7ec1494a36bc9c6d01484629aa60326ef551) descends from published A3.2 9cf423ed0c00fd901bbd0b66e0c65d5b5dcfbbd4. Mirror existing directed smoke controls; existing ER4.4 clock regression requires 896/896 legacy matches (formerly 888/896) and unchanged 1280 scheduler sequences. No new corpus. Preserve reference and R3000A pins. New changes source-reviewed only; actual hosted execution pending. Keep [REFERENCE] gate. No merge without acceptance and authorization.
+
+## Archived checkpoint (not active instructions)
+
 # Continuation — Selective reference adoption: A3.2
 
 **Active scope:** targeted production instruction corrections, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.

@@ -14,7 +14,7 @@ bool compare_cop0_clock()
         0x7fffffffu, 0x80000000u, 0xfffffffeu, 0xffffffffu};
     constexpr std::array<std::uint64_t, 10> intervals{0u, 1u, 2u, 47u, 0x7fffffffULL,
         0xfffffffeULL, 0xffffffffULL, 0x100000000ULL, 0x100000001ULL, 0x200000000ULL};
-    std::size_t clock_cases = 0u, legacy_matches = 0u, legacy_differences = 0u;
+    std::size_t clock_cases = 0u, legacy_matches = 0u;
     for (const auto start : starts)
     {
         for (const auto distance : distances)
@@ -90,25 +90,12 @@ bool compare_cop0_clock()
                         legacy_expected.m_cop0[9] = advanced.count;
                         legacy_expected.m_cop0[13] = advanced.cause;
                         ee::ee_timer_tick(&legacy, static_cast<std::uint32_t>(elapsed));
-                        // Legacy UINT32_MAX shortcut sets IP7 even when starting equal.
-                        if (distance == 0u && elapsed == 0xffffffffULL && !pending)
-                        {
-                            if (same_cop0_state(legacy, legacy_expected))
-                            {
-                                return false;
-                            }
-                            legacy_expected.m_cop0[13] |= ip7;
-                            ++legacy_differences;
-                        }
-                        else
-                        {
-                            ++legacy_matches;
-                        }
                         if (!same_cop0_state(legacy, legacy_expected) || legacy.m_pc != initial.m_pc ||
                             legacy.m_exit_reason != initial.m_exit_reason)
                         {
                             return false;
                         }
+                        ++legacy_matches;
                     }
                 }
             }
@@ -132,7 +119,7 @@ bool compare_cop0_clock()
     const bool monotonic = runtime.m_cop0_clock_last == 2u && cpu.m_cop0[9] == 9u &&
         (cpu.m_cop0[13] & ip7) != 0u;
     std::printf("cop0_clock sequences=%zu legacy_matches=%zu legacy_differences=%zu unavailable=%u monotonic=%u\n",
-        clock_cases, legacy_matches, legacy_differences, static_cast<unsigned>(unavailable), static_cast<unsigned>(monotonic));
-    return clock_cases == 1280u && legacy_matches == 888u && legacy_differences == 8u && unavailable && monotonic;
+        clock_cases, legacy_matches, std::size_t{0}, static_cast<unsigned>(unavailable), static_cast<unsigned>(monotonic));
+    return clock_cases == 1280u && legacy_matches == 896u && unavailable && monotonic;
 }
 }
