@@ -121,8 +121,10 @@ execution CTests. Both platforms: each VU 2176 exact FMAC cases,
 differences), 3840 ACC chains (7680 pairs), 5088 scalar/broadcast
 cases; zero unexpected failures. No new corpus is required for closeout.
 Integration 48315270185 passed; R5900 48315270257 actual build passed,
-fast shards active at inspection. Verify final workflow results before
-publication/merge. No new production edits, dependency pin changes
+fast shards subsequently passed (optional game matrix skipped).
+All 17 workflow conclusions succeeded on d3819018; the documentation
+closeout is not an additional executable validation. Verify live HEAD
+and merge authorisation before merging. No new production edits, dependency pin changes
 or native/hardware claims.
 
 ## Historical implementation record

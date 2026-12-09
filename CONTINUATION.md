@@ -19,8 +19,10 @@ b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c and reference test pin
 REFERENCE 48315270116 passed actual Linux/Windows 8+3+1 CTests
 each; per VU 2176 exact, 4608 observed, 3840 ACC chains, 5088
 scalar/broadcast, zero unexpected failures. Integration passed,
-R5900 build passed, fast shards active at inspection. Verify actual
-final gate and live HEAD before publishing docs or merging. Retain
+R5900 build and all three fast shards subsequently passed; optional
+game matrix skipped. All 17 workflow conclusions succeeded on the
+executable revision. Docs-only closeout introduces no new code.
+Verify live HEAD and merge authorisation before merging. Retain
 the current tests; no ER5.3e code was committed.
 
 Next A0: close foundation PR after validation and merge authorisation.
