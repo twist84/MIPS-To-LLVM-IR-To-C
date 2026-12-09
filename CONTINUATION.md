@@ -662,6 +662,24 @@ emitter and separate prefix lookup. Source review and mechanical
 counts only; no new integrated execution, production edits, hardware
 claim or pin changes. Next ER4.5e.2 COP1 branches/delay slots.
 
+ER4.5e.2 COP1 branches: four BC1 selectors, eight signed displacement
+boundaries, four aligned PCs (including 32-bit wrap), four canonical
+FCSR words: 512 decoder/reference boundary observations, 40 reserved,
+unusable, unaligned and nested-delay scope controls. Actual native
+fixtures: all four selectors, no prelude or C.F/C.EQ condition
+replacement, MOV.S or CTC1 delay slot, forward/backward external
+targets; 48 real CFG modules, 1291 total. CTC1 deliberately reverses
+the pre-slot FCC0 so successor must use the sampled branch condition;
+MOV.S visibly overwrites an independent FPR backing slot. 192
+expected cases per level, 96 taken/96 not taken, 144 executed delay
+slots/48 annulled, 72 condition-changing executed slots. Independent
+reference branch boundary followed by separate slot retirement only
+when required; exact successor and full state compared at native
+dispatch. No nested-branch hardware claim or RAM callback parity.
+Source review and mechanical enumeration only; new integrated build
+and execution pending. No production edits or pin changes. Next
+ER4.5e.3 historical numerical evidence and remaining scope controls.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

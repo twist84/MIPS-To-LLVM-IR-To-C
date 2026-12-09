@@ -22,6 +22,7 @@
 #include "cop1_acc_mac_corpus.h"
 #include "cop1_acc_chain_corpus.h"
 #include "cop1_flags_chain_corpus.h"
+#include "cop1_branch_corpus.h"
 #include "ee_decoder.h"
 #include "function_analyzer.h"
 #include "llvm_context.h"
@@ -263,6 +264,59 @@ int main(int argc, char** argv)
         header << "    case " << key << "u: return &" << name << ";\n";
     }
     header << "    default: return nullptr;\n    }\n}\n";
+    std::map<unsigned, std::string> branch_names;
+    if (!cop1_branch_corpus::visit([&](unsigned fixture_index, const auto& fixture)
+    {
+        std::map<std::uint32_t, ee::s_ee_instruction> instructions;
+        auto pc = scalar_corpus::entry_pc;
+        const auto append = [&](std::uint32_t word)
+        {
+            const auto ins = ee::decode(pc, word);
+            const bool valid = ins.valid == ee::e_ee_valid::VALID && instructions.emplace(pc, ins).second;
+            pc += 4u;
+            return valid;
+        };
+        if (fixture.prelude != 0u && !append(cop1_branch_corpus::prelude_word(fixture.prelude)))
+        {
+            return false;
+        }
+        if (!append(cop1_branch_corpus::branch_word(fixture.selector, fixture.offset)) ||
+            !append(cop1_branch_corpus::slot_word(fixture.slot)))
+        {
+            return false;
+        }
+        ee::function_analyzer analyzer;
+        const auto functions = analyzer.analyze(instructions, {scalar_corpus::entry_pc});
+        if (functions.size() != 1u || functions[0].blocks.size() != 1u ||
+            functions[0].blocks[0].insn_indices.size() != instructions.size() ||
+            !functions[0].blocks[0].has_delay_slot)
+        {
+            return false;
+        }
+        const auto name = "scalar_guest_" + std::to_string(index++);
+        if (!branch_names.emplace(fixture_index, name).second)
+        {
+            return false;
+        }
+        llvm::llvm_context context(name);
+        llvm::module_builder builder(context);
+        builder.emit_function_cfg(functions[0], instructions, name.c_str());
+        if (!context.write_ir_to_file((directory / (name + ".ll")).string().c_str()))
+        {
+            return false;
+        }
+        header << "extern \"C\" std::uint32_t " << name << "(ee::s_ee_cpu_state*, void*);\n";
+        return true;
+    }))
+    {
+        return 1;
+    }
+    header << "inline t_function find_cop1_branch(unsigned index)\n{\n    switch (index)\n    {\n";
+    for (const auto& [key, name] : branch_names)
+    {
+        header << "    case " << key << "u: return &" << name << ";\n";
+    }
+    header << "    default: return nullptr;\n    }\n}\n";
     header << "inline t_function find(std::uint32_t word)\n{\n    switch (word)\n    {\n";
     for (const auto& [word, name] : names)
     {
@@ -270,5 +324,5 @@ int main(int argc, char** argv)
     }
     header << "    default: return nullptr;\n    }\n}\n}\n";
     header.flush();
-    return header && index == 1243u ? 0 : 1;
+    return header && index == 1291u ? 0 : 1;
 }
