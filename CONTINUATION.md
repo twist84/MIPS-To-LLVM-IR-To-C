@@ -2173,3 +2173,30 @@ latch expectations are synthetic controls, not recorded observations.
 No new emitted modules (1291), production or pin changes. New
 integrated test not compiled or executed. Selected historical coverage
 364/492 including queued work; 128 MAC observations remain.
+
+## ER4.5e.3f — Historical MAC raw vectors
+
+Pinned ps2autotests muldiv.expected 1b7e23fb49b4f48937e9a563734a5fb471cfc109
+and muldiv.cpp 20ac1c7c8b1a5d5648e67e67d25e65254f2977f9 at
+97469ffbed8631277b94e28d01dabd702aa97ef3. Selected 32 raw observations
+each MADD/MSUB/MADDA/MSUBA, 128 total. Independent staged mathematical
+and production helper translations cross-checked all 53 accepted MUL
+and 80 MAC ledger entries with exact result/cause/sticky projections.
+Both models match all 128 historical destination results. Source
+SET_ACC_U32 uses ADDA(raw,-0); all selected input ACC values project
+to exact raw bits and clear overflow latch. PRINT_ACC uses MADD(-0,+0);
+all 128 source readback projections also match recorded readback
+(64 FPR-destination preserved ACC, 64 ACC-destination results).
+Do not mistake this for a physical latch measurement or direct
+historical ACC read. Test uses explicit synthetic initial clear latch
+and four canonical FCSR words, direct destination result, unrelated
+state, cause/sticky/latch checks and callback refusal, reusing four
+canonical native fixtures. 512 additional cases per harness and
+native O0/O3 each, no new emitted modules (1291). Setup/readback
+mechanically projected, not separately replayed in this harness.
+All 492 selected historical rows now incorporated, 491/492
+mathematical and 492/492 production projected matches, with the
+one exact known RSQRT difference. Named constants and other
+transcript observations outside selected scope. New integrated
+test uncompiled/unexecuted; no production or pin changes.
+Next ER4.5f discrepancy consolidation then ER4.6 combined acceptance.
