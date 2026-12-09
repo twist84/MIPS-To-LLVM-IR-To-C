@@ -2216,3 +2216,20 @@ representation, latch, FCSR, branch and scope dispositions and
 optimisation constraints. No production changes or pin movement.
 This is a documentation-only acceptance record, not a new executable
 validation. ER4.6 combined CPU acceptance next, then ER5.
+
+
+ER4.6 scoped combined CPU acceptance reviewed at actual executable
+2eb7a357dac79583fc3e68012a1da85c058443fb: REFERENCE 48305151323
+Linux 148307549059 and Windows 148307549139, all 38 callback and 39
+native metric lines equal cross-platform, O0/O3 39/39 equal each.
+All 17 workflow conclusions success; actual baseline build and
+three fast shards, integration and R3000A passed, optional matrix
+skipped. Generator reconciles 1194 single-word + 97 CFG modules =
+1291; COP0 helper/recognition/refusal observations not native counts.
+Existing exact COP0/COP1 residual ledger preserved. ER4 accepted
+within scope; no new production defect, executable/pin change or
+hardware/retail claim. ER5.1a started: existing Linux foundation
+VU upper/lower 10240/10875, VU0 fetch/literal/branch 640/20/8192,
+VU1 CFG/literal 56/20, zero failures; VU1 lifter is not native
+execution. Next ER5.1b actual pinned API and macro/micro interpreter/
+native capability inventory, reuse existing suites; then ER5.2.

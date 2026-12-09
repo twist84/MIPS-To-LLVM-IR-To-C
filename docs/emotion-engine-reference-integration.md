@@ -2934,3 +2934,123 @@ not resolved discrepancies. ER4.6 next: review combined CPU coverage
 at the accepted executable tree, consolidate residuals (including
 COP0/TLB and exception boundaries), then begin ER5.
 
+
+
+## ER4.6 — Combined CPU scoped acceptance
+
+Accepted executable revision `2eb7a357dac79583fc3e68012a1da85c058443fb`;
+subsequent documentation-only head `20b28549c98507c5ce3524ee1a81f8a727187d6e`. Actual REFERENCE
+[48305151323](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48305151323)
+jobs 148307549059 (Linux) and 148307549139 (Windows): eight foundation
+and three execution CTests on each platform. Extracted metric payloads
+from CTest 20/21/22, removed only timestamps and platform line endings:
+38/38 callback/reference lines match cross-platform; 39/39 native
+metric lines match cross-platform at each level and O0/O3 within each
+platform. All 17 workflow conclusions successful; R5900 48305151492
+build and fast-0/1/2 passed (optional game matrix skipped), integration
+48305151306 and R3000A 48305151400 actual build jobs passed. Log checkout
+identities: R5900 753c30508096dfe64552fef0816338d9b0e0cfe8, R3000A
+b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c, reference
+0a19662eda9a8c9a55a13492f6d331290ee9f537. Documentation gate
+48307666477 executed only selector, consumer skipped.
+
+### Combined counter inventory
+
+Per platform/level, not summed across repeated harnesses. Native
+instruction cases where applicable:
+
+| Group | Counts |
+| --- | --- |
+| Scalar base | 30720 edge + 30720 random + 120 dirty-zero; 27 reference-only controls |
+| Scalar extension | 198 admitted words, 3168 completed; 18 refused words, 288 refusal cases |
+| HI/LO | 24576 multiply, 5364 ordinary divide, 2816 zero-divisor policy, 12 overflow policy |
+| HI/LO accumulate and transfer | 61440 MAC + 4352 transfer; 7730 unsigned carry observations within MAC |
+| Packed candidate | 67584 directed + 67584 random + 264 dirty-zero + 393216 exhaustive byte pairs |
+| Packed word | 61440 directed + 15360 random + 60 dirty-zero |
+| Packed halfword | 61440 directed + 15360 random + 60 dirty-zero |
+| Packed bank | 7680 directed + 7680 random + 30 dirty-zero |
+| Packed divide | 3840 directed + 3840 random + 15 dirty-zero; lane partition 11704 ordinary / 8788 zero / 28 overflow |
+| COP1 | 233356 admitted native invocations, 234360 single-word callback refusals; 492 selected historical observations, production 492/492, mathematical 491/492 |
+
+The packed total is 705453 instruction cases; lane counts and historical
+observations are not additional instruction cases. Scalar extension,
+HI/LO and packed source-projection groups retain their existing
+independent-model limitations. Callback-only metrics are not native
+retirement evidence. COP1 detailed family counts and historical RSQRT
+disposition remain as recorded in ER4.5f; no new numerical tolerance.
+
+COP0/runtime groups deliberately mix helper, projection, recognition,
+refusal and native comparisons. They are not a native invocation total:
+
+| Group | Exact logged counts |
+| --- | --- |
+| Ordinary COP0 | 42 words, 3360 cases; 1440 callback matches / 1920 refusals; 1200 write matches / 240 Context / 240 Config differences |
+| Clock | 1280 sequences; 888 legacy matches / 8 legacy differences, unavailable=1, monotonic=1 |
+| Special | 60 words; 48 debug-zero, 288 debug unsupported, 144 perf, 480 callback refusals, 48 active-counter projections |
+| TLB fields | 504 pairs; 144 match, 216 VPN, 252 Global, overlap 108; 5 refusals and four native entry absence checks |
+| TLB probe | 3360 hits, 9408 misses, 3360 multiple policy, 4 unspecified controls, null guard 1 |
+| TLB lookup | 7560 translated, 12096 refill, 10080 invalid, 2520 modified, 28 multiple policy, 20 cache policy, 2 controls |
+| Exception | 464 entry matches, 32 vector and 96 CE differences, 32 ERET and 32 callback refusals |
+| Fault/IRQ | 1048576 eligibility, 148 entries, 3948 refusals, 3584 plans, 112 commits, 112 boundary controls |
+| Level-2 | 256 projections, 64 recognition, 96 commits, 576 guards, 512 reference-only, 768 ERL refusals |
+| Control | 184 matches, 8 privilege differences, 192 callback refusals |
+
+### Native fixture reconciliation
+
+Read actual generator scalar_native_fixture.cpp and CMake manifest at
+the tested revision. Generator admits only unique single words,
+then emits independent ACC/FCSR prefixes and branch CFGs, and asserts
+index == 1291. CMake compiles indices 0..1290 at both levels.
+The admitted inventory reconciles: 120 scalar base + 198 scalar
+extension + 64 HI/LO + 64 HI/LO accumulation/transfer + 264 packed
+candidate + 60 packed word + 60 packed half + 30 packed bank + 15
+packed divide + 42 COP0 ordinary + 24 admitted special + ERET/EI/DI
+(3) + 120 admitted COP1 transfer + 40 raw + 12 conversion + 12 ADD/SUB
++ 6 each MUL/DIV/SQRT/RSQRT + 18 ACC primitives + 12 FPR MAC + 12
+ACC MAC + 25 ACC prefixes + 24 FCSR prefixes + 48 BC1 fixtures
+= 1291. Single-word subtotal 1194, multi-instruction subtotal 97.
+Historical checks reuse modules. Unsupported TLB native entries are
+absence checks, not emitted fixtures.
+
+### Residual disposition and transition
+
+ER4.4's exact ledger remains in force: Context raw assignment vs
+field preservation (240), Config raw assignment vs masking (240),
+legacy early IP7 (8; scheduler-backed path agrees), TLB ignored VPN
+(216) and unequal Global representation (252, 108 overlapping),
+legacy invalid-TLB vector (32; strict fault path agrees), legacy CpU
+CE (96; missing coprocessor-number input), unconditional native EI/DI
+(8 privilege differences). Multiple-match first-slot and reserved-cache
+legacy policies are not reference-defined hardware outcomes. Level-2
+synthetic commit/projection checks do not establish production
+recognition or delivery; reference-only and ERL refusal counts remain
+separate. Other COP0 register legality, BC0, debug and active perf
+events, TLBWR/Random, full routing, NMI/debug and live reset remain
+unqualified. Source-derived projections are not physical measurements.
+ER4.5f preserves all exact numerical/state differences, including
+historical RSQRT mathematical 0x3e4ccccc vs production/historical
+0x3e4ccccd; no new production defect established by this review.
+No production change, dependency movement, fresh execution or retail
+qualification. ER4 accepted within its documented scope; proceed ER5.
+
+## ER5.1a — Existing VU consumer baseline (source and hosted evidence)
+
+Reuse three existing consumers rather than duplicating ER1 fixtures.
+At the same accepted executable revision, Linux foundation logs show
+upper 10240 and lower 10875 unique decoder words, zero raw-field
+mismatches and zero name/scope regression observations; VU0 runtime
+640 fetch, 20 literal execution, 8192 branch cases, zero failures;
+VU1 lifter 56 branch CFG and 20 literal admission cases, zero failures.
+The VU0 test runs ee_vu0_execute_ialu_callback; the VU1 test inspects
+emitted IR/admission metadata, not native execution. Pair flag
+normalization and literal bypass already tested in their stated scope.
+Pinned reference reference.hpp supplies decode_vu_pair and selector
+metadata; the pinned numerical audit distinguishes mathematical and
+source-observed results (TriAce 7/8 vs 8/8, EFU 141/208 vs 208/208,
+FDIV 1284/1284 register observations, not measured cycles).
+Production ee_vu0.cpp includes ee_vu_scalar_fp.h and ee_vu_fmac_fp.h;
+VU1 ee_vu1_ir.cpp uses dependency/ready-plan, helper and FMAC IR
+components. These are inspected entry points, not exhaustive support
+claims. Next ER5.1b enumerate actual pinned numerical/execution
+APIs, VU0 macro/micro and VU1 interpreter/native boundaries and
+existing differential tests; then ER5.2 directed integer/lane fixtures.
