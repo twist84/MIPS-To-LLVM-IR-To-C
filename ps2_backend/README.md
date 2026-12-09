@@ -1545,6 +1545,20 @@ inventory identity. No Git pull, automatic host build, arbitrary inherited
 environment or Python fallback is performed. P40 retail ORC execution and
 warm replay are accepted; see the retail qualification record.
 
+Opt-in deterministic benchmark controls: `fixed_rtc_utc` (integer Unix
+seconds in the supported PS2 RTC era, with JST offset), `require_native_vu1`
+(boolean, requires an authenticated static inventory), `observation_join`
+(boolean, requires asynchronous VU1), `deterministic_batch_limit` (8, 16
+or 32, requires observation join), and `worker_profile` / `join_profile`
+(booleans, asynchronous VU1 diagnostics). Observation join explicitly
+selects field joins, disables first-service join and batch probing, and
+only enables deterministic batching when a limit is supplied. Omitted
+controls preserve the existing P40 plan. Use the existing Scripted pad
+profile and explicit memory card with discarded writes. Measure diagnostic
+runs separately from throughput. These settings do not recreate historical
+PGO training or authenticate a retail replay; no performance claim follows
+from plan admission.
+
 ### Python-independent graphical host configuration
 
 The pinned R5900 submodule now provisions the Windows x64 MSVC wgpu-native

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <ctime>
 #include <limits>
 #include <iterator>
 #include <stdexcept>
@@ -509,6 +510,28 @@ namespace ps2_backend
         if (request.p40)
         {
             const auto& preset = *request.p40;
+            if ((preset.observation_join && preset.sync_vu1) ||
+                (preset.deterministic_batch_limit && (!preset.observation_join ||
+                    (*preset.deterministic_batch_limit != 8u && *preset.deterministic_batch_limit != 16u &&
+                        *preset.deterministic_batch_limit != 32u))) ||
+                ((preset.worker_profile || preset.join_profile) && preset.sync_vu1))
+            {
+                throw std::runtime_error("incompatible P40 VU1 benchmark policy");
+            }
+            if (preset.fixed_rtc_utc)
+            {
+                // Match the runtime RTC era, including its JST offset.
+                constexpr std::uint64_t offset = 9u * 60u * 60u;
+                constexpr std::uint64_t first = 946684800ull;
+                constexpr std::uint64_t last = 4102444799ull - offset;
+                const auto utc = *preset.fixed_rtc_utc;
+                if (utc < first || utc > last || utc + offset >
+                    static_cast<std::uint64_t>(std::numeric_limits<std::time_t>::max()))
+                {
+                    throw std::runtime_error("invalid P40 fixed RTC UTC");
+                }
+                env["PS2_RTC_FIXED_UTC"] = std::to_string(utc);
+            }
             const auto layout = inspect_game_layout(root, plan.elf);
             auto manifest = layout.generated / "vu1" / "static" / "vu1-objects.cmake";
             if (!preset.vu1_static_manifest.empty())
@@ -539,6 +562,14 @@ namespace ps2_backend
                 // embedded table even when the caller selected capture-only.
                 env["PS2_VU1_STATIC_IDENTITY"] = "off";
             }
+            if (preset.require_native_vu1)
+            {
+                if (plan.vu1_static_manifest.empty())
+                {
+                    throw std::runtime_error("P40 native VU1 requirement needs an authenticated static inventory");
+                }
+                env["PS2_VU1_REQUIRE_NATIVE"] = "1";
+            }
             const auto capture = layout.generated / "vu1" / "capture";
             require_directory_destination(capture);
             plan.output_directories.push_back(capture);
@@ -556,7 +587,27 @@ namespace ps2_backend
             // The GS worker and GPU VRAM authority require an initialized
             // WebGPU bridge. A CPU-only headless runner has neither.
             env["PS2_GS_ASYNC"] = preset.headless || preset.sync_gs ? "0" : "1";
-            env["PS2_VU1_JOIN_AT_FIELD"] = "0";
+            env["PS2_VU1_JOIN_AT_FIELD"] = preset.observation_join ? "1" : "0";
+            if (preset.observation_join)
+            {
+                env["PS2_VU1_DETERMINISTIC_JOIN"] = "0";
+                env["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"] = "1";
+                env["PS2_VIF1_BATCH_VU1_PROBE"] = "0";
+                env["PS2_VIF1_DETERMINISTIC_BATCH"] = preset.deterministic_batch_limit ? "1" : "0";
+                env["PS2_VIF1_BATCH_VU1_LAUNCHES"] = preset.deterministic_batch_limit ? "1" : "0";
+                if (preset.deterministic_batch_limit)
+                {
+                    env["PS2_VIF1_BATCH_VU1_LIMIT"] = std::to_string(*preset.deterministic_batch_limit);
+                }
+            }
+            if (preset.worker_profile)
+            {
+                env["PS2_VU1_WORKER_PROFILE"] = "1";
+            }
+            if (preset.join_profile)
+            {
+                env["PS2_VIF1_JOIN_PROFILE"] = "1";
+            }
             env["PS2_GS_GPU_VRAM"] = preset.headless ? "0" : "1";
             env["PS2_GIF_IMAGE_DIGEST"] = "0";
             const auto iop = layout.generated / "iop" / "aot" / "modules";

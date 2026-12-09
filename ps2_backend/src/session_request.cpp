@@ -40,6 +40,35 @@ namespace ps2_backend
                         }
                         preset.max_dispatches = static_cast<std::uint32_t>(limit);
                     }
+                    else if (name == "fixed_rtc_utc")
+                    {
+                        preset.fixed_rtc_utc = json_unsigned(raw);
+                    }
+                    else if (name == "deterministic_batch_limit")
+                    {
+                        const auto limit = json_unsigned(raw);
+                        if (limit != 8u && limit != 16u && limit != 32u)
+                        {
+                            throw std::runtime_error("invalid P40 deterministic batch limit");
+                        }
+                        preset.deterministic_batch_limit = static_cast<std::uint32_t>(limit);
+                    }
+                    else if (name == "require_native_vu1")
+                    {
+                        preset.require_native_vu1 = json_boolean(raw);
+                    }
+                    else if (name == "observation_join")
+                    {
+                        preset.observation_join = json_boolean(raw);
+                    }
+                    else if (name == "worker_profile")
+                    {
+                        preset.worker_profile = json_boolean(raw);
+                    }
+                    else if (name == "join_profile")
+                    {
+                        preset.join_profile = json_boolean(raw);
+                    }
                     else if (name == "vu1_aot")
                     {
                         preset.vu1_aot = json_text(raw);

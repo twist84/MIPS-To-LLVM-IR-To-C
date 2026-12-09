@@ -199,6 +199,47 @@ def main():
                         "PS2_VU1_ASYNC": "1", "PS2_GS_ASYNC": "1", "PS2_VU1_JOIN_AT_FIELD": "0",
                         "PS2_GS_GPU_VRAM": "1", "PS2_GIF_IMAGE_DIGEST": "0"}
             assert all(p40["environment"][key] == value for key, value in expected.items()), p40
+            benchmark_keys = ("PS2_RTC_FIXED_UTC", "PS2_VU1_REQUIRE_NATIVE",
+                "PS2_VU1_DETERMINISTIC_JOIN", "PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN",
+                "PS2_VIF1_DETERMINISTIC_BATCH", "PS2_VIF1_BATCH_VU1_LAUNCHES",
+                "PS2_VIF1_BATCH_VU1_LIMIT", "PS2_VIF1_BATCH_VU1_PROBE",
+                "PS2_VU1_WORKER_PROFILE", "PS2_VIF1_JOIN_PROFILE")
+            assert all(key not in p40["environment"] for key in benchmark_keys)
+            observation = native_plan("Full replay", outer={"p40": {"observation_join": True}})["environment"]
+            assert observation["PS2_VU1_JOIN_AT_FIELD"] == "1"
+            assert observation["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"] == "1"
+            assert observation["PS2_VU1_DETERMINISTIC_JOIN"] == "0"
+            assert observation["PS2_VIF1_DETERMINISTIC_BATCH"] == "0"
+            assert observation["PS2_VIF1_BATCH_VU1_LAUNCHES"] == "0"
+            for limit in (8, 16, 32):
+                batch = native_plan("Full replay", outer={"p40": {"observation_join": True,
+                    "deterministic_batch_limit": limit, "fixed_rtc_utc": 1795671645,
+                    "worker_profile": True, "join_profile": True}})["environment"]
+                assert batch["PS2_RTC_FIXED_UTC"] == "1795671645"
+                assert batch["PS2_VU1_JOIN_AT_FIELD"] == "1"
+                assert batch["PS2_VIF1_DETERMINISTIC_BATCH"] == "1"
+                assert batch["PS2_VIF1_BATCH_VU1_LAUNCHES"] == "1"
+                assert batch["PS2_VIF1_BATCH_VU1_LIMIT"] == str(limit)
+                assert batch["PS2_VIF1_BATCH_VU1_PROBE"] == "0"
+                assert batch["PS2_VU1_WORKER_PROFILE"] == "1"
+                assert batch["PS2_VIF1_JOIN_PROFILE"] == "1"
+            for utc in (946684800, 4102444799 - 9 * 60 * 60):
+                fixed = native_plan("Full replay", outer={"p40": {"fixed_rtc_utc": utc}})
+                assert fixed["environment"]["PS2_RTC_FIXED_UTC"] == str(utc)
+            for bad in ({"fixed_rtc_utc": 946684799}, {"fixed_rtc_utc": 4102444799},
+                        {"fixed_rtc_utc": "1795671645"}, {"fixed_rtc_utc": -1},
+                        {"fixed_rtc_utc": True}, {"fixed_rtc_utc": 1.5},
+                        {"deterministic_batch_limit": 32},
+                        {"observation_join": True, "deterministic_batch_limit": 7},
+                        {"observation_join": True, "deterministic_batch_limit": 4294967328},
+                        {"observation_join": True, "deterministic_batch_limit": "32"},
+                        {"observation_join": True, "sync_vu1": True},
+                        {"observation_join": "1"}, {"require_native_vu1": True},
+                        {"require_native_vu1": True, "vu1_aot": "off"},
+                        {"require_native_vu1": "1"}, {"worker_profile": "1"},
+                        {"worker_profile": True, "sync_vu1": True},
+                        {"join_profile": True, "sync_vu1": True}):
+                native_plan("Full replay", outer={"p40": bad}, ok=False)
             assert Path(p40["environment"]["PS2_VU1_AOT_CAPTURE_MISSES"]) == game / "vu1/capture"
             assert [Path(x) for x in p40["output_directories"]] == [game / "vu1/capture"]
             listen = native_plan("Full replay", outer={"p40": {"listen": True, "max_dispatches": 19,
@@ -257,6 +298,10 @@ def main():
                 static = native_plan("Full replay", outer={"p40": {"vu1_aot": mode}})
                 assert static["environment"]["PS2_VU1_STATIC_IDENTITY"] == expected_identity
                 assert static["environment"]["PS2_VU1_AOT"] == "static"
+            required = native_plan("Full replay", outer={"p40": {"vu1_aot": "static",
+                "require_native_vu1": True, "observation_join": True, "deterministic_batch_limit": 32}})
+            assert required["environment"]["PS2_VU1_REQUIRE_NATIVE"] == "1"
+            assert required["environment"]["PS2_VU1_STATIC_IDENTITY"] == expected_identity
             alternate = root / "alternate-static"
             manifest.parent.rename(alternate)
             for mode in ("auto", "static"):
