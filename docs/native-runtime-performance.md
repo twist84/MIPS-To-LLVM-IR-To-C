@@ -91,6 +91,41 @@ candidate sessions. USE rechecks the qualified profile and training identity
 after compilation and requires the expected ThinLTO/profile-use flags. Verify strict flags and compare warm PGO to the matched warm
 ThinLTO control; repeat rotated arms during combined acceptance.
 
+## A5.3.4a — Full EE IR PGO input inventory
+
+Host PGO matched all retained guest observables. Warm 25.197 Hz versus
+21.677 Hz for ThinLTO (+16.23%); leave opt-in pending rotated comparisons.
+Prepare the full AOT and admitted ordinary ORC input inventory from the
+same stopped, unpatched replay. The development-only inventory helper
+verifies the generation/library, ELF, metadata, provenance, batch/link
+receipts and every canonical source digest; the ORC arm verifies exact
+journal records, admitted sequence, plans, acknowledgements and IR bytes.
+No guest bytes, addresses or inventory are committed. The manifest is
+local, observational and confers no launch permission.
+
+```bat
+python tools_r5900\prepare_ee_ir_pgo.py --session "%EVIDENCE%\pgo-use-02" --output "%EVIDENCE%\ee-ir-pgo-inputs.json"
+```
+
+Run only against stopped evidence and intact retained inputs. This is an
+input inventory, not a replacement for production admission: it does not
+reauthenticate all native object bytes or establish current toolchain
+compatibility. The later build must recheck its exact source and toolchain
+identities. No retail input capture is required until the training path
+is ready.
+
+The previous Clang IR PGO experiment used IR-level instrumentation and
+matched Clang O2 controls, not host front-end PGO. Keep these profiles
+separate. The native SDK AOT path currently uses selective IR O2 at
+profile 5; a new matched control/generate/use pipeline must be opt-in.
+The current ORC bridge deliberately rejects mutable globals and unbound
+imports before compilation. Do not relax that validation to accept
+instrumented guest input. Any ORC instrumentation must occur after the
+canonical input checks, with isolated profile lifetime and cache
+identities, and must demonstrate correct counts, branch weighting and
+cold/warm equivalence. Continue with isolated training/use preflight,
+then versioned generation/ORC admission and matched retail comparisons.
+
 ## A5.3 follow-up — native emission identity separation
 
 The native generation and batch receipt currently authenticate the entire

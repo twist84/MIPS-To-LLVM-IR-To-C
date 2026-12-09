@@ -105,6 +105,8 @@ endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME ps2_backend_evidence_archive
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_evidence_archive.py" "${CMAKE_COMMAND}")
+    add_test(NAME ps2_backend_ee_ir_pgo_inputs
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ee_ir_pgo_inputs.py")
     add_test(NAME ps2_backend_host_pgo_identity
         COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_pgo_identity.cmake")
     add_test(NAME ps2_backend_host_pgo_evidence
