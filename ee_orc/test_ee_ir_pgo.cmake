@@ -62,6 +62,13 @@ endif()
 run("${CLANG}" ${flags} -c targets.c -o targets.o)
 run("${CLANG}" ${flags} -fprofile-generate -fprofile-update=atomic -c probe.ll -o training.o)
 run("${CLANG}" -shared ${link_flags} -fprofile-generate training.o targets.o -o "training${suffix}")
+# Clang's CGProfile pass emits conventional-linker call graph metadata.
+# ELF lowers it to SHT_REL, which x86-64 JITLink rejects. Disable that
+# pass for textual IR handed to ORC only; keep AOT flags unchanged.
+set(orc_ir_flags)
+if(UNIX AND NOT APPLE)
+    list(APPEND orc_ir_flags -fno-integrated-as)
+endif()
 foreach(lifetime exit unload)
     run("${CMAKE_COMMAND}" -E env "LLVM_PROFILE_FILE=${OUTPUT}/${lifetime}.profraw"
         "${DRIVER}" "${lifetime}" "${OUTPUT}/training${suffix}")
@@ -72,8 +79,11 @@ foreach(lifetime exit unload)
     endif()
     file(WRITE "${OUTPUT}/${lifetime}-counts.txt" "${command_output}")
     run("${CLANG}" ${flags} -Werror=profile-instr-unprofiled
-        "-fprofile-use=${OUTPUT}/${lifetime}.profdata" -S -emit-llvm probe.ll -o "${lifetime}-use.ll")
+        ${orc_ir_flags} "-fprofile-use=${OUTPUT}/${lifetime}.profdata" -S -emit-llvm probe.ll -o "${lifetime}-use.ll")
     file(READ "${OUTPUT}/${lifetime}-use.ll" weighted)
+    if(UNIX AND NOT APPLE AND weighted MATCHES "CG Profile")
+        message(FATAL_ERROR "Conventional-linker call graph metadata remains in ORC input")
+    endif()
     if(NOT weighted MATCHES "!\\{!\"branch_weights\", i32 90, i32 10\\}")
         message(FATAL_ERROR "Expected exact measured 90:10 weights: ${lifetime}")
     endif()

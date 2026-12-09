@@ -214,3 +214,16 @@ Host PGO, full EE IR PGO (including newly admitted ORC modules), combined
 acceptance, then fresh EE/VU1/IOP/GS attribution. Keep profiling runs
 separate from throughput runs and compare sustained gameplay using the
 same dispatch sample window. Target 59.94/60 Hz, preferably 72 Hz.
+
+### Linux profile-weighted ORC preflight correction
+
+Published JIT preflight at 74cb88c passed Windows but failed Linux ORC
+materialisation with JITLink's x86-64 SHT_REL refusal. LLVM 22.1.8
+CGProfile adds the CG Profile module flag; ELFObjectWriter emits implicit
+addends for the call-graph-profile section. Clang's textual IR emission
+with -fno-integrated-as disables CGProfile without changing measured
+branch weights. A local LLVM 17 probe reproduced .rel.llvm.call-graph-profile
+and verified its removal with unchanged 90:10 weights. Apply the flag only
+to Linux/ELF profile-weighted IR for the synthetic ORC arm; require absence
+of CG Profile and exact branch weights. Keep AOT flags, normal bridge and
+runtime/cache authentication unchanged. LLVM 22 hosted acceptance pending.
