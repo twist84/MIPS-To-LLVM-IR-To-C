@@ -2749,3 +2749,23 @@ requires 10 SQRT and 22 RSQRT records, 1 exact reference discrepancy,
 zero projected production differences. Native inventory unchanged at
 1291. Mechanical source checks only; actual new native/reference
 execution awaits CI. No new hardware measurement or production changes.
+
+## ER4.5e.3c — Historical comparison and conversion vectors
+
+Pinned ps2autotests 97469ffbed8631277b94e28d01dabd702aa97ef3,
+compare.expected blob 2fe6dcb3c2e92012a4e07522e4863a51184e837f,
+convert.expected blob 1bbd5484438321d775f92cbe8a1d9341c668d7ba.
+Selected raw rows exactly as in the independent historical checker:
+23 operand pairs × four comparison selectors (92 FCC0 observations),
+21 raw input words × two conversion selectors (42 FD observations).
+Independent integer/BigInt source-level projection matched 134/134
+recorded results. Historical expectations are asserted directly against
+actual reference retirement and existing canonical native functions
+(C.F/EQ/LT/LE fs1 ft2 fd0; CVT.W.S/CVT.S.W fs1 fd2 ft0).
+Four canonical initial FCSR words, full unrelated state preservation,
+expected 536 native calls per optimization level and 536 actual RAM
+callback refusals per harness. These are synthetic state controls, not
+historically observed flags or additional independent hardware results.
+No duplicate emitted modules (1291 unchanged), no production or pin
+changes. Integrated execution pending. Next historical raw arithmetic
+and MAC families, with evidence-based exact discrepancy disposition.
