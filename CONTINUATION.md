@@ -45,6 +45,21 @@ repin parent to verified equivalent merged tree and rerun relevant
 integration gates. Return to targeted instruction handling after
 discovery acceptance.
 
+
+## A2.1 — Bounded table ownership correction
+
+Parent PR #209 cde7084013877c2e02d06fb5e94846ea50613da3 had 15/16 workflow conclusions success; R5900 48321560817 failed fast-2 exclusively in ee_jump_table_cfg (post-delay table target ownership). Integrated build, fast-0/1, integration and both DISCOVERY jobs passed; recomp_discovery_cache passed. The previously reported 16/17 progress count was superseded by this live workflow inventory. Do not accept the earlier candidate.
+
+Actual hosted baseline/candidate ee_recomp artifacts 16291398935/16294673599, run privately on all four images, reproduced +1425 entries and identical decoded instruction inventories. IR emission limited to one selected function per image; no full IR or gameplay claim.
+
+Companion PR #18 published c78408f9cbca611ab056e54c98873161a905d530 (tree 1feae45edcd3b617230d0ade7f93a2eadd9826bb). Keep legacy admission independent; withhold only new zero-delay entry hypotheses matching any existing bounded absolute/indexed/post-delay table recognition. Scan executable file words at SLTIU anchors; this is exclusion evidence, not proof of table execution. No existing test weakened. Standalone CI now runs the unchanged parent jump-table CFG regression as well as the focused leaf test.
+
+Local source-extracted C++23 comparison compiled with GCC -O2 -Wall -Wextra -Wpedantic -Werror; reconstructed full corrected ee_recomp.cpp verified exact Git blob 8ef4a337b523e82f1c37ad9f246b0c64df38c02e, using existing pinned loader/decoder/analyzer and candidate artifact jump-table recognisers. All four baseline-to-corrected counts unchanged from earlier comparison: USA +360 entries/+2560 owned PCs; Europe retail +357/+2547; Europe beta +354/+2526; Japan +354/+2526. Total +1425 entries, +10159 owned PCs, +2507 block starts; zero loss of entries, decoded PCs, owned PCs, blocks, or owner-PC associations, no new invalid PCs. New candidate full binary and existing synthetic CFG test execution still required in hosted CI. No retail bytes or addresses committed.
+
+Cache audit: native provenance.cpp translation_sources includes src/ee/ee_recomp.cpp in the guest map and ee_recomp binary in host map; matching_sources/verify_shared_source and native preparation/live admission reject differing guest sources. Legacy run_game.py ir_generation_inputs and shared_ee_ir.py matching_sources likewise include the changed source. Do not reuse old translation/known-IR provenance as current. EEIDXC02 standalone snapshots bind ELF identity and format only, not source revision; retain format, explicitly use fresh cold snapshots when changing the discovery policy. Archive prior generated IR rather than silently reuse or mutate it. No cache-format change needed for normal authenticated paths.
+
+Next: run standalone corrected tests, then parent integrated CI on the corrective pin. Re-run actual candidate binary private discovery on all four images, verify existing switch CFG semantics, then request merge authorisation. No general corpus expansion.
+
 ## Archived foundation checkpoint history (not active instructions)
 
 Read [AGENTS.md](AGENTS.md) and [ER roadmap](docs/emotion-engine-reference-integration.md).
