@@ -34,4 +34,13 @@ namespace ps2_backend
         const std::filesystem::path& source, const std::filesystem::path& driver,
         const std::filesystem::path& profile_runtime, std::string_view profile_runtime_sha256,
         const std::filesystem::path& output);
+    // Execute an isolated training link from the authenticated planner.
+    // Reserve a fresh directory, retain command/output receipts, and never
+    // publish an active generation or authorize a guest launch.
+    t_json execute_ee_aot_training_link(const std::filesystem::path& metadata,
+        const std::filesystem::path& reference_generation, std::string_view generation_sha256,
+        const std::filesystem::path& training_batch, std::string_view batch_sha256,
+        const std::filesystem::path& source, const std::filesystem::path& driver,
+        const std::filesystem::path& profile_runtime, std::string_view profile_runtime_sha256,
+        const std::filesystem::path& destination);
 }

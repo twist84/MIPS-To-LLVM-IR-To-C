@@ -176,7 +176,8 @@ b:
         refused([&] { ps2_backend::derive_ee_aot_ir_layout(ir, hash, canonical_hash, "missing"); });
     }
 
-    void test_training_object(const char* compiler, const char* source, const char* destination)
+    void test_training_object(const char* compiler, const char* source, const char* destination,
+        const char* profile_runtime)
     {
         namespace fs = std::filesystem;
         const auto clang = fs::canonical(compiler);
@@ -275,12 +276,15 @@ b:
         const auto native_batch_path = gen / "batch" / "native-batch.json";
         write(native_batch_path, native_batch.dump());
         const auto support = root / "support";
+        fs::create_directories(support / "include");
         t_json sources = t_json::object();
         for (const auto* relative : {"src/runtime/ee_memory.cpp", "src/runtime/ee_unaligned.cpp",
             "src/runtime/ee_exceptions.cpp", "src/runtime/ee_vu0.cpp", "src/ee/recompiled_functions.cpp",
             "src/ee/ee_dispatcher.cpp", "src/runtime/ee_dispatch_data_glue.cpp"})
         {
-            write(support / relative, "// planning fixture");
+            write(support / relative, std::string_view(relative) == "src/runtime/ee_memory.cpp"
+                ? "extern \"C\" int hot(void*, void*) { return 7; }\nextern \"C\" int cold(void*, void*) { return 9; }\n"
+                : "// planning fixture");
             sources[relative] = digest(support / relative);
         }
         const auto driver = clang.parent_path() /
@@ -293,6 +297,7 @@ b:
         const t_json reference_link{{"schema", "ps2-experimental-data-link-v2"}, {"complete", true},
             {"metadata_sha256", digest(meta_path)}, {"batch_sha256", digest(native_batch_path)},
             {"target", target}, {"compiler_sha256", driver_hash}, {"source_sha256", sources},
+            {"header_sha256", t_json::object()},
             {"library_sha256", identity}};
         const auto reference_link_path = gen / "link" / "native-link.json";
         write(reference_link_path, reference_link.dump());
@@ -324,6 +329,21 @@ b:
         refused([&] { ps2_backend::plan_ee_aot_training_link(meta_path, gen, digest(generation_path),
             root / "batch", digest(linked_batch_path), support, driver, runtime, std::string(64, '0'),
             root / "training-library"); });
+        if (profile_runtime != nullptr)
+        {
+            const auto archive = fs::canonical(profile_runtime);
+            const auto linked = ps2_backend::execute_ee_aot_training_link(meta_path, gen, digest(generation_path),
+                root / "batch", digest(linked_batch_path), support, driver, archive, digest(archive), root / "linked");
+            require(linked.at("complete") == true && linked.at("profile_qualified") == false &&
+                linked.at("support_objects").size() == 8u &&
+                linked.at("library_sha256") == digest(root / "linked" /
+                    ps2_backend::json_text(linked.at("library"))) &&
+                ps2_backend::read_manifest(root / "linked" / "training-link.json") == linked,
+                "training library receipt differs");
+            refused([&] { ps2_backend::execute_ee_aot_training_link(meta_path, gen, digest(generation_path),
+                root / "batch", digest(linked_batch_path), support, driver, archive, digest(archive), root / "linked"); });
+        }
+
     }
 
     void test_profiles()
@@ -381,9 +401,9 @@ int main(int argc, char** argv)
 {
     try
     {
-        if (argc == 4)
+        if (argc == 4 || argc == 5)
         {
-            test_training_object(argv[1], argv[2], argv[3]);
+            test_training_object(argv[1], argv[2], argv[3], argc == 5 ? argv[4] : nullptr);
         }
         else if (argc == 3)
         {

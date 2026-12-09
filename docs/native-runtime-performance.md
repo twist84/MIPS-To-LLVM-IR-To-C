@@ -398,3 +398,22 @@ and wrong archive digest refusal. Actual library linking, compiler-rt SDK
 provenance, link environment/headers, runtime registration and stopped
 profile export remain pending. The production emitter/linker are unchanged.
 LLVM22 compilation/execution pending. No launch authority.
+
+### A5.3.4c.2h — Isolated training library link execution
+
+Published c14c3a3 SDK BACKEND builds exposed one shared compile error
+in Clang profile name decoding (lambda deduction of Error versus
+ErrorSuccess); correct the explicit llvm::Error return type. Linux JIT
+passed on the published revision; other CI outcomes remain separate.
+
+Execute the training link in a newly reserved directory using the
+authenticated plan, explicit Clang resource-directory archive selection
+and hash guards, reference runtime header comparison, unchanged support
+source list and dispatch data, explicit no-default-config driver policy,
+and retained support object/command/log, link plan and output digests.
+Replan and recheck inputs before completing the receipt. The SDK fixture
+now attempts a real synthetic shared-library link with compiler-rt and
+two guest helper definitions. This is not the actual retail link, a
+matched profile-5 experiment, or a stopped runtime/profile-export test.
+No runtime admission or profile qualification; existing production
+linker unchanged. New C++23/LLVM22 link path not yet executed.

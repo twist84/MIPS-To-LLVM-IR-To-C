@@ -35,7 +35,23 @@ if(NOT result STREQUAL "0")
     message(FATAL_ERROR "Clang AOT descriptor inspection failed")
 endif()
 
-execute_process(COMMAND "${DRIVER}" "${CLANG}" "${OUTPUT}/canonical.ll" "${OUTPUT}/training-object"
+execute_process(COMMAND "${CLANG}" --no-default-config -print-resource-dir
+    RESULT_VARIABLE result OUTPUT_VARIABLE resource OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT result STREQUAL "0")
+    message(FATAL_ERROR "Cannot locate Clang profile runtime")
+endif()
+if(CMAKE_HOST_WIN32)
+    file(GLOB_RECURSE archives "${resource}/lib/clang_rt.profile-x86_64.lib")
+else()
+    file(GLOB_RECURSE archives "${resource}/lib/libclang_rt.profile-x86_64.a"
+        "${resource}/lib/libclang_rt.profile.a")
+endif()
+list(LENGTH archives archive_count)
+if(NOT archive_count EQUAL 1)
+    message(FATAL_ERROR "Expected exactly one SDK profile archive: ${archives}")
+endif()
+list(GET archives 0 archive)
+execute_process(COMMAND "${DRIVER}" "${CLANG}" "${OUTPUT}/canonical.ll" "${OUTPUT}/training-object" "${archive}"
     RESULT_VARIABLE result)
 if(NOT result STREQUAL "0")
     message(FATAL_ERROR "Clang AOT training object provenance fixture failed")
