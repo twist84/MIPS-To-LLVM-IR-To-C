@@ -206,7 +206,7 @@ def canonical_portable(base_work, work):
                     for fn in metadata["functions"]))
 
 
-def migrate_source_fingerprints(elf, base_work, source_root):
+def migrate_source_fingerprints(elf, base_work, source_root, recomp=None):
     """Migrate a verified canonical shared source store without any build."""
     with shared_ir.ir_lock(base_work):
         work = active_work(base_work)
@@ -217,7 +217,7 @@ def migrate_source_fingerprints(elf, base_work, source_root):
             raise ValueError("fingerprint migration requires existing shared IR provenance")
         if metadata_path.parent.is_symlink() or metadata_path.is_symlink():
             raise ValueError("fingerprint migration requires owned IR metadata")
-        sources = run_game.ir_generation_inputs(elf, source_root)
+        sources = run_game.ir_generation_inputs(elf, source_root, recomp)
         state = shared_ir.current_state(metadata_path, sources)
         metadata = shared_ir.read_json(metadata_path)
         if shared_ir.elf_path(metadata, metadata_path.parent) != elf:
@@ -226,7 +226,7 @@ def migrate_source_fingerprints(elf, base_work, source_root):
                                          require_owned_directory=True)
         if not hashes or state["ir_hashes"] != hashes:
             raise ValueError("shared IR module hashes changed")
-        if run_game.ir_generation_inputs(elf, source_root) != sources:
+        if run_game.ir_generation_inputs(elf, source_root, recomp) != sources:
             raise ValueError("lowering inputs changed during fingerprint migration")
         shared_ir.current_state(metadata_path, sources, hashes)
         changed = sum(state["ir_sources"][name] != value
@@ -492,7 +492,7 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
     options = run_known_replays.recovery_recompiler_options(ir_jobs)
     source_root = run_game.SOURCE_DIR
     recomp = run_game.native_executable(build, "ee_recomp", config)
-    ir_sources = run_game.ir_generation_inputs(elf, source_root)
+    ir_sources = run_game.ir_generation_inputs(elf, source_root, recomp)
     candidate, manifest, entries, same_sources = select_manifest(
         base_work, elf, ir_sources, allow_ir_changes or allow_source_changes
     )
@@ -558,7 +558,7 @@ def recover(elf, build, config, base_work, jobs, allow_ir_changes=False,
             raise ValueError("recovered ordered IR inventory changed")
         if not allow_ir_changes and hashes != manifest["ir_hashes"]:
             raise ValueError("recovered IR hash mismatch")
-        if run_game.ir_generation_inputs(elf, source_root) != ir_sources:
+        if run_game.ir_generation_inputs(elf, source_root, recomp) != ir_sources:
             raise ValueError("lowering inputs changed during recovery")
         # Both copied and reconstructed IR use the same native seeding path.
         # Use current hashes rather than the historical manifest: changed
@@ -668,8 +668,9 @@ def benchmark_reconstruction(elf, build, config, base_work, output, jobs,
             output.name.startswith((base_work.name + "-", "recovery-", "backup-", "retained-"))):
         raise ValueError("benchmark requires a fresh separate sibling work directory")
     source_root = run_game.SOURCE_DIR
+    recomp = run_game.native_executable(build, "ee_recomp", config)
     with shared_ir.ir_lock(base_work):
-        sources = run_game.ir_generation_inputs(elf, source_root)
+        sources = run_game.ir_generation_inputs(elf, source_root, recomp)
         candidate, manifest, entries, same_sources = select_manifest(
             base_work, elf, sources, allow_ir_changes or allow_source_changes)
         metrics.details("selected_manifest", str(candidate))
@@ -791,12 +792,17 @@ def main(argv=None):
                     allow_source_changes=args.benchmark_allow_source_changes,
                     ir_jobs=args.ir_jobs)
         elif args.migrate_source_fingerprints:
-            migrate_source_fingerprints(elf, base_work, run_game.SOURCE_DIR)
+            source_root = run_game.SOURCE_DIR
+            recomp = (run_game.native_executable(build, "ee_recomp", args.config)
+                      if (source_root / "include/ee/ee_fmac_policy.h").exists() else None)
+            migrate_source_fingerprints(elf, base_work, source_root, recomp)
         elif args.check_active_source:
             work = active_work(base_work)
             print(f"Active EE source: {work}", flush=True)
             source_root = run_game.SOURCE_DIR
-            sources = run_game.ir_generation_inputs(elf, source_root)
+            recomp = (run_game.native_executable(build, "ee_recomp", args.config)
+                      if (source_root / "include/ee/ee_fmac_policy.h").exists() else None)
+            sources = run_game.ir_generation_inputs(elf, source_root, recomp)
             count = check_source_header(elf, work, sources)
             if args.require_portable and not canonical_portable(base_work, work):
                 raise ValueError("cache needs canonical relative-path migration")

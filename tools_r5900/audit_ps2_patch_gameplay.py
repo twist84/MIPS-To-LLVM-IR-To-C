@@ -6,7 +6,7 @@ from pathlib import Path
 
 from audit_ps2_patch_ir import scan_modules
 from compare_ps2_patch_ir import authenticate_projection, comparison_key, inventory_delta
-from r5900_layout import GENERATED_DIR, RUNTIME_DIR
+from r5900_layout import GENERATED_DIR, RUNTIME_DIR, WORKSPACE_DIR
 import run_game
 import shared_ee_ir as shared_ir
 
@@ -53,13 +53,19 @@ def main():
     parser.add_argument("--projection", required=True, type=Path)
     parser.add_argument("--comparison", required=True, type=Path)
     parser.add_argument("--patch-dir", type=Path, default=RUNTIME_DIR / "patches")
+    parser.add_argument("--ee-recomp", type=Path)
+    parser.add_argument("--build-dir", type=Path, default=WORKSPACE_DIR / "build")
+    parser.add_argument("--config", default="Release")
     args = parser.parse_args()
     try:
         elf = args.elf.resolve(strict=True)
+        recomp = args.ee_recomp
+        if recomp is None and (run_game.SOURCE_DIR / "include/ee/ee_fmac_policy.h").exists():
+            recomp = run_game.native_executable(args.build_dir, "ee_recomp", args.config)
         directory = args.comparison.resolve(strict=True)
         game, projection = authenticate_projection(elf, args.patch_dir, args.projection)
         receipt = shared_ir.read_json(directory / "comparison.json")
-        sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+        sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)
         recomp_hash = receipt["input_hashes"]["recompiler"]
         key = comparison_key(projection, recomp_hash, sources)
         if (directory != (GENERATED_DIR / "patches" / game / key[:24]).resolve() or
