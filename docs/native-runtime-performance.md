@@ -126,6 +126,25 @@ identities, and must demonstrate correct counts, branch weighting and
 cold/warm equivalence. Continue with isolated training/use preflight,
 then versioned generation/ORC admission and matched retail comparisons.
 
+## A5.3.4b.1 — Isolated IR instrumentation and profile use preflight
+
+Enable `EE_ORC_ENABLE_IR_PGO_PREFLIGHT` in a separate LLVM 22 ORC build.
+The CMake probe uses Clang IR instrumentation (atomic counters) in a
+synthetic guest ABI DLL, runs a native C++23 loader for 90 hot and 10 cold
+calls under both process exit and explicit unload, merges each raw profile,
+requires exact branch weights and strict profile-use diagnostics, then
+runs optimized AOT and profile-weighted IR through the unchanged ORC
+bridge with cold and warm object-cache checks. The probe does not require
+the game, does not change production input validation and does not use
+a Python process for runtime training. It retains output files for
+inspection and refuses an existing preflight output directory.
+
+This is an AOT-generated profile / ORC-use compatibility probe, not
+direct ORC training or proof of full EE IR PGO. Direct ORC instrumentation
+and profile identity integration remain separate follow-up work. The
+preflight is explicitly opt-in so ordinary native builds retain their
+existing dependencies and defaults.
+
 ## A5.3 follow-up — native emission identity separation
 
 The native generation and batch receipt currently authenticate the entire

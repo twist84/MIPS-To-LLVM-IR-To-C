@@ -22,3 +22,20 @@ add_executable(ee_orc_native_test test_ee_orc_native.cpp)
 target_compile_features(ee_orc_native_test PRIVATE cxx_std_23)
 target_link_libraries(ee_orc_native_test PRIVATE ee_orc_native)
 add_test(NAME ee_orc_native COMMAND ee_orc_native_test)
+
+# Explicit development probe; the normal bridge and production bootstrap do
+# not need the compiler-rt instrumentation runtime or additional tools.
+option(EE_ORC_ENABLE_IR_PGO_PREFLIGHT "Test native IR PGO and ORC profile use" OFF)
+if(EE_ORC_ENABLE_IR_PGO_PREFLIGHT)
+    find_program(ee_pgo_clang NAMES clang-22 clang HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
+    find_program(ee_pgo_profdata NAMES llvm-profdata-22 llvm-profdata HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
+    add_executable(ee_ir_pgo_preflight_driver test_ee_ir_pgo.cpp)
+    target_compile_features(ee_ir_pgo_preflight_driver PRIVATE cxx_std_23)
+    target_link_libraries(ee_ir_pgo_preflight_driver PRIVATE ee_orc_native ${CMAKE_DL_LIBS})
+    add_test(NAME ee_ir_pgo_preflight
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLANG=${ee_pgo_clang}" "-DPROFDATA=${ee_pgo_profdata}"
+            "-DDRIVER=$<TARGET_FILE:ee_ir_pgo_preflight_driver>"
+            "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/ir-pgo-preflight"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/test_ee_ir_pgo.cmake")
+endif()
