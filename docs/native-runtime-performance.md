@@ -227,3 +227,26 @@ and verified its removal with unchanged 90:10 weights. Apply the flag only
 to Linux/ELF profile-weighted IR for the synthetic ORC arm; require absence
 of CG Profile and exact branch weights. Keep AOT flags, normal bridge and
 runtime/cache authentication unchanged. LLVM 22 hosted acceptance pending.
+
+## A5.3.4c.1 — Candidate profile receipt identity
+
+The native backend introduces the strict `ps2-ee-ir-profile-v1` structure.
+AOT Clang IR and direct SDK ORC counter-only profiles are separate domains.
+The identity contains LLVM version and SDK digest, exact target triple/CPU/
+features, pipeline and instrumentation policy, authenticated source inventory,
+ELF and generation digests, training library/bridge/runner digests, and
+sorted per-module canonical IR hashes and per-function PGO names, unsigned
+CFG hashes and bounded counter counts. The receipt carries reference and
+training session hashes, raw profile digests (AOT only), and the indexed
+profile digest. The compatibility key covers all identity fields and the
+reference session, but not per-run evidence digests. Reject repeated training
+session identities, conflicting names, malformed fields, missing inputs,
+non-IR domains and cross-pipeline merging.
+
+This is structural/compatibility groundwork, not profile qualification.
+The stopped-session collector must compute and independently authenticate
+every field against source/module inventories, actual LLVM profile records,
+instrumentation layouts, and replay evidence. AOT and ORC stay separate
+until actual compatibility is established. No profile use, launch authority,
+or native defaults changed. C++23 regression target added; hosted validation
+pending.
