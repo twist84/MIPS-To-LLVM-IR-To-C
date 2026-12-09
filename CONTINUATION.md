@@ -647,6 +647,21 @@ C++/CFG/native execution not locally run. No production changes,
 pin changes or hardware claims. Next ER4.5e flags/branches and
 remaining scoped COP1 controls.
 
+ER4.5e.1 FCSR mixed-operation chains: four six-instruction chains,
+24 independent real CFG prefixes (1243 modules total), six initial
+FCSR words (four canonical and two intentionally raw backing states).
+Cover O/U and I/D cause independence, sticky retention, condition
+replacement, CFC1 GPR observation, CTC1 normalized write including
+GPR0, and reserved backing preservation until CTC1. Explicit per-step
+raw masks/result words independent of reference retirement. Compare
+normalized reference readback and exact production storage separately;
+ACC/latch and unrelated state preserved. Expected 144 prefix checks,
+48 CFC1 reads, 18 CTC1 writes, 30 raw-storage differences, 144 native
+calls and 504 cumulative guest slots per native level. Reuses actual
+emitter and separate prefix lookup. Source review and mechanical
+counts only; no new integrated execution, production edits, hardware
+claim or pin changes. Next ER4.5e.2 COP1 branches/delay slots.
+
 Historical structural cleanup checkpoints follow (not active tasks).
 
 ---

@@ -21,6 +21,7 @@
 #include "cop1_mac_corpus.h"
 #include "cop1_acc_mac_corpus.h"
 #include "cop1_acc_chain_corpus.h"
+#include "cop1_flags_chain_corpus.h"
 #include "ee_decoder.h"
 #include "function_analyzer.h"
 #include "llvm_context.h"
@@ -219,6 +220,49 @@ int main(int argc, char** argv)
         header << "    case " << key << "u: return &" << name << ";\n";
     }
     header << "    default: return nullptr;\n    }\n}\n";
+    std::map<unsigned, std::string> flags_names;
+    for (unsigned chain_index = 0u; chain_index < cop1_flags_chain_corpus::chains.size(); ++chain_index)
+    {
+        const auto& chain = cop1_flags_chain_corpus::chains[chain_index];
+        std::map<std::uint32_t, ee::s_ee_instruction> instructions;
+        for (unsigned prefix = 1u; prefix <= cop1_flags_chain_corpus::max_steps; ++prefix)
+        {
+            const auto pc = scalar_corpus::entry_pc + (prefix - 1u) * 4u;
+            const auto ins = ee::decode(pc, chain.steps[prefix - 1u].word);
+            if (ins.valid != ee::e_ee_valid::VALID || !instructions.emplace(pc, ins).second)
+            {
+                return 1;
+            }
+            ee::function_analyzer analyzer;
+            const auto functions = analyzer.analyze(instructions, {scalar_corpus::entry_pc});
+            if (functions.size() != 1u || functions[0].blocks.size() != 1u ||
+                functions[0].blocks[0].insn_indices.size() != prefix)
+            {
+                return 1;
+            }
+            const auto name = "scalar_guest_" + std::to_string(index++);
+            if (!flags_names.emplace(chain_index * 8u + prefix, name).second)
+            {
+                return 1;
+            }
+            llvm::llvm_context context(name);
+            llvm::module_builder builder(context);
+            builder.emit_function_cfg(functions[0], instructions, name.c_str());
+            if (!context.write_ir_to_file((directory / (name + ".ll")).string().c_str()))
+            {
+                return 1;
+            }
+            header << "extern \"C\" std::uint32_t " << name << "(ee::s_ee_cpu_state*, void*);\n";
+        }
+    }
+    header << "inline t_function find_flags_chain(unsigned chain, unsigned prefix)\n{\n"
+              "    if (prefix == 0u || prefix > 6u) { return nullptr; }\n"
+              "    switch (chain * 8u + prefix)\n    {\n";
+    for (const auto& [key, name] : flags_names)
+    {
+        header << "    case " << key << "u: return &" << name << ";\n";
+    }
+    header << "    default: return nullptr;\n    }\n}\n";
     header << "inline t_function find(std::uint32_t word)\n{\n    switch (word)\n    {\n";
     for (const auto& [word, name] : names)
     {
@@ -226,5 +270,5 @@ int main(int argc, char** argv)
     }
     header << "    default: return nullptr;\n    }\n}\n}\n";
     header.flush();
-    return header && index == 1219u ? 0 : 1;
+    return header && index == 1243u ? 0 : 1;
 }
