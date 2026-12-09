@@ -1,3 +1,13 @@
+# Continuation — Selective reference adoption: A3.5
+
+**Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A3.3/A3.4 accepted at parent 996b204b17f9b2d89e18aa8c327d175491691a8a: 16/16 workflow conclusions success, actual REFERENCE Linux/Windows 148405164439/148405164548, R5900 build and fast shards 148407757776/148407757605/148407757538, integration 48332656739. Optional game matrix skipped. Companion #19 7dec5daaf2c492a458ab759bfbcf54afa10157b3 standalone 48332642812 all three jobs passed. Existing register/clock/control tests require 1680/896/192 matches respectively; 496 former discrepancies resolved. Neither PR merged.
+
+A3.5 candidate R5900 1a46b7892b2d8e0b2a1ee650af8b29a6b369484a tree 32fb222d74d73a8c00c31c4971676153c6f28d32. Ordinary guest TLBR readback (EE-ISA v6.0 pp.338–340) clears ignored VPN bits and duplicates combined Global bit, only for defined ordinary field/cache encodings. Shared read_guest called by bounded RAM and strict reset register paths. Existing raw read/write table, probe/lookup/translation and replay snapshot semantics unchanged. Scratchpad/reserved encodings retain existing raw policy; native TLB decoder admission unchanged. Existing callback smoke and standalone targeted CTest updated, parent mirrors smoke and existing 504-pair comparison now requires 504 canonical matches, no VPN/G differences and unchanged raw table assertion/refusals/native absence. No new reference corpus. Legacy invalid-TLB vector and CpU CE lack necessary classification inputs; strict fault path already distinguishes invalid/refill. Defer those ABI/model expansions unless demonstrated consumer need. R3000A/reference pins unchanged. Keep [REFERENCE] gate, source review only pending compiled validation. No merge without acceptance and authorization; no retail gameplay claim.
+
+## Archived checkpoint (not active instructions)
+
 # Continuation — Selective reference adoption: A3.4
 
 **Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
