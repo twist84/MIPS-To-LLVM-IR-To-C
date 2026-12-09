@@ -65,7 +65,7 @@ namespace ps2_backend
             !json_boolean(generation.at("runtime_launch_allowed")) &&
             batch.at("schema") == "ps2-ee-ir-aot-batch-v1" && json_boolean(batch.at("complete")) &&
             !json_boolean(batch.at("runtime_launch_allowed")) &&
-            batch.at("generation_sha256") == generation_sha256, "training/reference generation differs");
+            json_text(batch.at("generation_sha256")) == generation_sha256, "training/reference generation differs");
 
         const auto& inputs = generation.at("inputs");
         const auto meta_path = std::filesystem::canonical(metadata);
