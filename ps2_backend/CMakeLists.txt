@@ -240,7 +240,7 @@ if(MIPS_BUILD_PS2_BACKEND_LLVM)
     # Separate SDK-linked evidence reader: the existing emitter/CLI does
     # not acquire an additional profile-data dependency or launch authority.
     llvm_map_components_to_libnames(ps2_backend_ee_ir_profile_libs profiledata support core irreader passes instrumentation)
-    add_library(ps2_backend_ee_ir_profile STATIC src/ee_ir_indexed_profile.cpp src/ee_ir_pgo_layout.cpp)
+    add_library(ps2_backend_ee_ir_profile STATIC src/ee_ir_indexed_profile.cpp src/ee_ir_pgo_layout.cpp src/ee_ir_aot_layout.cpp)
     target_link_libraries(ps2_backend_ee_ir_profile PUBLIC ps2_backend PRIVATE ${ps2_backend_ee_ir_profile_libs})
     target_include_directories(ps2_backend_ee_ir_profile SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
     target_compile_options(ps2_backend_ee_ir_profile PRIVATE ${ps2_backend_llvm_definitions})
@@ -251,6 +251,11 @@ if(MIPS_BUILD_PS2_BACKEND_LLVM)
         target_include_directories(ps2_backend_ee_ir_indexed_profile_test SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
         target_compile_options(ps2_backend_ee_ir_indexed_profile_test PRIVATE ${ps2_backend_llvm_definitions})
         add_test(NAME ps2_backend_ee_ir_indexed_profile COMMAND ps2_backend_ee_ir_indexed_profile_test)
+        find_program(ee_ir_layout_clang NAMES clang-22 clang HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
+        add_test(NAME ps2_backend_ee_ir_aot_layout COMMAND "${CMAKE_COMMAND}"
+            "-DCLANG=${ee_ir_layout_clang}" "-DDRIVER=$<TARGET_FILE:ps2_backend_ee_ir_indexed_profile_test>"
+            "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/ee-ir-aot-layout"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ee_ir_aot_layout.cmake")
         list(APPEND profile_targets ps2_backend_ee_ir_indexed_profile_test)
     endif()
     foreach(target IN LISTS profile_targets)

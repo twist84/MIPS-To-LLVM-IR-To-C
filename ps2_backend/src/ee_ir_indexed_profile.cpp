@@ -27,6 +27,7 @@ namespace ps2_backend
         {
             std::uint64_t cfg_hash{};
             std::uint64_t counter_count{};
+            t_json value_site_counts;
             bool present{};
             bool exercised{};
         };
@@ -42,7 +43,7 @@ namespace ps2_backend
                 {
                     const auto inserted = result.emplace(json_text(function.at("name")),
                         s_expected_record{json_unsigned(function.at("cfg_hash")),
-                            json_unsigned(function.at("counter_count")), false, false});
+                            json_unsigned(function.at("counter_count")), function.at("value_site_counts"), false, false});
                     require(inserted.second, "duplicate expected EE IR profile record");
                 }
             }
@@ -110,6 +111,7 @@ namespace ps2_backend
             {
                 value_sites.push_back(record.getNumValueSites(kind));
             }
+            require(value_sites == entry.value_site_counts, "indexed EE IR profile value-site layout differs");
             // Do not reconstruct AOT profiles from this report: original
             // indexed bytes retain their value data for the LLVM merger.
             observed.emplace(name, t_json{{"name", name}, {"cfg_hash", record.Hash},

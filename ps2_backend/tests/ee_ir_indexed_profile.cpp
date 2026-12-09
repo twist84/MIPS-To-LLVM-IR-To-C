@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <initializer_list>
 #include <iostream>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -55,10 +57,10 @@ namespace
                 {"generation_sha256", hash}, {"training_library_sha256", hash},
                 {"training_bridge_sha256", hash}, {"training_runner_sha256", hash},
                 {"modules", t_json::array({
-                    {{"symbol", "ee_fn_00000004"}, {"ir_sha256", hash}, {"functions", t_json::array({
-                        {{"name", "ee_fn_00000004"}, {"cfg_hash", 7u}, {"counter_count", 2u}}})}},
-                    {{"symbol", "ee_fn_00000008"}, {"ir_sha256", hash}, {"functions", t_json::array({
-                        {{"name", "ee_fn_00000008"}, {"cfg_hash", 8u}, {"counter_count", 3u}}})}}
+                    {{"symbol", "ee_fn_00000004"}, {"ir_sha256", hash}, {"instrumented_ir_sha256", hash}, {"functions", t_json::array({
+                        {{"name", "ee_fn_00000004"}, {"cfg_hash", 7u}, {"counter_count", 2u}, {"value_site_counts", t_json::array({0u, 0u, 0u})}}})}},
+                    {{"symbol", "ee_fn_00000008"}, {"ir_sha256", hash}, {"instrumented_ir_sha256", hash}, {"functions", t_json::array({
+                        {{"name", "ee_fn_00000008"}, {"cfg_hash", 8u}, {"counter_count", 3u}, {"value_site_counts", t_json::array({0u, 0u, 0u})}}})}}
                 })}
             }},
             {"reference_session_sha256", hash}, {"training_session_sha256", std::string(64, 'b')},
@@ -136,6 +138,10 @@ b:
         orc["identity"]["instrumentation_policy"] = "orc-ir-atomic-edge-v1";
         orc["identity"]["modules"] = t_json::array({row});
         orc["raw_profile_sha256s"] = t_json::array();
+        for (auto& module : orc["identity"]["modules"])
+        {
+            module["instrumented_ir_sha256"] = nullptr;
+        }
         const auto cfg = ps2_backend::json_unsigned(functions[0].at("cfg_hash"));
         require(ps2_backend::json_boolean(inspect(orc,
             make_profile({{"ee_fn_00000004", cfg, {90u, 10u}}})).at("coverage_eligible")),
@@ -147,6 +153,27 @@ b:
         refused([&] { ps2_backend::derive_ee_orc_ir_layout(ir, hash, "ee_fn_00000004", triple, "invalid"); });
     }
 
+    void test_aot_layout(const char* path, const char* canonical_hash)
+    {
+        std::ifstream input(path, std::ios::binary);
+        const std::string ir{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        require(input.good() || input.eof(), "cannot read Clang IR fixture");
+        const auto hash = ps2_backend::backend_detail::sha256_text(ir);
+        const auto row = ps2_backend::derive_ee_aot_ir_layout(ir, hash, canonical_hash, "ee_fn_00000004");
+        const auto& functions = row.at("functions");
+        require(functions.size() == 1u && functions[0].at("name") == "ee_fn_00000004" &&
+            ps2_backend::json_unsigned(functions[0].at("counter_count")) == 2u,
+            "Clang branch layout differs");
+        auto candidate = receipt();
+        candidate["identity"]["modules"] = t_json::array({row});
+        const auto cfg = ps2_backend::json_unsigned(functions[0].at("cfg_hash"));
+        require(ps2_backend::json_boolean(inspect(candidate,
+            make_profile({{"ee_fn_00000004", cfg, {90u, 10u}}})).at("coverage_eligible")),
+            "Clang descriptor does not match indexed record");
+        refused([&] { ps2_backend::derive_ee_aot_ir_layout(ir, std::string(64, '0'), canonical_hash, "ee_fn_00000004"); });
+        refused([&] { ps2_backend::derive_ee_aot_ir_layout(ir, hash, canonical_hash, "missing"); });
+    }
+
     void test_profiles()
     {
         const auto aot = receipt();
@@ -154,6 +181,10 @@ b:
         orc["identity"]["kind"] = "orc-ir";
         orc["identity"]["instrumentation_policy"] = "orc-ir-atomic-edge-v1";
         orc["raw_profile_sha256s"] = t_json::array();
+        for (auto& module : orc["identity"]["modules"])
+        {
+            module["instrumented_ir_sha256"] = nullptr;
+        }
         const s_record first{"ee_fn_00000004", 7u, {90u, 10u}};
         const s_record second{"ee_fn_00000008", 8u, {1u, 2u, 3u}};
         const s_record zero{"ee_fn_00000008", 8u, {0u, 0u, 0u}};
@@ -194,10 +225,18 @@ b:
     }
 }
 
-int main()
+int main(int argc, char** argv)
 {
     try
     {
+        if (argc == 3)
+        {
+            test_aot_layout(argv[1], argv[2]);
+        }
+        else
+        {
+            require(argc == 1, "unexpected test arguments");
+        }
         test_generated_layout();
         test_profiles();
         std::cout << "EE IR indexed profile record checks passed\n";

@@ -90,18 +90,26 @@ namespace ps2_backend
             std::string_view previous_module;
             for (const auto& module : modules)
             {
-                keys(module, {"symbol", "ir_sha256", "functions"});
+                keys(module, {"symbol", "ir_sha256", "instrumented_ir_sha256", "functions"});
                 const auto& symbol = bounded_text(module.at("symbol"), 4096);
                 require(previous_module.empty() || previous_module < symbol,
                     "unordered or duplicate EE IR profile module");
                 previous_module = symbol;
                 digest(module.at("ir_sha256"));
+                if (orc)
+                {
+                    require(module.at("instrumented_ir_sha256").is_null(), "ORC layout must derive from canonical IR");
+                }
+                else
+                {
+                    digest(module.at("instrumented_ir_sha256"));
+                }
                 const auto& functions = json_array(module.at("functions"));
                 require(!functions.empty() && functions.size() <= 100000u, "invalid EE IR profile function count");
                 std::string_view previous_name;
                 for (const auto& function : functions)
                 {
-                    keys(function, {"name", "cfg_hash", "counter_count"});
+                    keys(function, {"name", "cfg_hash", "counter_count", "value_site_counts"});
                     const auto& name = bounded_text(function.at("name"), 4096);
                     require((previous_name.empty() || previous_name < name) && names.insert(name).second,
                         "unordered, duplicate or conflicting EE IR profile function");
@@ -110,6 +118,13 @@ namespace ps2_backend
                     const auto count = json_unsigned(function.at("counter_count"));
                     require(count > 0 && count <= budget - total, "EE IR profile counter budget exceeded");
                     total += count;
+                    const auto& sites = json_array(function.at("value_site_counts"));
+                    require(sites.size() == 3u, "invalid EE IR value-site layout");
+                    for (const auto& site : sites)
+                    {
+                        const auto size = json_unsigned(site);
+                        require(size <= 65535u && (!orc || size == 0u), "unsupported EE IR value-site layout");
+                    }
                 }
             }
         }

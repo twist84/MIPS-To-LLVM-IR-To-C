@@ -44,10 +44,10 @@ namespace
                 {"generation_sha256", hash}, {"training_library_sha256", hash},
                 {"training_bridge_sha256", hash}, {"training_runner_sha256", hash},
                 {"modules", t_json::array({
-                    {{"symbol", "ee_fn_00000004"}, {"ir_sha256", hash}, {"functions", t_json::array({
-                        {{"name", "ee_fn_00000004"}, {"cfg_hash", 7u}, {"counter_count", 2u}}})}},
-                    {{"symbol", "ee_fn_00000008"}, {"ir_sha256", hash}, {"functions", t_json::array({
-                        {{"name", "ee_fn_00000008"}, {"cfg_hash", 8u}, {"counter_count", 3u}}})}}
+                    {{"symbol", "ee_fn_00000004"}, {"ir_sha256", hash}, {"instrumented_ir_sha256", hash}, {"functions", t_json::array({
+                        {{"name", "ee_fn_00000004"}, {"cfg_hash", 7u}, {"counter_count", 2u}, {"value_site_counts", t_json::array({0u, 0u, 0u})}}})}},
+                    {{"symbol", "ee_fn_00000008"}, {"ir_sha256", hash}, {"instrumented_ir_sha256", hash}, {"functions", t_json::array({
+                        {{"name", "ee_fn_00000008"}, {"cfg_hash", 8u}, {"counter_count", 3u}, {"value_site_counts", t_json::array({0u, 0u, 0u})}}})}}
                 })}
             }},
             {"reference_session_sha256", hash}, {"training_session_sha256", std::string(64, 'b')},
@@ -113,6 +113,10 @@ namespace
         changed["identity"]["instrumentation_policy"] = "orc-ir-atomic-edge-v1";
         refused([&] { ee_ir_profile_identity(changed); });
         changed["raw_profile_sha256s"] = t_json::array();
+        for (auto& module : changed["identity"]["modules"])
+        {
+            module["instrumented_ir_sha256"] = nullptr;
+        }
         require(ee_ir_profile_identity(changed) != ee_ir_profile_identity(first), "AOT and ORC identities conflated");
         refused([&] { require_compatible_ee_ir_profiles(first, changed); });
         changed = second;
@@ -121,6 +125,12 @@ namespace
         changed = second;
         changed["raw_profile_sha256s"].push_back(changed["raw_profile_sha256s"][0]);
         refused([&] { ee_ir_profile_identity(changed); });
+        changed = second;
+        changed["identity"]["modules"][0]["functions"][0]["value_site_counts"][0] = 1u;
+        refused([&] { require_compatible_ee_ir_profiles(first, changed); });
+        changed = second;
+        changed["identity"]["modules"][0]["instrumented_ir_sha256"] = std::string(64, 'f');
+        refused([&] { require_compatible_ee_ir_profiles(first, changed); });
         changed = second;
         changed["identity"]["modules"].erase(0);
         refused([&] { require_compatible_ee_ir_profiles(first, changed); });

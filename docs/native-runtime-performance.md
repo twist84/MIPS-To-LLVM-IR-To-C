@@ -288,3 +288,22 @@ Synthetic branch layout derivation and writer-record comparison extend
 the SDK regression target; LLVM 22 execution pending. Clang AOT layouts
 require their own exact pipeline observation; do not substitute this ORC
 pass for Clang. Raw linkage and stopped-session collection remain open.
+
+### A5.3.4c.2c — Clang lowered AOT layout observation
+
+Read the actual Clang profile-generate lowered module's encoded name table
+and LLVM 22 profile-data descriptors. Match name hashes, CFG hashes,
+64-bit counter arrays, relative counter references, zero initializers
+and value-site layouts; reject duplicate/unowned/missing descriptors
+and unsupported bitmap/counter forms. AOT receipt rows now additionally
+bind the lowered IR digest; direct ORC rows explicitly carry null.
+Both domains bind three LLVM 22 value-site counts (all zero for ORC);
+indexed inspection checks actual layouts before coverage classification.
+The candidate receipt is still unpublished, so the draft v1 schema is
+updated in place. Both SDK CI producers execute a real Clang lowered-IR
+fixture and compare the derived layout to an SDK writer-generated record.
+This does not establish compilation provenance from canonical IR through
+object/link output: the actual training emitter must retain and consume
+the exact observed lowered bytes and bind their compiler/target/flags and
+object receipts. Raw/indexed and stopped-session evidence authentication
+remain pending. No native launcher change; LLVM 22 execution pending.

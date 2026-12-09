@@ -60,9 +60,9 @@ namespace ps2_backend
         for (const auto& [name, record] : records)
         {
             functions.push_back({{"name", name}, {"cfg_hash", record.cfg_hash},
-                {"counter_count", record.counter_count}});
+                {"counter_count", record.counter_count}, {"value_site_counts", t_json::array({0u, 0u, 0u})}});
         }
-        return {{"symbol", std::string(symbol)}, {"ir_sha256", std::string(expected_sha256)},
+        return {{"symbol", std::string(symbol)}, {"ir_sha256", std::string(expected_sha256)}, {"instrumented_ir_sha256", nullptr},
             {"functions", functions}};
     }
 }
