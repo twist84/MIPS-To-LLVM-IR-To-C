@@ -117,32 +117,7 @@ jobs:
       - name: Compare VU1 interpreter execution against the pinned reference
         shell: pwsh
         run: |
-          ctest --test-dir "$env:RUNNER_TEMP/ee-reference-production" --verbose --output-on-failure --no-tests=error -R '^ee_reference_vu1_execution
-        shell: pwsh
-        run: |
-          $suffix = if ($IsWindows) { '.exe' } else { '' }
-          $production = "$env:RUNNER_TEMP/ee-reference-production/r5900"
-          $consumer = "$env:RUNNER_TEMP/ee-reference-consumer/tests_reference"
-          python -W error tests_reference/test_cold_discovery_parity.py --recompiler "$production/ee_recomp$suffix" --production-audit "$production/ee_discovery_audit$suffix" --consumer "$consumer/ee_reference_discovery_test$suffix"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Retain decoder inventory
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ee-reference-decoder-${{ runner.os }}
-          path: ${{ runner.temp }}/ee-reference-consumer/tests_reference/decoder-inventory.tsv
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Retain VU decoder inventory
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ee-reference-vu-decoder-${{ runner.os }}
-          path: ${{ runner.temp }}/ee-reference-consumer/tests_reference/vu-decoder-inventory.tsv
-          if-no-files-found: warn
-          retention-days: 7
-
+          ctest --test-dir "$env:RUNNER_TEMP/ee-reference-production" --verbose --output-on-failure --no-tests=error -R '^ee_reference_vu1_execution$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare actual capped and uncapped production discovery
         shell: pwsh
