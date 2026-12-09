@@ -5,10 +5,15 @@ foreach(input CLANG PROFDATA DRIVER OUTPUT)
         message(FATAL_ERROR "Missing preflight input: ${input}")
     endif()
 endforeach()
+# Each CTest invocation gets a new evidence directory so a rerun cannot
+# consume a previous profile or object cache.
+string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef nonce)
+set(OUTPUT "${OUTPUT}/run-${nonce}")
 if(EXISTS "${OUTPUT}")
     message(FATAL_ERROR "IR PGO preflight output must be fresh")
 endif()
 file(MAKE_DIRECTORY "${OUTPUT}")
+message(STATUS "IR PGO preflight evidence: ${OUTPUT}")
 function(run)
     execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${OUTPUT}"
         RESULT_VARIABLE result OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
