@@ -2727,3 +2727,25 @@ vectors via existing emitted instructions, then other historical
 families and scope controls. Mechanical source comparison only;
 new C++ harness not yet compiled/executed. No production or pin
 changes, no external implementation or transcript file vendored.
+
+## ER4.5e.3b — Remaining raw historical root vectors
+
+
+ER4.5e.3b adds all 14 previously uncovered raw historical root rows
+(1 SQRT, 13 RSQRT) to the existing operand corpora, no additional
+emitted modules. Exact production projections from pinned signed-digit
+IR helper a50c0507889cdf838420d914a1c6a9cd222dcb9f: independent
+32-bit recurrence translation reproduced all 86 prior SQRT and 56
+prior RSQRT production words, then all 14 new recorded words.
+Historical mathematical reference retains exact 1/sqrt(25)
+3e4ccccc vs recorded/production projection 3e4ccccd. All other
+new reference result words match the previously verified raw historical
+subset. Causes are separately derived from accepted scoped policies,
+not historical observations. Static and integrated expectations updated:
+SQRT 87 operands, 2088 execution/refusal cases per harness; RSQRT 69
+operands, 1432 cases per harness, category counts 776/240/416/0,
+cause counts 748/100/504/80. The full historical root ledger now
+requires 10 SQRT and 22 RSQRT records, 1 exact reference discrepancy,
+zero projected production differences. Native inventory unchanged at
+1291. Mechanical source checks only; actual new native/reference
+execution awaits CI. No new hardware measurement or production changes.

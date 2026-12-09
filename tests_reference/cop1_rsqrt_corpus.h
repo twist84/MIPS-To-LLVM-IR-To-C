@@ -11,7 +11,7 @@ struct s_pair
 
 // Exact ordered root/quotient helper observations. Causes are separate
 // source-derived expectations; the native harness tests actual flag updates.
-inline constexpr std::array<s_pair, 56> operands{{
+inline constexpr std::array<s_pair, 69> operands{{
     {0x00000000u, 0x00000000u, 0x7fffffffu, 0x7fffffffu, 0x10000u, 0x20000u},
     {0x00000000u, 0x80000000u, 0x7fffffffu, 0x7fffffffu, 0x10000u, 0x20000u},
     {0x00000000u, 0x00000001u, 0x7fffffffu, 0x7fffffffu, 0x10000u, 0x20000u},
@@ -68,6 +68,19 @@ inline constexpr std::array<s_pair, 56> operands{{
     {0x3f995452u, 0x3f9f33d1u, 0x3f897c2du, 0x3f897c2eu, 0x00000u, 0x00000u},
     {0x3fe24c1cu, 0x3f8150ddu, 0x3fe1249bu, 0x3fe1249cu, 0x00000u, 0x00000u},
     {0x3fea2be7u, 0x3fbeef2eu, 0x3fbfbbaau, 0x3fbfbbabu, 0x00000u, 0x00000u},
+    {0x40400000u, 0x3f800000u, 0x40400000u, 0x40400000u, 0x00000000u, 0x00000000u},
+    {0x40400000u, 0x40400000u, 0x3fddb3d7u, 0x3fddb3d7u, 0x00000000u, 0x00000000u},
+    {0x7fffffffu, 0xffffffffu, 0x5fb504f2u, 0x5fb504f2u, 0x00020000u, 0x00020000u},
+    {0xffffffffu, 0x7fffffffu, 0xdfb504f2u, 0xdfb504f2u, 0x00000000u, 0x00000000u},
+    {0xffffffffu, 0xffffffffu, 0xdfb504f2u, 0xdfb504f2u, 0x00020000u, 0x00020000u},
+    {0x7fffffffu, 0x00000000u, 0x7fffffffu, 0x7fffffffu, 0x00010000u, 0x00010000u},
+    {0x00000000u, 0x7fffffffu, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u},
+    {0x00000000u, 0x7f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u},
+    {0x7f800000u, 0x7f800000u, 0x5f800000u, 0x5f800000u, 0x00000000u, 0x00000000u},
+    {0xff800000u, 0x7f800000u, 0xdf800000u, 0xdf800000u, 0x00000000u, 0x00000000u},
+    {0x3f800000u, 0x41c80000u, 0x3e4cccccu, 0x3e4ccccdu, 0x00000000u, 0x00000000u},
+    {0x40a00000u, 0x41c80000u, 0x3f800000u, 0x3f800000u, 0x00000000u, 0x00000000u},
+    {0x41c80000u, 0x41c80000u, 0x40a00000u, 0x40a00000u, 0x00000000u, 0x00000000u},
 }};
 
 constexpr bool check_inventory()
@@ -107,7 +120,7 @@ constexpr bool check_inventory()
         }
         ++cases[(numerical ? 1u : 0u) | (flags ? 2u : 0u)];
     }
-    return cases[0] == 25u && cases[1] == 11u && cases[2] == 20u && cases[3] == 0u;
+    return cases[0] == 37u && cases[1] == 12u && cases[2] == 20u && cases[3] == 0u;
 }
 static_assert(check_inventory());
 

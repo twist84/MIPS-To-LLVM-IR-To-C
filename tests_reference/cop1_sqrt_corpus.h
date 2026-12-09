@@ -22,7 +22,7 @@ struct s_operand
 
 // Exact root-helper observations, not new physical-hardware evidence.
 // Negative exponent-zero inputs have a separate invalid-cause policy.
-inline constexpr std::array<s_operand, 86> operands{{
+inline constexpr std::array<s_operand, 87> operands{{
     {0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u},
     {0x00000001u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u},
     {0x007fffffu, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u},
@@ -109,6 +109,7 @@ inline constexpr std::array<s_operand, 86> operands{{
     {0xc02dd6d4u, 0x3fd2f4fau, 0x3fd2f4f9u, 0x00020000u, 0x00020000u},
     {0x4044dff6u, 0x3fe07fd6u, 0x3fe07fd5u, 0x00000000u, 0x00000000u},
     {0xc044dff6u, 0x3fe07fd6u, 0x3fe07fd5u, 0x00020000u, 0x00020000u},
+    {0x41c80000u, 0x40a00000u, 0x40a00000u, 0x00000000u, 0x00000000u},
 }};
 
 constexpr bool check_inventory()
@@ -157,7 +158,7 @@ constexpr bool check_inventory()
             ++matches;
         }
     }
-    return matches == 67u && precision == 16u && invalid == 3u;
+    return matches == 68u && precision == 16u && invalid == 3u;
 }
 static_assert(check_inventory());
 

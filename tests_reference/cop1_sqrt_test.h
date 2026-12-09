@@ -151,13 +151,13 @@ bool compare_cop1_sqrt(ee::ee_memory& memory)
         words, cases[0][0], cases[0][1], cases[0][2], cases[1][0], cases[1][1], cases[1][2],
         refusals, controls, native_cases);
 #ifdef EE_REFERENCE_NATIVE_SCALAR
-    constexpr std::size_t expected_native = 2064u;
+    constexpr std::size_t expected_native = 2088u;
 #else
     constexpr std::size_t expected_native = 0u;
 #endif
-    return ok && words == 6u && controls == 6u && refusals == 2064u &&
-        cases[0][0] == 1340u && cases[0][1] == 320u && cases[0][2] == 60u &&
-        cases[1][0] == 268u && cases[1][1] == 64u && cases[1][2] == 12u &&
+    return ok && words == 6u && controls == 6u && refusals == 2088u &&
+        cases[0][0] == 1360u && cases[0][1] == 320u && cases[0][2] == 60u &&
+        cases[1][0] == 272u && cases[1][1] == 64u && cases[1][2] == 12u &&
         native_cases == expected_native;
 }
 }
