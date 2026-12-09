@@ -1,44 +1,49 @@
-# Continuation — Selective EmotionEngine-Reference adoption
+# Continuation — Selective reference adoption: A2.1
 
-**Active owner decision:** stop broad test-corpus expansion. The original
-goal is better production function discovery and targeted instruction
-handling. ER5.3e onward and the original ER6–ER9 qualification plan
-are cancelled as active work; the existing tests remain opt-in and
-their historical evidence is preserved. Do not continue with outer
-product, TriAce, flag, FDIV/EFU, scheduling or additional general
-architecture fixtures unless a specific production change requires a
-focused regression.
+**Active scope:** improve production function discovery and targeted
+instruction handling. No general reference corpus expansion. Read
+AGENTS.md and the active roadmap in docs/emotion-engine-reference-integration.md.
 
-Read [AGENTS.md](AGENTS.md) and the **active roadmap** at the top of
-[the integration document](docs/emotion-engine-reference-integration.md).
-Parent PR #208, branch feature/emotion-engine-reference-integration,
-published executable d3819018a108a7e3faa8fad43dc403e3b90be059.
-R5900 753c30508096dfe64552fef0816338d9b0e0cfe8, R3000A
-b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c and reference test pin
-0a19662eda9a8c9a55a13492f6d331290ee9f537 unchanged.
-REFERENCE 48315270116 passed actual Linux/Windows 8+3+1 CTests
-each; per VU 2176 exact, 4608 observed, 3840 ACC chains, 5088
-scalar/broadcast, zero unexpected failures. Integration passed,
-R5900 build and all three fast shards subsequently passed; optional
-game matrix skipped. All 17 workflow conclusions succeeded on the
-executable revision. Docs-only closeout introduces no new code.
-Verify live HEAD and merge authorisation before merging. Retain
-the current tests; no ER5.3e code was committed.
+Foundation PR #208 squash-merged at eed664a91c40d71fe8067eb35e73842ffefcb78e
+(tree 7e021952db079a5096d07aafd703ee447b2b5c58); executable d3819018 passed
+17 workflows. Main still pins R5900 753c30508096dfe64552fef0816338d9b0e0cfe8,
+R3000A b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c, reference test pin
+0a19662eda9a8c9a55a13492f6d331290ee9f537.
 
-Next A0: close foundation PR after validation and merge authorisation.
-Next A1/A2: start a focused production discovery PR against the
-integrated pin; compare the existing linear-return address-taken
-admission in ee_recomp.cpp and existing fixed-point JALR/CFG analysis
-in function_analyzer.cpp against specific corroborated residuals.
-Begin with four absent frame-only observations and 158 raw-exact
-non-short four-image groups with no production entry membership,
-using existing private four-build reconciliation; these are candidates,
-not confirmed missing functions. Preserve original ownership and
-all existing entries. Only promote justified candidates; never bulk
-import reference records. Then targeted instruction fixes, private
-retail regression and return to performance. Reference main
-417163f9bbc5a529b1a5c6f7796a5d46055833c4 inspected for shortlist;
-test pin unchanged. No reuse-rights decision or production dependency.
+A2.1 R5900 PR #18, feature/reference-discovery-adoption, candidate
+7e4864a5572b6d502037b5624030356e2bbe0045: recognise a preceding JR RA
+when the backward address-taken boundary scan skipped its NOP delay.
+Retain previous admission paths and require one executable file-backed
+mapping for the new path. Standalone 48318986626 actual build and
+directed regression job 148356011682 passed, ELF loader Linux and Windows
+jobs 148356012116 and 148356012403 passed.
+
+Local private four-image comparison compiled both production collector
+excerpts with GCC 14.2 C++23 -O2 -Wall -Wextra -Wpedantic -Werror, exact
+eight pinned decoder/ELF-loader source blobs, both collector excerpt
+lengths and FNV32 fingerprints checked. Four distinct original ELF files.
+Address-taken admission counts baseline -> candidate: USA 8066 -> 8439
+(+373), Europe 8043 -> 8413 (+370), Europe beta 8033 -> 8401 (+368),
+Japan 8026 -> 8394 (+368); no lost admissions, 1479 added in aggregate.
+These are candidate admissions, NOT full discovered-function increases,
+not ownership proof or retail runtime validation. No private binaries,
+coordinates or inventories committed.
+
+Parent integration draft uses candidate gitlink 7e4864a5 solely for
+validation; main remains unchanged and companion PR #18 remains open.
+Mirror only the already-passed directed regression into parent
+tests_r5900. Keep normal existing R5900 and integration gates, no
+REFERENCE expansion. Obtain exact candidate and baseline recompiler
+artifacts; run cold discovery on the four original private images;
+compare full entry membership, decoded PCs, owner/block preservation,
+new candidate evidence and discovery cost using existing reconciliation.
+Review cache policy before production adoption: cache format unchanged,
+fresh snapshots required for this comparison; ensure native backend
+translation identity includes changed source. Do not merge until
+qualification and authorisation. If companion is squash-merged,
+repin parent to verified equivalent merged tree and rerun relevant
+integration gates. Return to targeted instruction handling after
+discovery acceptance.
 
 ## Archived foundation checkpoint history (not active instructions)
 
