@@ -99,9 +99,9 @@ bool compare_cop0(ee::ee_memory& memory)
                 }
                 auto actual = initial;
                 ee::ee_cop0_write(&actual, index, requested);
-                // Retain the existing raw-assignment model for the two audited discrepancies.
-                // A discrepancy is reported as such, not counted as reference agreement.
-                if (index == 4u || index == 16u)
+                // Config retains the separately audited raw-assignment policy.
+                // Context must now agree with the independent field projection.
+                if (index == 16u)
                 {
                     expected.m_cop0[index] = requested;
                 }
@@ -190,6 +190,6 @@ bool compare_cop0(ee::ee_memory& memory)
     std::printf("cop0 words=%zu cases=%zu callback_matches=%zu callback_refusals=%zu write_projection_matches=%zu context_differences=%zu config_differences=%zu\n",
         words, cases, callback_matches, callback_refusals, projected_matches, context_differences, config_differences);
     return ok && words == 42u && cases == 3360u && callback_matches == 1440u && callback_refusals == 1920u &&
-        projected_matches == 1200u && context_differences == 240u && config_differences == 240u;
+        projected_matches == 1440u && context_differences == 0u && config_differences == 240u;
 }
 }

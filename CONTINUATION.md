@@ -1,3 +1,13 @@
+# Continuation — Selective reference adoption: A3.1
+
+**Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A2.1 closed: parent #209 squash merged at 2093528cf188989acb332470dc61ade8886bfb12, tree 428c2085d47f76696f1f9da204a2b71f4abefeec identical to final validated cb5426db. Final 16 workflow conclusions success; R5900 build and all three fast shards, integration and DISCOVERY Linux/Windows passed. Optional game matrix skipped. R5900 #18 merged pin 5dc244aa210d30a94ea09e5d8e52c827fdaa8585, tree identical to previously tested c78408f9. All four retail discovery gains +1425 total; USA full common 15601 modules byte-identical. Gameplay not validated.
+
+A3.1 companion draft R5900 #19, candidate 09c7d6ed4e8c5287bc01db147434c14758dcf4b2 (tree 15c3e3089211cc98fca6326b4b94730163501d25), based on exact merged pin. EE-CORE v6.0 printed p.66: MTC0 Context changes only PTEBase bits 31:23, preserves hardware-owned BadVPN2 bits 22:4, clears low reserved bits. Existing fault commit writes the hardware field directly and remains unchanged. Independently implement masks in common ee_cop0_write helper; no decoder/IR/ABI change or reference source import. Two directed controls in existing COP0 write test; standalone production-only build followed by focused test. Parent mirrors controls and updates existing ER4.4 test to require 1440 projected write matches, zero Context differences, unchanged 240 Config differences, unchanged callback admissions/refusals; no new corpus. R3000A and reference pins unchanged. Select [REFERENCE] for existing disposition regression and normal integrated gates; no extra REFERENCE fixtures. All new changes source-reviewed only; actual hosted tests pending. Do not merge until acceptance and authorization. Config, TLB, privilege, legacy timer and gameplay remain separate.
+
+## Archived checkpoint (not active instructions)
+
 # Continuation — Selective reference adoption: A2.1
 
 **Active scope:** improve production function discovery and targeted
