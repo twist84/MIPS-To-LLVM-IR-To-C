@@ -1,3 +1,13 @@
+# Continuation — Selective reference adoption: A3.2
+
+**Active scope:** targeted production instruction corrections, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A3.1 accepted at parent be712b1fd8a0750521ac095f5a8f0810a01df474: all 16 workflow conclusions successful. R5900 build and three fast shards in 48329299226 (148396365082/148396365385/148396364986), integration 48329299195, actual REFERENCE consumers Linux 148393102166 and Windows 148393102238 passed, including scalar execution. Optional game matrix skipped. Companion #19 at 032ce77a37fc81ab9fd4dadad7f033d48c5df502 passed standalone 48329373315, including directed COP0 write test and both ELF stride jobs. Only standalone workflow text differed from parent-pinned 09c7d6ed. Context zero discrepancies required by existing regression. Neither PR merged.
+
+A3.2 companion candidate 9cf423ed0c00fd901bbd0b66e0c65d5b5dcfbbd4 (tree 1a74c2b56e4c8dddc01fe856d6ed0c1c282fe701), direct descendant of standalone accepted A3.1. EE-CORE v6.0 p.78 and existing strict-reset masks: Config writable 0x00073007, preserve hardware 0x70000fc0, clear remaining bits. Common masks shared with strict reset, whose fixed value and admission rules are unchanged. Ordinary path retains the raw K0 field even for reserved encodings; no new architectural support or cache behavior claimed. Existing smoke test extended for four defined K0 modes and zero write. Parent mirrors test and updates existing ER4.4 disposition to require 1680 projected matches, zero Context and Config discrepancies, unchanged callback refusals/admissions; no new corpus. R3000A/reference pins unchanged. Same scoped companion and parent draft PRs; keep [REFERENCE] gate. New changes source-reviewed only; hosted validation pending. Do not merge without acceptance and authorization. Gameplay, legacy timer, TLB, privilege and exception changes remain separate.
+
+## Archived checkpoint (not active instructions)
+
 # Continuation — Selective reference adoption: A3.1
 
 **Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.

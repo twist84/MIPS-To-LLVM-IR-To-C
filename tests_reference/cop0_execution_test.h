@@ -99,23 +99,15 @@ bool compare_cop0(ee::ee_memory& memory)
                 }
                 auto actual = initial;
                 ee::ee_cop0_write(&actual, index, requested);
-                // Config retains the separately audited raw-assignment policy.
-                // Context must now agree with the independent field projection.
-                if (index == 16u)
-                {
-                    expected.m_cop0[index] = requested;
-                }
-                else
-                {
-                    const auto& state = projected.state;
-                    expected.m_cop0[1] = state.random;
-                    expected.m_cop0[4] = state.context;
-                    expected.m_cop0[6] = state.wired;
-                    expected.m_cop0[9] = state.count;
-                    expected.m_cop0[11] = state.compare;
-                    expected.m_cop0[13] = state.cause;
-                    expected.m_cop0[16] = state.config;
-                }
+                // Both audited field corrections must now agree with the independent projection.
+                const auto& state = projected.state;
+                expected.m_cop0[1] = state.random;
+                expected.m_cop0[4] = state.context;
+                expected.m_cop0[6] = state.wired;
+                expected.m_cop0[9] = state.count;
+                expected.m_cop0[11] = state.compare;
+                expected.m_cop0[13] = state.cause;
+                expected.m_cop0[16] = state.config;
                 if (!same_cop0_state(actual, expected))
                 {
                     return false;
@@ -190,6 +182,6 @@ bool compare_cop0(ee::ee_memory& memory)
     std::printf("cop0 words=%zu cases=%zu callback_matches=%zu callback_refusals=%zu write_projection_matches=%zu context_differences=%zu config_differences=%zu\n",
         words, cases, callback_matches, callback_refusals, projected_matches, context_differences, config_differences);
     return ok && words == 42u && cases == 3360u && callback_matches == 1440u && callback_refusals == 1920u &&
-        projected_matches == 1440u && context_differences == 0u && config_differences == 240u;
+        projected_matches == 1680u && context_differences == 0u && config_differences == 0u;
 }
 }
