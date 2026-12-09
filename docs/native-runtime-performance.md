@@ -356,3 +356,27 @@ refuses stale destination, source hash and compiler hash. Complete SDK
 identity, independent object-section validation, batch/link integration
 including compiler-rt, actual training library identity and stopped replay
 profile export remain outstanding. No merge or retail testing yet.
+
+### A5.3.4c.2f — AOT object inspection and batch inventory
+
+Verify actual x86-64 ELF/COFF relocatable object bytes with LLVM Object,
+using the SDK's platform profile section names. Require the complete
+zero-initialized 64-bit counter section extent, nonempty profile data
+and names, no bitmap data and exactly one defined global guest entry.
+The observation does not prove machine-code equivalence or decode
+all native descriptor relocations.
+
+Emit an isolated AOT-only batch from a hash-bound reference input
+inventory, preserving its reference session, ELF and generation identity.
+Sort module symbols, enforce disjoint AOT/ORC names and counts, reject
+duplicate profile names, enforce a cumulative counter budget and one
+compiler/pipeline/environment, and recheck all canonical/lowered/object
+and module receipt bytes before publishing the batch completion marker.
+No ORC inputs are compiled as AOT. Serial emission is deliberate for this
+initial pilot; bounded parallel execution is a later improvement.
+The SDK fixture exercises one AOT module and excludes an ORC module,
+checks the section extent and refuses wrong layout/digests or reuse.
+LLVM22 compilation/execution remains pending. Complete retail linking
+and compiler-rt provenance are not implemented by this batch; the existing
+dispatch data/runtime support link must be retained in the isolated
+training generation. No cache admission or production default change.

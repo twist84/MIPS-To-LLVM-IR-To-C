@@ -193,12 +193,47 @@ b:
             result.at("object_sha256") == ps2_backend::digest_regular_file(root / "module.o").sha256 &&
             ps2_backend::read_manifest(root / "training-object.json") == result,
             "training object receipt differs");
+        require(ps2_backend::json_unsigned(result.at("object_observation").at("counter_bytes")) == 16u,
+            "training object counter sections differ");
+        auto layout = result.at("layout");
+        layout["functions"][0]["counter_count"] = 3u;
+        refused([&] { ps2_backend::inspect_ee_aot_training_object(root / "module.o",
+            ps2_backend::json_text(result.at("object_sha256")), layout,
+            ps2_backend::json_text(result.at("pipeline").at("target_triple"))); });
         refused([&] { ps2_backend::emit_ee_aot_training_object(input, input_hash,
             "ee_fn_00000004", clang, compiler_hash, destination); });
         refused([&] { ps2_backend::emit_ee_aot_training_object(input, std::string(64, '0'),
             "ee_fn_00000004", clang, compiler_hash, root / "bad-input"); });
         refused([&] { ps2_backend::emit_ee_aot_training_object(input, input_hash,
             "ee_fn_00000004", clang, std::string(64, '0'), root / "bad-compiler"); });
+        const auto inventory_path = root / "inputs.json";
+        const std::string identity(64, 'a');
+        const auto u8 = input.u8string();
+        t_json inventory{{"schema", "ps2-ee-ir-pgo-inputs-v1"}, {"session_sha256", identity},
+            {"elf_sha256", identity}, {"generation_sha256", identity}, {"library_sha256", identity},
+            {"runner_sha256", identity}, {"orc_bridge_sha256", identity}, {"compiler_sha256", identity},
+            {"aot_count", 1u}, {"orc_count", 1u}, {"runtime_launch_allowed", false},
+            {"modules", t_json::array({
+                {{"kind", "aot"}, {"symbol", "ee_fn_00000004"}, {"ir_sha256", input_hash},
+                    {"ir", std::string(reinterpret_cast<const char*>(u8.data()), u8.size())}},
+                {{"kind", "orc"}, {"symbol", "ee_fn_00000008"}, {"ir_sha256", identity}}
+            })}};
+        {
+            std::ofstream stream(inventory_path, std::ios::binary);
+            stream << inventory.dump();
+            stream.close();
+            require(static_cast<bool>(stream), "training batch fixture write failed");
+        }
+        const auto inventory_hash = ps2_backend::digest_regular_file(inventory_path).sha256;
+        const auto batch = ps2_backend::emit_ee_aot_training_batch(inventory_path, inventory_hash,
+            clang, compiler_hash, root / "batch");
+        require(batch.at("object_count") == 1u && batch.at("counter_count") == 2u &&
+            batch.at("modules")[0].at("layout") == result.at("layout") &&
+            batch.at("runtime_launch_allowed") == false, "training batch inventory differs");
+        refused([&] { ps2_backend::emit_ee_aot_training_batch(inventory_path, inventory_hash,
+            clang, compiler_hash, root / "batch"); });
+        refused([&] { ps2_backend::emit_ee_aot_training_batch(inventory_path, std::string(64, '0'),
+            clang, compiler_hash, root / "bad-inventory"); });
     }
 
     void test_profiles()

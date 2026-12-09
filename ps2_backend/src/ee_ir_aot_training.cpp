@@ -136,12 +136,13 @@ namespace ps2_backend
         require(binary.size > 0 && digest_regular_file(input).sha256 == input_sha256 &&
             compiler_environment() == environment, "training object or compiler inputs changed");
 
+        const auto sections = inspect_ee_aot_training_object(object, binary.sha256, layout, triple);
         const t_json result{{"schema", "ps2-ee-ir-aot-object-v1"}, {"complete", true},
             {"llvm_version", LLVM_VERSION_STRING}, {"compiler", native_path_utf8(clang)},
             {"compiler_sha256", std::string(compiler_sha256)}, {"compiler_environment", environment},
             {"pipeline", pipeline}, {"pipeline_sha256", pipeline_sha256}, {"layout", layout},
             {"canonical", "canonical.ll"}, {"lowered", "lowered.ll"}, {"object", "module.o"},
-            {"object_sha256", binary.sha256}, {"object_size", binary.size},
+            {"object_sha256", binary.sha256}, {"object_size", binary.size}, {"object_observation", sections},
             {"version_log_sha256", version.sha256},
             {"generate_log_sha256", digest_regular_file(root / "generate.log").sha256},
             {"emit_log_sha256", digest_regular_file(root / "emit.log").sha256},
