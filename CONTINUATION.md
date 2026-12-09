@@ -60,6 +60,13 @@ Cache audit: native provenance.cpp translation_sources includes src/ee/ee_recomp
 
 Next: run standalone corrected tests, then parent integrated CI on the corrective pin. Re-run actual candidate binary private discovery on all four images, verify existing switch CFG semantics, then request merge authorisation. No general corpus expansion.
 
+
+## A2.1 final acceptance and merged submodule
+
+Corrected parent b3ff16882da14511367cdd16fa3d39c818e58b87 passed all 16 available workflow conclusions, including actual R5900 build and all three fast shards, integration Linux, DISCOVERY Linux/Windows; optional game matrix skipped. Fast-2 148380813547 passed 73/73, including recomp_discovery_cache and unchanged ee_jump_table_cfg. Corrected artifact 16297027895 was built from exact c78408f9 pin. Private actual binary four-image cold comparison retains all 1425 added entries and 10159 owned PCs, identical decoded inventories, zero lost entries. Full USA baseline/corrected emission 15601/15961 modules, 772283/774843 owned PCs, 158648/159280 block starts, 776393/778953 owner-PC associations. All 15601 common IR modules byte-identical; zero invalid ownership records or lost associations. Single-run wall times 12.76/12.66 seconds, not a benchmark. No gameplay claim.
+
+Owner-authorised R5900 #18 squash merged at 5dc244aa210d30a94ea09e5d8e52c827fdaa8585; merged tree 1feae45edcd3b617230d0ade7f93a2eadd9826bb is identical to tested c78408f9 tree. Repin parent draft #209 to merged revision, retain R3000A and reference pins. Run existing DISCOVERY/baseline/integration gates on final pin before authorised parent squash merge. No additional code or corpus changes. Then choose next demonstrated discovery or instruction gap; no broad qualification.
+
 ## Archived foundation checkpoint history (not active instructions)
 
 Read [AGENTS.md](AGENTS.md) and [ER roadmap](docs/emotion-engine-reference-integration.md).
