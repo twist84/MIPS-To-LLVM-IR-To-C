@@ -2154,3 +2154,22 @@ destination observation separate from synthetic flags and latch
 expectations, including overflow. No native module count change
 (1291), production or pins changed. New integrated test not run.
 Next ER4.5e.3e selected MUL/MULA/DIV and MAC observations.
+
+## ER4.5e.3e — Historical MUL/MULA/DIV raw vectors
+
+Pinned ps2autotests muldiv.expected 1b7e23fb49b4f48937e9a563734a5fb471cfc109
+at 97469ffbed8631277b94e28d01dabd702aa97ef3: 19 ordered raw pairs,
+three selectors, 57 selected historical observations. Independent
+integer mathematical and production helper projections (Booth/carry-save
+MUL e358f0cd33d9ef4df1000cb0e1c7b12497f5a4d7 and radix quotient
+a50c0507889cdf838420d914a1c6a9cd222dcb9f) reproduced all 98 existing
+MUL/DIV ledger words in both models, with exact causes, and all 57
+historical result observations (MULA repeats recorded MUL destination
+values). Three existing canonical native instructions, four initial
+canonical FCSR states, 228 additional execution cases/refusals per
+harness, 228 native calls per optimization level. Cause masks
+0xc000 (MUL/MULA) and 0x30000 (DIV), sticky bits and ACC overflow
+latch expectations are synthetic controls, not recorded observations.
+No new emitted modules (1291), production or pin changes. New
+integrated test not compiled or executed. Selected historical coverage
+364/492 including queued work; 128 MAC observations remain.
