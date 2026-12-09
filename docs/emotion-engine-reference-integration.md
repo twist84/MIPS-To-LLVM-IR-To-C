@@ -2687,3 +2687,43 @@ Isolated C++23 GCC warnings-as-errors conversion check passed for all
 32 PC/displacement pairs; this is not actual decoder or native execution.
 Hosted acceptance remains blocked pending corrected Linux/Windows
 execution, baseline and integration. ER4.5e.3 remains next.
+
+## ER4.5e.3a — Historical evidence inventory and root ledger overlap
+
+Pinned reference `0a19662eda9a8c9a55a13492f6d331290ee9f537`:
+`data/validation/ps2autotests-index.json` identifies nine EE FPU
+transcripts (arithmetic, branch, branchdelay, compare, convert, fcr,
+muldiv, sqrt, transfer) at unknownbrackets/ps2autotests
+`97469ffbed8631277b94e28d01dabd702aa97ef3`.
+The reference's `tools/verify_historical.py` selects 492 COP1 values:
+21 CVT.W.S, 21 CVT.S.W, 92 comparison, 141 arithmetic, 57 MUL/MULA/DIV,
+128 MAC and 32 SQRT/RSQRT. Prior reference offline result 491/492
+for this COP1 subset (1272/1273 across all selected domains); exact
+RSQRT 3f800000 / sqrt(41c80000): mathematical 3e4ccccc versus
+recorded 3e4ccccd. The four other indexed COP1 transcripts are not
+in that selected offline numerical subset. These are historical
+reported results, not a newly authenticated physical run.
+
+Reference R5 records 77 PS2Float peer-source rows (66 mathematical,
+76 source-observed matches), not independent console evidence.
+The reported VU multiplier pairs are VU evidence, not an EE COP1
+measurement. Existing production ledgers are implementation-specific
+observations; mathematical and PCSX2-derived state/rounding policies
+are separate candidates. No combined accuracy percentage.
+
+Inspected exact indexed sqrt.expected blob
+f049b85750ccdb2cc274eea33017c72ffd0ecd9c and source blob
+086c1eac7ff98a1b0bf64fcc18429ef071509097 via GitHub at the pinned
+revision. Of 10 raw SQRT and 22 raw RSQRT rows selected by the
+historical checker, 9 each have exact operand intersections with
+the already accepted production/native test corpora; both existing
+result ledgers agree with all 18 recorded words. The new harness
+asserts unique exact ledger matches after the existing root execution
+checks, adds zero native modules, and does not infer flag agreement.
+Fourteen raw rows remain uncovered (1 SQRT and 13 RSQRT), including
+the known one-ULP discriminator; named-constant rows are outside
+this first selected raw subset. Next add exact uncovered root
+vectors via existing emitted instructions, then other historical
+families and scope controls. Mechanical source comparison only;
+new C++ harness not yet compiled/executed. No production or pin
+changes, no external implementation or transcript file vendored.

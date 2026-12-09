@@ -2077,3 +2077,15 @@ Isolated C++23 GCC warnings-as-errors conversion check passed for all
 32 PC/displacement pairs; this is not actual decoder or native execution.
 Hosted acceptance remains blocked pending corrected Linux/Windows
 execution, baseline and integration. ER4.5e.3 remains next.
+
+ER4.5e.2 corrective 9e95e893 published after Windows confirmed the same
+C4389 signed/unsigned mismatch; R5900 build and three fast shards and
+integration passed on 53262841. New REFERENCE 48300856085, R5900
+48300856292 and integration 48300856114 require actual acceptance.
+ER4.5e.3a historical inventory: 492 COP1 raw selected result values
+(491 historical mathematical matches), nine indexed transcripts;
+32 raw root rows, 18 exact existing corpus intersections (9+9), both
+result ledgers match all 18. New exact overlap test reuses existing
+root execution; 1291 native modules unchanged. 14 uncovered raw root
+rows remain, including the one-ULP RSQRT discriminator. No flag or
+physical hardware claim. New integrated harness not executed.
