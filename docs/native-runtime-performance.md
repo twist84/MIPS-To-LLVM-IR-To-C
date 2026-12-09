@@ -47,6 +47,49 @@ guest report against the matched baseline. Collect repeated rotated
 control/candidate runs using the same packed-direct-disabled setting.
 A configured or built candidate is not a performance acceptance result.
 
+## A5.3.3 — Host PGO (opt-in)
+
+The matched packed-direct and ThinLTO retail runs reproduced exact traces,
+framebuffers, admissions and guest reports apart from three worker timings.
+Warm late rates: control 21.439 Hz, packed-direct 21.645 Hz, ThinLTO 21.677 Hz.
+No performance promotion from single comparisons.
+
+Use the same static VU1 manifest, baseline emitter and bridge, generation,
+settings, controller and discard-write memory card as A5.3.2. Build the
+instrumented host in a separate directory (atomic Clang instrumentation,
+ThinLTO on). The native supervisor strips inherited LLVM_PROFILE_FILE;
+the runner's working directory is the fresh session, so default.profraw
+is retained there on normal termination. Do not set a global override.
+Exclude training from throughput comparisons.
+
+```bat
+call scripts_r5900\build_ps2_cpp23.bat --pgo-generate "%VU1_MANIFEST%"
+set "PS2_CPP23_CLI=%CD%\build-ps2-native\ps2_backend\ps2_backend_llvm_cli.exe"
+set "PS2_CPP23_BUILD=%CD%\build-ps2-native-pgo-generate\replay"
+call scripts_r5900\run_ps2_game_cpp23.bat "%GAME_RUNTIME%\a5-discovery.json" "%EVIDENCE%\pgo-training-01" 5 8 128
+python tools_r5900\merge_host_pgo.py --sdk "%PS2_CPP23_SDK%" --build "%CD%\build-ps2-native-pgo-generate" --reference "%EVIDENCE%\thinlto-02" --training "%EVIDENCE%\pgo-training-01" --output "%EVIDENCE%\host-01.profdata"
+call scripts_r5900\build_ps2_cpp23.bat --pgo-use "%VU1_MANIFEST%" "%EVIDENCE%\host-01.profdata"
+set "PS2_CPP23_BUILD=%CD%\build-ps2-native-pgo-use\replay"
+call scripts_r5900\run_ps2_game_cpp23.bat "%GAME_RUNTIME%\a5-discovery.json" "%EVIDENCE%\pgo-use-01" 5 8 128
+call scripts_r5900\run_ps2_game_cpp23.bat "%GAME_RUNTIME%\a5-discovery.json" "%EVIDENCE%\pgo-use-02" 5 8 128
+set "PS2_CPP23_BUILD=%CD%\build-ps2-native\r5900"
+```
+
+The offline development-only Python merger verifies the completed retained
+workload, session digests, exact normalized reports, dispatch traces,
+four images, admission records and input policies, plus the recorded
+instrumented runner and SDK hashes. Require nonempty profile counts.
+The USE build checks the merged profile digest and exact build identity
+including pinned R5900, clean tracked runtime sources, parent CMake and
+common tree, compiler/profdata versions and hashes, training command
+inventory, runner and VU1 manifest/receipt. Existing stale-profile errors
+remain fatal. The local receipt is evidence from a trusted development
+workspace, not a cryptographic signature or proof against hostile edits.
+Do not commit private training artifacts. Retain actual build command
+inventories and logs, training receipt/profile and both PGO candidate
+sessions. Verify strict flags and compare warm PGO to the matched warm
+ThinLTO control; repeat rotated arms during combined acceptance.
+
 ## A5.3 follow-up — native emission identity separation
 
 The native generation and batch receipt currently authenticate the entire

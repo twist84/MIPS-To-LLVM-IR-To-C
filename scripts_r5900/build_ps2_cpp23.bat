@@ -5,11 +5,35 @@ cd /d "%~dp0.."
 if errorlevel 1 exit /b 1
 if /I "%~1"=="--help" goto :usage
 set "HOST_IPO=OFF"
+set "HOST_PGO=OFF"
+set "PROFILE_DATA="
+set "HOST_VARIANT="
 if /I "%~1"=="--thinlto" (
     set "HOST_IPO=ON"
+    set "HOST_VARIANT=thinlto"
     shift /1
 )
-if not "%~2"=="" goto :usage
+if /I "%~1"=="--pgo-generate" (
+    if defined HOST_VARIANT goto :usage
+    set "HOST_IPO=ON"
+    set "HOST_PGO=GENERATE"
+    set "HOST_VARIANT=pgo-generate"
+    shift /1
+)
+if /I "%~1"=="--pgo-use" (
+    if defined HOST_VARIANT goto :usage
+    set "HOST_IPO=ON"
+    set "HOST_PGO=USE"
+    set "HOST_VARIANT=pgo-use"
+    shift /1
+)
+if not "%~3"=="" goto :usage
+if "%HOST_PGO%"=="USE" (
+    if "%~2"=="" goto :usage
+    set "PROFILE_DATA=%~f2"
+) else (
+    if not "%~2"=="" goto :usage
+)
 if not defined VCToolsInstallDir (
     echo ERROR: Run from a Visual Studio x64 developer command prompt.
     exit /b 1
@@ -30,9 +54,9 @@ if not defined PS2_CPP23_HOST_BUILD set "PS2_CPP23_HOST_BUILD=%CD%\build-ps2-nat
 for %%I in ("%PS2_CPP23_HOST_BUILD%") do set "BASELINE_BUILD=%%~fI"
 set "HOST_BUILD=%BASELINE_BUILD%"
 if "%HOST_IPO%"=="ON" (
-    set "HOST_BUILD=%CD%\build-ps2-native-thinlto"
-    if /I "%BASELINE_BUILD%"=="%CD%\build-ps2-native-thinlto" (
-        echo ERROR: ThinLTO needs a separate baseline host build.
+    set "HOST_BUILD=%CD%\build-ps2-native-%HOST_VARIANT%"
+    if /I "%BASELINE_BUILD%"=="%CD%\build-ps2-native-%HOST_VARIANT%" (
+        echo ERROR: Host optimisation needs a separate baseline host build.
         exit /b 1
     )
 )
@@ -45,7 +69,7 @@ if defined MANIFEST if not exist "%MANIFEST%" (
 )
 if "%HOST_IPO%"=="ON" (
     if not defined MANIFEST (
-        echo ERROR: ThinLTO comparison requires the existing static VU1 manifest.
+        echo ERROR: Host optimisation comparison requires the existing static VU1 manifest.
         exit /b 1
     )
     for %%T in (ee_recomp iop_recomp vu1_recomp ee_game_runner) do if not exist "%BASELINE_BUILD%\r5900\%%T.exe" (
@@ -58,6 +82,10 @@ if "%HOST_IPO%"=="ON" (
 rem Keep this unified build separate from legacy caches/build trees.
 rem Explicitly clear the static selection for a capture-only host rebuild.
 set "PATH=%SDK%\bin;%PATH%"
+if "%HOST_PGO%"=="USE" (
+    cmake "-DROOT=%CD%" "-DSDK=%SDK%" "-DMANIFEST=%MANIFEST%" "-DPROFILE=%PROFILE_DATA%" -DMODE=VERIFY -P scripts_r5900/host_pgo_identity.cmake
+    if errorlevel 1 exit /b 1
+)
 cmake -S . -B "%HOST_BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
     "-DCMAKE_C_COMPILER=%SDK%\bin\clang.exe" ^
     "-DCMAKE_CXX_COMPILER=%SDK%\bin\clang++.exe" ^
@@ -68,7 +96,7 @@ cmake -S . -B "%HOST_BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
     -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON ^
     -DMIPS_BUILD_RAYLIB_LAUNCHER=ON -DEE_ENABLE_WEBGPU=ON -DEE_ENABLE_RAYLIB_WINDOW=ON ^
     "-DEE_VU1_AOT_STATIC_MANIFEST=%MANIFEST%" ^
-    "-DEE_HOST_RUNTIME_IPO=%HOST_IPO%" -DEE_HOST_RUNTIME_PGO=OFF -DEE_HOST_RUNTIME_PGO_DATA=
+    "-DEE_HOST_RUNTIME_IPO=%HOST_IPO%" "-DEE_HOST_RUNTIME_PGO=%HOST_PGO%" "-DEE_HOST_RUNTIME_PGO_DATA=%PROFILE_DATA%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 if "%HOST_IPO%"=="ON" goto :thinlto
 cmake --build "%HOST_BUILD%" --config Release --parallel "%PS2_CPP23_HOST_JOBS%" --target ^
@@ -107,12 +135,17 @@ if exist "%BASELINE_BUILD%\r5900\wgpu_native.dll" (
     if exist "%HOST_BUILD%\r5900\wgpu_native.dll" exit /b 1
     if exist "%REPLAY%\wgpu_native.dll" exit /b 1
 )
-echo ThinLTO candidate tools: "%REPLAY%"
+if "%HOST_PGO%"=="GENERATE" (
+    cmake "-DROOT=%CD%" "-DSDK=%SDK%" "-DMANIFEST=%MANIFEST%" -DMODE=RECORD -P scripts_r5900/host_pgo_identity.cmake
+    if errorlevel 1 exit /b 1
+)
+echo Host optimisation candidate tools: "%REPLAY%"
 echo Use PS2_CPP23_BUILD to select these tools and retain the baseline LLVM CLI and ORC bridge.
 exit /b 0
 
 :usage
-echo Usage: build_ps2_cpp23.bat [--thinlto] [STATIC_VU1_MANIFEST]
+echo Usage: build_ps2_cpp23.bat [--thinlto ^| --pgo-generate] [STATIC_VU1_MANIFEST]
+echo        build_ps2_cpp23.bat --pgo-use STATIC_VU1_MANIFEST MERGED_PROFILE
 echo Required: PS2_CPP23_SDK (installed LLVM 22 SDK root), x64 developer command prompt.
 echo Optional: PS2_CPP23_HOST_BUILD, PS2_CPP23_HOST_JOBS.
 exit /b 2
