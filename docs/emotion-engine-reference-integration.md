@@ -2585,3 +2585,28 @@ projection and mechanical inventory checks only; new local C++,
 MAC helper and integrated execution not run. No production edits,
 hardware claims or pin changes. Next ER4.5d.3 MADDA/MSUBA.
 
+
+## ER4.5d.3 — ACC-destination MAC comparisons
+
+ER4.5d.3 MADDA/MSUBA reuses the hosted-qualified 80 exact MAC
+rows (REFERENCE 48188114861, actual 1704 FPR MAC cases per
+optimization level on Linux and Windows) and the six ACC layouts
+from accepted ER4.5d.1. Five canonical layouts and one ignored-FD
+production alias per operation. Independent reference FPR probe
+checks identical result and flags, preserved probe ACC/latch,
+and preservation of every ACC-destination FPR backing slot.
+Check alias refusal before canonical projection; separately check
+unusable and inconsistent-latch refusal (canonical word). Exact
+numerical, cause, sticky and new latch expectations independently
+asserted against native output. Mechanical enumeration of accepted
+ledger: MADDA canonical match/precision 492/92, alias 132/28;
+MSUBA canonical 472/112, alias 128/32; no expected flag differences.
+1488 cases/refusals per harness and native level, 12 usability
+controls, 12 inconsistent-latch controls, 320 alias rejection checks.
+Latch transition 00/01/10/11 = 1072/128/0/288, sticky-only
+canonical/alias 88/24, finite maximum without overflow 80/16.
+Twelve new native modules, 1194 total. Source review and mechanical
+enumeration only; no new local C++ build or integrated execution.
+No production changes, hardware claim or pin changes. Next
+ER4.5d.4 chained ACC operations and cached register/latch state.
+
