@@ -4,6 +4,7 @@
 #include "vu_transfer_corpus.h"
 #include "vu_special_corpus.h"
 #include "vu_fmac_corpus.h"
+#include "vu_fmac_observed_corpus.h"
 #include "ee_runtime.h"
 
 #include <array>
@@ -402,6 +403,64 @@ bool check_fmac_exact()
     std::cout << "VU0 exact FMAC cases=" << cases << " failures=" << failures << '\n';
     return cases == 2176u && failures == 0u;
 }
+bool check_fmac_observed()
+{
+    std::size_t cases = 0u, failures = 0u, model_differences = 0u, active_lanes = 0u;
+    vu_fmac_observed_corpus::visit([&](const vu_fmac_corpus::s_case& item,
+                                       const reference::s_vu_vector& mathematical, unsigned mask)
+    {
+        ee::s_ee_cpu_state cpu{};
+        ee::s_ee_vu0_state state{};
+        ee::s_ee_vu0_ialu_engine engine{};
+        state.m_vpu_status = 1u;
+        const auto acc = pack_vector(item.acc);
+        state.m_acc = acc;
+        for (unsigned reg = 0u; reg < item.initial.vf.size(); ++reg)
+        {
+            cpu.m_vu0[reg] = pack_vector(item.initial.vf[reg]);
+        }
+        for (unsigned reg = 0u; reg < item.initial.vi.size(); ++reg)
+        {
+            state.m_vi[reg] = item.initial.vi[reg];
+        }
+        install_pair(state, 0u, lower_nop, item.upper);
+        const auto decoded = reference::decode_vu_pair(lower_nop, item.upper);
+        const auto status = ee::ee_vu0_execute_ialu_callback(
+            &engine, &cpu, &state, 1u, ee::EE_VU0_EXECUTE_EXACT_CYCLES, 0u);
+        bool passed = decoded.upper.instruction != nullptr &&
+            decoded.upper.instruction->name == item.name && status == complete &&
+            state.m_micro_pc == 8u && state.m_tpc == 1u &&
+            state.m_acc.m_lo == acc.m_lo && state.m_acc.m_hi == acc.m_hi;
+        for (unsigned reg = 0u; reg < item.expected.vf.size(); ++reg)
+        {
+            const auto expected = pack_vector(item.expected.vf[reg]);
+            passed = (cpu.m_vu0[reg].m_lo == expected.m_lo &&
+                      cpu.m_vu0[reg].m_hi == expected.m_hi) && passed;
+        }
+        for (unsigned reg = 0u; reg < item.expected.vi.size(); ++reg)
+        {
+            passed = (state.m_vi[reg] == item.expected.vi[reg]) && passed;
+        }
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU0 source-observed FMAC mismatch upper=" << std::hex << item.upper
+                      << std::dec << " name=" << item.name << '\n';
+        }
+        for (unsigned lane = 0u; lane < 4u; ++lane)
+        {
+            if ((mask & (8u >> lane)) != 0u)
+            {
+                ++active_lanes;
+                model_differences += mathematical[lane] != item.expected.vf[3][lane] ? 1u : 0u;
+            }
+        }
+        ++cases;
+        failures += passed ? 0u : 1u;
+    });
+    std::cout << "VU0 source-observed FMAC cases=" << cases << " active_lanes=" << active_lanes
+              << " model_differences=" << model_differences << " failures=" << failures << '\n';
+    return cases == 4608u && active_lanes == 9216u && failures == 0u;
+}
 }
 
 int main()
@@ -413,5 +472,6 @@ int main()
     const bool transfers = check_transfers();
     const bool special = check_special_registers();
     const bool fmac = check_fmac_exact();
-    return fetch && literal && branch && integer && transfers && special && fmac ? 0 : 1;
+    const bool observed = check_fmac_observed();
+    return fetch && literal && branch && integer && transfers && special && fmac && observed ? 0 : 1;
 }

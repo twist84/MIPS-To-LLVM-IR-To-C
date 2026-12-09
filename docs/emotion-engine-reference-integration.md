@@ -3214,3 +3214,28 @@ and explicitly source-observed models; then ACC/MAC chains,
 I/Q operands, ABS and min/max boundary words. No production,
 dependency or workflow edits. Source-review only; unpublished.
 ER5.2 acceptance still requires both actual repaired REFERENCE jobs.
+
+
+## ER5.3b — Raw-word FMAC mathematical versus observed models
+
+At dca8c94b actual REFERENCE 48312398844 both platforms passed
+all 8 foundation, 3 scalar and 1 VU1 CTests. ER5.2 per unit
+8128 invocations; VU0 RNEXT VF0 128 observations and 112 exact
+unchanged-R differences, zero unexpected failures; VU1 all
+8128 matched. Linux/Windows identical counters. Keep the
+RNEXT disposition unresolved, no production change.
+
+New source-observed corpus: ordered 16 x 16 input-word grid
+for vector ADD/SUB/MUL, six masks (0,1,5,10,14,15), four
+rotated lanes. 4608 cases and 9216 selected lanes per unit.
+Raw signed zeros, denormals, cancellation, exponent boundaries,
+saturation and rounding-sensitive normal words. Strict actual
+result against pinned vu_observed_fp add/multiply (SUB negates
+Ft sign); separately count mathematical candidate differences
+on active lanes. The observed model is source-derived from
+older R5900 5493a60, not independent hardware evidence; keep
+Fs/Ft order and no error tolerance. Full VF/VI and unchanged
+ACC checks, existing VU0 callback and VU1 interpreter completion.
+No flag/ACC timing or native qualification. ER5.3a and b
+source-reviewed, no local compile/execute. Next ER5.3c ACC
+and staged MAC chains; historical TriAce and native separately.

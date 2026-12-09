@@ -2287,3 +2287,12 @@ No flags or physical timing/native claim, no production or pin
 changes. Source-reviewed only. Repaired REFERENCE is running;
 ER5.2 acceptance still blocked pending actual Linux/Windows.
 Next ER5.3b rounding-sensitive model comparisons.
+
+
+ER5.2 REFERENCE both platforms passed on dca8c94b (48312398844):
+8128 calls per unit, 112 known VU0 RNEXT VF0 differences,
+zero unexpected failures, 8+3+1 CTests each. ER5.3b prepared:
+4608 ordered raw-word ADD/SUB/MUL cases per VU (9216 selected
+lanes), strict source-observed match and separate mathematical
+difference counts. No production/pin changes; source review
+only. Next ER5.3c ACC and staged MAC chains.
