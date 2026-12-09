@@ -1559,6 +1559,15 @@ runs separately from throughput. These settings do not recreate historical
 PGO training or authenticate a retail replay; no performance claim follows
 from plan admission.
 
+`gs_packed_direct` is an opt-in boolean for the existing native WebGPU
+PACKED event path (`PS2_GS_PACKED_DIRECT=1`). Headless P40 rejects it;
+synchronous and asynchronous WebGPU are supported. Omitted or false
+preserves the ordinary plan. No guest IR, runtime scheduling, or renderer
+implementation changes are implied. Compare a warm control and candidate
+with the same generation, runner, bridge, controller, card and static VU1
+inventory. Require the same bounded workload, dispatch trace and framebuffer
+outputs before accepting a throughput change.
+
 ### Python-independent graphical host configuration
 
 The pinned R5900 submodule now provisions the Windows x64 MSVC wgpu-native

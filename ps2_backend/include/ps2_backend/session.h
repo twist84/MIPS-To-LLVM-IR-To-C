@@ -64,7 +64,7 @@ namespace ps2_backend
         std::optional<bool> host_audio;
         std::optional<std::uint64_t> fixed_rtc_utc;
         std::optional<std::uint32_t> deterministic_batch_limit;
-        bool require_native_vu1{}, observation_join{}, worker_profile{}, join_profile{};
+        bool require_native_vu1{}, observation_join{}, worker_profile{}, join_profile{}, gs_packed_direct{};
         std::string vu1_aot = "auto";
         std::filesystem::path vu1_static_manifest;
     };

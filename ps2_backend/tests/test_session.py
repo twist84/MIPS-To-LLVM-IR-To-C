@@ -205,6 +205,21 @@ def main():
                 "PS2_VIF1_BATCH_VU1_LIMIT", "PS2_VIF1_BATCH_VU1_PROBE",
                 "PS2_VU1_WORKER_PROFILE", "PS2_VIF1_JOIN_PROFILE")
             assert all(key not in p40["environment"] for key in benchmark_keys)
+            assert "PS2_GS_PACKED_DIRECT" not in p40["environment"]
+            packed = native_plan("Full replay", {"window": "0", "snapshot": "0"},
+                                 {"p40": {"gs_packed_direct": True}})
+            assert packed["arguments"] == p40["arguments"]
+            assert packed["environment"] == dict(p40["environment"], PS2_GS_PACKED_DIRECT="1")
+            disabled = native_plan("Full replay", {"window": "0", "snapshot": "0"},
+                                   {"p40": {"gs_packed_direct": False}})
+            assert disabled == p40
+            packed_sync = native_plan("Full replay", outer={"p40": {
+                "gs_packed_direct": True, "sync_gs": True}})["environment"]
+            assert packed_sync["PS2_GS_PACKED_DIRECT"] == "1"
+            assert packed_sync["PS2_GS_ASYNC"] == "0"
+            for bad in ({"gs_packed_direct": "1"}, {"gs_packed_direct": 1},
+                        {"gs_packed_direct": True, "headless": True}):
+                native_plan("Full replay", outer={"p40": bad}, ok=False)
             observation = native_plan("Full replay", outer={"p40": {"observation_join": True}})["environment"]
             assert observation["PS2_VU1_JOIN_AT_FIELD"] == "1"
             assert observation["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"] == "1"

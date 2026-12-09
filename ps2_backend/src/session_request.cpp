@@ -69,6 +69,10 @@ namespace ps2_backend
                     {
                         preset.join_profile = json_boolean(raw);
                     }
+                    else if (name == "gs_packed_direct")
+                    {
+                        preset.gs_packed_direct = json_boolean(raw);
+                    }
                     else if (name == "vu1_aot")
                     {
                         preset.vu1_aot = json_text(raw);

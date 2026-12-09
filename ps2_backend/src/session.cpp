@@ -510,6 +510,10 @@ namespace ps2_backend
         if (request.p40)
         {
             const auto& preset = *request.p40;
+            if (preset.gs_packed_direct && preset.headless)
+            {
+                throw std::runtime_error("P40 GS packed-direct requires WebGPU rendering");
+            }
             if ((preset.observation_join && preset.sync_vu1) ||
                 (preset.deterministic_batch_limit && (!preset.observation_join ||
                     (*preset.deterministic_batch_limit != 8u && *preset.deterministic_batch_limit != 16u &&
@@ -609,6 +613,10 @@ namespace ps2_backend
                 env["PS2_VIF1_JOIN_PROFILE"] = "1";
             }
             env["PS2_GS_GPU_VRAM"] = preset.headless ? "0" : "1";
+            if (preset.gs_packed_direct)
+            {
+                env["PS2_GS_PACKED_DIRECT"] = "1";
+            }
             env["PS2_GIF_IMAGE_DIGEST"] = "0";
             const auto iop = layout.generated / "iop" / "aot" / "modules";
             if (!enabled("runtime_iop_aot_enabled") && contains_iop_library(iop))
