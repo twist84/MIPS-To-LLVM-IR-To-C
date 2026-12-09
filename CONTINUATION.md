@@ -1,3 +1,15 @@
+# Continuation — Selective reference adoption: A4 final integration
+
+**Active scope:** final integrated acceptance of A2–A4. Read AGENTS.md and docs/emotion-engine-reference-integration.md. Owner authorised squash merges and final validation. No further reference corpus expansion.
+
+R5900 #19 squash merged to main at 845ce0a3ed71a938ac005e0729e6e9194d0c688d; verified tree 32fb222d74d73a8c00c31c4971676153c6f28d32 identical to accepted 1a46b7892b2d8e0b2a1ee650af8b29a6b369484a. Parent #210 accepted head d44dbd18130d84d1075e687f7f72290e9a66a031 had 16/16 workflow successes, actual Linux/Windows reference consumers 148414487542/148414487561, build 148414506627 and three fast shards 148418109785/148418109871/148418109936, integration 48335231002; optional game matrix skipped. Standalone 48335222571 passed. Selected corrections eliminated 856 distinct mismatching cases (480 register writes, 8 legacy timer, 8 EI/DI, 360 ordinary TLBR pairs). Existing reference test pin and R3000A unchanged.
+
+Private A4.1 four-image cold/full actual production recompiler comparison: A2 artifact 16297027895, A3.5 artifact 16299688874; exact discovery caches, coverage and normalized function inventories preserved. 63713 modules total, 63645 byte-identical, 68 contain 84 intended EI/DI rewrites, zero unexplained IR changes. All A2 gains retained (+1425 entries, +10159 owned PCs). No gameplay claim. A4.2 twenty sequential fresh discovery runs preserved exact inventories; median 2346.85/2320.45 ms, large shared-host variation and nonreproducing USA slowdown; no performance improvement, regression or equivalence claim. Evidence in #210 comments 7556267942 and 7556466264. No private bytes, addresses or IR published.
+
+Repin parent to exact squash-merged R5900 revision and validate with [REFERENCE] gate before authorized squash merge of #210. No new source changes. After final integrated acceptance, return to A5 existing native/runtime performance roadmap; first establish measured retail workload baseline rather than assume previous performance holds. No queue.
+
+## Archived checkpoint (not active instructions)
+
 # Continuation — Selective reference adoption: A3.5
 
 **Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
