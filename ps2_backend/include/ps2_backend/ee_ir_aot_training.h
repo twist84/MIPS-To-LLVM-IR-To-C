@@ -24,4 +24,14 @@ namespace ps2_backend
     t_json emit_ee_aot_training_batch(const std::filesystem::path& inventory,
         std::string_view inventory_sha256, const std::filesystem::path& compiler,
         std::string_view compiler_sha256, const std::filesystem::path& destination);
+    // Read-only training link plan. Retain the normal dispatch/runtime
+    // support commands, replacing only the guest object response inventory.
+    // The compiler-rt archive is a caller-identified, hashed input; this
+    // function does not execute the link or qualify the resulting library.
+    t_json plan_ee_aot_training_link(const std::filesystem::path& metadata,
+        const std::filesystem::path& reference_generation, std::string_view generation_sha256,
+        const std::filesystem::path& training_batch, std::string_view batch_sha256,
+        const std::filesystem::path& source, const std::filesystem::path& driver,
+        const std::filesystem::path& profile_runtime, std::string_view profile_runtime_sha256,
+        const std::filesystem::path& output);
 }

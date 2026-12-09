@@ -243,7 +243,7 @@ if(MIPS_BUILD_PS2_BACKEND_LLVM)
     # Separate SDK-linked evidence reader: the existing emitter/CLI does
     # not acquire an additional profile-data dependency or launch authority.
     llvm_map_components_to_libnames(ps2_backend_ee_ir_profile_libs profiledata support core irreader passes instrumentation targetparser object)
-    add_library(ps2_backend_ee_ir_profile STATIC src/ee_ir_indexed_profile.cpp src/ee_ir_pgo_layout.cpp src/ee_ir_aot_layout.cpp src/ee_ir_aot_training.cpp src/ee_ir_aot_object.cpp src/ee_ir_aot_batch.cpp)
+    add_library(ps2_backend_ee_ir_profile STATIC src/ee_ir_indexed_profile.cpp src/ee_ir_pgo_layout.cpp src/ee_ir_aot_layout.cpp src/ee_ir_aot_training.cpp src/ee_ir_aot_object.cpp src/ee_ir_aot_batch.cpp src/ee_ir_aot_link_plan.cpp)
     target_link_libraries(ps2_backend_ee_ir_profile PUBLIC ps2_backend PRIVATE ${ps2_backend_ee_ir_profile_libs})
     target_include_directories(ps2_backend_ee_ir_profile SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
     target_compile_options(ps2_backend_ee_ir_profile PRIVATE ${ps2_backend_llvm_definitions})

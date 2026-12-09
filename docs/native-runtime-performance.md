@@ -380,3 +380,21 @@ LLVM22 compilation/execution remains pending. Complete retail linking
 and compiler-rt provenance are not implemented by this batch; the existing
 dispatch data/runtime support link must be retained in the isolated
 training generation. No cache admission or production default change.
+
+### A5.3.4c.2g — Training link planning
+
+Add a separate read-only SDK training linker planner, retaining the normal
+native data-dispatch planner as the source of dispatch data, metadata order,
+runtime support source inventory and compile commands. Authenticate the
+reference generation/link chain and training batch, rederive each lowered
+layout, verify each object again and substitute only the verified training
+guest objects in the response file. Require an explicitly supplied profile
+runtime archive digest; record its path and retention argument in the link
+command rather than silently selecting an implicit archive. This is a
+planning contract, not proof of SDK archive origin or successful link.
+The synthetic planner fixture uses a real emitted guest training object and
+planning-only reference objects/archive; checks dispatch/support preservation
+and wrong archive digest refusal. Actual library linking, compiler-rt SDK
+provenance, link environment/headers, runtime registration and stopped
+profile export remain pending. The production emitter/linker are unchanged.
+LLVM22 compilation/execution pending. No launch authority.

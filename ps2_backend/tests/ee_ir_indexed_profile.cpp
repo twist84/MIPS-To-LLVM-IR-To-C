@@ -234,6 +234,96 @@ b:
             clang, compiler_hash, root / "batch"); });
         refused([&] { ps2_backend::emit_ee_aot_training_batch(inventory_path, std::string(64, '0'),
             clang, compiler_hash, root / "bad-inventory"); });
+        // Build a small synthetic reference receipt chain for the read-only
+        // planner. The actual training object is Clang-generated; the
+        // reference object and runtime archive are planning-only fixtures.
+        const auto write = [](const fs::path& path, const std::string& text)
+        {
+            fs::create_directories(path.parent_path());
+            std::ofstream stream(path, std::ios::binary);
+            stream << text;
+            stream.close();
+            require(static_cast<bool>(stream), "link plan fixture write failed");
+        };
+        const auto digest = [](const fs::path& path)
+        {
+            return ps2_backend::digest_regular_file(path).sha256;
+        };
+        const auto gen = root / "reference";
+        const auto meta_path = input.parent_path() / "layout-metadata.json";
+        const auto ir_name = input.filename().string();
+        const auto ir_stem = input.stem().string();
+        const t_json meta{{"functions", t_json::array({
+            {{"host_symbol", "ee_fn_00000004"}, {"ir_path", ir_name}, {"vaddr", 4u},
+                {"block_pcs", t_json::array({4u, 8u})}}
+        })}, {"function_count", 1u}, {"entry_point", 4u}};
+        write(meta_path, meta.dump());
+        const auto reference_obj = gen / "batch" / ir_stem / (ir_stem + ".o");
+        write(reference_obj, "reference object");
+        const auto& triple = result.at("pipeline").at("target_triple");
+        const t_json target{{"triple", triple}, {"llvm_version", LLVM_VERSION_STRING}};
+        const t_json native_batch{{"schema", "ps2-native-batch-v1"}, {"complete", true},
+            {"runtime_launch_allowed", false}, {"object_count", 1u},
+            {"identity", {{"profile", 5u}, {"target", target}}},
+            {"modules", t_json::array({{{"name", ir_stem}, {"receipt", {
+                {"schema", "ps2-native-module-emission-v1"}, {"emitter", "llvm-cpp-sdk"},
+                {"object", ir_stem + ".o"}, {"optimization_level", 5u}, {"target_triple", triple},
+                {"llvm_version", LLVM_VERSION_STRING}, {"runtime_launch_allowed", false},
+                {"defined_symbols", t_json::array({"ee_fn_00000004"})}, {"ir_sha256", input_hash},
+                {"sha256", digest(reference_obj)}, {"size_bytes", fs::file_size(reference_obj)}
+            }}}})}};
+        const auto native_batch_path = gen / "batch" / "native-batch.json";
+        write(native_batch_path, native_batch.dump());
+        const auto support = root / "support";
+        t_json sources = t_json::object();
+        for (const auto* relative : {"src/runtime/ee_memory.cpp", "src/runtime/ee_unaligned.cpp",
+            "src/runtime/ee_exceptions.cpp", "src/runtime/ee_vu0.cpp", "src/ee/recompiled_functions.cpp",
+            "src/ee/ee_dispatcher.cpp", "src/runtime/ee_dispatch_data_glue.cpp"})
+        {
+            write(support / relative, "// planning fixture");
+            sources[relative] = digest(support / relative);
+        }
+        const auto driver = clang.parent_path() /
+#ifdef _WIN32
+            "clang++.exe";
+#else
+            "clang++";
+#endif
+        const auto driver_hash = digest(fs::canonical(driver));
+        const t_json reference_link{{"schema", "ps2-experimental-data-link-v2"}, {"complete", true},
+            {"metadata_sha256", digest(meta_path)}, {"batch_sha256", digest(native_batch_path)},
+            {"target", target}, {"compiler_sha256", driver_hash}, {"source_sha256", sources},
+            {"library_sha256", identity}};
+        const auto reference_link_path = gen / "link" / "native-link.json";
+        write(reference_link_path, reference_link.dump());
+        const t_json generation{{"schema", "ps2-native-source-generation-v1"}, {"complete", true},
+            {"runtime_launch_allowed", false}, {"profile", 5u}, {"target", target},
+            {"inputs", {{"metadata_sha256", digest(meta_path)}, {"ir_hashes", {{ir_name, input_hash}}}}},
+            {"batch_sha256", digest(native_batch_path)}, {"link_sha256", digest(reference_link_path)},
+            {"compiler_sha256", driver_hash}, {"library_sha256", identity}};
+        const auto generation_path = gen / "generation.json";
+        write(generation_path, generation.dump());
+        auto linked_batch = batch;
+        linked_batch["generation_sha256"] = digest(generation_path);
+        const auto linked_batch_path = root / "batch" / "training-batch.json";
+        write(linked_batch_path, linked_batch.dump());
+        const auto runtime = root /
+#ifdef _WIN32
+            "profile.lib";
+#else
+            "profile.a";
+#endif
+        write(runtime, "!<arch>\n");
+        const auto plan = ps2_backend::plan_ee_aot_training_link(meta_path, gen, digest(generation_path),
+            root / "batch", digest(linked_batch_path), support, driver, runtime, digest(runtime), root / "training-library");
+        require(plan.at("objects").size() == 1u && plan.at("compile_commands").size() == 8u &&
+            plan.at("objects")[0].at("sha256") == batch.at("modules")[0].at("object_sha256") &&
+            plan.at("dispatch_source").get<std::string>().find("ee_fn_00000004") != std::string::npos &&
+            plan.at("profile_runtime_sha256") == digest(runtime) && plan.at("runtime_launch_allowed") == false,
+            "training link plan differs");
+        refused([&] { ps2_backend::plan_ee_aot_training_link(meta_path, gen, digest(generation_path),
+            root / "batch", digest(linked_batch_path), support, driver, runtime, std::string(64, '0'),
+            root / "training-library"); });
     }
 
     void test_profiles()
