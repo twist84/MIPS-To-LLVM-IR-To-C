@@ -331,3 +331,28 @@ remain separate prerequisites. Synthetic C++23 regression target covers
 matching stopped evidence, timeout/budget, altered admissions, policy,
 arguments, binary identity, framebuffer and log mismatch; hosted execution
 pending.
+
+### A5.3.4c.2e — Isolated training object emission
+
+The experimental SDK-linked C++23 training object emitter retains exact
+canonical bytes in a fresh directory, verifies the caller-supplied source
+and compiler hashes, checks the Clang version against the compiled SDK,
+generates atomic IR instrumentation with an explicit conservative x86-64
+ELF/COFF target, derives the expected layout from the actual lowered bytes,
+then compiles those same bytes without rerunning LLVM IR optimization passes.
+It records exact generate/emit arguments, policy and pipeline digest,
+compiler/environment, canonical/lowered/object hashes and command logs.
+A failed directory has no completion receipt and cannot be overwritten.
+The object is not a profile-5 production emission and has no launch
+authority. This is an isolated training path, not a claim of matched
+native profile-5 control performance. The existing profile-5 emitter,
+launcher and native caches are untouched.
+
+An LLVM 17 local command-line analogue emitted the guest symbol and profile
+counter/data/name sections from the lowered module with -disable-llvm-passes.
+The new C++23 emitter and LLVM22 regression have not yet executed.
+The existing SDK AOT CTest now exercises actual two-stage emission and
+refuses stale destination, source hash and compiler hash. Complete SDK
+identity, independent object-section validation, batch/link integration
+including compiler-rt, actual training library identity and stopped replay
+profile export remain outstanding. No merge or retail testing yet.

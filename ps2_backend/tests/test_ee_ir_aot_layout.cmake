@@ -34,3 +34,9 @@ execute_process(COMMAND "${DRIVER}" "${OUTPUT}/lowered.ll" "${canonical_hash}" R
 if(NOT result STREQUAL "0")
     message(FATAL_ERROR "Clang AOT descriptor inspection failed")
 endif()
+
+execute_process(COMMAND "${DRIVER}" "${CLANG}" "${OUTPUT}/canonical.ll" "${OUTPUT}/training-object"
+    RESULT_VARIABLE result)
+if(NOT result STREQUAL "0")
+    message(FATAL_ERROR "Clang AOT training object provenance fixture failed")
+endif()

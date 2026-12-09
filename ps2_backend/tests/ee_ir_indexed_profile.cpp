@@ -1,4 +1,6 @@
 #include "ps2_backend/ee_ir_indexed_profile.h"
+#include "ps2_backend/ee_ir_aot_training.h"
+#include "ps2_backend/inventory.h"
 #include "ps2_backend/ee_ir_pgo_layout.h"
 #include "../src/backend_digest_detail.h"
 
@@ -174,6 +176,31 @@ b:
         refused([&] { ps2_backend::derive_ee_aot_ir_layout(ir, hash, canonical_hash, "missing"); });
     }
 
+    void test_training_object(const char* compiler, const char* source, const char* destination)
+    {
+        namespace fs = std::filesystem;
+        const auto clang = fs::canonical(compiler);
+        const auto input = fs::canonical(source);
+        const auto compiler_hash = ps2_backend::digest_regular_file(clang).sha256;
+        const auto input_hash = ps2_backend::digest_regular_file(input).sha256;
+        const auto result = ps2_backend::emit_ee_aot_training_object(input, input_hash,
+            "ee_fn_00000004", clang, compiler_hash, destination);
+        const auto root = fs::path(destination);
+        require(result.at("complete") == true && result.at("runtime_launch_allowed") == false &&
+            result.at("layout").at("ir_sha256") == input_hash &&
+            result.at("layout").at("instrumented_ir_sha256") ==
+                ps2_backend::digest_regular_file(root / "lowered.ll").sha256 &&
+            result.at("object_sha256") == ps2_backend::digest_regular_file(root / "module.o").sha256 &&
+            ps2_backend::read_manifest(root / "training-object.json") == result,
+            "training object receipt differs");
+        refused([&] { ps2_backend::emit_ee_aot_training_object(input, input_hash,
+            "ee_fn_00000004", clang, compiler_hash, destination); });
+        refused([&] { ps2_backend::emit_ee_aot_training_object(input, std::string(64, '0'),
+            "ee_fn_00000004", clang, compiler_hash, root / "bad-input"); });
+        refused([&] { ps2_backend::emit_ee_aot_training_object(input, input_hash,
+            "ee_fn_00000004", clang, std::string(64, '0'), root / "bad-compiler"); });
+    }
+
     void test_profiles()
     {
         const auto aot = receipt();
@@ -229,7 +256,11 @@ int main(int argc, char** argv)
 {
     try
     {
-        if (argc == 3)
+        if (argc == 4)
+        {
+            test_training_object(argv[1], argv[2], argv[3]);
+        }
+        else if (argc == 3)
         {
             test_aot_layout(argv[1], argv[2]);
         }
