@@ -89,7 +89,12 @@ run("${DRIVER}" orc-train "${OUTPUT}/probe.ll" "${OUTPUT}/orc-training.profdata"
 run("${PROFDATA}" show --all-functions --counts "${OUTPUT}/orc-training.profdata")
 if(NOT command_output MATCHES "Instrumentation level: IR" OR
    NOT command_output MATCHES "guest_pgo_probe:" OR
-   NOT command_output MATCHES "Block counts: \\[(10, 90|90, 10)\\]")
+   NOT command_output MATCHES "guest_pgo_second:")
+    message(FATAL_ERROR "ORC profile missing independent function records: ${command_output}")
+endif()
+string(REGEX MATCHALL "Block counts: \\[(10, 90|90, 10)\\]" direct_counts "${command_output}")
+list(LENGTH direct_counts direct_count_records)
+if(NOT direct_count_records EQUAL 2)
     message(FATAL_ERROR "ORC counter profile differs: ${command_output}")
 endif()
 file(WRITE "${OUTPUT}/orc-training-counts.txt" "${command_output}")

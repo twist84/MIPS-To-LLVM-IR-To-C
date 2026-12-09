@@ -4,6 +4,7 @@
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/IntrinsicInst.h>
+#include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/ProfileData/InstrProf.h>
@@ -12,6 +13,7 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Transforms/Instrumentation/PGOInstrumentation.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -48,6 +50,15 @@ namespace ee_orc_pgo
                 }
             }
         }
+        // The LLVM pass creates a raw-runtime version marker with external
+        // or weak linkage. We write indexed profiles ourselves and do
+        // not need it. Reject a caller-supplied collision first.
+        constexpr auto version_name = "__llvm_profile_raw_version";
+        if (module.getNamedValue(version_name))
+        {
+            error = "preexisting ORC PGO runtime marker refused";
+            return false;
+        }
         llvm::LoopAnalysisManager loops;
         llvm::FunctionAnalysisManager functions;
         llvm::CGSCCAnalysisManager cgscc;
@@ -61,6 +72,15 @@ namespace ee_orc_pgo
         llvm::ModulePassManager pipeline;
         pipeline.addPass(llvm::PGOInstrumentationGen());
         pipeline.run(module, modules);
+        auto* version = module.getNamedGlobal(version_name);
+        if (!version || !version->use_empty())
+        {
+            error = "unexpected ORC PGO raw-runtime marker";
+            return false;
+        }
+        // Avoid conflicting external definitions across JIT modules,
+        // particularly the generated COFF COMDAT marker.
+        version->eraseFromParent();
 
         t_records pending;
         std::size_t added = 0;

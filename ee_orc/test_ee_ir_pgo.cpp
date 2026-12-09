@@ -81,8 +81,19 @@ namespace
             return false;
         }
         const auto address = ee_orc_compile(session, 4, "guest_pgo_probe", ir.data(), ir.size(), error, sizeof(error));
+        std::string second_ir = ir;
+        const auto position = second_ir.find("guest_pgo_probe");
+        if (position == std::string::npos)
+        {
+            ee_orc_destroy(session);
+            return false;
+        }
+        second_ir.replace(position, std::strlen("guest_pgo_probe"), "guest_pgo_second");
+        const auto second = ee_orc_compile(session, 8, "guest_pgo_second",
+            second_ir.data(), second_ir.size(), error, sizeof(error));
         std::size_t hits{}, misses{}, writes{};
         bool passed = exercise(reinterpret_cast<t_guest>(address)) &&
+            exercise(reinterpret_cast<t_guest>(second)) &&
             !ee_orc_cache_counts(session, &hits, &misses, &writes) &&
             ee_orc_write_training_profile(session, profile, error, sizeof(error));
         if (passed)
