@@ -1,17 +1,17 @@
 #pragma once
 
+#include "ee_ir_pgo_layout.h"
+
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
-#include <llvm/Passes/PassBuilder.h>
 #include <llvm/ProfileData/InstrProf.h>
 #include <llvm/ProfileData/InstrProfWriter.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
-#include <llvm/Transforms/Instrumentation/PGOInstrumentation.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +27,7 @@ namespace ee_orc_pgo
     // collects edge counters, not indirect-call/value profiling.
     using t_key = std::pair<std::string, std::uint64_t>;
     using t_records = std::map<t_key, std::vector<std::uint64_t>>;
-    constexpr std::size_t k_max_counters = 4u * 1024u * 1024u;
+    constexpr std::size_t k_max_counters = ee_ir_pgo::k_max_orc_counters;
 
     inline bool instrument(llvm::Module& module, t_records& records, std::size_t& total,
         std::string& error)
@@ -37,50 +37,22 @@ namespace ee_orc_pgo
             error = "ORC PGO requires the native pointer width";
             return false;
         }
-        // Reject profiling intrinsics in the caller's input. Only the
-        // trusted pass below is allowed to introduce counter operations.
-        for (const auto& function : module)
+        ee_ir_pgo::t_layout layout;
+        if (!ee_ir_pgo::generate_orc(module, error) || !ee_ir_pgo::inspect_orc(module, layout, error))
         {
-            for (const auto& instruction : llvm::instructions(function))
+            return false;
+        }
+        // The indexed profile domain requires one CFG identity per name
+        // across the whole session, not just unique name/hash pairs.
+        for (const auto& [key, counters] : records)
+        {
+            (void)counters;
+            if (layout.contains(key.first))
             {
-                if (llvm::isa<llvm::InstrProfInstBase>(instruction))
-                {
-                    error = "preinstrumented ORC PGO input refused";
-                    return false;
-                }
+                error = "duplicate ORC PGO name across modules";
+                return false;
             }
         }
-        // The LLVM pass creates a raw-runtime version marker with external
-        // or weak linkage. We write indexed profiles ourselves and do
-        // not need it. Reject a caller-supplied collision first.
-        constexpr auto version_name = "__llvm_profile_raw_version";
-        if (module.getNamedValue(version_name))
-        {
-            error = "preexisting ORC PGO runtime marker refused";
-            return false;
-        }
-        llvm::LoopAnalysisManager loops;
-        llvm::FunctionAnalysisManager functions;
-        llvm::CGSCCAnalysisManager cgscc;
-        llvm::ModuleAnalysisManager modules;
-        llvm::PassBuilder builder;
-        builder.registerModuleAnalyses(modules);
-        builder.registerCGSCCAnalyses(cgscc);
-        builder.registerFunctionAnalyses(functions);
-        builder.registerLoopAnalyses(loops);
-        builder.crossRegisterProxies(loops, functions, cgscc, modules);
-        llvm::ModulePassManager pipeline;
-        pipeline.addPass(llvm::PGOInstrumentationGen());
-        pipeline.run(module, modules);
-        auto* version = module.getNamedGlobal(version_name);
-        if (!version || !version->use_empty())
-        {
-            error = "unexpected ORC PGO raw-runtime marker";
-            return false;
-        }
-        // Avoid conflicting external definitions across JIT modules,
-        // particularly the generated COFF COMDAT marker.
-        version->eraseFromParent();
 
         t_records pending;
         std::size_t added = 0;

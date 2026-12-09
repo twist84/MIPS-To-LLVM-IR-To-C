@@ -272,3 +272,19 @@ does not link it. A writer-generated regression target is explicitly run
 on both SDK BACKEND producers and covers record counts, coverage, incompatible
 hashes/counts, conflicting names, unknown records, wrong profile kind,
 digest/version mismatch and invalid bytes. Hosted execution pending.
+
+### A5.3.4c.2b — Independent direct ORC counter inventory
+
+Share the exact default SDK PGOInstrumentationGen pass and generated
+counter-layout checks between the opt-in bridge and offline profile
+reader. Derive expected function names, CFG hashes and counter counts from
+canonical hashed IR, using the bridge's target triple/data layout before
+instrumentation, not from a training profile. Reject invalid, duplicate,
+conflicting or incomplete counter indices and duplicate profile names
+across live modules. The offline call does not execute the module or
+replace guest ABI/import/admission checks. Its target parameters must
+still be authenticated against the actual training bridge/session.
+Synthetic branch layout derivation and writer-record comparison extend
+the SDK regression target; LLVM 22 execution pending. Clang AOT layouts
+require their own exact pipeline observation; do not substitute this ORC
+pass for Clang. Raw linkage and stopped-session collection remain open.

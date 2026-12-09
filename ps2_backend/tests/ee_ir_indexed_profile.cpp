@@ -1,4 +1,5 @@
 #include "ps2_backend/ee_ir_indexed_profile.h"
+#include "ps2_backend/ee_ir_pgo_layout.h"
 #include "../src/backend_digest_detail.h"
 
 #include <llvm/Config/llvm-config.h>
@@ -102,6 +103,50 @@ namespace
         return ps2_backend::inspect_ee_ir_indexed_profile(candidate, bytes);
     }
 
+    void test_generated_layout()
+    {
+        constexpr auto ir = R"IR(source_filename = "layout.ll"
+declare i32 @hot(ptr, ptr)
+declare i32 @cold(ptr, ptr)
+define i32 @ee_fn_00000004(ptr %cpu, ptr %rt) {
+entry:
+  %x = load i32, ptr %cpu, align 4
+  %test = icmp eq i32 %x, 0
+  br i1 %test, label %a, label %b
+a:
+  %h = call i32 @hot(ptr %cpu, ptr %rt)
+  ret i32 %h
+b:
+  %c = call i32 @cold(ptr %cpu, ptr %rt)
+  ret i32 %c
+}
+)IR";
+        constexpr auto triple = "x86_64-unknown-linux-gnu";
+        constexpr auto layout = "e-p:64:64-i64:64-n8:16:32:64-S128";
+        const auto hash = ps2_backend::backend_detail::sha256_text(ir);
+        const auto row = ps2_backend::derive_ee_orc_ir_layout(ir, hash, "ee_fn_00000004", triple, layout);
+        require(row == ps2_backend::derive_ee_orc_ir_layout(ir, hash, "ee_fn_00000004", triple, layout),
+            "generated counter layout is not deterministic");
+        const auto& functions = row.at("functions");
+        require(functions.size() == 1u && functions[0].at("name") == "ee_fn_00000004" &&
+            ps2_backend::json_unsigned(functions[0].at("counter_count")) == 2u,
+            "generated branch counter layout differs");
+        auto orc = receipt();
+        orc["identity"]["kind"] = "orc-ir";
+        orc["identity"]["instrumentation_policy"] = "orc-ir-atomic-edge-v1";
+        orc["identity"]["modules"] = t_json::array({row});
+        orc["raw_profile_sha256s"] = t_json::array();
+        const auto cfg = ps2_backend::json_unsigned(functions[0].at("cfg_hash"));
+        require(ps2_backend::json_boolean(inspect(orc,
+            make_profile({{"ee_fn_00000004", cfg, {90u, 10u}}})).at("coverage_eligible")),
+            "independently generated layout does not match indexed record");
+        refused([&] { inspect(orc, make_profile({{"ee_fn_00000004", cfg ^ 1u, {90u, 10u}}})); });
+        refused([&] { ps2_backend::derive_ee_orc_ir_layout(ir, std::string(64, '0'),
+            "ee_fn_00000004", triple, layout); });
+        refused([&] { ps2_backend::derive_ee_orc_ir_layout(ir, hash, "missing", triple, layout); });
+        refused([&] { ps2_backend::derive_ee_orc_ir_layout(ir, hash, "ee_fn_00000004", triple, "invalid"); });
+    }
+
     void test_profiles()
     {
         const auto aot = receipt();
@@ -153,6 +198,7 @@ int main()
 {
     try
     {
+        test_generated_layout();
         test_profiles();
         std::cout << "EE IR indexed profile record checks passed\n";
         return 0;
