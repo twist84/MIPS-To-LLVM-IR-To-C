@@ -2610,3 +2610,28 @@ enumeration only; no new local C++ build or integrated execution.
 No production changes, hardware claim or pin changes. Next
 ER4.5d.4 chained ACC operations and cached register/latch state.
 
+
+## ER4.5d.4 — Chained ACC and cached-state comparisons
+
+ER4.5d.4 chained ACC/FPR execution: six directed chains, 25
+independently emitted prefixes, each using the real decoder,
+function analyzer and CFG builder, preserving the single-word
+fixture lookup. Each prefix executes from the original state as one
+native function (not sequential dispatcher calls); check dispatch
+PC and full existing COP1/COP0/GPR/HI/LO/SA backing comparison.
+Use explicit per-step ACC/FPR word, cause and intermediate sticky
+expectations and compare against independent canonical reference
+retirement. Cases cover new FPR-to-ACC dependency, cached ACC/latch,
+opposite product-overflow priority, incoming saturated latch,
+primitive latch reset, finite maximum without latch, FPR0 overlap,
+and a real integer NOP cache invalidation barrier. The NOP has
+scoped no-state-change expectation, not COP1 reference retirement.
+Four canonical FCSR inputs per chain; expected 100 prefix checks,
+96 COP1 reference steps, four NOP controls, 100 native prefix
+calls per optimization level, 260 cumulative guest instructions
+across the prefix calls. Twenty-five appended modules, 1219 total.
+Source review and inventory arithmetic only; new integrated
+C++/CFG/native execution not locally run. No production changes,
+pin changes or hardware claims. Next ER4.5e flags/branches and
+remaining scoped COP1 controls.
+
