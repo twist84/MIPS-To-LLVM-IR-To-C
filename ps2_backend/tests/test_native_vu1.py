@@ -31,6 +31,12 @@ def main():
             raise AssertionError(run.stdout + run.stderr)
         receipt = json.loads(run.stdout)
         assert receipt == json.loads((out / "vu1-static-receipt.json").read_text())
+        policy = subprocess.check_output([str(lifter), "--arithmetic-policy"], text=True).strip()
+        abi = int(subprocess.check_output([str(lifter), "--vu1-aot-abi"], text=True))
+        assert receipt["arithmetic_policy"] == policy
+        assert receipt["vu1_aot_abi"] == abi
+        assert subprocess.check_output([str(runner), "--arithmetic-policy"], text=True).strip() == policy
+        assert int(subprocess.check_output([str(runner), "--vu1-aot-abi"], text=True)) == abi
         assert len(receipt["programs"]) == 3 and len(receipt["interpreter_only"]) == 1
         assert {row["capture"] for row in receipt["programs"]} | set(receipt["interpreter_only"]) == set(before)
         assert all(row["capture_sha256"] == before[row["capture"]] for row in receipt["programs"])

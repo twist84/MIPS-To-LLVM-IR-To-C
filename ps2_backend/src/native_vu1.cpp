@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <regex>
 #include <stdexcept>
+#include <utility>
 
 namespace ps2_backend
 {
@@ -68,6 +70,17 @@ namespace ps2_backend
             {
                 text.replace(pos, old.size(), replacement);
             }
+        }
+
+        std::uint32_t module_abi(const std::string& source)
+        {
+            static const std::regex marker(R"((^|\n)@vu1_metadata = private constant \[5 x i32\] \[i32 ([0-9]+),)");
+            const std::sregex_iterator first(source.begin(), source.end(), marker), end;
+            require(first != end, "missing VU1 module ABI");
+            const auto value = std::stoull((*first)[2].str());
+            require(std::next(first) == end && (value == 20u || value == 0x80000018u),
+                "unsupported or duplicate VU1 module ABI");
+            return static_cast<std::uint32_t>(value);
         }
 
         std::string package(std::string source, std::size_t index)
@@ -189,6 +202,7 @@ namespace ps2_backend
                 "VU1 object compilation failed");
         };
         t_json programs = t_json::array(), interpreter_only = t_json::array();
+        std::uint32_t vu1_abi = 0u;
         std::string manifest = "set(EE_VU1_AOT_OBJECTS\n    \"${CMAKE_CURRENT_LIST_DIR}/table" +
             std::string(extension) + "\"\n";
         for (const auto& item : inputs)
@@ -213,7 +227,11 @@ namespace ps2_backend
             const auto ir = ir_dir / (name + ".ll");
             const auto object_name = name + std::string(extension);
             const auto object = publish / object_name;
-            write_bytes(ir, package(read_bytes(raw, 64u * 1024u * 1024u), index));
+            auto source = read_bytes(raw, 64u * 1024u * 1024u);
+            const auto abi = module_abi(source);
+            require(vu1_abi == 0u || vu1_abi == abi, "mixed VU1 arithmetic policies");
+            vu1_abi = abi;
+            write_bytes(ir, package(std::move(source), index));
             compile(ir, object);
             programs.push_back(t_json{{"capture", item.name}, {"capture_sha256", item.sha256},
                 {"entry_pc", item.pc}, {"ir_sha256", digest_regular_file(ir).sha256},
@@ -230,6 +248,9 @@ namespace ps2_backend
         const t_json receipt{{"schema", "ps2-native-vu1-static-v1"}, {"backend", "llvm"},
             {"table_backend", "llvm"}, {"compiler", compiler_version}, {"compiler_flags", flags},
             {"compiler_sha256", compiler_hash}, {"recompiler_sha256", lifter_hash},
+            {"vu1_aot_abi", vu1_abi},
+            {"arithmetic_policy", vu1_abi == 20u ? "strict-booth-v1" :
+                "full-significand-native-root-conversion-add-mac-v5"},
             {"target", "generic"}, {"scalar_readiness", false}, {"register_pilots", 0},
             {"profile_mul_corrections", false}, {"programs", programs},
             {"interpreter_only", interpreter_only}, {"table_sha256", digest_regular_file(table_object).sha256},

@@ -87,7 +87,8 @@ namespace ps2_backend
 
         void verify_arithmetic_query(const std::filesystem::path& tool,
             const std::filesystem::path& directory, const std::filesystem::path& log,
-            std::string_view expected_policy, std::string_view expected_sha256)
+            std::string_view expected_policy, std::string_view expected_sha256,
+            const char* argument = "--arithmetic-policy")
         {
             const auto executable = std::filesystem::absolute(tool).lexically_normal();
             require(digest_regular_file(executable).sha256 == expected_sha256,
@@ -96,7 +97,7 @@ namespace ps2_backend
             query.executable = executable;
             query.working_directory = directory;
             query.log = log;
-            query.arguments = {"--arithmetic-policy"};
+            query.arguments = {argument};
             query.timeout_ms = 10000u;
             const auto result = supervise_process(query);
             require(!result.timed_out && result.exit_code == 0u &&
@@ -573,6 +574,30 @@ namespace ps2_backend
                 policy, json_text(session_inputs.at("host_sources").at("ee_recomp")));
             verify_arithmetic_query(executable, dest, dest / "runner-arithmetic-policy.log",
                 policy, runner_sha256);
+            const std::uint32_t vu1_abi = policy == "strict-booth-v1" ? 20u : 0x80000018u;
+            verify_arithmetic_query(executable, dest, dest / "runner-vu1-aot-abi.log",
+                std::to_string(vu1_abi), runner_sha256, "--vu1-aot-abi");
+            if (replay_plan && !replay_plan->vu1_static_manifest.empty())
+            {
+                const auto marker = replay_plan->vu1_static_manifest.parent_path() /
+                    "vu1-static-receipt.json";
+                const auto marker_hash = digest_regular_file(marker).sha256;
+                const auto receipt = read_manifest(marker);
+                if (receipt.contains("arithmetic_policy") || receipt.contains("vu1_aot_abi"))
+                {
+                    require(receipt.at("arithmetic_policy") == policy &&
+                        json_unsigned(receipt.at("vu1_aot_abi")) == vu1_abi,
+                        "static VU1 arithmetic policy differs");
+                }
+                else
+                {
+                    // Legacy receipts do not declare the policy. Their actual
+                    // object metadata still has to pass the strict runner ABI.
+                    require(vu1_abi == 20u, "approximate static VU1 requires policy receipt");
+                }
+                require(digest_regular_file(marker).sha256 == marker_hash,
+                    "static VU1 policy receipt changed");
+            }
             request.environment["PS2_EE_ARITHMETIC_POLICY"] = policy;
         }
         if (overlay_patch || orc_bridge)

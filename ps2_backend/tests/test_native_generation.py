@@ -190,6 +190,8 @@ def generation(cli, recomp, compiler, runner, bridge):
             assert session_receipt["runner_environment"]["PS2_EE_ARITHMETIC_POLICY"] == policy
             for name in ("ee-arithmetic-policy.log", "runner-arithmetic-policy.log"):
                 assert (session / name).read_text().strip() == policy
+            assert int((session / "runner-vu1-aot-abi.log").read_text()) == (
+                20 if policy == "strict-booth-v1" else 0x80000018)
         assert session_receipt["exit_code"] == direct_run.returncode
         assert session_receipt["report"]["sha256"] == digest(session / "runner-report.json")
         assert session_receipt["log_sha256"] == digest(session / "runner.log")

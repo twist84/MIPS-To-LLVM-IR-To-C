@@ -456,3 +456,20 @@ fingerprint and LLVM-to-C fixture calls. The opt-in policy remains off by
 default. Legacy developer caller migration and VU1 static identity must
 be completed before publishing a policy-enabled parent pin. No real ORC
 training or retail performance claim.
+
+### A5.4.9d — Parent pin and VU1 identity
+
+Advance R5900 to the combined qualified arithmetic and ORC export tree.
+The separate parent test fixtures retain their existing static-table paths.
+All identified developer source-fingerprint callers now provide the exact
+translator; read-only audit tools accept --ee-recomp or a build/config
+selection. Native and legacy static VU1 builders extract and require a
+single known ABI from the emitted metadata, retain policy/ABI in receipts,
+and the session queries the authenticated runner ABI before execution.
+Legacy static receipts are only eligible in strict mode and must still
+pass the runner's existing actual-object ABI admission. Existing ORC
+object cache identity already includes authenticated generation, runner
+and bridge; arithmetic generations are distinct through the translator
+binary fingerprint and policy receipt. Do not reuse strict/approximate
+IR, VU1 static bundles or PGO profiles. The default remains strict.
+Parent integrated CI and actual retail training remain pending.
