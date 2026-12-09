@@ -85,14 +85,18 @@ bool compare_cop0_tlb_fields()
                         cpu.m_cop0[10] = 0xffffffffu;
                         cpu.m_cop0[2] = 0xffffffffu;
                         cpu.m_cop0[3] = 0xffffffffu;
-                        // Existing callback restores the raw table image, not canonical fields.
-                        if (!execute(cpu, 0x42000001u, initial, ee::e_ee_ram_result::RETURNED, 0u))
+                        auto expected = initial;
+                        expected.m_cop0[5] = canonical->page_mask;
+                        expected.m_cop0[10] = canonical->entry_hi;
+                        expected.m_cop0[2] = canonical->entry_lo0;
+                        expected.m_cop0[3] = canonical->entry_lo1;
+                        if (!execute(cpu, 0x42000001u, expected, ee::e_ee_ram_result::RETURNED, 0u))
                         {
                             return false;
                         }
                         const bool vpn = cpu.m_cop0[10] != canonical->entry_hi;
                         const bool global = cpu.m_cop0[2] != canonical->entry_lo0 || cpu.m_cop0[3] != canonical->entry_lo1;
-                        if (vpn != (ignored_vpn && mask != 0u) || global != (globals == 1u || globals == 2u))
+                        if (vpn || global)
                         {
                             return false;
                         }
@@ -157,6 +161,6 @@ bool compare_cop0_tlb_fields()
         return false;
     }
 #endif
-    return pairs == 504u && projection_matches == 144u && vpn_differences == 216u && global_differences == 252u && both_differences == 108u && rejected == 5u;
+    return pairs == 504u && projection_matches == 504u && vpn_differences == 0u && global_differences == 0u && both_differences == 0u && rejected == 5u;
 }
 }

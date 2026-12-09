@@ -1,3 +1,61 @@
+# Continuation — Selective reference adoption: A4 final integration
+
+**Active scope:** final integrated acceptance of A2–A4. Read AGENTS.md and docs/emotion-engine-reference-integration.md. Owner authorised squash merges and final validation. No further reference corpus expansion.
+
+R5900 #19 squash merged to main at 845ce0a3ed71a938ac005e0729e6e9194d0c688d; verified tree 32fb222d74d73a8c00c31c4971676153c6f28d32 identical to accepted 1a46b7892b2d8e0b2a1ee650af8b29a6b369484a. Parent #210 accepted head d44dbd18130d84d1075e687f7f72290e9a66a031 had 16/16 workflow successes, actual Linux/Windows reference consumers 148414487542/148414487561, build 148414506627 and three fast shards 148418109785/148418109871/148418109936, integration 48335231002; optional game matrix skipped. Standalone 48335222571 passed. Selected corrections eliminated 856 distinct mismatching cases (480 register writes, 8 legacy timer, 8 EI/DI, 360 ordinary TLBR pairs). Existing reference test pin and R3000A unchanged.
+
+Private A4.1 four-image cold/full actual production recompiler comparison: A2 artifact 16297027895, A3.5 artifact 16299688874; exact discovery caches, coverage and normalized function inventories preserved. 63713 modules total, 63645 byte-identical, 68 contain 84 intended EI/DI rewrites, zero unexplained IR changes. All A2 gains retained (+1425 entries, +10159 owned PCs). No gameplay claim. A4.2 twenty sequential fresh discovery runs preserved exact inventories; median 2346.85/2320.45 ms, large shared-host variation and nonreproducing USA slowdown; no performance improvement, regression or equivalence claim. Evidence in #210 comments 7556267942 and 7556466264. No private bytes, addresses or IR published.
+
+Repin parent to exact squash-merged R5900 revision and validate with [REFERENCE] gate before authorized squash merge of #210. No new source changes. After final integrated acceptance, return to A5 existing native/runtime performance roadmap; first establish measured retail workload baseline rather than assume previous performance holds. No queue.
+
+## Archived checkpoint (not active instructions)
+
+# Continuation — Selective reference adoption: A3.5
+
+**Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A3.3/A3.4 accepted at parent 996b204b17f9b2d89e18aa8c327d175491691a8a: 16/16 workflow conclusions success, actual REFERENCE Linux/Windows 148405164439/148405164548, R5900 build and fast shards 148407757776/148407757605/148407757538, integration 48332656739. Optional game matrix skipped. Companion #19 7dec5daaf2c492a458ab759bfbcf54afa10157b3 standalone 48332642812 all three jobs passed. Existing register/clock/control tests require 1680/896/192 matches respectively; 496 former discrepancies resolved. Neither PR merged.
+
+A3.5 candidate R5900 1a46b7892b2d8e0b2a1ee650af8b29a6b369484a tree 32fb222d74d73a8c00c31c4971676153c6f28d32. Ordinary guest TLBR readback (EE-ISA v6.0 pp.338–340) clears ignored VPN bits and duplicates combined Global bit, only for defined ordinary field/cache encodings. Shared read_guest called by bounded RAM and strict reset register paths. Existing raw read/write table, probe/lookup/translation and replay snapshot semantics unchanged. Scratchpad/reserved encodings retain existing raw policy; native TLB decoder admission unchanged. Existing callback smoke and standalone targeted CTest updated, parent mirrors smoke and existing 504-pair comparison now requires 504 canonical matches, no VPN/G differences and unchanged raw table assertion/refusals/native absence. No new reference corpus. Legacy invalid-TLB vector and CpU CE lack necessary classification inputs; strict fault path already distinguishes invalid/refill. Defer those ABI/model expansions unless demonstrated consumer need. R3000A/reference pins unchanged. Keep [REFERENCE] gate, source review only pending compiled validation. No merge without acceptance and authorization; no retail gameplay claim.
+
+## Archived checkpoint (not active instructions)
+
+# Continuation — Selective reference adoption: A3.4
+
+**Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A3.4: EE-ISA v6.0 pp.314–315 EI/DI update EIE only when EDI or effective kernel mode (KSU=0 or EXL/ERL). Existing LLVM lowering unconditionally changed EIE, eight known mismatches in 192 cases. Correct the shared LLVM lowering with local SSA predicates and select; no runtime ABI, interrupt safepoint, clock accounting, instruction count, decoder or callback admission change. Strict firmware pilot already restricts admission to kernel; legacy C/C++ lifter maps EI/DI to MTC0 and is outside this LLVM-specific correction. Parent existing COP0 control fixture now requires 192/192 agreements and unchanged 192 RAM callback refusals. Companion candidate 7dec5daaf2c492a458ab759bfbcf54afa10157b3 (tree e844d36201a390d666205af70b14dc830e071402) descends directly from A3.3 a80029f6266cc641800185edef1c73b113e353de. Reference and R3000A pins unchanged. Keep [REFERENCE] gate. Source review only; actual native execution and retail validation pending. No merge without acceptance and authorization.
+
+## Archived checkpoint (not active instructions)
+
+# Continuation — Selective reference adoption: A3.3
+
+**Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A3.3 legacy timer: existing scheduler-backed Count/Compare path is correct and unchanged. Search of both repositories found only test callers of ee_timer_tick plus declaration/definition and documentation; no demonstrated retail impact, no exhaustive proof of absence of external callers. Preserve exported helper ABI. Starting Count == Compare requires 2^32 positive increments to match; uint32_t elapsed cannot represent that interval. Remove premature UINT32_MAX shortcut and redundant exact-match request. Preserve pending IP7, zero/null behavior and other cause bits. Companion candidate a80029f6266cc641800185edef1c73b113e353de (tree 532c7ec1494a36bc9c6d01484629aa60326ef551) descends from published A3.2 9cf423ed0c00fd901bbd0b66e0c65d5b5dcfbbd4. Mirror existing directed smoke controls; existing ER4.4 clock regression requires 896/896 legacy matches (formerly 888/896) and unchanged 1280 scheduler sequences. No new corpus. Preserve reference and R3000A pins. New changes source-reviewed only; actual hosted execution pending. Keep [REFERENCE] gate. No merge without acceptance and authorization.
+
+## Archived checkpoint (not active instructions)
+
+# Continuation — Selective reference adoption: A3.2
+
+**Active scope:** targeted production instruction corrections, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A3.1 accepted at parent be712b1fd8a0750521ac095f5a8f0810a01df474: all 16 workflow conclusions successful. R5900 build and three fast shards in 48329299226 (148396365082/148396365385/148396364986), integration 48329299195, actual REFERENCE consumers Linux 148393102166 and Windows 148393102238 passed, including scalar execution. Optional game matrix skipped. Companion #19 at 032ce77a37fc81ab9fd4dadad7f033d48c5df502 passed standalone 48329373315, including directed COP0 write test and both ELF stride jobs. Only standalone workflow text differed from parent-pinned 09c7d6ed. Context zero discrepancies required by existing regression. Neither PR merged.
+
+A3.2 companion candidate 9cf423ed0c00fd901bbd0b66e0c65d5b5dcfbbd4 (tree 1a74c2b56e4c8dddc01fe856d6ed0c1c282fe701), direct descendant of standalone accepted A3.1. EE-CORE v6.0 p.78 and existing strict-reset masks: Config writable 0x00073007, preserve hardware 0x70000fc0, clear remaining bits. Common masks shared with strict reset, whose fixed value and admission rules are unchanged. Ordinary path retains the raw K0 field even for reserved encodings; no new architectural support or cache behavior claimed. Existing smoke test extended for four defined K0 modes and zero write. Parent mirrors test and updates existing ER4.4 disposition to require 1680 projected matches, zero Context and Config discrepancies, unchanged callback refusals/admissions; no new corpus. R3000A/reference pins unchanged. Same scoped companion and parent draft PRs; keep [REFERENCE] gate. New changes source-reviewed only; hosted validation pending. Do not merge without acceptance and authorization. Gameplay, legacy timer, TLB, privilege and exception changes remain separate.
+
+## Archived checkpoint (not active instructions)
+
+# Continuation — Selective reference adoption: A3.1
+
+**Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A2.1 closed: parent #209 squash merged at 2093528cf188989acb332470dc61ade8886bfb12, tree 428c2085d47f76696f1f9da204a2b71f4abefeec identical to final validated cb5426db. Final 16 workflow conclusions success; R5900 build and all three fast shards, integration and DISCOVERY Linux/Windows passed. Optional game matrix skipped. R5900 #18 merged pin 5dc244aa210d30a94ea09e5d8e52c827fdaa8585, tree identical to previously tested c78408f9. All four retail discovery gains +1425 total; USA full common 15601 modules byte-identical. Gameplay not validated.
+
+A3.1 companion draft R5900 #19, candidate 09c7d6ed4e8c5287bc01db147434c14758dcf4b2 (tree 15c3e3089211cc98fca6326b4b94730163501d25), based on exact merged pin. EE-CORE v6.0 printed p.66: MTC0 Context changes only PTEBase bits 31:23, preserves hardware-owned BadVPN2 bits 22:4, clears low reserved bits. Existing fault commit writes the hardware field directly and remains unchanged. Independently implement masks in common ee_cop0_write helper; no decoder/IR/ABI change or reference source import. Two directed controls in existing COP0 write test; standalone production-only build followed by focused test. Parent mirrors controls and updates existing ER4.4 test to require 1440 projected write matches, zero Context differences, unchanged 240 Config differences, unchanged callback admissions/refusals; no new corpus. R3000A and reference pins unchanged. Select [REFERENCE] for existing disposition regression and normal integrated gates; no extra REFERENCE fixtures. All new changes source-reviewed only; actual hosted tests pending. Do not merge until acceptance and authorization. Config, TLB, privilege, legacy timer and gameplay remain separate.
+
+## Archived checkpoint (not active instructions)
+
 # Continuation — Selective reference adoption: A2.1
 
 **Active scope:** improve production function discovery and targeted

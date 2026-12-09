@@ -7,7 +7,7 @@ namespace
 {
 bool compare_cop0_control(ee::ee_memory& memory)
 {
-    std::size_t agreements = 0u, privilege_differences = 0u, refusals = 0u;
+    std::size_t agreements = 0u, refusals = 0u;
     for (const bool enable : {false, true})
     {
         const std::uint32_t word = enable ? 0x42000038u : 0x42000039u;
@@ -33,9 +33,12 @@ bool compare_cop0_control(ee::ee_memory& memory)
                             initial.m_gpr[3] = {0x123456789abcdef0ULL, 0xfedcba9876543210ULL};
                             const auto projected = ee_reference::specified_ei_di(initial.m_cop0[12], enable);
                             auto expected = initial;
-                            expected.m_cop0[12] = enable ? initial.m_cop0[12] | 0x10000u : initial.m_cop0[12] & ~0x10000u;
-                            const bool difference = !edi && levels == 0u && mode != 0u && enable != eie;
-                            if ((expected.m_cop0[12] != projected) != difference)
+                            const bool allowed = edi || levels != 0u || mode == 0u;
+                            if (allowed)
+                            {
+                                expected.m_cop0[12] = enable ? initial.m_cop0[12] | 0x10000u : initial.m_cop0[12] & ~0x10000u;
+                            }
+                            if (expected.m_cop0[12] != projected)
                             {
                                 return false;
                             }
@@ -56,19 +59,12 @@ bool compare_cop0_control(ee::ee_memory& memory)
                             constexpr auto dispatch = static_cast<std::uint32_t>(ee::e_ee_exit_reason::EE_EXIT_DISPATCH);
                             if (function == nullptr || function(&cpu, nullptr) != dispatch || cpu.m_pc != entry_pc + 4u ||
                                 cpu.m_exit_reason != dispatch || !same_cop0_state(cpu, expected) ||
-                                (cpu.m_cop0[12] != projected) != difference)
+                                cpu.m_cop0[12] != projected)
                             {
                                 return false;
                             }
 #endif
-                            if (difference)
-                            {
-                                ++privilege_differences;
-                            }
-                            else
-                            {
-                                ++agreements;
-                            }
+                            ++agreements;
                         }
                     }
                 }
@@ -76,7 +72,7 @@ bool compare_cop0_control(ee::ee_memory& memory)
         }
     }
     std::printf("cop0_control matches=%zu privilege_differences=%zu callback_refusals=%zu\n",
-        agreements, privilege_differences, refusals);
-    return agreements == 184u && privilege_differences == 8u && refusals == 192u;
+        agreements, std::size_t{0}, refusals);
+    return agreements == 192u && refusals == 192u;
 }
 }
