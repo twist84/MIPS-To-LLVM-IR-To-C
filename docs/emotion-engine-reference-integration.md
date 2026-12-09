@@ -34,24 +34,102 @@ never fetch or link it. Resolve reuse rights before any production adoption or
 redistribution. Keep private game binaries, address inventories and captures
 out of public repositories and CI artifacts.
 
-## Roadmap
+## Active roadmap — selective production adoption
 
-| Phase | Deliverable and acceptance |
+**Owner decision (2026-12-09):** stop broad reference qualification.
+The goal is better production function discovery and targeted instruction
+handling, not qualification of a second PS2 execution model. Retain the
+completed opt-in tests, reports, evidence and exact pins; do not expand the
+corpus merely to compare another instruction or subsystem. ER5.3e onward
+and ER6–ER9 as originally proposed are superseded, not outstanding
+acceptance requirements. The historical ER0–ER5 records below are retained
+for provenance; their old "next" instructions are not active work.
+
+| Stage | Action and exit condition |
 | --- | --- |
-| ER0 | Exact revision pin, opt-in installed-package consumer and version/schema checks on Linux and Windows; disabled build independent |
-| ER1 | Decode/operand and implementation-support inventory; explicit alias, reserved/context and unknown dispositions, VU literal/control/field comparisons |
-| ER2 | Revalidate EE ELF symbol bounds/strides and Sony IRX/ERX relocation gaps; directed malformed and valid fixtures, preserve mapping and ABI |
-| ER3 | Read-only candidate reconciliation against existing discovery, pointer/guard/data-flow and cross-build evidence; no automatic ownership or address transfer |
-| ER4 | Isolated scalar/MMI/COP0/COP1 reference comparisons against interpreter, lifted IR and native results; raw state and exact operand/flag boundaries |
-| ER5 | VU0/VU1 decode, local execution, FMAC/FDIV, VI/VF/ACC and Q/P dependency/scheduling tests; preserve timing and publication observability |
-| ER6 | DMAC/VIF/GIF/GS/SIF/IPU/IRQ boundary comparisons using explicit transport and completion inputs; no inferred physical arbitration |
-| ER7 | Existing capture and isolated replay adapters, image lifecycle and identity checks, first divergent checkpoint and multi-oracle reports |
-| ER8 | Opt-in candidate optimisations qualified with independent state comparisons, existing acceptance and matched profiles; no speculative performance claims |
-| ER9 | Exact integrated validation, applicable production gates, reference evidence/residual disposition, docs and acceptance |
+| A0 — Close foundation | Finish validation of published d3819018, record exact jobs, retain existing tests, close PR #208 with a squash merge once authorised and eligible. Do not add more execution fixtures. |
+| A1 — Select actionable gaps | Compare production sources with the consolidated reference (current inspection revision 417163f9bbc5a529b1a5c6f7796a5d46055833c4; test pin remains 0a19662e). Identify existing coverage, a concrete failure or omission, proposed owner/source change and bounded acceptance. No implementation of already working capabilities. |
+| A2 — Improve production discovery | Prioritise missing, independently corroborated entry/control-flow evidence and conservative candidate admission; implement in separately scoped R5900 PR(s) against the actual integrated pin. |
+| A3 — Correct instruction handling | Use ER1/ER4/ER5 evidence and newer source audits to select demonstrated decode/operand/IR/runtime mismatches with practical impact. Reuse existing smoke, replay and ps2autotests; add only a small targeted regression when needed. |
+| A4 — Retail regression | Rerun the existing private four-image SDBZ cold/full reconciliation and real production discovery. Check exact retained entries/decoded PCs/ownership, justified additions, rejected data, alternate entries, CFG/delay-slot/indirect-target preservation and discovery cost. No published retail bytes or inventories. |
+| A5 — Return to performance | Resume the existing native/runtime performance roadmap; pursue measured workload bottlenecks, preserving ABI and runtime ordering. |
 
-ER1–ER3 first; ER5 and ER8 high practical priority. Each production change
-gets a separate scoped submodule PR where appropriate; pin only tested
-integrated revisions. Do not expand C6 tooling or start C7 until requested.
+### Initial actionable discovery shortlist
+
+Existing ER3 evidence is sufficient to choose a first implementation target;
+it is not ground truth or a mandate to promote every residual.
+
+- **First:** inspect the four absent frame-only observations (one per image)
+  and the 158 raw-exact non-short all-four shape groups with no production
+  entry membership. The 612 no-membership base groups include those 158;
+  the 32 additional context groups are disjoint. Join private observations
+  to the actual decoded/ownership state; select a small high-confidence
+  candidate set, not all 644 groups. Prefer confirmed missing coverage or
+  usable alternate entries, and record evidence for every admission.
+- **Production comparison:** R5900 `src/ee/ee_recomp.cpp` has
+  `collect_address_taken_entries` and `looks_like_function_start`;
+  the latter requires a stack prologue or a preceding return/tail boundary
+  and scans linearly for JR RA with a valid delay word. Compare its admission
+  with the reference's bounded control-flow and frame/leaf/tail evidence
+  in `include/ee_reference/discovery.hpp`, pointer evidence in
+  `pointer_entries.hpp` and `wide_pointer_families.hpp`, and
+  `indexed_switch.hpp`. A specific candidate that fails the linear-return
+  heuristic but has independently validated CFG/entry evidence is the first
+  proposed target. Source inspection establishes a potential restriction,
+  not a confirmed retail bug. Do not wholesale replace the analyzer.
+- **Second:** distinguish 5721 already decoded frame/leaf/tail residuals
+  from genuinely absent code; a new entry may reuse shared bodies rather
+  than create overlapping owners or duplicate lifted instructions.
+  Review pointer-only candidates only when stronger evidence warrants it:
+  29348 observations include 19549 absent decoded PCs, not confirmed code.
+  Preserve all 123 existing production-only entries (address-taken LUI/ADDIU
+  evidence) and the existing data filters. Do not automatically admit the
+  35147 retained reference-only records or the 2767 withheld hints.
+- **Indirect flow:** production `src/ee/function_analyzer.cpp` already
+  implements constant JALR discovery and fixed-point iteration. Review
+  only missing guarded table/indirect-target patterns against actual
+  existing capabilities; preserve runtime fallback for mutable tables and
+  unresolved targets. Cross-image similarity corroborates candidate
+  identity, never supplies a cross-image guest address or proof of intent.
+
+### Instruction handling and validation limits
+
+ER1's scoped decoder dispositions and accepted R5900 #17 are already useful.
+ER4's known COP0 policy differences and COP1 RSQRT historical rounding
+residual, ER5.2's VU0 RNEXT VF0 suppression (112 directed differences), and
+ER5.3's mathematical/source-model differences remain evidence, not automatic
+corrections. Select changes only when the actual instruction support or
+guest behavior is wrong for a useful workload, or a clear architectural
+case justifies it. Do not change matching source-observed arithmetic to
+force agreement with a mathematical model; do not build a general
+hardware-accuracy corpus. Keep existing tests opt-in; run relevant
+existing gates and a focused regression for a changed behavior. No new
+runtime dependency or unlicensed reference-code import. Independently
+implement justified changes within the production project's conventions;
+resolve reuse rights before copying or distributing reference materials.
+Preserve guest ABI, DMA/IRQ ordering, GIF PATH arbitration, VU1
+publication/cancellation and field boundaries. No physical-hardware
+or cycle-accuracy qualification requirement.
+
+### Foundation closeout status
+
+Published executable `d3819018a108a7e3faa8fad43dc403e3b90be059`
+at inspection: REFERENCE 48315270116 Linux 148342966325 and Windows
+148342966237 both actually passed 8 foundation, 3 scalar and 1 VU1
+execution CTests. Both platforms: each VU 2176 exact FMAC cases,
+4608 observed cases (9216 selected lanes, 1296 mathematical
+differences), 3840 ACC chains (7680 pairs), 5088 scalar/broadcast
+cases; zero unexpected failures. No new corpus is required for closeout.
+Integration 48315270185 passed; R5900 48315270257 actual build passed,
+fast shards active at inspection. Verify final workflow results before
+publication/merge. No new production edits, dependency pin changes
+or native/hardware claims.
+
+## Historical implementation record
+
+The following completed and partial ER stages describe the previous
+qualification programme. Preserve their evidence and limitations; do
+not resume their superseded future-work instructions.
 
 ## ER0.1 — Installed-package consumer
 

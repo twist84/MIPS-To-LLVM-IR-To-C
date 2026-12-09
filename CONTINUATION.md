@@ -1,4 +1,44 @@
-# Continuation — EmotionEngine-Reference integration
+# Continuation — Selective EmotionEngine-Reference adoption
+
+**Active owner decision:** stop broad test-corpus expansion. The original
+goal is better production function discovery and targeted instruction
+handling. ER5.3e onward and the original ER6–ER9 qualification plan
+are cancelled as active work; the existing tests remain opt-in and
+their historical evidence is preserved. Do not continue with outer
+product, TriAce, flag, FDIV/EFU, scheduling or additional general
+architecture fixtures unless a specific production change requires a
+focused regression.
+
+Read [AGENTS.md](AGENTS.md) and the **active roadmap** at the top of
+[the integration document](docs/emotion-engine-reference-integration.md).
+Parent PR #208, branch feature/emotion-engine-reference-integration,
+published executable d3819018a108a7e3faa8fad43dc403e3b90be059.
+R5900 753c30508096dfe64552fef0816338d9b0e0cfe8, R3000A
+b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c and reference test pin
+0a19662eda9a8c9a55a13492f6d331290ee9f537 unchanged.
+REFERENCE 48315270116 passed actual Linux/Windows 8+3+1 CTests
+each; per VU 2176 exact, 4608 observed, 3840 ACC chains, 5088
+scalar/broadcast, zero unexpected failures. Integration passed,
+R5900 build passed, fast shards active at inspection. Verify actual
+final gate and live HEAD before publishing docs or merging. Retain
+the current tests; no ER5.3e code was committed.
+
+Next A0: close foundation PR after validation and merge authorisation.
+Next A1/A2: start a focused production discovery PR against the
+integrated pin; compare the existing linear-return address-taken
+admission in ee_recomp.cpp and existing fixed-point JALR/CFG analysis
+in function_analyzer.cpp against specific corroborated residuals.
+Begin with four absent frame-only observations and 158 raw-exact
+non-short four-image groups with no production entry membership,
+using existing private four-build reconciliation; these are candidates,
+not confirmed missing functions. Preserve original ownership and
+all existing entries. Only promote justified candidates; never bulk
+import reference records. Then targeted instruction fixes, private
+retail regression and return to performance. Reference main
+417163f9bbc5a529b1a5c6f7796a5d46055833c4 inspected for shortlist;
+test pin unchanged. No reuse-rights decision or production dependency.
+
+## Archived foundation checkpoint history (not active instructions)
 
 Read [AGENTS.md](AGENTS.md) and [ER roadmap](docs/emotion-engine-reference-integration.md).
 C1–C6 complete; C7/C8 deferred. Active parent PR #208, branch
