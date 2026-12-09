@@ -3134,3 +3134,26 @@ and run in REFERENCE on both platforms; no new workflow or dependency.
 Prior VU0 test still in foundation consumer. No production or pin edits.
 New code source reviewed, compilation and hosted execution pending.
 Next ER5.2c VU0 lane/transfer comparison and VU1 MFIR/MTIR.
+
+
+## ER5.2c — VU0 and VU1 lower register transfers
+
+Shared vu_transfer_corpus.h projects the pinned micro-execution
+MOVE/MR32/MFIR/MTIR rules using specified_vu_vector_write and
+sign_extend. Exact selector values verified against pinned
+vu-micro-leaves.json (8000033c/33d/3fd/3fc). No timed reference
+scheduler is implied. Six vector layouts and all masks yield 192
+MOVE/MR32 cases, four layouts x eight raw samples x 16 masks yield
+512 MFIR cases, four layouts x eight samples x four components
+yield 128 MTIR cases. VU0 runs all 832; VU1 adds the 640 MFIR/MTIR
+cases to its prior 192 MOVE/MR32 checks. Compare all 32 VF registers,
+16 ordinary VI registers and ACC; VU0 additionally preserves dirty
+VF0/VI0 backing and VI high halfwords, with architectural zero source
+values. VU1 uses canonical zero backing and existing E-delay,
+data-memory and empty PATH1 checks. Isolated pairs, no dual-issue
+conflict, forwarding, flag or timing qualification. Expected new
+invocations 1472, combined VU1 6464 including integer cases.
+Same CMake/CI registrations as ER5.2b, no production or pin changes.
+New source reviewed, not compiled/executed. Next ER5.2d random
+register and conversion boundaries (separate from FMAC numerical
+qualification).

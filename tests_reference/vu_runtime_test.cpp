@@ -1,6 +1,7 @@
 #include <ee_reference/reference.hpp>
 #include <ee_reference/vu_state.hpp>
 #include "vu_integer_corpus.h"
+#include "vu_transfer_corpus.h"
 #include "ee_runtime.h"
 
 #include <array>
@@ -217,6 +218,70 @@ bool check_integer_execution()
               << " zero_destinations=" << zero_destinations << " failures=" << failures << '\n';
     return failures == 0u && cases == 5632u && zero_destinations == 1408u;
 }
+
+ee::s_ee_u128 pack_vector(const reference::s_vu_vector& value)
+{
+    return {static_cast<std::uint64_t>(value[0]) | (static_cast<std::uint64_t>(value[1]) << 32u),
+            static_cast<std::uint64_t>(value[2]) | (static_cast<std::uint64_t>(value[3]) << 32u)};
+}
+
+bool check_transfers()
+{
+    std::size_t cases = 0u;
+    std::size_t failures = 0u;
+    vu_transfer_corpus::visit([&](const vu_transfer_corpus::s_case& item)
+    {
+        const auto initial = vu_transfer_corpus::initial(item);
+        const auto expected = vu_transfer_corpus::project(initial, item);
+        ee::s_ee_cpu_state cpu{};
+        ee::s_ee_vu0_state state{};
+        ee::s_ee_vu0_ialu_engine engine{};
+        state.m_vpu_status = 1u;
+        state.m_acc = {0x1122334455667788ull, 0x99aabbccddeeff00ull};
+        const auto previous_acc = state.m_acc;
+        const ee::s_ee_u128 dirty_vf0{0x0102030405060708ull, 0xfedcba9876543210ull};
+        for (unsigned reg = 0u; reg < initial.vf.size(); ++reg)
+        {
+            cpu.m_vu0[reg] = reg == 0u ? dirty_vf0 : pack_vector(initial.vf[reg]);
+        }
+        for (unsigned reg = 0u; reg < initial.vi.size(); ++reg)
+        {
+            state.m_vi[reg] = (0xa5000000u | (reg << 16u)) | initial.vi[reg];
+        }
+        state.m_vi[0] = 0xdeadbeefu;
+        const auto word = vu_transfer_corpus::word(item);
+        const auto decoded = reference::decode_vu_pair(word, upper_nop);
+        install_pair(state, 0u, word, upper_nop);
+        const auto status = ee::ee_vu0_execute_ialu_callback(
+            &engine, &cpu, &state, 1u, ee::EE_VU0_EXECUTE_EXACT_CYCLES, 0u);
+        bool passed = decoded.lower.instruction != nullptr &&
+            decoded.lower.instruction->name == vu_transfer_corpus::name(item.operation) &&
+            status == complete && state.m_micro_pc == 8u && state.m_tpc == 1u &&
+            state.m_branch == 0u && state.m_acc.m_lo == previous_acc.m_lo &&
+            state.m_acc.m_hi == previous_acc.m_hi;
+        for (unsigned reg = 0u; reg < expected.vf.size(); ++reg)
+        {
+            const auto value = reg == 0u ? dirty_vf0 : pack_vector(expected.vf[reg]);
+            passed = (cpu.m_vu0[reg].m_lo == value.m_lo &&
+                      cpu.m_vu0[reg].m_hi == value.m_hi) && passed;
+        }
+        for (unsigned reg = 0u; reg < expected.vi.size(); ++reg)
+        {
+            const auto value = reg == 0u ? 0xdeadbeefu :
+                ((0xa5000000u | (reg << 16u)) | expected.vi[reg]);
+            passed = (state.m_vi[reg] == value) && passed;
+        }
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU0 transfer mismatch word=" << std::hex << word
+                      << std::dec << " sample=" << item.sample << '\n';
+        }
+        ++cases;
+        failures += passed ? 0u : 1u;
+    });
+    std::cout << "VU0 transfer cases=" << cases << " failures=" << failures << '\n';
+    return cases == 832u && failures == 0u;
+}
 }
 
 int main()
@@ -225,5 +290,6 @@ int main()
     const bool literal = check_literal_execution();
     const bool branch = check_branches();
     const bool integer = check_integer_execution();
-    return fetch && literal && branch && integer ? 0 : 1;
+    const bool transfers = check_transfers();
+    return fetch && literal && branch && integer && transfers ? 0 : 1;
 }

@@ -1,6 +1,7 @@
 #include <ee_reference/reference.hpp>
 #include <ee_reference/vu_state.hpp>
 #include "vu_integer_corpus.h"
+#include "vu_transfer_corpus.h"
 #include "ee_vu1.h"
 
 #include <array>
@@ -165,11 +166,48 @@ bool check_vector_transfers()
     std::cout << "VU1 vector transfer cases=" << cases << " failures=" << failures << '\n';
     return cases == 192u && failures == 0u;
 }
+
+bool check_integer_vector_transfers()
+{
+    std::size_t cases = 0u;
+    std::size_t failures = 0u;
+    vu_transfer_corpus::visit([&](const vu_transfer_corpus::s_case& item)
+    {
+        using transfer = vu_transfer_corpus::e_transfer;
+        if (item.operation == transfer::move || item.operation == transfer::mr32)
+        {
+            return; // Existing ER5.2b coverage remains unchanged.
+        }
+        const auto initial = vu_transfer_corpus::initial(item);
+        const auto expected = vu_transfer_corpus::project(initial, item);
+        auto state = initial_state();
+        state.m_vf = initial.vf;
+        state.m_vi = initial.vi;
+        const auto previous_acc = state.m_acc;
+        const auto word = vu_transfer_corpus::word(item);
+        const auto decoded = reference::decode_vu_pair(word, upper_nop);
+        const bool completed = execute(state, word);
+        const bool passed = decoded.lower.instruction != nullptr &&
+            decoded.lower.instruction->name == vu_transfer_corpus::name(item.operation) &&
+            completed && state.m_vf == expected.vf && state.m_vi == expected.vi &&
+            state.m_acc == previous_acc;
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU1 integer/vector transfer mismatch word=" << std::hex << word
+                      << std::dec << " sample=" << item.sample << '\n';
+        }
+        ++cases;
+        failures += passed ? 0u : 1u;
+    });
+    std::cout << "VU1 integer/vector transfer cases=" << cases << " failures=" << failures << '\n';
+    return cases == 640u && failures == 0u;
+}
 }
 
 int main()
 {
     const bool integer = check_integer_execution();
     const bool transfers = check_vector_transfers();
-    return integer && transfers ? 0 : 1;
+    const bool integer_vector = check_integer_vector_transfers();
+    return integer && transfers && integer_vector ? 0 : 1;
 }

@@ -2255,3 +2255,13 @@ Explicit run_slice avoids native AOT; no timing/native claim.
 New integrated ee_core CTest and REFERENCE build/run steps.
 No production or pin changes; source review only, hosted validation
 pending. Next ER5.2c VU0 lane/transfer and MFIR/MTIR.
+
+
+ER5.2c prepared: shared transfer projection and exact selector
+encodings; VU0 832 expected lower transfer cases (192 MOVE/MR32,
+512 MFIR, 128 MTIR), VU1 adds 640 MFIR/MTIR to prior 5824
+expected calls. All VF/VI and ACC checked; dirty VU0 zero storage
+and upper VI halves retained, canonical VU1 zero storage. Source
+review only, hosted validation pending. No timing, dual-issue or
+native claim, no production/pin changes. Next ER5.2d random and
+conversion boundaries.
