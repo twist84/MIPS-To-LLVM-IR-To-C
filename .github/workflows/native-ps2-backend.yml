@@ -76,6 +76,8 @@ jobs:
             -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON \
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
           cmake --build build-ps2-backend-llvm --parallel 4
+      - name: Qualify indexed EE IR profile records
+        run: ctest --test-dir build-ps2-backend-llvm -R "^ps2_backend_ee_ir_indexed_profile$" --output-on-failure --no-tests=error
       - name: Link and execute native object fixtures
         run: python3 tools_r5900/ci/run_native_object_fixtures.py build-ps2-backend-llvm
       - name: Retain native object fixture evidence
@@ -154,6 +156,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-ps2-backend-llvm --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify indexed EE IR profile records
+        run: ctest --test-dir build-ps2-backend-llvm -R "^ps2_backend_ee_ir_indexed_profile$" --output-on-failure --no-tests=error
       - name: Link and execute native object fixtures
         run: python tools_r5900/ci/run_native_object_fixtures.py build-ps2-backend-llvm
       - name: Retain native object fixture evidence

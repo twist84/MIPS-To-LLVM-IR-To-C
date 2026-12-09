@@ -250,3 +250,25 @@ instrumentation layouts, and replay evidence. AOT and ORC stay separate
 until actual compatibility is established. No profile use, launch authority,
 or native defaults changed. C++23 regression target added; hosted validation
 pending.
+
+### A5.3.4c.2 — Indexed record inspection
+
+The separate LLVM SDK-linked C++23 profile reader authenticates the supplied
+indexed byte digest, checks the exact reader version, uses
+IndexedInstrProfReader (not human-readable profdata output), rejects non-IR
+and unsupported profile variants, conflicting/unknown function records,
+CFG/count mismatches and unsupported bitmap data. Direct ORC requires the
+counter-only kind and no value sites. AOT value-site counts are observed,
+not discarded from the retained original profile. Sorted function counts
+and per-module coverage distinguish missing records from zero counts;
+cold AOT records are allowed but every ORC module must be exercised for
+coverage eligibility. Coverage is not session qualification or launch
+authority. The expected layout must still be independently derived from
+the actual instrumented modules; raw/indexed linkage, SDK identity and
+stopped-session replay qualification are not yet established.
+
+The reader is in its own SDK-linked target; the existing native emission CLI
+does not link it. A writer-generated regression target is explicitly run
+on both SDK BACKEND producers and covers record counts, coverage, incompatible
+hashes/counts, conflicting names, unknown records, wrong profile kind,
+digest/version mismatch and invalid bytes. Hosted execution pending.

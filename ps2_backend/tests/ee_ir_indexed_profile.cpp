@@ -1,0 +1,165 @@
+#include "ps2_backend/ee_ir_indexed_profile.h"
+#include "../src/backend_digest_detail.h"
+
+#include <llvm/Config/llvm-config.h>
+#include <llvm/ProfileData/InstrProf.h>
+#include <llvm/ProfileData/InstrProfWriter.h>
+#include <llvm/Support/Error.h>
+#include <llvm/Support/MemoryBuffer.h>
+
+#include <cstdint>
+#include <initializer_list>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace
+{
+    using ps2_backend::t_json;
+
+    void require(bool condition, const char* message)
+    {
+        if (!condition)
+        {
+            throw std::runtime_error(message);
+        }
+    }
+
+    template<typename t_callback>
+    void refused(t_callback callback)
+    {
+        bool rejected = false;
+        try
+        {
+            callback();
+        }
+        catch (const std::exception&)
+        {
+            rejected = true;
+        }
+        require(rejected, "invalid indexed EE IR profile accepted");
+    }
+
+    t_json receipt()
+    {
+        const std::string hash(64, 'a');
+        return {
+            {"schema", "ps2-ee-ir-profile-v1"},
+            {"identity", {
+                {"kind", "aot-ir"}, {"llvm_version", LLVM_VERSION_STRING}, {"sdk_sha256", hash},
+                {"target_triple", "x86_64-pc-windows-msvc"}, {"target_cpu", "generic"},
+                {"target_features", ""}, {"instrumentation_policy", "clang-ir-atomic-v1"},
+                {"pipeline_sha256", hash}, {"input_inventory_sha256", hash}, {"elf_sha256", hash},
+                {"generation_sha256", hash}, {"training_library_sha256", hash},
+                {"training_bridge_sha256", hash}, {"training_runner_sha256", hash},
+                {"modules", t_json::array({
+                    {{"symbol", "ee_fn_00000004"}, {"ir_sha256", hash}, {"functions", t_json::array({
+                        {{"name", "ee_fn_00000004"}, {"cfg_hash", 7u}, {"counter_count", 2u}}})}},
+                    {{"symbol", "ee_fn_00000008"}, {"ir_sha256", hash}, {"functions", t_json::array({
+                        {{"name", "ee_fn_00000008"}, {"cfg_hash", 8u}, {"counter_count", 3u}}})}}
+                })}
+            }},
+            {"reference_session_sha256", hash}, {"training_session_sha256", std::string(64, 'b')},
+            {"raw_profile_sha256s", t_json::array({hash})}, {"indexed_profile_sha256", hash}
+        };
+    }
+
+
+    struct s_record
+    {
+        const char* name;
+        std::uint64_t hash;
+        std::vector<std::uint64_t> counts;
+    };
+
+    std::string make_profile(std::initializer_list<s_record> records,
+        llvm::InstrProfKind kind = llvm::InstrProfKind::IRInstrumentation)
+    {
+        llvm::InstrProfWriter writer;
+        if (auto error = writer.mergeProfileKind(kind))
+        {
+            throw std::runtime_error(llvm::toString(std::move(error)));
+        }
+        std::string warning;
+        for (const auto& record : records)
+        {
+            writer.addRecord(llvm::NamedInstrProfRecord(record.name, record.hash, record.counts),
+                [&](llvm::Error error)
+                {
+                    warning += llvm::toString(std::move(error));
+                });
+        }
+        require(warning.empty(), "profile fixture writer warning");
+        const auto buffer = writer.writeBuffer();
+        require(buffer != nullptr, "profile fixture missing");
+        return buffer->getBuffer().str();
+    }
+
+    t_json inspect(t_json candidate, const std::string& bytes)
+    {
+        candidate["indexed_profile_sha256"] = ps2_backend::backend_detail::sha256_text(bytes);
+        return ps2_backend::inspect_ee_ir_indexed_profile(candidate, bytes);
+    }
+
+    void test_profiles()
+    {
+        const auto aot = receipt();
+        auto orc = aot;
+        orc["identity"]["kind"] = "orc-ir";
+        orc["identity"]["instrumentation_policy"] = "orc-ir-atomic-edge-v1";
+        orc["raw_profile_sha256s"] = t_json::array();
+        const s_record first{"ee_fn_00000004", 7u, {90u, 10u}};
+        const s_record second{"ee_fn_00000008", 8u, {1u, 2u, 3u}};
+        const s_record zero{"ee_fn_00000008", 8u, {0u, 0u, 0u}};
+        const auto bytes = make_profile({first, second});
+        const auto complete = inspect(orc, bytes);
+        require(ps2_backend::json_boolean(complete.at("coverage_eligible")) &&
+            !ps2_backend::json_boolean(complete.at("runtime_launch_allowed")) &&
+            complete.at("missing_records").empty() && complete.at("unexercised_records").empty() &&
+            ps2_backend::json_unsigned(complete.at("counter_count")) == 5u &&
+            complete.at("records")[0].at("counts") == t_json::array({90u, 10u}),
+            "complete indexed profile coverage differs");
+
+        const auto partial = inspect(orc, make_profile({first}));
+        require(!ps2_backend::json_boolean(partial.at("coverage_eligible")) &&
+            partial.at("missing_records") == t_json::array({"ee_fn_00000008"}) &&
+            partial.at("unexercised_records").empty(), "missing record classification differs");
+
+        const auto cold_bytes = make_profile({first, zero});
+        const auto cold = inspect(orc, cold_bytes);
+        require(!ps2_backend::json_boolean(cold.at("coverage_eligible")) &&
+            cold.at("missing_records").empty() &&
+            cold.at("unexercised_records") == t_json::array({"ee_fn_00000008"}),
+            "unexercised ORC module classification differs");
+        require(ps2_backend::json_boolean(inspect(aot, cold_bytes).at("coverage_eligible")),
+            "cold AOT record incorrectly refused");
+
+        refused([&] { inspect(aot, make_profile({first, second}, llvm::InstrProfKind::FrontendInstrumentation)); });
+        refused([&] { inspect(orc, make_profile({first, {"ee_fn_00000008", 9u, {1u, 2u, 3u}}})); });
+        refused([&] { inspect(orc, make_profile({first, {"ee_fn_00000008", 8u, {1u, 2u}}})); });
+        refused([&] { inspect(orc, make_profile({first, second, {"ee_fn_00000008", 9u, {1u, 2u, 3u}}})); });
+        refused([&] { inspect(orc, make_profile({first, second, {"unowned", 1u, {1u}}})); });
+        refused([&] { inspect(orc, "invalid indexed profile"); });
+        refused([&] { inspect(orc, ""); });
+        refused([&] { ps2_backend::inspect_ee_ir_indexed_profile(orc, bytes); });
+        auto changed = orc;
+        changed["identity"]["llvm_version"] = "22.0.0";
+        refused([&] { inspect(changed, bytes); });
+    }
+}
+
+int main()
+{
+    try
+    {
+        test_profiles();
+        std::cout << "EE IR indexed profile record checks passed\n";
+        return 0;
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
