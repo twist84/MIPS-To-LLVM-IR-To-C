@@ -1,3 +1,11 @@
+# Continuation — Selective reference adoption: A3.4
+
+**Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
+
+A3.4: EE-ISA v6.0 pp.314–315 EI/DI update EIE only when EDI or effective kernel mode (KSU=0 or EXL/ERL). Existing LLVM lowering unconditionally changed EIE, eight known mismatches in 192 cases. Correct the shared LLVM lowering with local SSA predicates and select; no runtime ABI, interrupt safepoint, clock accounting, instruction count, decoder or callback admission change. Strict firmware pilot already restricts admission to kernel; legacy C/C++ lifter maps EI/DI to MTC0 and is outside this LLVM-specific correction. Parent existing COP0 control fixture now requires 192/192 agreements and unchanged 192 RAM callback refusals. Companion candidate 7dec5daaf2c492a458ab759bfbcf54afa10157b3 (tree e844d36201a390d666205af70b14dc830e071402) descends directly from A3.3 a80029f6266cc641800185edef1c73b113e353de. Reference and R3000A pins unchanged. Keep [REFERENCE] gate. Source review only; actual native execution and retail validation pending. No merge without acceptance and authorization.
+
+## Archived checkpoint (not active instructions)
+
 # Continuation — Selective reference adoption: A3.3
 
 **Active scope:** targeted production instruction fixes, no reference corpus expansion. Read AGENTS.md and docs/emotion-engine-reference-integration.md.
