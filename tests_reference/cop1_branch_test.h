@@ -28,7 +28,8 @@ bool compare_cop1_branches()
                     ((offset & 0x8000u) != 0u ? 0xffff0000u : 0u)) << 2u;
                 const auto target = pc + 4u + delta;
                 if (decoded.valid != ee::e_ee_valid::VALID || !decoded.has_delay_slot ||
-                    decoded.branch_likely != ((selector & 2u) != 0u) || decoded.branch_target != target)
+                    decoded.branch_likely != ((selector & 2u) != 0u) ||
+                    static_cast<std::uint32_t>(decoded.branch_target) != target)
                 {
                     return false;
                 }

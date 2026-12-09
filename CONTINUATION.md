@@ -2066,3 +2066,14 @@ pinned R5900 submodule; retain synthetic inventory for seven days.
 Reference and CPU pins unchanged. Source reviewed, not compiled or run.
 Next: classify actual report differences, add focused semantic identity
 mapping rather than treating grouped mnemonics as instruction identities.
+
+ER4.5e.2 corrective candidate: REFERENCE 48299414992 Linux job
+148287474624 generated the native fixtures but failed compilation of
+both execution targets with -Werror=sign-compare at the branch target
+comparison (signed decoder storage versus unsigned guest address).
+Compare the decoder target as uint32_t, preserving modulo-2^32 address
+bits, including wraparound. No expected-count or production changes.
+Isolated C++23 GCC warnings-as-errors conversion check passed for all
+32 PC/displacement pairs; this is not actual decoder or native execution.
+Hosted acceptance remains blocked pending corrected Linux/Windows
+execution, baseline and integration. ER4.5e.3 remains next.
