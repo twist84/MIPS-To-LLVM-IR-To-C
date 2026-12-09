@@ -183,6 +183,15 @@ namespace ps2_backend
         fingerprint(result.host, "ELF", elf, true);
         result.guest.current.emplace("ELF", result.host.current.at("ELF"));
         fingerprint(result.host, "ee_recomp", recompiler, true);
+        // A policy-enabled source tree can produce different guest IR
+        // from the same checked-out sources. Until the executable policy
+        // handshake is integrated, bind the exact translator binary.
+        // Preserve legacy strict-only source identities before that pin.
+        if (std::filesystem::exists(source / "include/ee/ee_fmac_policy.h"))
+        {
+            result.guest.current["arithmetic_translator_sha256"] =
+                result.host.current.at("ee_recomp");
+        }
         for (const char* name : {"run_game.py", "verify_ir.py", "shared_ee_ir.py",
                                 "link_native_objects.py", "native_alu_certificate.py"})
         {

@@ -101,7 +101,7 @@ def translation_inputs(elf, recomp, source_root):
 
 
 @metrics.measure("source_fingerprints")
-def ir_generation_inputs(elf, source_root):
+def ir_generation_inputs(elf, source_root, recomp=None):
     """Separate guest lowering source fingerprints from host-only runtime code."""
     paths = [("ELF", elf)]
     ir_ee_sources = {
@@ -126,7 +126,13 @@ def ir_generation_inputs(elf, source_root):
         "src/tools/ee_recomp_main.cpp",
         source_root / "src/tools/ee_recomp_main.cpp"
     ))
-    return shared_ir.fingerprint_sources(paths, binary_keys={"ELF"})
+    binary_keys = {"ELF"}
+    if (source_root / "include/ee/ee_fmac_policy.h").exists():
+        if recomp is None:
+            raise ValueError("policy-enabled guest IR requires translator identity")
+        paths.append(("arithmetic_translator_sha256", recomp))
+        binary_keys.add("arithmetic_translator_sha256")
+    return shared_ir.fingerprint_sources(paths, binary_keys=binary_keys)
 
 
 @metrics.measure("ir_hash_verification")
@@ -1535,7 +1541,7 @@ def prepare_c23_source(elf, work, recomp, entry, functions, ir_sources):
         if entry not in covered_pcs(meta):
             raise ValueError("C23 cold IR does not cover the requested entry")
         hashes = hash_ir_modules(stage, meta["functions"], require_owned_directory=True)
-        if ir_generation_inputs(elf, SOURCE_DIR) != ir_sources:
+        if ir_generation_inputs(elf, SOURCE_DIR, recomp) != ir_sources:
             raise ValueError("IR lowering inputs changed during cold discovery")
         # Stage and destination have the same parent, so relative ELF
         # references and module basenames remain valid after publication.
@@ -1802,7 +1808,7 @@ def main(argv=None):
         cache_path = work / "translation-cache.json"
         fingerprints_started = time.monotonic()
         inputs = translation_inputs(elf, recomp, source_root)
-        ir_sources = ir_generation_inputs(elf, source_root)
+        ir_sources = ir_generation_inputs(elf, source_root, recomp)
         print(f"EE input fingerprints: {time.monotonic() - fingerprints_started:.3f}s",
               flush=True)
 
@@ -2125,7 +2131,7 @@ def main(argv=None):
                               "preserving stopped replay report", flush=True)
                         return None
                     if (translation_inputs(elf, recomp, source_root) != inputs or
-                            ir_generation_inputs(elf, source_root) != ir_sources):
+                            ir_generation_inputs(elf, source_root, recomp) != ir_sources):
                         raise ValueError(
                             "ELF or translation sources changed during live "
                             "checkpoint; refusing to load incompatible code"
@@ -2149,7 +2155,7 @@ def main(argv=None):
                             session / f"jit-{sequence:04d}", address, recomp, elf,
                             metadata_path, existing | jit_owned, journal, run, shared_ir.module_path)
                         if (translation_inputs(elf, recomp, source_root) != inputs or
-                                ir_generation_inputs(elf, source_root) != ir_sources):
+                                ir_generation_inputs(elf, source_root, recomp) != ir_sources):
                             raise ValueError("translation source changed during JIT lift")
                         jit_pending[sequence] = record
                         expanded_count += 1
@@ -2221,7 +2227,7 @@ def main(argv=None):
                             cache_base=library
                         )
                     if (translation_inputs(elf, recomp, source_root) != inputs or
-                            ir_generation_inputs(elf, source_root) != ir_sources):
+                            ir_generation_inputs(elf, source_root, recomp) != ir_sources):
                         raise ValueError(
                             "ELF or translation sources changed during hot relink"
                         )

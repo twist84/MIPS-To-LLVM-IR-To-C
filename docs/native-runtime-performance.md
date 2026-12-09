@@ -417,3 +417,17 @@ two guest helper definitions. This is not the actual retail link, a
 matched profile-5 experiment, or a stopped runtime/profile-export test.
 No runtime admission or profile qualification; existing production
 linker unchanged. New C++23/LLVM22 link path not yet executed.
+
+### A5.4.9a — Policy-enabled source identity preparation
+
+Before advancing the R5900 pin, distinguish policy-enabled guest lowering
+from a strict-only checkout. C++ and the legacy Python fingerprint reference
+bind the exact translator binary digest into guest provenance when the
+policy header is present. Identical source builds with different translator
+binaries cannot reuse one another's shared guest IR, and the existing
+native generation admission compares that guest fingerprint. Strict-only
+legacy maps remain unchanged. This is a conservative intermediate boundary:
+it also rejects equivalent rebuilt translator binaries. The explicit policy
+query/receipt, EE/VU1 agreement, runtime ABI and build flag wiring remain
+separate work after standalone qualification. No pin change or gameplay
+acceptance in this batch.
