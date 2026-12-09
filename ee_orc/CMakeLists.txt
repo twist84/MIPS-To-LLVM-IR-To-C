@@ -27,10 +27,14 @@ add_test(NAME ee_orc_native COMMAND ee_orc_native_test)
 # not need the compiler-rt instrumentation runtime or additional tools.
 option(EE_ORC_ENABLE_IR_PGO_PREFLIGHT "Test native IR PGO and ORC profile use" OFF)
 if(EE_ORC_ENABLE_IR_PGO_PREFLIGHT)
+    llvm_map_components_to_libnames(ee_orc_pgo_libs passes instrumentation profiledata)
+    target_link_libraries(ee_orc_native PRIVATE ${ee_orc_pgo_libs})
+    target_compile_definitions(ee_orc_native PRIVATE EE_ORC_EXPERIMENTAL_IR_PGO)
     find_program(ee_pgo_clang NAMES clang-22 clang HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
     find_program(ee_pgo_profdata NAMES llvm-profdata-22 llvm-profdata HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
     add_executable(ee_ir_pgo_preflight_driver test_ee_ir_pgo.cpp)
     target_compile_features(ee_ir_pgo_preflight_driver PRIVATE cxx_std_23)
+    target_compile_definitions(ee_ir_pgo_preflight_driver PRIVATE EE_ORC_EXPERIMENTAL_IR_PGO)
     target_link_libraries(ee_ir_pgo_preflight_driver PRIVATE ee_orc_native ${CMAKE_DL_LIBS})
     add_test(NAME ee_ir_pgo_preflight
         COMMAND "${CMAKE_COMMAND}"

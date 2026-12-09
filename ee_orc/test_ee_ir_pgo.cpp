@@ -66,6 +66,38 @@ namespace
         return passed;
     }
 
+    bool orc_training(const std::filesystem::path& path, const char* profile)
+    {
+        std::ifstream input(path, std::ios::binary);
+        const std::string ir{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        const s_ee_orc_import imports[]{
+            {"ee_pgo_hot", reinterpret_cast<std::uintptr_t>(&hot)},
+            {"ee_pgo_cold", reinterpret_cast<std::uintptr_t>(&cold)}};
+        char error[1024]{};
+        auto* session = ee_orc_create_training(1, imports, 2, error, sizeof(error));
+        if (!session)
+        {
+            std::cerr << error << '\n';
+            return false;
+        }
+        const auto address = ee_orc_compile(session, 4, "guest_pgo_probe", ir.data(), ir.size(), error, sizeof(error));
+        std::size_t hits{}, misses{}, writes{};
+        bool passed = exercise(reinterpret_cast<t_guest>(address)) &&
+            !ee_orc_cache_counts(session, &hits, &misses, &writes) &&
+            ee_orc_write_training_profile(session, profile, error, sizeof(error));
+        if (passed)
+        {
+            // Re-export must never replace existing profile evidence.
+            passed = !ee_orc_write_training_profile(session, profile, error, sizeof(error));
+        }
+        if (!passed)
+        {
+            std::cerr << "ORC training probe: " << error << '\n';
+        }
+        ee_orc_destroy(session);
+        return passed;
+    }
+
     bool orc_arm(const std::filesystem::path& path, const std::filesystem::path& cache,
         std::size_t expected_hits)
     {
@@ -107,6 +139,10 @@ int main(int argc, char** argv)
     if (argc == 3 && (std::strcmp(argv[1], "exit") == 0 || std::strcmp(argv[1], "unload") == 0))
     {
         passed = native_arm(std::filesystem::absolute(argv[2]), std::strcmp(argv[1], "unload") == 0);
+    }
+    else if (argc == 4 && std::strcmp(argv[1], "orc-train") == 0)
+    {
+        passed = orc_training(argv[2], argv[3]);
     }
     else if (argc == 4 && std::strcmp(argv[1], "orc") == 0)
     {

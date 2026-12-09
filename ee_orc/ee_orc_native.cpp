@@ -1,5 +1,9 @@
 #include "ee_orc_native.h"
 
+#ifdef EE_ORC_EXPERIMENTAL_IR_PGO
+#include "ee_orc_pgo_training.h"
+#endif
+
 #include <llvm/ExecutionEngine/ObjectCache.h>
 #include <llvm/ExecutionEngine/Orc/CompileUtils.h>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
@@ -183,6 +187,13 @@ struct s_ee_orc_session
     // The compiler borrows the cache; destroy LLJIT before the cache.
     std::unique_ptr<c_object_cache> m_object_cache;
     std::string m_object_namespace;
+#ifdef EE_ORC_EXPERIMENTAL_IR_PGO
+    // Counter storage outlives the JIT and its embedded counter addresses.
+    ee_orc_pgo::t_records m_pgo_records;
+    std::size_t m_pgo_counters = 0;
+    bool m_pgo_training = false;
+    bool m_pgo_failed = false;
+#endif
     std::unique_ptr<llvm::orc::LLJIT> m_jit;
     std::unordered_map<std::string, uintptr_t> m_imports;
     std::unordered_map<uint32_t, s_entry> m_entries;
@@ -291,6 +302,38 @@ extern "C" s_ee_orc_session* ee_orc_create_cached(
     return session.release();
 }
 
+#ifdef EE_ORC_EXPERIMENTAL_IR_PGO
+extern "C" s_ee_orc_session* ee_orc_create_training(
+    unsigned opt, const s_ee_orc_import* imports, size_t count,
+    char* error, size_t error_size)
+{
+    // Training embeds session-specific counter addresses, so object
+    // caching is forbidden even if the inherited cache path is set.
+    auto* session = ee_orc_create_cached(opt, imports, count, nullptr, error, error_size);
+    if (session)
+    {
+        session->m_pgo_training = true;
+    }
+    return session;
+}
+
+extern "C" int ee_orc_write_training_profile(s_ee_orc_session* session,
+    const char* path, char* error, size_t error_size)
+{
+    set_error(error, error_size, "");
+    if (!session || !session->m_pgo_training || session->m_pgo_failed ||
+        session->m_pgo_records.empty() || !path || !*path)
+    {
+        set_error(error, error_size, "no complete ORC training session");
+        return 0;
+    }
+    std::string diagnostic;
+    const bool written = ee_orc_pgo::write_profile(session->m_pgo_records, path, diagnostic);
+    set_error(error, error_size, diagnostic);
+    return written ? 1 : 0;
+}
+#endif
+
 extern "C" uintptr_t ee_orc_compile(
     s_ee_orc_session* session, uint32_t pc, const char* symbol,
     const char* ir, size_t ir_size, char* error, size_t error_size)
@@ -387,6 +430,22 @@ extern "C" uintptr_t ee_orc_compile(
             return 0;
         }
     }
+#ifdef EE_ORC_EXPERIMENTAL_IR_PGO
+    if (session->m_pgo_training)
+    {
+        std::string diagnostic;
+        if (session->m_pgo_failed || !ee_orc_pgo::instrument(*module,
+            session->m_pgo_records, session->m_pgo_counters, diagnostic))
+        {
+            session->m_pgo_failed = true;
+            set_error(error, error_size, "ORC training instrumentation refused: " + diagnostic);
+            return 0;
+        }
+        // Remain failed until the instrumented module has materialized.
+        // On failure retain storage until session destruction.
+        session->m_pgo_failed = true;
+    }
+#endif
     if (session->m_object_cache)
     {
         const std::string key = session->m_object_namespace +
@@ -411,6 +470,12 @@ extern "C" uintptr_t ee_orc_compile(
     }
     const uintptr_t value = static_cast<uintptr_t>(address->getValue());
     session->m_entries.emplace(pc, s_entry{symbol, std::string(ir, ir_size), value, tracker});
+#ifdef EE_ORC_EXPERIMENTAL_IR_PGO
+    if (session->m_pgo_training)
+    {
+        session->m_pgo_failed = false;
+    }
+#endif
     session->m_ir_bytes += ir_size;
     session->m_materialization += std::chrono::steady_clock::now() - started;
     return value;

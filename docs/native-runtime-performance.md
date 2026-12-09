@@ -145,6 +145,26 @@ and profile identity integration remain separate follow-up work. The
 preflight is explicitly opt-in so ordinary native builds retain their
 existing dependencies and defaults.
 
+## A5.3.4b.2 — Direct ORC counter training probe
+
+The opt-in preflight bridge exposes an explicit training constructor and
+indexed-profile export. It applies LLVM 22's PGOInstrumentationGen only
+after normal guest admission, then replaces the generated increment
+intrinsics with atomic additions to bounded session-owned counter buffers.
+No process-global profiling runtime, mutable input globals, new guest
+imports or disk object caching is needed. Counter buffers outlive the
+JIT. Export requires quiescent guest execution and a complete session;
+existing profile files cannot be overwritten. Indirect-call/value
+profiling is deliberately omitted in this counter-only pilot.
+
+The synthetic ORC arm checks direct execution, exact measured counter
+distribution, IR-level indexed profile readability, disabled object cache
+and overwrite refusal. The new entry points and LLVM pass dependencies
+are compiled only when the existing preflight option is enabled. They
+are not yet exposed through production replay settings. Matching ORC
+profile-use pass placement, complete real-module coverage and multi-module
+identity qualification remain subsequent work.
+
 ## A5.3 follow-up — native emission identity separation
 
 The native generation and batch receipt currently authenticate the entire

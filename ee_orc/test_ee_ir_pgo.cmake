@@ -84,4 +84,13 @@ run("${CLANG}" -shared ${link_flags} optimized.o targets.o -o "optimized${suffix
 run("${DRIVER}" unload "${OUTPUT}/optimized${suffix}")
 file(MAKE_DIRECTORY "${OUTPUT}/orc-cache")
 run("${DRIVER}" orc "${OUTPUT}/exit-use.ll" "${OUTPUT}/orc-cache")
-message(STATUS "IR PGO: native training at exit/unload, exact weights, optimized AOT, ORC cold/warm passed")
+# Direct JIT training uses the SDK's counter placement, not the AOT DLL.
+run("${DRIVER}" orc-train "${OUTPUT}/probe.ll" "${OUTPUT}/orc-training.profdata")
+run("${PROFDATA}" show --all-functions --counts "${OUTPUT}/orc-training.profdata")
+if(NOT command_output MATCHES "Instrumentation level: IR" OR
+   NOT command_output MATCHES "guest_pgo_probe:" OR
+   NOT command_output MATCHES "Block counts: \\[(10, 90|90, 10)\\]")
+    message(FATAL_ERROR "ORC counter profile differs: ${command_output}")
+endif()
+file(WRITE "${OUTPUT}/orc-training-counts.txt" "${command_output}")
+message(STATUS "IR PGO: native exit/unload, exact weights, optimized AOT, ORC cold/warm and direct ORC counters passed")
