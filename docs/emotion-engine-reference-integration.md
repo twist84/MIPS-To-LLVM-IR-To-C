@@ -2841,3 +2841,96 @@ one exact known RSQRT difference. Named constants and other
 transcript observations outside selected scope. New integrated
 test uncompiled/unexecuted; no production or pin changes.
 Next ER4.5f discrepancy consolidation then ER4.6 combined acceptance.
+
+## ER4.5f — Accepted COP1 discrepancy and production preservation ledger
+
+**Evidence boundary.** Accepted executable tree `c70122db93cac8751f85ca8e5d3f2cf19e927784`,
+HEAD `2eb7a357dac79583fc3e68012a1da85c058443fb`; reference
+`0a19662eda9a8c9a55a13492f6d331290ee9f537`, R5900
+`753c30508096dfe64552fef0816338d9b0e0cfe8`, R3000A
+`b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c`.
+[REFERENCE 48305151323](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48305151323):
+[Linux 148307549059](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48305151323/job/148307549059)
+and [Windows 148307549139](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48305151323/job/148307549139)
+each passed eight foundation and three execution CTests; all 19 O0
+COP1 metric lines agree between platforms. O3 produced the same
+executed case counts. All 17 workflow conclusions successful;
+[R5900 48305151492](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48305151492)
+actual build and three fast shards passed, optional game matrix skipped;
+[integration 48305151306](https://github.com/twist84/MIPS-To-LLVM-IR-To-C/actions/runs/48305151306)
+passed. No acceptance transferred to a changed executable tree.
+
+### Numerical differences: keep exact separate expectations
+
+Counts are deliberately directed ledger rows and hosted per-optimization
+execution cases, not random sampling or hardware accuracy percentages.
+Counts for ACC operations reuse the primitive or MAC ledgers; do not
+count them as independent physical evidence.
+
+| Area | Directed result/cause ledger | Actual cases per native level | Disposition and optimisation constraint |
+| --- | --- | --- | --- |
+| ADD/SUB | 92 rows: 69 agree, 21 alignment, 2 cancellation-underflow | 1888: 1428 agree, 420 alignment, 40 underflow | Preserve one retained alignment guard bit, truncation, exponent-zero flush on inputs, normalized fraction on cancellation underflow, and O/U cause/sticky. No host float substitution or reassociation based on mathematical parity. |
+| MUL | 53 ordered rows: 47 agree, 6 one-ULP differences; 12 ordered observations of asymmetry | 1088: 968 agree, 120 differ; overflow 104, underflow 104 (subsets) | Preserve operand order and asymmetric Booth correction; no commutative operand exchange even when signs/cause agree. |
+| DIV | 45 rows: 34 agree, 11 quotient differences | 928: 708 agree, 220 differ; D 120, I 128 (subsets) | Preserve signed-digit quotient, signed maximum zero-divisor result and separate I/D cause/sticky. No approximate reciprocal substitution. |
+| SQRT | 87 words: 68 agree, 16 precision, 3 invalid-policy | 2088: canonical 1360/320/60, ignored-FS alias 272/64/12 | Preserve signed-digit root, FT source and raw negative exponent-zero I cause; positive-zero result for -0. Reference EE-028 manual/historical result conflict retained. |
+| RSQRT | 69 pairs: 37 agree, 12 precision, 20 flags, 0 combined | 1432: 776/240/416/0; production causes none/D/I/I+D 748/100/504/80 | Preserve staged root/quotient, numerator sign on zero divisor and separate raw negative FT / zero numerator causes. Reference D-only zero-divisor policy differs; physical flag oracle unresolved. |
+| ACC primitives | Reuse ADD/SUB/MUL ledgers | 14832, including 96 finite-maximum results with clear latch | Preserve independent latch replacement, ignored-FD alias scope and FPR storage. Raw maximum alone cannot reconstruct latch. |
+| FPR MAC | 80 directed rows, staged product and sum | 1704: 1392 agree, 312 precision; 128 product-underflow sticky-only (subset) | Non-fused, product overflow takes priority over prior ACC latch; preserve product underflow sticky and prior ACC/latch on FD destination. |
+| ACC MAC | Same 80 staged rows with ACC destination | 1488: 1224 agree, 264 precision (canonical and alias); 320 alias rejection controls | Preserve new latch from final overflow, all FPR backing slots, exact source order and destination distinctions. |
+
+The one historical mathematical result discrepancy has an exact
+witness: RSQRT.S FS=0x3f800000, FT=0x41c80000 produces
+0x3e4ccccd in the recorded transcript and native O0/O3; mathematical
+reference returns 0x3e4ccccc. Reference EE-029 remains open as a model
+difference, not a production correction request. Other directed
+precision or flag discrepancies do not acquire historical or physical
+authority from this one witness. No blanket tolerance or wildcard.
+
+### Representation, control and execution scope
+
+| Area | Actual accepted scope | Disposition |
+| --- | --- | --- |
+| Transfers | 210 encoded words, 432 canonical, 1440 read-alias, 48 read-only, 1440 unsupported cases; 3360 RAM refusals | Preserve MFC1/MTC1 FPR0/GPR0 rules and 32-bit architectural value vs 64-bit backing. CFC1 indices 1..30 read aliases; CTC1 index zero no-op and other non-31 selectors unsupported. No expansion of canonical reference or architectural legality. |
+| Raw operations | 23680 canonical executions and 11840 raw-storage policy executions | MIN/MAX raw ordering distinct from normalized zero-exponent compares; C.F/EQ/LT/LE replace FCC0. Preserve backing reserved bits until normalized read/write observation. |
+| Conversions | 168192 native calls: 93440 canonical, 46720 storage-only, 18688 alias-only, 9344 combined | CVT.S.W truncation and CVT.W.S signed saturation; ignored-FT production alias independently refused by reference. Preserve raw FCSR, compare normalized readback separately. |
+| ACC/latch | ACC primitive and MAC ledgers; 100 ACC chain prefixes, 260 cumulative slots | Finite maximum and saturated maximum have distinct latch histories; retain explicit state, never derive it from raw ACC or FCSR, preserve product-overflow priority. Inconsistent nonmaximum ACC/set-latch outside reference scope. |
+| FCSR | 144 mixed-chain prefix cases, 48 CFC1 reads, 18 CTC1 writes, 30 raw storage differences, 504 cumulative slots | O/U and I/D cause domains independent; sticky retained, condition replaced, normalized CFC1/CTC1 distinguished from backing storage. Do not treat reserved backing differences as architectural mismatch. |
+| BC1 | 512 boundary observations, 40 scope controls, 48 native CFG fixtures, 192 cases; 96 taken/96 not, 144 executed/48 annulled slots, 72 condition reversals | Branch condition sampled before delay instruction, preserve likely annulment, 32-bit guest wrap and dispatch. No nested-delay, unusable exception delivery or RAM callback branch parity claim. |
+
+Single-word admitted native invocations per platform per optimisation:
+232920; plus 100 ACC chain prefix, 144 FCSR chain prefix and
+192 branch CFG invocations = 233356. Single-word callback refusal
+count 234360 includes the 1440 unsupported CTC1 cases; it is not a
+native retirement count. Prefix calls and cumulative guest instruction
+slots must not be conflated. These totals are derived from actual
+counters, with transfer admitted invocations derived from the three
+admitted categories and successful harness checks. Existing 1291
+native modules include non-COP1 fixtures; no additional modules here.
+
+### Historical scope and release decision
+
+All 492 selected raw historical result observations now asserted in
+hosted tests: 32 roots, 92 comparisons, 42 conversions, 141 arithmetic,
+57 MUL/MULA/DIV, 128 MAC. Production result agreement 492/492,
+mathematical 491/492. Root overlap asserts exact entries in the already
+executed operand ledgers; other historical families execute 1840
+additional cases at each level (four canonical FCSR states for each of
+460 observations). ACC historical readback/setup remain source-projected;
+FCSR, hidden latch, unrelated register checks are synthetic controls.
+Named constants and branch/branchdelay/fcr/transfer transcripts outside
+the selected historical numerical scope; LWC1/SWC1 are external memory
+boundaries in the reference. No fresh physical trace, cycle accuracy,
+complete numerical exhaustiveness or retail performance claim.
+
+**Decision:** ER4.5 scoped acceptance complete; no production defects
+requiring an immediate change established by this ledger. Preserve
+production implementations, explicit difference rows, alias/scope
+assertions and independent reference. Carry constraints to ER5
+without equating EE COP1 arithmetic with VU arithmetic, and ER8 with
+matched state/ordering evidence before any optimisation. Unresolved
+physical behavior, reference precision/cause policy and untested
+contextual boundaries are nonblocking for this scoped milestone,
+not resolved discrepancies. ER4.6 next: review combined CPU coverage
+at the accepted executable tree, consolidate residuals (including
+COP0/TLB and exception boundaries), then begin ER5.
+

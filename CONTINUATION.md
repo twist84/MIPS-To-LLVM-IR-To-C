@@ -2200,3 +2200,19 @@ one exact known RSQRT difference. Named constants and other
 transcript observations outside selected scope. New integrated
 test uncompiled/unexecuted; no production or pin changes.
 Next ER4.5f discrepancy consolidation then ER4.6 combined acceptance.
+
+## ER4.5f — COP1 discrepancy consolidation accepted
+
+At executable HEAD 2eb7a357dac79583fc3e68012a1da85c058443fb, tree c70122db93cac8751f85ca8e5d3f2cf19e927784, all 17
+workflow conclusions passed. REFERENCE 48305151323 actual Linux
+148307549059 and Windows 148307549139 each passed eight foundation
+and three execution CTests, identical COP1 counters. All 492 selected
+historical result rows now covered; production 492/492, mathematical
+491/492, exact RSQRT witness retained. New arithmetic/MUL-DIV/MAC
+564/228/512 native calls per level, all passed. R5900 actual build and
+three fast shards and integration passed; optional game matrix skipped.
+See ER4.5f in docs/emotion-engine-reference-integration.md for numerical,
+representation, latch, FCSR, branch and scope dispositions and
+optimisation constraints. No production changes or pin movement.
+This is a documentation-only acceptance record, not a new executable
+validation. ER4.6 combined CPU acceptance next, then ER5.
