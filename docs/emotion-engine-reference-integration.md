@@ -3192,3 +3192,25 @@ No rounding-sensitive ITOF claim or new native/timing assertion.
 16256 (including explicit random-register residual observations).
 Source-reviewed, no local build or hosted validation. Next ER5.2
 combined acceptance once actual CI executes, then ER5.3 numerical FMAC.
+
+
+## ER5.3a — Exact normal FMAC vector and broadcast results
+
+Start numerical work independently while ER5.2 validation is active.
+Shared vu_fmac_corpus.h uses pinned evaluate_vu_vector_candidate:
+17 selectors (ADD/SUB/MUL/MAX/MINI vectors, ADD/SUB/MUL x/y/z/w
+broadcasts), four destination layouts (distinct, Fs, Ft, VF0),
+two signed operand snapshots, all 16 masks. 2176 expected calls
+per unit, 4352 combined. Normal dyadic exact values only: arithmetic
+outcomes are exactly representable, no cancellation-to-zero,
+underflow or overflow. Compare selector name, all 32 VF and all
+16 ordinary VI, unchanged ACC, actual VU0 isolated callback
+and bounded VU1 interpreter completion. No flags comparison at
+this stage: physical publication, sticky flags and ACC updates
+are separate ER5.3/ER5.5 work. VU1 retains E-delay/data/PATH1
+checks. No AOT/native or physical timing qualification.
+Next ER5.3b rounding-sensitive raw words against mathematical
+and explicitly source-observed models; then ACC/MAC chains,
+I/Q operands, ABS and min/max boundary words. No production,
+dependency or workflow edits. Source-review only; unpublished.
+ER5.2 acceptance still requires both actual repaired REFERENCE jobs.

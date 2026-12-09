@@ -2276,3 +2276,14 @@ RNEXT VF0 observations, source predicts 112 unchanged-R differences,
 tracked separately from unexpected failures. No production/pin
 changes. Expected total ER5.2 16256. Source review only. Next
 ER5.2 acceptance and ER5.3 numerical FMAC.
+
+
+ER5.3a queued at published dca8c94b: 2176 expected exact
+normal FMAC cases per unit, 4352 combined; 17 vector/broadcast
+selectors, all masks, distinct/alias/VF0 destinations. Pinned
+mathematical candidate result words compared to actual
+VU0 callback and VU1 interpreter; full VF/VI and ACC preservation.
+No flags or physical timing/native claim, no production or pin
+changes. Source-reviewed only. Repaired REFERENCE is running;
+ER5.2 acceptance still blocked pending actual Linux/Windows.
+Next ER5.3b rounding-sensitive model comparisons.

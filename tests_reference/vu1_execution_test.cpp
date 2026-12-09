@@ -3,6 +3,7 @@
 #include "vu_integer_corpus.h"
 #include "vu_transfer_corpus.h"
 #include "vu_special_corpus.h"
+#include "vu_fmac_corpus.h"
 #include "ee_vu1.h"
 
 #include <array>
@@ -232,6 +233,33 @@ bool check_special_registers()
               << " failures=" << failures << '\n';
     return random_cases == 640u && conversion_cases == 1024u && failures == 0u;
 }
+
+bool check_fmac_exact()
+{
+    std::size_t cases = 0u, failures = 0u;
+    vu_fmac_corpus::visit([&](const vu_fmac_corpus::s_case& item)
+    {
+        auto state = initial_state();
+        state.m_vf = item.initial.vf;
+        state.m_vi = item.initial.vi;
+        state.m_acc = item.acc;
+        const auto decoded = reference::decode_vu_pair(lower_nop, item.upper);
+        const bool completed = execute(state, lower_nop, item.upper);
+        const bool passed = decoded.upper.instruction != nullptr &&
+            decoded.upper.instruction->name == item.name && completed &&
+            state.m_vf == item.expected.vf && state.m_vi == item.expected.vi &&
+            state.m_acc == item.acc;
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU1 exact FMAC mismatch upper=" << std::hex << item.upper
+                      << std::dec << " name=" << item.name << '\n';
+        }
+        ++cases;
+        failures += passed ? 0u : 1u;
+    });
+    std::cout << "VU1 exact FMAC cases=" << cases << " failures=" << failures << '\n';
+    return cases == 2176u && failures == 0u;
+}
 }
 
 int main()
@@ -240,5 +268,6 @@ int main()
     const bool transfers = check_vector_transfers();
     const bool integer_vector = check_integer_vector_transfers();
     const bool special = check_special_registers();
-    return integer && transfers && integer_vector && special ? 0 : 1;
+    const bool fmac = check_fmac_exact();
+    return integer && transfers && integer_vector && special && fmac ? 0 : 1;
 }
