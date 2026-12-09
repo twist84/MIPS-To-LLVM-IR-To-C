@@ -431,3 +431,16 @@ it also rejects equivalent rebuilt translator binaries. The explicit policy
 query/receipt, EE/VU1 agreement, runtime ABI and build flag wiring remain
 separate work after standalone qualification. No pin change or gameplay
 acceptance in this batch.
+
+### A5.4.9b — Explicit EE session identity preparation
+
+Policy-enabled source generations retain the known policy from the
+hash-bound EE metadata in their input receipt. At native session admission,
+query the exact authenticated EE translator and runner in the new session
+directory, require both tokens to match the receipt, and provide the
+expected token to the runner before guest initialization. Legacy strict-only
+sources remain on the old receipt path. The translator digest boundary
+remains intentionally conservative. VU1 translator/build-receipt agreement,
+legacy guest-provenance caller audit, patch/append metadata preservation,
+ORC cache integration and final parent repin require follow-up qualification.
+No runtime or retail acceptance claim before the integrated tests run.

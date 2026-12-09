@@ -328,11 +328,20 @@ namespace ps2_backend
             digest_regular_file(provenance).sha256 == provenance_hash &&
             digest_regular_file(executable).sha256 == identity.sha256,
             "shared source changed during verification");
-        return t_json{{"elf_key", identity.key}, {"elf_identity", parse_json(identity_json(identity))},
+        t_json receipt{{"elf_key", identity.key}, {"elf_identity", parse_json(identity_json(identity))},
             {"metadata_sha256", meta_hash}, {"provenance_sha256", provenance_hash},
             {"map_sha256", map_hash}, {"ir_hashes", hashes},
             {"guest_sources", sources.guest.current}, {"host_sources", sources.host.current},
             {"entry_point", entry}};
+        if (sources.guest.current.contains("arithmetic_translator_sha256"))
+        {
+            const auto& policy = json_text(meta.at("arithmetic_policy"));
+            require(policy == "strict-booth-v1" ||
+                policy == "full-significand-native-root-conversion-add-mac-v5",
+                "unsupported EE arithmetic policy");
+            receipt["arithmetic_policy"] = policy;
+        }
+        return receipt;
     }
 
     t_json certify_initial_shared_source(const std::filesystem::path& elf,

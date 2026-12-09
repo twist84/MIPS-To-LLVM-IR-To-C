@@ -80,7 +80,7 @@ def generation(cli, recomp, compiler, runner, bridge):
         shared_ee_ir.normalize_metadata(meta, elf)
         metadata = json.loads(meta.read_text(encoding="utf-8"))
         hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in metadata["functions"]}
-        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source), hashes)
+        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source, recomp), hashes)
         provenance = ir / ".shared-ir-provenance.json"
         original_meta, original_provenance = meta.read_bytes(), provenance.read_bytes()
         exe = root / "dispatch.exe"
@@ -100,6 +100,8 @@ def generation(cli, recomp, compiler, runner, bridge):
             receipt = json.loads(run([*args, dest, profile, 2]))
             assert receipt == json.loads((dest / "generation.json").read_text())
             assert receipt["inputs"]["ir_hashes"] == hashes
+            if "arithmetic_policy" in metadata:
+                assert receipt["inputs"]["arithmetic_policy"] == metadata["arithmetic_policy"]
             assert receipt["inputs"]["map_sha256"] == shared_ee_ir.map_digest(metadata)
             assert receipt["profile"] == profile and not receipt["runtime_launch_allowed"]
             library = dest / receipt["library"]
@@ -183,6 +185,11 @@ def generation(cli, recomp, compiler, runner, bridge):
         session_receipt = execute(session)
         assert session_receipt == json.loads((session / "session.json").read_text())
         assert not session_receipt["timed_out"]
+        if "arithmetic_policy" in metadata:
+            policy = metadata["arithmetic_policy"]
+            assert session_receipt["runner_environment"]["PS2_EE_ARITHMETIC_POLICY"] == policy
+            for name in ("ee-arithmetic-policy.log", "runner-arithmetic-policy.log"):
+                assert (session / name).read_text().strip() == policy
         assert session_receipt["exit_code"] == direct_run.returncode
         assert session_receipt["report"]["sha256"] == digest(session / "runner-report.json")
         assert session_receipt["log_sha256"] == digest(session / "runner.log")
@@ -1994,7 +2001,7 @@ def live_groups(cli, recomp, compiler, runner, bridge):
         shared_ee_ir.normalize_metadata(meta, elf)
         metadata = json.loads(meta.read_text(encoding="utf-8"))
         hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in metadata["functions"]}
-        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source), hashes)
+        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source, recomp), hashes)
         cache = root / "cache"
         cache.mkdir()
         generation = cache / "generation-base"
@@ -2137,7 +2144,7 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert shared_ee_ir.elf_path(actual, ir) == elf
         hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in actual["functions"]}
         assert hashes == {fn["ir_path"]: digest(reference / fn["ir_path"]) for fn in expected["functions"]}
-        sources = run_game.ir_generation_inputs(elf, source)
+        sources = run_game.ir_generation_inputs(elf, source, recomp)
         state = shared_ee_ir.current_state(meta, sources, hashes)
         assert state["history"][digest(meta)] == {"count": len(hashes), "map": shared_ee_ir.map_digest(actual)}
         before = {path.relative_to(work).as_posix(): digest(path)

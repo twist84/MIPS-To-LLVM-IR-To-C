@@ -85,6 +85,36 @@ namespace ps2_backend
         using native_patch_detail::patch_cache_key;
         using native_patch_detail::require_patch_cache_directory;
 
+        void verify_arithmetic_query(const std::filesystem::path& tool,
+            const std::filesystem::path& directory, const std::filesystem::path& log,
+            std::string_view expected_policy, std::string_view expected_sha256)
+        {
+            const auto executable = std::filesystem::absolute(tool).lexically_normal();
+            require(digest_regular_file(executable).sha256 == expected_sha256,
+                "arithmetic query executable differs");
+            s_process_request query;
+            query.executable = executable;
+            query.working_directory = directory;
+            query.log = log;
+            query.arguments = {"--arithmetic-policy"};
+            query.timeout_ms = 10000u;
+            const auto result = supervise_process(query);
+            require(!result.timed_out && result.exit_code == 0u &&
+                digest_regular_file(executable).sha256 == expected_sha256,
+                "arithmetic policy query failed");
+            const auto digest = digest_regular_file(log);
+            require(digest.size <= 256u, "invalid arithmetic policy query output");
+            std::ifstream stream(log, std::ios::binary);
+            std::string output(static_cast<std::size_t>(digest.size), '\0');
+            stream.read(output.data(), static_cast<std::streamsize>(output.size()));
+            require(static_cast<bool>(stream) && stream.peek() == std::char_traits<char>::eof() &&
+                digest_regular_file(log).sha256 == digest.sha256,
+                "arithmetic policy query output changed");
+            const std::string policy(expected_policy);
+            require(output == policy + "\n" || output == policy + "\r\n",
+                "arithmetic policy query differs");
+        }
+
         s_process_request prepare_session_process_request(const std::filesystem::path& executable,
             const std::filesystem::path& executable_elf, const std::filesystem::path& library,
             const std::filesystem::path& dest, const std::filesystem::path& report,
@@ -535,6 +565,15 @@ namespace ps2_backend
         if (direct_plan)
         {
             request.environment = direct_plan->at("session_environment").get<t_options>();
+        }
+        if (session_inputs.contains("arithmetic_policy"))
+        {
+            const auto& policy = json_text(session_inputs.at("arithmetic_policy"));
+            verify_arithmetic_query(recompiler, dest, dest / "ee-arithmetic-policy.log",
+                policy, json_text(session_inputs.at("host_sources").at("ee_recomp")));
+            verify_arithmetic_query(executable, dest, dest / "runner-arithmetic-policy.log",
+                policy, runner_sha256);
+            request.environment["PS2_EE_ARITHMETIC_POLICY"] = policy;
         }
         if (overlay_patch || orc_bridge)
         {
