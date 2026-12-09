@@ -174,6 +174,19 @@ endif()
 # Execution comparisons require the real production core. The independent
 # decoder-only configuration remains usable without building that core.
 if(TARGET ee_core)
+    add_executable(ee_reference_vu1_execution_test vu1_execution_test.cpp)
+    target_include_directories(ee_reference_vu1_execution_test PRIVATE
+        "${r5900_decoder_root}/src/runtime")
+    target_link_libraries(ee_reference_vu1_execution_test PRIVATE ee_core ee_reference::ee_reference)
+    target_compile_features(ee_reference_vu1_execution_test PRIVATE cxx_std_23)
+    set_target_properties(ee_reference_vu1_execution_test PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(ee_reference_vu1_execution_test PRIVATE /W4 /WX /permissive-)
+    else()
+        target_compile_options(ee_reference_vu1_execution_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME ee_reference_vu1_execution COMMAND ee_reference_vu1_execution_test)
+
     add_executable(ee_reference_scalar_execution_test scalar_execution_test.cpp)
     target_include_directories(ee_reference_scalar_execution_test PRIVATE
         "${r5900_decoder_root}/include/ee" "${r5900_decoder_root}/src/runtime")

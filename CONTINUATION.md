@@ -2245,3 +2245,13 @@ destinations, all 16 VI backing words preserved except admitted low
 halfword writes, dirty VI0 and selector/PC/TPC checks. Source-reviewed,
 not yet compiled/executed; hosted REFERENCE required. No production
 or pin edits. Next ER5.2b VU1 VI and register/lane transfer comparisons.
+
+
+ER5.2b queued: extracted unchanged shared VI corpus, VU1 bounded
+interpreter 5632 expected independent integer comparisons + 192
+MOVE/MR32 lane transfers; canonical VI0/VF0, all masks, aliases,
+full VI/VF/ACC, data RAM/PATH1 and E-delay completion checks.
+Explicit run_slice avoids native AOT; no timing/native claim.
+New integrated ee_core CTest and REFERENCE build/run steps.
+No production or pin changes; source review only, hosted validation
+pending. Next ER5.2c VU0 lane/transfer and MFIR/MTIR.

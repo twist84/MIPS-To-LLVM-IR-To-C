@@ -3106,3 +3106,31 @@ VU1 execution qualification yet. Existing fetch/literal/branch
 checks unchanged. Source-reviewed only: new hosted REFERENCE Linux/
 Windows run required. No production or pin changes. Next ER5.2b
 VU1 VI comparison and lane/transfer boundaries.
+
+
+## ER5.2b — Shared VI corpus and VU1 interpreter lane transfers
+
+Extract the exact ER5.2a corpus generator into vu_integer_corpus.h;
+the VU0 consumer retains its initialization, expected-state calculation
+and assertions. Reuse its 5632 invocations and 1408 zero destinations
+in the bounded production VU1 interpreter, with canonical VI0/VF0
+backing (not the dirty VU0 sidecar policy). Explicit begin_execution
+and run_slice bypass AOT dispatch. The first pair carries E, followed
+by one inert delay pair; check completed outcome, two steps, final
+byte TPC 16, unchanged data RAM and empty PATH1. Compare all VI and
+VF registers and ACC. No physical cycle, dirty VU1 zero-register,
+native AOT or flag timing claim.
+
+Add 192 MOVE/MR32 comparisons (six register layouts, all sixteen masks,
+two selectors). Use specified_vu_vector_write and the MR32 x/y/z/w
+rotation inspected in pinned vu_micro_execution.hpp. Check complete VF,
+VI and ACC preservation including VF0, source=destination, zero mask
+and high register cases. This is a state projection plus real interpreter
+execution, not a complete execution of the reference micro scheduler.
+Expected VU1 invocations 5824. Register/lane arithmetic and transfer
+checks retain exact raw-word comparisons. Integrate separate CTest
+ee_reference_vu1_execution in existing ee_core build, explicitly build
+and run in REFERENCE on both platforms; no new workflow or dependency.
+Prior VU0 test still in foundation consumer. No production or pin edits.
+New code source reviewed, compilation and hosted execution pending.
+Next ER5.2c VU0 lane/transfer comparison and VU1 MFIR/MTIR.

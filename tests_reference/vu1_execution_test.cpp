@@ -1,0 +1,175 @@
+#include <ee_reference/reference.hpp>
+#include <ee_reference/vu_state.hpp>
+#include "vu_integer_corpus.h"
+#include "ee_vu1.h"
+
+#include <array>
+#include <cstdint>
+#include <iostream>
+#include <string_view>
+#include <vector>
+
+namespace
+{
+namespace reference = ee_reference;
+using op = reference::e_vu_integer_op;
+using t_memory = std::array<std::uint8_t, ee::c_ee_vu1::k_memory_size>;
+constexpr std::uint32_t upper_nop = 0x000002ffu;
+constexpr std::uint32_t lower_nop = 0x8000033cu;
+
+void install_pair(t_memory& code, unsigned pc, std::uint32_t lower, std::uint32_t upper)
+{
+    for (unsigned index = 0u; index < 4u; ++index)
+    {
+        code[pc + index] = static_cast<std::uint8_t>(lower >> (index * 8u));
+        code[pc + 4u + index] = static_cast<std::uint8_t>(upper >> (index * 8u));
+    }
+}
+
+ee::s_ee_vu1_state initial_state()
+{
+    ee::s_ee_vu1_state state{};
+    state.m_initialized = true;
+    state.m_vf[0] = reference::specified_vf0;
+    for (unsigned reg = 1u; reg < state.m_vf.size(); ++reg)
+    {
+        for (unsigned lane = 0u; lane < 4u; ++lane)
+        {
+            state.m_vf[reg][lane] = 0x12345678u ^ (reg << 24u) ^ (lane << 16u);
+        }
+    }
+    for (unsigned reg = 1u; reg < state.m_vi.size(); ++reg)
+    {
+        state.m_vi[reg] = static_cast<std::uint16_t>(0x1234u + reg);
+    }
+    state.m_acc = {1u, 2u, 3u, 4u};
+    return state;
+}
+
+// Explicit interpreter slices avoid silently exercising an AOT entry.
+bool execute(ee::s_ee_vu1_state& state, std::uint32_t word)
+{
+    t_memory code{};
+    t_memory data{};
+    data.fill(0xa5u);
+    const auto previous_data = data;
+    install_pair(code, 0u, word, upper_nop | 0x40000000u);
+    install_pair(code, 8u, lower_nop, upper_nop);
+    std::vector<std::uint8_t> path1;
+    ee::s_ee_vu1_issue issue{};
+    auto execution = ee::c_ee_vu1::begin_execution(state, 0u);
+    if (!execution)
+    {
+        return false;
+    }
+    const auto status = ee::c_ee_vu1::run_slice(
+        *execution, state, code, data, 0u, 0u, 2u, path1, &issue);
+    return status == ee::e_ee_vu1_slice::completed && issue.m_steps == 2u &&
+        issue.m_pc == 8u && state.m_tpc == 16u &&
+        path1.empty() && data == previous_data;
+}
+
+bool check_integer_execution()
+{
+    std::size_t cases = 0u;
+    std::size_t failures = 0u;
+    std::size_t zero_destinations = 0u;
+    vu_integer_corpus::visit([&](op operation, std::string_view name, std::uint32_t word,
+                                  unsigned is, unsigned it, unsigned destination,
+                                  std::uint16_t a, std::uint16_t b, int immediate, bool immediate_form)
+    {
+        auto state = initial_state();
+        if (is != 0u)
+        {
+            state.m_vi[is] = a;
+        }
+        if (!immediate_form && it != 0u && it != is)
+        {
+            state.m_vi[it] = b;
+        }
+        const auto expected = reference::specified_vu_integer(
+            operation, state.m_vi[is],
+            immediate_form ? immediate : static_cast<int>(state.m_vi[it]), destination);
+        auto expected_vi = state.m_vi;
+        const auto previous_vf = state.m_vf;
+        const auto previous_acc = state.m_acc;
+        if (expected && destination != 0u)
+        {
+            expected_vi[destination] = *expected;
+        }
+        const auto decoded = reference::decode_vu_pair(word, upper_nop);
+        const bool completed = execute(state, word);
+        const bool passed = expected.has_value() && decoded.lower.instruction != nullptr &&
+            decoded.lower.instruction->name == name && completed &&
+            state.m_vi == expected_vi && state.m_vf == previous_vf && state.m_acc == previous_acc;
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU1 integer mismatch word=" << std::hex << word << std::dec
+                      << " is=" << is << " it=" << it << " destination=" << destination
+                      << " a=" << a << " b=" << b << " immediate=" << immediate << '\n';
+        }
+        ++cases;
+        failures += passed ? 0u : 1u;
+        zero_destinations += destination == 0u ? 1u : 0u;
+    });
+    std::cout << "VU1 integer execution cases=" << cases
+              << " zero_destinations=" << zero_destinations << " failures=" << failures << '\n';
+    return failures == 0u && cases == 5632u && zero_destinations == 1408u;
+}
+
+bool check_vector_transfers()
+{
+    struct s_layout
+    {
+        unsigned source, destination;
+    };
+    constexpr std::array<s_layout, 6> layouts{{
+        {1u, 2u}, {1u, 1u}, {0u, 2u}, {1u, 0u}, {0u, 0u}, {31u, 30u}
+    }};
+    std::size_t cases = 0u;
+    std::size_t failures = 0u;
+    for (const auto& regs : layouts)
+    {
+        for (unsigned mask = 0u; mask < 16u; ++mask)
+        {
+            for (unsigned rotate = 0u; rotate < 2u; ++rotate)
+            {
+                auto state = initial_state();
+                auto expected_vf = state.m_vf;
+                const auto previous_vi = state.m_vi;
+                const auto previous_acc = state.m_acc;
+                const auto source = state.m_vf[regs.source];
+                // MR32 rotation uses the pinned reference's x/y/z/w mapping.
+                const auto vector = rotate != 0u ?
+                    reference::s_vu_vector{source[1], source[2], source[3], source[0]} : source;
+                expected_vf[regs.destination] = reference::specified_vu_vector_write(
+                    expected_vf[regs.destination], vector, mask, regs.destination);
+                const auto word = 0x8000033cu | (mask << 21u) |
+                    (regs.destination << 16u) | (regs.source << 11u) | rotate;
+                const auto decoded = reference::decode_vu_pair(word, upper_nop);
+                const bool completed = execute(state, word);
+                const bool passed = decoded.lower.instruction != nullptr &&
+                    decoded.lower.instruction->name == (rotate != 0u ? "mr32" : "move") &&
+                    completed && state.m_vf == expected_vf &&
+                    state.m_vi == previous_vi && state.m_acc == previous_acc;
+                if (!passed && failures < 8u)
+                {
+                    std::cerr << "VU1 vector transfer mismatch word=" << std::hex << word
+                              << std::dec << " mask=" << mask << '\n';
+                }
+                ++cases;
+                failures += passed ? 0u : 1u;
+            }
+        }
+    }
+    std::cout << "VU1 vector transfer cases=" << cases << " failures=" << failures << '\n';
+    return cases == 192u && failures == 0u;
+}
+}
+
+int main()
+{
+    const bool integer = check_integer_execution();
+    const bool transfers = check_vector_transfers();
+    return integer && transfers ? 0 : 1;
+}
