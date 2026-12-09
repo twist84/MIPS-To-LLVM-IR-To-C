@@ -105,6 +105,35 @@ digest with an unauthenticated version string. Test planner-only reuse and
 invalidation for changed lowering, optimisation, ABI, compiler and
 emitter implementation. Schedule independently of retail comparisons.
 
+## Automatic evidence ZIPs
+
+The Windows native replay wrapper packages each fresh session directory
+into a sibling ZIP after the supervisor returns, including raw training
+profiles and partial session evidence if execution fails after directory
+creation. The ZIP contains the session directory itself, preserves the
+original files, refuses an existing ZIP, and prints its SHA-256.
+Archive work occurs after execution and does not affect measured gameplay.
+An archive failure is reported without masking a nonzero replay status.
+No upload, game cache collection or production executable rebuild occurs.
+
+CMake's existing ZIP support is used; no Python, PowerShell or extra
+archive dependency is needed at runtime. For a full experiment bundle
+including separately retained compiler inventories and merged profiles,
+disable individual ZIP creation and invoke the same packager once at
+the end of a batch:
+
+```bat
+set "PS2_CPP23_ARCHIVE=0"
+rem Run the selected experiment sessions and collect extra evidence.
+call scripts_r5900\archive_ps2_evidence.bat "%EVIDENCE%"
+set "PS2_CPP23_ARCHIVE=1"
+```
+
+The sibling experiment ZIP must not already exist. A fresh experiment
+directory or new batch name is preferred for each bundle. The packager
+is for trusted, stopped local evidence directories, not arbitrary live
+trees or automatic public sharing.
+
 ## Remaining sequence
 
 Host PGO, full EE IR PGO (including newly admitted ORC modules), combined
