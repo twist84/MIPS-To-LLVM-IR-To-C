@@ -307,3 +307,27 @@ object/link output: the actual training emitter must retain and consume
 the exact observed lowered bytes and bind their compiler/target/flags and
 object receipts. Raw/indexed and stopped-session evidence authentication
 remain pending. No native launcher change; LLVM 22 execution pending.
+
+### A5.3.4c.2d — Stopped replay workload observation
+
+Native standalone C++23 comparison binds the reference and training session
+receipts to exact hashes, the stopped-report projection and runner-log
+digests, exact retained 40-million-dispatch workload and 169,587 normalized
+trace lines, the four framebuffer hashes, ordinary discovery admissions and
+journal, and reference generation/training binary identities. Compare the
+complete guest report after excluding only the three established worker
+timing fields. Compare runner arguments and environment after the existing
+narrow output/cache normalization and substitution of the selected library
+argument. Require distinct AOT training library or ORC training bridge.
+Closing hashes recheck the same evidence files. The result is an
+observation, explicitly not a qualified profile or runtime admission.
+
+This is the existing retained replay policy, not yet an instrumented launch
+policy. New training-specific environment/arguments must be explicitly bound
+when the actual training launcher exists; do not broaden normalization to
+make a comparison pass. Actual artifact hashes, independent admission plans
+and acknowledgements, profile export provenance and raw/indexed linkage
+remain separate prerequisites. Synthetic C++23 regression target covers
+matching stopped evidence, timeout/budget, altered admissions, policy,
+arguments, binary identity, framebuffer and log mismatch; hosted execution
+pending.
