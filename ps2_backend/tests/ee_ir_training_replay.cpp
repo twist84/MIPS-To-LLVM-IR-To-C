@@ -195,7 +195,10 @@ int main()
     {
         created = fs::create_directory(root);
         require(created, "fixture root already exists");
-        test_replays(root);
+        // Windows TEMP can use an 8.3 alias or non-canonical casing.
+        // Supply the canonical spelling of our own newly created fixture;
+        // production inventory admission continues to reject redirected paths.
+        test_replays(fs::canonical(root));
         std::cout << "EE IR stopped training replay checks passed\n";
         result = 0;
     }

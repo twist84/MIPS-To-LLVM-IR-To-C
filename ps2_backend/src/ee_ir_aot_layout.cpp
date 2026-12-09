@@ -83,7 +83,7 @@ namespace ps2_backend
             "missing Clang profile name table");
 
         std::map<std::uint64_t, std::string> by_hash;
-        if (auto error = llvm::readAndDecodeStrings(encoded->getAsString(), [&](llvm::StringRef name)
+        if (auto error = llvm::readAndDecodeStrings(encoded->getAsString(), [&](llvm::StringRef name) -> llvm::Error
         {
             const auto hash = llvm::IndexedInstrProf::ComputeHash(name);
             if (name.empty() || name.size() > 4096u || by_hash.size() >= 100000u ||
