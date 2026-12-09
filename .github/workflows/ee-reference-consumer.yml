@@ -1,0 +1,146 @@
+name: EmotionEngine reference consumer
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  opt-in:
+    uses: ./.github/workflows/ci_opt_in.yml
+    with:
+      suite: REFERENCE
+      include_all: false
+  consumer:
+    needs: opt-in
+    if: needs.opt-in.outputs.enabled == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out pinned production decoder
+        run: git submodule update --init r5900
+      - uses: ./.github/actions/setup-msvc
+        if: runner.os == 'Windows'
+      - uses: ./.github/actions/setup-cmake
+      - name: Read exact reference revision
+        id: reference
+        shell: pwsh
+        run: |
+          $revision = (Get-Content tests_reference/revision.txt -Raw).Trim()
+          if ($revision -cnotmatch '^[0-9a-f]{40}$') { throw "Invalid reference revision" }
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+      - name: Check out the independent reference for this test only
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: twist84/EmotionEngine-Reference
+          ref: ${{ steps.reference.outputs.revision }}
+          path: .reference-ci-source
+          persist-credentials: false
+      - name: Verify reference identity and install header-only package
+        shell: pwsh
+        env:
+          EXPECTED_REFERENCE: ${{ steps.reference.outputs.revision }}
+        run: |
+          $actual = (git -C .reference-ci-source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_REFERENCE) { throw "Reference revision mismatch" }
+          Write-Host "Verified reference checkout: $actual"
+          cmake -S .reference-ci-source -B "$env:RUNNER_TEMP/ee-reference-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DEE_REFERENCE_BUILD_TESTS=OFF -DEE_REFERENCE_BUILD_TOOLS=OFF -DEE_REFERENCE_INSTALL=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install "$env:RUNNER_TEMP/ee-reference-build" --prefix "$env:RUNNER_TEMP/ee-reference-prefix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify ordinary build remains independent of reference
+        shell: pwsh
+        run: |
+          cmake -S . -B "$env:RUNNER_TEMP/ee-reference-disabled" -G Ninja -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_EmotionEngineReference=TRUE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure and build independent consumer
+        shell: pwsh
+        run: |
+          cmake -S . -B "$env:RUNNER_TEMP/ee-reference-consumer" -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/ee-reference-prefix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$env:RUNNER_TEMP/ee-reference-consumer" --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Execute reference consumer tests
+        shell: pwsh
+        run: |
+          ctest --test-dir "$env:RUNNER_TEMP/ee-reference-consumer" --verbose --output-on-failure --no-tests=error -R '^ee_reference_(contract|decoder_inventory|vu_decoder_inventory|vu_runtime|vu1_lifter|elf_inventory|sony_module|discovery)$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Exercise synthetic discovery adapter contracts
+        run: python -W error tests_reference/test_reconcile_discovery.py
+      - name: Exercise four-build aggregate review contracts
+        run: python -W error tests_reference/test_summarize_reconciliation.py
+      - name: Exercise local private-run orchestration contracts
+        run: python -W error tests_reference/test_run_private_reconciliation.py
+      - name: Exercise private ZIP staging contracts
+        run: python -W error tests_reference/test_private_archive.py
+      - name: Exercise bounded residual review contracts
+        shell: pwsh
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          python -W error tests_reference/test_residual_review.py --reviewer "$env:RUNNER_TEMP/ee-reference-consumer/tests_reference/ee_reference_residual_review$suffix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise direct-call residual review contracts
+        shell: pwsh
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          python -W error tests_reference/test_direct_call_review.py --reviewer "$env:RUNNER_TEMP/ee-reference-consumer/tests_reference/ee_reference_direct_call_review$suffix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build pinned production discovery tools for synthetic parity
+        shell: pwsh
+        run: |
+          cmake -S . -B "$env:RUNNER_TEMP/ee-reference-production" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON -DMIPS_BUILD_EE_REFERENCE_NATIVE_SCALAR=ON "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/ee-reference-prefix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$env:RUNNER_TEMP/ee-reference-production" --parallel 2 --target ee_recomp ee_discovery_audit ee_reference_vu1_execution_test ee_reference_scalar_execution_test ee_reference_scalar_native_o0 ee_reference_scalar_native_o3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare scalar execution against the pinned reference
+        shell: pwsh
+        run: |
+          ctest --test-dir "$env:RUNNER_TEMP/ee-reference-production" --verbose --output-on-failure --no-tests=error -R '^ee_reference_scalar_(execution|native_o0|native_o3)$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare VU1 interpreter execution against the pinned reference
+        shell: pwsh
+        run: |
+          ctest --test-dir "$env:RUNNER_TEMP/ee-reference-production" --verbose --output-on-failure --no-tests=error -R '^ee_reference_vu1_execution$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare actual capped and uncapped production discovery
+        shell: pwsh
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          $production = "$env:RUNNER_TEMP/ee-reference-production/r5900"
+          $consumer = "$env:RUNNER_TEMP/ee-reference-consumer/tests_reference"
+          python -W error tests_reference/test_cold_discovery_parity.py --recompiler "$production/ee_recomp$suffix" --production-audit "$production/ee_discovery_audit$suffix" --consumer "$consumer/ee_reference_discovery_test$suffix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain decoder inventory
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ee-reference-decoder-${{ runner.os }}
+          path: ${{ runner.temp }}/ee-reference-consumer/tests_reference/decoder-inventory.tsv
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain VU decoder inventory
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ee-reference-vu-decoder-${{ runner.os }}
+          path: ${{ runner.temp }}/ee-reference-consumer/tests_reference/vu-decoder-inventory.tsv
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,3 +1,731 @@
+# Continuation — Selective EmotionEngine-Reference adoption
+
+**Active owner decision:** stop broad test-corpus expansion. The original
+goal is better production function discovery and targeted instruction
+handling. ER5.3e onward and the original ER6–ER9 qualification plan
+are cancelled as active work; the existing tests remain opt-in and
+their historical evidence is preserved. Do not continue with outer
+product, TriAce, flag, FDIV/EFU, scheduling or additional general
+architecture fixtures unless a specific production change requires a
+focused regression.
+
+Read [AGENTS.md](AGENTS.md) and the **active roadmap** at the top of
+[the integration document](docs/emotion-engine-reference-integration.md).
+Parent PR #208, branch feature/emotion-engine-reference-integration,
+published executable d3819018a108a7e3faa8fad43dc403e3b90be059.
+R5900 753c30508096dfe64552fef0816338d9b0e0cfe8, R3000A
+b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c and reference test pin
+0a19662eda9a8c9a55a13492f6d331290ee9f537 unchanged.
+REFERENCE 48315270116 passed actual Linux/Windows 8+3+1 CTests
+each; per VU 2176 exact, 4608 observed, 3840 ACC chains, 5088
+scalar/broadcast, zero unexpected failures. Integration passed,
+R5900 build and all three fast shards subsequently passed; optional
+game matrix skipped. All 17 workflow conclusions succeeded on the
+executable revision. Docs-only closeout introduces no new code.
+Verify live HEAD and merge authorisation before merging. Retain
+the current tests; no ER5.3e code was committed.
+
+Next A0: close foundation PR after validation and merge authorisation.
+Next A1/A2: start a focused production discovery PR against the
+integrated pin; compare the existing linear-return address-taken
+admission in ee_recomp.cpp and existing fixed-point JALR/CFG analysis
+in function_analyzer.cpp against specific corroborated residuals.
+Begin with four absent frame-only observations and 158 raw-exact
+non-short four-image groups with no production entry membership,
+using existing private four-build reconciliation; these are candidates,
+not confirmed missing functions. Preserve original ownership and
+all existing entries. Only promote justified candidates; never bulk
+import reference records. Then targeted instruction fixes, private
+retail regression and return to performance. Reference main
+417163f9bbc5a529b1a5c6f7796a5d46055833c4 inspected for shortlist;
+test pin unchanged. No reuse-rights decision or production dependency.
+
+## Archived foundation checkpoint history (not active instructions)
+
+Read [AGENTS.md](AGENTS.md) and [ER roadmap](docs/emotion-engine-reference-integration.md).
+C1–C6 complete; C7/C8 deferred. Active parent PR #208, branch
+feature/emotion-engine-reference-integration, baseline main
+bf452cab75bc5f739662b04eedc08df737a2cbe6.
+R5900 PR #17 independently accepted and squash-merged at
+753c30508096dfe64552fef0816338d9b0e0cfe8; exact tested tree and Linux/Windows 16/16 fixtures
+in run 48110527654, standalone build passed. Parent candidate pins that
+revision; R3000A b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c and reference
+0a19662eda9a8c9a55a13492f6d331290ee9f537 unchanged.
+ER1 and ER2.1–ER2.2 integrated REFERENCE 48111716966 passed 6/6
+on Linux and Windows at 4473a122: zero undisposed decoder observations,
+8/8 ELF and 8/8 relocation guard cases, zero extended-stride differences.
+ER2.3a expands valid ELF metadata and stripped/empty-table comparisons;
+new candidate validation and parent baseline/integration remain separate. Verify live
+HEAD, exact pins, PR checkpoint and actual executed jobs. Next ER2
+format/relocation coverage and disposition review. No licence selection,
+vendoring or proprietary fixtures.
+
+ER2.3a REFERENCE 48113144889 passed 48 ELF cases on each platform.
+ER2.4a live HEAD 9769791877b1c92af06dc20452ee9f22de8a043f; actual
+IOP relocation/ERX REFERENCE 48114245064 passed 7/7 CTests each,
+30/30 actual IRX and 2/2 ERX metadata cases. ER2.4b/c published at a4f0af3f:
+repeated high groups, ERX projections, standalone fields and optional
+relocation table comparisons. New batches require hosted validation. ER3.1a read-only seed/CFG
+comparison prepared independently, awaiting ER2 acceptance.
+Re-read current HEAD, queue checkpoint, CI logs before publication.
+
+ER2.4b/c REFERENCE 48115872228 passed 7/7 per platform at a4f0af3f,
+48 ELF and 110 Sony cases each, zero failures. ER3.1a/b published at 73f39571:
+explicit seed/CFG comparisons and syntactic pattern/CFG fixtures.
+ER3.1a/b REFERENCE 48117343953 passed 8/8 CTests and 20 discovery
+fixtures per platform at 73f39571; all 17 workflows accepted. ER3.2a/b
+published at d55ac0db, loaded JALR,
+fixed-stride pointer family and guarded table evidence comparisons.
+ER3.2a/b REFERENCE 48119024303 passed 8/8 and 48 discovery fixtures
+per platform at d55ac0db; all 17 workflows accepted. ER3.3a/b/c
+published at 9a80cc51: ET_REL fingerprint/alias,
+bounded ET_EXEC linked shape and fixed-anchor incoming call context
+comparisons; all 17 workflows accepted at 9a80cc51. ER3.4a published
+at 504e3928: 92/92 discovery cases and 8/8 CTests per platform;
+all 17 workflows passed. ER3.4b published at 8ed30e15: provenance,
+historical ledger adapter and independent reference evidence; hosted
+validation passed (92 discovery and 8/8 CTests per platform, all 17
+workflows). ER3.4b/c adapter and four-build runner published at 5dfdd9b3;
+REFERENCE native tests passed but the PowerShell contract step exited
+1 despite 13/13 and 15/15 logged cases; acceptance blocked. Cold snapshot
+generation and the Python correction published at ffd3ce2a; 19 local
+unittest methods passed (36 case observations). REFERENCE Python 3.12
+gates passed on both platforms (92 discovery fixtures, 8 CTests,
+19 Python methods); all 17 workflows passed. Actual production cold/full
+parity and aggregate review published at 29d5d0ba. REFERENCE
+48130183047 both platforms built tools and passed native and Python
+regressions, but failed the first real same-image fixture assertion:
+sectionless reference seeds only the ELF entry, production also follows
+the direct call. Correct exact expected counts (one shared retained,
+one mapped production-only), assert provenance and keep full parity
+checks. Private-run helper ba347028 retained, six local mocked
+orchestration tests passed. Corrective 0844df1a REFERENCE 48132002167
+passed both platforms (92 discovery fixtures, 8 CTests, 32 Python
+methods, four actual cold snapshot cases, four-build parity and two
+invalid-cache refusals); all 17 workflows passed. Private ZIP staging
+added with six local synthetic tests and successful actual archive
+preflight (four distinct ELF images). Published 9b187384: REFERENCE
+48135553662 passed 8 CTests, 92 discovery fixtures, 38 Python methods,
+7 actual parity/refusal cases on each platform; all 17 workflows passed.
+Actual private four-build cold discovery and reconciliation completed:
+62288 production entries, 100079 reference records, 62165 shared retained,
+35147 reference-only retained, 2767 reference-only withheld, 123 mapped
+production-only (all address-taken); zero shared withheld/conflicting,
+reference-only conflicting and production-only unmapped. Exact pinned
+reference headers (13/13), production audit translation units (5/5) and
+parent reconciliation header verified; locally compiled audit and canonical
+CLI, both parser checks passed; 616/616 fields matched independent driver.
+No ledger supplied or private inputs committed. ER3.5a residual review
+reproduced all 616 aggregate fields. Pointer-only retained 29348
+(4324 return, 19359 incomplete, 4926 limit, 739 unresolved); other
+retained 5799 (5023 return, 48 incomplete, 710 limit, 18 unresolved);
+123 mapped production-only (87 return, 16 incomplete, 16 limit,
+4 unresolved; all recognized initial selectors/address-taken).
+Optional aggregate-only reviewer compiled locally; four synthetic
+contracts passed, actual four-image review complete. New REFERENCE
+validation passed at 484d83c2 (REFERENCE 48140442875 both platforms,
+all 17 workflows). ER3.5b four private cold reruns matched 616/616
+canonical fields; 74 call targets all already decoded, 506 raw JAL
+source observations all absent and neither adjacent word decoded.
+Added optional aggregate-only prefix reviewer and audit-first wrapper,
+13 local synthetic contracts passed; 1026ce76 now passed all 17
+workflows, including both actual REFERENCE consumers and baseline/
+integration. ER3.5c.1 extends the existing audit-first tool with exact
+frame/leaf/tail evidence masks, pointer corroboration, decoded and
+adjacent membership and bounded flow partitions. New native headers
+compiled locally against 13/13 verified pinned reference header blobs;
+plain and mixed synthetic cases passed. 4ef8503c passed all 17
+workflows; actual REFERENCE 48145903411 Linux/Windows each passed
+8 CTests, 13 direct-call and 10 decoded membership contracts.
+ER3.5c.1/c.2 local four-build cold review: positive 5725 (5721 decoded,
+4 frame-only absent), pointer-only 29348 (9799 decoded, 19549 absent).
+All absent lack adjacent decoded words. Pointer exact masks (all mixed):
+array+family 297, array alone 21651, family alone 2612, neither 4788.
+Pointer flow totals reproduce ER3.5a. Full production audit, exact entry
+membership, stable hashes, six R5900 source blobs verified; standalone
+local header harness, not newly extended canonical CLI/wrapper.
+Pointer reviewer and native synthetic contract compiled locally;
+192 partition cells and 4 exclusion controls passed. New hosted
+CLI/wrapper and parser contracts pending.
+ER3.5c.4 cache layout resolved by exact pinned source: m_source_value
+is uint64_t; each site occupies 32 not 28 bytes. 6734*4 = 26936;
+7138856+26936=7165792 exactly matches observed size. Both relevant
+R5900 source blobs match the downloaded production artifact. No format
+or pin changes. ER3.5c.3 local review of four actual cold snapshots:
+123 production-only entries (31/31/31/30), all decoded, all address-taken
+with LUI/ADDIU witness only; no raw aligned word or ORI witness. Full
+production audit, exact inventory equality and stable ELF/cache hashes;
+six pinned production and 13 reference header blobs verified locally.
+Exact new source-witness header compiled GCC 14.2 C++23 warnings-as-errors;
+32 synthetic combinations passed. Integrated --production-membership
+CLI/wrapper and 38 contract observations require hosted validation.
+No source-intent or ownership inference. ER3.5c.3 hosted REFERENCE
+48150016341 Linux/Windows passed all 38 production residual contracts
+and all previous native/adapter/parity checks; integration passed.
+R5900 48150016430 build passed, fast shards outstanding at inspection.
+ER3.6 exact pinned matcher compiled locally (17 source/dependency blobs
+verified); two parsed reports identical, four production audits and
+stable ELF/cache hashes checked. Reproduced 44854 shape groups,
+5372 all-four groups, 4412 unique non-short base, 1386 raw-exact,
+3977 fixed anchors, 249 additional unique non-short context.
+Production membership of base groups: 3793 all-four, 612 none,
+7 partial (six one, one two); context 217 all-four, 32 none.
+Same-image counts independently reproduced; no semantic equivalence
+or ownership inference. Overall ER3 accepted at 0057be53: all 17 workflows succeeded,
+R5900 build and all three fast shards passed. DOCS gate does not
+represent new native execution.
+ER4.1a implements the first actual production scalar differential:
+ADDU/SUBU, DADDU/DSUBU, AND/OR/XOR/NOR, SLT/SLTU. Local GCC 14.2
+strict C++23 compiled the exact four production translation units and
+verified all 39 production source/header blobs plus the pinned integer
+reference header. 30720 boundary and 30720 random instruction cases,
+120 noncanonical zero-storage controls and 27 reference-scope controls
+passed. Compare all 32 GPR limbs, HI/LO pairs, SA, exit reason, PC and
+single retirement. The CI target links the existing ee_core in the
+same production build already used for discovery; hosted integrated
+build/execution pending. No duplicate execution engine, production
+changes or pin movement. ER4.1a accepted at 831dd506 (all 17 workflows; actual REFERENCE
+48152679900 both platforms passed 61440 scalar cases, 120 zero storage
+and 27 scope controls). ER4.1b adds actual emitted IR and native execution:
+120 fixed instruction/alias fixtures, local Clang 17 O0/O3 host objects
+with unchanged production IR, 61440 three-way cases plus 120 storage
+controls at each level, 27 reference-only scope controls per run.
+Scalar corpus shared, interpreter-only index rotation retained.
+No native timing-counter comparison (null runtime). Hosted REFERENCE
+48154531986 Linux/Windows both passed interpreter and O0/O3 integrated
+tests at be1d3a72; remaining baseline pending at initial inspection.
+ER4.1c distinguishes reference decoder recognition from executable
+scope. All 29 shift/immediate/trapping arithmetic families recognized
+but outside pinned integer candidate execution. 11 families supported
+by RAM callback; 198 extra words, 3168 local native/interpreter parity
+cases per O0/O3, 288 fallback refusal cases per run; 318 emitted modules
+per level. Interpreter-only preservation and all prior scalar tests
+passed. No independent architectural result for the new families;
+trapping behavior and unsupported RAM paths not qualified. Linux REFERENCE passed; Windows rejected scalar_scope.h C4459
+(layouts shadows scalar_corpus::layouts). Rename to scope_layouts;
+local strict builds and native O0/O3 regression passed, hosted retry
+required. ER4.2a local 64 added canonical HI/LO words (MULT/U, MULT1/U1,
+DIV/U, DIV1/U1), reference decoder and specified-field matches; pinned
+integer candidate and RAM callback explicitly refuse with preserved
+state in 32768 cases. Native O0 and O3 each passed 24576 multiplication,
+5364 ordinary division, 2816 observed zero-divisor policy, 12 signed
+overflow cases, all GPR limbs and both accumulator banks. Widened
+mathematical projection and explicitly scoped edge policies, not a
+new independent reference execution model. Previous 318 emitted IR
+files byte-identical, prior scalar regressions passed. Local exact
+production fixture sources and reused runtime objects; new test
+compiled strict C++23. Hosted integration pending. ER4.2b adds 64 canonical MADD/MADDU/
+MADD1/MADDU1 and MFHI/MFLO/MTHI/MTLO (both banks) fixture words.
+Local strict GCC C++23 fixture and comparison, actual previously
+verified production objects, all 382 prior IR modules byte-identical;
+64 new unmodified modules compiled Clang O0/O3. Each native run
+61440 MAC + 4352 transfer cases passed (7730 unsigned carry-out
+observations in modulo-64 projection), all GPR limbs and HI/LO banks
+compared. Reference decoder and specified constraints match; integer
+candidate and RAM callback refuse all 65792 cases with preservation.
+No independent executable HI/LO reference or native timing claims.
+Hosted integration pending. Next ER4.3a packed arithmetic/logic
+against actual pinned integer candidate.
+No ownership changes.
+No automatic discovery or ownership changes. Recheck CI and exact queue
+before publishing.
+
+ER4.1c correction accepted at fc4174b8 (17/17 workflow conclusions,
+REFERENCE both platforms and actual baseline/integration passed).
+ER4.2a/b published at 53b40083; hosted acceptance remains pending.
+ER4.3a adds 264 packed words covering 22 executable reference selectors;
+actual isolated native O0/O3 and callback-only harness pass 528648
+cases per run (67584 directed, 67584 random, 264 dirty-zero controls,
+393216 exhaustive byte pairs). Native compares both GPR limbs against
+the pinned integer candidate; callback refuses with zero retirement.
+Five reference headers and 16 production TUs match pinned blobs;
+production transitive header identities not separately checked. Prior
+446 module regeneration and integrated CMake/hosted tests pending.
+710 total integrated fixture modules, no production or pin changes.
+Next ER4.3b packed accumulator evidence and execution qualification.
+
+ER4.3b.1 adds 60 canonical packed word multiply/MAC encodings and
+extends the integrated fixture to 770 modules. Local isolated GCC14.2
+strict harness and actual Clang17 O0/O3 emitted native comparisons
+passed 76860 cases per level (61440 directed, 15360 random, 60 dirty
+zero); reference/callback refusal preserved state. Native projection
+uses source-inspected bank semantics, not executable HI/LO reference.
+15 separate historical records per level passed, no new physical
+hardware measurements or vendored vectors. Existing state comparison
+and signed-word helpers reused. Prior module order retained; full
+regeneration and integrated candidate regression pending. No pins
+or production code changed. Next ER4.3b.2 halfword accumulators,
+then bank transfers/permutations and division policies.
+
+ER4.3b.2 adds 60 canonical halfword multiply/MAC encodings, 830
+integrated modules. Local isolated native O0/O3 and callback-only
+passed 76860 cases each (61440 directed, 15360 random, 60 dirty zero).
+Separate 15 historical vector comparisons per native level passed;
+PHMADH/PHMSBH upper words are a scoped implementation policy, not
+hardware guarantees. Reference/callback refuse with state preserved.
+Earlier emission order retained; full integrated CMake and prior IR
+regeneration pending. Production objects reused, no pin or production
+changes. Next ER4.3b.3 packed bank transfers and layouts, then division.
+
+ER4.3b.1 accepted at 32a76140 (17/17 workflow conclusions, actual
+REFERENCE both platforms, baseline and integration passed). Halfword
+batch published at f53901b7, hosted qualification pending. ER4.3b.3
+adds 30 bank-transfer/layout encodings (860 integrated modules).
+Local isolated GCC14.2 strict harness and actual Clang17 native O0/O3
+plus callback-only runs passed 15390 cases each (7680 directed, 7680
+random, 30 dirty zero). Full transfers, PMFHL five layouts, PMTHL
+preserved upper words. Source-inspected comparator, reference/callback
+refusal, not independent HI/LO execution or new hardware evidence.
+Prior regeneration and integrated qualification pending. No pins or
+production changes. Next ER4.3b.4 packed division and edge policies.
+
+ER4.3b.4 adds 15 packed division encodings, 875 integrated modules.
+Local isolated GCC14.2 strict harness and Clang17 actual native O0/O3
+plus callback-only passed 7695 cases each (3840 directed, 3840 random,
+15 dirty zero). Exact 20520 lane results per native run: 11704
+ordinary, 8788 zero-divisor policy, 28 signed-overflow policy.
+Reference/callback refusals preserve state; no hardware guarantees
+for exceptional operands, no new historical replay. Prior regeneration
+and integrated acceptance pending. No pin or production changes.
+Next ER4.3c packed execution scope and acceptance review.
+
+ER4.3c local review at 56f90107: exact 10/10 packed test header
+blobs, four pinned reference evidence/model blobs; 22/22 executable
+packed selectors (2048 selector sweep: 22 completed, 2026 unsupported
+with preservation), 19/19 HI/LO names and 5/5 PMFHL layouts.
+45 distinct selectors/layouts, 429 packed modules byte-identical
+on combined regeneration. Strict combined callback-only and native
+O0/O3 runs each passed 705453 packed instruction cases. Earlier
+446 scalar IR byte regeneration unavailable; previous hosted tests
+separate. Of 61 broader lane records, 39 outside executable model
+scope remain explicitly unqualified by this consumer. No production
+changes, no whole-MMI or hardware accuracy claim. ER4.3 hosted
+acceptance pending actual 48165559650/48165559660/48165559625
+results at implementation HEAD. This docs-only checkpoint cannot
+qualify code. Next ER4.4a COP0 transfer and register effects,
+then TLB fields and exception transitions.
+
+ER4.3 implementation accepted at 56f90107 (17/17 workflow conclusions,
+actual REFERENCE Linux/Windows, baseline build and all three fast shards,
+integration passed). ER4.4a.1 adds 42 canonical ordinary MFC0/MTC0 words,
+917 integrated modules. Local strict GCC14.2 fixture/harness, actual
+Clang17 O0/O3 and callback-only runs each passed 3360 disposition
+cases: 1680 read projections, 1200 write projection matches, 240
+Context and 240 Config differences (raw assignment vs reference
+field masks). Explicit discrepancy counters, not parity claims.
+Callback 1440 executed and 1920 refused with preservation. Exact two
+pinned reference model and three production source identities verified.
+No production edits or pin movement; integrated acceptance pending.
+Next ER4.4a.2 Count/Compare clock advance, specialized transfer scope,
+TLB and exception transitions; preserve Context/Config discrepancy
+records until correction explicitly reviewed.
+
+ER4.4a.2 actual scheduler-backed Count/Compare API: 1280 reference
+advance/acknowledgement sequences pass, both unavailable and monotonic
+guards pass. Legacy ee_timer_tick: 888/896 matches; eight early-IP7
+differences at initial Count==Compare, clear IP7, elapsed UINT32_MAX.
+Local strict GCC14.2 isolated callback-only and retained native O0/O3
+COP0 harnesses passed exact counts and previous 3360 transfer cases;
+real scheduler/exceptions source and two headers verified at pin,
+reference register-effects header verified. Runtime API tests repeated
+in three configurations, not newly emitted IR. No new module, no
+production or pin changes. Integrated qualification pending. Next
+ER4.4a.3 specialized COP0 transfer classification and runtime effects;
+retain Context/Config and legacy timer discrepancy dispositions.
+
+ER4.4a.1 Windows C4459 corrected in 5720e4d6 (edges -> cop0_edges);
+previous Linux REFERENCE, baseline and integration passed. Correction
+published independently; MSVC retry pending. ER4.4a.2 queued on
+corrected parent. ER4.4a.3 adds 60 canonical specialized COP0 words,
+24 admitted native modules (941 integrated total). Strict local
+callback-only and O0/O3 passed 480 classified cases each, including
+48 debug selector-zero storage cases, 288 unsupported debug cases,
+144 inactive performance transfers and 480 callback refusals.
+192 native executions per level; 48 active counter projections only.
+Initial emitter stopped at unsupported debug selector, then retained
+refusal coverage without emitting unsupported words. No debug-bank,
+active event timing or privilege qualification. No pin/production
+changes. Next ER4.4b TLB field operations and exception transitions.
+
+ER4.4b.1 local strict GCC C++23 (-Wshadow) isolated callback-only
+and retained O0/O3 harnesses pass 504 actual TLBWI/TLBR pairs:
+144 canonical matches, 216 VPN differences, 252 Global differences,
+108 overlap, 360 distinct discrepancies; raw readback preserved.
+Five refusal controls pass. All four TLB opcodes decoder UNSUPPORTED;
+initial emitter refusal respected, no new native modules, four native
+entry absence checks per level using retained specialized table.
+Exact reference TLB-fields and production TLB header blobs match.
+No hardware, scratchpad or native TLB execution claim. Integrated
+candidate validation pending, 941 modules unchanged, no pin or
+production changes. Next ER4.4b.2 complete-snapshot TLBP.
+
+ER4.4b.2 complete 48-slot probe snapshots, actual production table
+probe and TLBP callback: 16128 cases (3360 hits, 9408 misses,
+3360 multiple-match policy observations). Defined Index bits agree;
+reference multiple Index unspecified, production first matching slot,
+detailed lookup reports MULTIPLE_MATCHES. All raw slot fields retained,
+four reference-only unspecified controls and null-output guard pass.
+Strict isolated callback-only/retained O0/O3 each passed final counts;
+no native TLB execution, no new hardware evidence, 941 modules
+unchanged. Exact three source/model blobs verified, other transitive
+headers not independently reverified. No production or pin changes.
+Integrated acceptance pending. Next ER4.4b.3 mapped lookup/fault
+classification, then exception transitions.
+
+1708de46 accepted (17/17 workflow conclusions, actual REFERENCE
+both platforms, baseline build/three shards and integration passed).
+ER4.4b.3 direct ordinary mapped lookup and legacy translate:
+32256 defined cases pass (7560 translated, 12096 refill, 10080
+invalid, 2520 modified); 28 overlapping legacy-first-slot and 20
+reserved-cache legacy-acceptance policies separately classified.
+Two guards pass. Strict local callback-only/retained O0/O3 each
+passed exact counts. Exact three source/model header hashes verified,
+other transitive headers not independently reverified. No guest
+routing, scratchpad, native TLB execution, hardware or exception
+delivery claim. No pin/production changes, 941 native modules.
+Next ER4.4c defined exception entry/restart/ERET transitions.
+
+ER4.4c.1 actual Level-1 entry helper vs pinned reference: 592 cases,
+464 matches, 32 invalid-TLB vector differences, 96 Cause.CE
+differences. Recognized events only, ERL clear, prior CE zero.
+Actual return helper and native ERET O0/O3 32 cases each, 32 RAM
+callback refusals. One canonical ERET module at 941 (942 total).
+Strict GCC C++23 isolated harness with -Wshadow, unmodified Clang17
+O0/O3 IR, all exact disposition counts pass in all three configurations.
+Two source/model blobs verified, other transitive headers not
+independently reverified. No hardware, delivery/timing, Level-2 or
+production changes. Integrated candidate regression pending.
+Next ER4.4c.2 IRQ eligibility and recognized address fault projection,
+then Level-2 scoped transitions.
+
+ER4.4c.2 direct IRQ eligibility sweep 1048576 cases, actual check
+148 entries/3948 refusals. 3584 address-fault plans, 112 actual
+strict boundary commits, 112 unsafe-boundary refusals all pass.
+Strict path distinguishes refill/invalid vectors correctly and
+projects defined Context/EntryHi/BadVAddr; prior legacy helper
+discrepancy remains separate. Null CPU and modified-load guards pass.
+Actual strict isolated callback-only and retained ERET O0/O3
+harnesses each passed counts and prior exception regression.
+Six exact source/model identities verified; other transitive headers
+not independently reverified. No new native modules (942), no
+production or pin changes. Integrated candidate validation pending.
+No real clock/device delivery, rollback or hardware claim.
+Next ER4.4c.3 Level-2 scoped transitions and reset projections.
+
+ER4.4c.3 local Level-2: 256 counter entry projections, 64 recognition
+cases, 96 actual synthetic-prefix commits and 576 refusal controls;
+512 reference-only NMI/debug projections and 768 ERL refusals.
+Strict GCC C++23 callback-only and retained ERET O0/O3 each passed
+all counts and previous fault regression. Separate isolated reset
+prefix known CPU fields match reference; existing strict reset header
+-Wshadow issue (half) prevents inclusion in integrated candidate.
+Reset compiled with normal warnings-as-errors, no production changes;
+local-only, PCCR/BPC and live reset unqualified. Five pinned
+source/model blobs verified, other transitive headers not independently
+reverified. 942 modules unchanged, no pin changes, integrated
+qualification pending. Next ER4.4 scope review including deferred
+Random, scratchpad/routing, reset/event delivery, then ER4.5 COP1.
+
+ER4.4c.1/c.2 accepted at 46f72120 (17/17 workflows, actual REFERENCE
+both platforms, baseline build/three shards and integration passed).
+Level-2 3e90b21b published; new hosted acceptance pending.
+ER4.4d local review: 12/12 published COP0 header blobs and 7/7
+pinned reference source blobs match. 67 COP0/ERET IR modules
+regenerate byte-identically; combined strict callback-only/O0/O3
+all nine COP0 groups pass exact counts. 64/64 source-derived
+performance selector inventory identities match actual production
+API. Two additional EI/DI emitted modules (942/943) compiled
+Clang17 O0/O3; strict isolated harness each passes 192 dispositions
+(184 reference matches, eight privilege-dependent EIE differences,
+192 RAM callback refusals). Native verifies unconditional EIE
+policy; callback-only projection counts are not native execution.
+Eight scoped discrepancy groups and residual model gaps recorded
+in roadmap; not whole-COP0 or hardware acceptance. 944 candidate
+modules, no production/pin changes. Full integrated qualification
+pending. Next ER4.5a COP1 transfer/control/raw-word comparisons
+using pinned cop1_execution.hpp and fpu_candidate.hpp.
+
+ER4.4c.3 accepted at 3e90b21b (17/17 workflows, actual both
+REFERENCE platforms, baseline build/three shards and integration).
+ER4.4d c3963e48 published, hosted acceptance pending. ER4.5a.1
+210 COP1 transfer words x 16 raw values: 432 canonical reference
+cases, 1440 CFC1 read alias cases, 48 CTC1 FCR0 read-only cases,
+1440 unsupported CTC1 cases. All 3360 callback refusal checks
+and ten reference/decoder controls pass. Actual 120 emitted IR
+modules compiled unchanged Clang17 O0/O3; strict isolated GCC
+C++23 callback-only and both native configurations pass exact
+counts (1920 native executions per level). Canonical revision 0x30,
+usable context; aliases/read-only policy separate from reference,
+no new hardware evidence. Candidate 1064 native modules, no
+production/pin changes; integrated regression and full transitive
+verification pending. Next ER4.5a.2 raw unary/min/max and comparison
+condition/flag effects, followed by conversion/arithmetic/ACC.
+
+ER4.5a.2 candidate adds 40 canonical ABS/MOV/NEG, MIN/MAX and
+C.F/EQ/LT/LE words after the existing 1064 modules (1104 total).
+Six FCR31 backing patterns, 16 raw operands, FPR0 and source/destination
+aliases; both ACC latch states. Expected counts per harness: 768 unary,
+10368 MIN/MAX, 12544 comparison canonical reference projections;
+11840 noncanonical storage policies, 35520 RAM refusals, 56 controls.
+MIN/MAX raw ordering differs from exponent-zero-normalized comparison
+ordering by design; MIN/MAX remains a numerical candidate on noncanonical
+zero words. Production preserves reserved FCSR backing bits, unlike the
+reference normalized readback; explicitly separate those cases and verify
+normalized readback without counting raw-storage parity. Native O0/O3
+each require 23680 canonical and 11840 storage-policy executions.
+Source reviewed; full local build unavailable, candidate not executed.
+No production edits or pin changes. Next ER4.5a.3 conversions.
+
+ER4.5a.3 candidate adds CVT.S.W/CVT.W.S with five canonical layouts
+and one ignored-FT production alias per direction (12 new modules,
+1116 total). Signed integer power boundaries and deterministic words
+(576 observations, duplicates retained); all 256 float exponent
+fields, both signs and eight fractions (4096 words). Four canonical
+and two noncanonical FCSR backing patterns. Expected per configuration:
+11520 CVT.S.W and 81920 CVT.W.S canonical comparisons, 46720 canonical
+encoding/raw storage policies, 18688 ignored-FT aliases on canonical
+storage, 9344 combined alias/raw storage policies, 168192 callback
+refusals and 12 usability controls. Native O0/O3 each require all
+168192 executions. Alias reference refusal explicitly checked for each
+case; canonical result only is used as production alias projection.
+Both conversions preserve raw FCSR while the reference returns
+normalized readback. Reference primary-manual audit records historical
+21 CVT.S.W truncation observations (17/21 nearest-even); not new
+hardware evidence. CVT.W.S saturates by sign for exponent >157.
+No production or dependency changes. Source review and mechanical
+inventory count only; full local compile/native execution unavailable,
+hosted validation pending. Next ER4.5b ADD/SUB/MUL.
+
+ER4.5b.1 separates ADD/SUB from the asymmetric MUL primitive.
+46 directed operand pairs, both operations (92 distinct observations),
+six layouts including equal-source FPR0, four canonical FCR31 states,
+12 new native modules (1128 total). Exact production ADD helper Git
+blob 1aaf7a808aced6a7042f52c15169e4caa417ca9d verified locally;
+extracted unchanged LLVM helper with a small result wrapper compiled
+Clang17 O0/O3; 92/92 results including cause bits identical per level.
+Independent source-derived Python projection of reference unpack,
+align, add and pack predicts 69 agreements, 21 one-ULP alignment
+differences and two cancellation-underflow differences. Not local
+execution of the reference or full emitted guest modules. Explicit
+23-row exact ledger checks the actual reference result and expected
+production result separately; any new difference fails. Underflow
+retains normalized fraction in production, mathematical candidate
+flushes to signed zero; cause flags agree in isolated projection.
+Expected integrated counts: ADD 784 match/140 alignment/20 underflow;
+SUB 644/280/20; 1888 RAM refusals and 12 usability controls per harness.
+Native O0/O3 each require all 1888 cases, 1428 matching and 460
+explicit numerical differences. No new hardware evidence, no production
+or pin changes. Integrated execution pending. Next ER4.5b.2 MUL.S.
+
+ER4.5b.2 MUL.S: six new native fixtures, 1134 total. Production
+helper e358f0cd33d9ef4df1000cb0e1c7b12497f5a4d7: exact extracted
+7088-byte IR checked against pinned source length and FNV-1a64
+077d527c10efff3a; small wrapper compiled Clang17 O0/O3. All 53
+directed ordered operand pairs agree between optimization levels,
+including cause bits. Source-derived integer mathematical projection
+47 matches, six exact one-ULP differences, all with matching causes;
+six unordered pairs exhibit production operand-order asymmetry
+(12 ordered observations). Four additional asymmetry discriminators
+selected by fixed-seed search, not a random accuracy sample.
+Both signs, zeros/subnormals, exponent-255 finite values,
+overflow/saturation and underflow tested. Exact per-row reference,
+production and cause expectations; reverse-pair inventory static
+assertion. Expected integrated counts 968 matches/120 exact differences,
+104 overflow and 104 underflow cases (subsets), 1088 callback refusals,
+six usability controls and 1088 native executions per level.
+No new hardware observations; local source projection is not execution
+of the independent reference, full guest modules not locally run.
+No production edits or dependency movement. Next ER4.5c DIV/SQRT/RSQRT.
+
+ER4.5c.1 DIV.S: six appended native fixtures, 1140 total.
+Pinned helper a50c0507889cdf838420d914a1c6a9cd222dcb9f, extracted
+radix-step and quotient IR 3981 bytes, FNV-1a64 9b819ede3828d026,
+matched fetched source and compiled Clang17 O0/O3 with small wrapper.
+45 ordered pairs: both native helper levels agree on every result
+word; independent source-derived mathematical quotient projection
+34 matches and 11 one-ULP differences (eight deliberately selected
+by fixed-seed search; not representative accuracy sampling). All
+12 exponent-zero divisor results agree; six invalid zero/zero and
+six divide-by-zero cases. I/D cause/sticky policy source-reviewed,
+not executed by isolated quotient wrapper. Signed zeros/subnormals,
+finite exponent-255, saturation and flush included. Exact per-row
+reference/production/cause expectations; integrated flags check
+preserves O/U, condition and sticky bits. Expected per harness
+708 matches, 220 quotient differences, 120 divide-zero and 128
+invalid subsets, 928 RAM refusals, six usability controls, 928
+native executions per level. No full local reference execution or
+guest module execution; integrated validation pending. No production
+changes, hardware claims or pin changes. Next ER4.5c.2 SQRT.S.
+
+ER4.5c.2 SQRT.S: six native modules, 1146 total. Exact pinned
+radix-step/root IR a50c0507889cdf838420d914a1c6a9cd222dcb9f,
+3214 bytes, FNV-1a64 69905c3a255cf956, locally compiled Clang17 O0/O3.
+86 unique input words, all root outputs identical between levels:
+70 directed boundary inputs (signs, zero/subnormal, exponent parity,
+finite exponent 255) plus eight deterministic precision discriminators
+with both signs. Independent integer square-root mathematical projection
+matches 70 result words; 16 one-ULP differences. Three negative
+exponent-zero inputs match result +0 but differ in invalid cause:
+production sets I/SI from raw sign, reference flushes before sign.
+67 full projected agreements, 16 precision and three flag-policy
+differences, not representative accuracy sampling. Flag policy
+source-reviewed, not executed by local root-only wrapper. Five
+canonical register layouts, including FT=0 and FT=FD, and one
+production ignored-FS encoding alias explicitly rejected by reference;
+canonical projection tested separately. Four canonical FCR31 states.
+Expected per harness canonical 1340 match/320 precision/60 invalid,
+alias projection 268/64/12, 2064 refusals, six usability controls,
+2064 native executions per level. Exact separate result/cause ledger;
+no tolerance or wildcard. No full local guest/reference execution,
+no new hardware evidence or production changes. Next ER4.5c.3 RSQRT.S.
+
+ER4.5c.3 RSQRT.S: six native modules appended (1152 total).
+Complete pinned signed-digit IR a50c0507889cdf838420d914a1c6a9cd222dcb9f,
+5843 bytes FNV-1a64 7e0f7e1aaf38779f, reconstructed and checked
+against fetched source. Clang17 O0/O3 wrapper execution agrees
+on all 56 ordered pairs. Independent integer mathematical staged
+root/quotient projection and source-reviewed causes classify 25
+full matches, 11 one-ULP differences (eight selected deterministically),
+20 flag-only differences and zero combined differences. All 24
+exponent-zero divisor result words agree: numerator sign determines
+saturation; reference raises D always, production raises I for zero/zero
+and I+D for nonzero numerator and negative exponent-zero divisor.
+Separate exact production/reference cause ledger. Expected six-layout
+four-FCSR-state execution counts: 520 match, 220 precision, 416 flag
+policy, zero combined; production cause subsets none/D/I/I+D =
+536/80/460/80. 1156 RAM refusals, six usability controls, 1156 native
+executions per level. No new hardware evidence or local complete
+guest/reference execution; isolated helper executes results only,
+not FCSR updates. No production edits or dependency pin changes.
+Next ER4.5d ACC operations, split by primitive and MAC.
+
+ER4.5d.1 ADDA/SUBA/MULA reuses the accepted ordered ADD/SUB
+and MUL primitive corpora and exact numerical difference ledgers;
+production shares identical arithmetic helpers and O/U flag handling
+but writes ACC and replaces the independent overflow latch instead of
+writing FD. The pinned reference similarly writes ACC and replaces
+an explicitly present latch. Five canonical layouts (including FPR0
+and FPR31 equal-source) and one nonzero-FD production alias per
+operation; reference rejection checked without mutation before
+canonical projection. Reference FPR primitive retirement independently
+checks destination routing and unchanged ACC/latch; exact directed
+differences retained. Four canonical FCSR values, three prior ACC
+words (finite and signed maximum), both prior latch states independently
+crossed, unrelated FPR/GPR/COP0/HI/LO/SA backing preserved. Expected
+per harness canonical match/difference ADD 3024/576, SUB 2520/1080,
+MUL 3720/432; separate ignored-FD alias match/difference 912/192,
+744/360, 1128/144. 14832 callback refusals and native cases per
+optimization level, 18 usability controls, all four prior/new latch
+transitions required, symmetric prior-latch counts and a finite
+maximum result with clear latch required. 18 new native modules,
+1170 total. Reuse previously hosted-qualified arithmetic evidence;
+new corpus inventory mechanically checked from exact pinned source
+rows. No new local C++ build or integrated execution; no production
+changes, dependency movement or hardware claims. Next ER4.5d.2
+MADD/MSUB with independent prior ACC latch and product overflow priority.
+
+ER4.5d.2 MADD/MSUB: 40 directed product/ACC/latch scenarios each
+for two operations, six destination/source layouts and four canonical
+FCSR states. Exact source-derived staged projections: reuse accepted
+MUL result/cause rows, cross-check mathematical unpack/align/pack
+and production one-guard-bit ADD projections against all 92 accepted
+ADD/SUB cases, plus mathematical MUL against 53 accepted rows.
+Separate product-overflow priority, latched ACC priority, non-fused
+sum, intermediate underflow sticky, and numerical/flag differences.
+ACC and explicit prior latch preserved for FPR destination. Twelve
+reference unusable and twelve inconsistent-latch refusal controls;
+nonmaximum ACC with set latch is outside the reference contract,
+not a production execution claim. Expected MADD match/precision/
+flags/combined 708/144/0/0; MSUB 684/168/0/0;
+1704 RAM refusals and native cases per level, 128 product
+underflow sticky-only cases. Projected priority subsets product
+overflow without/with prior latch, prior latch alone, ordinary sum:
+80/80/256/1288. Twelve new modules, 1182 total. Source-derived
+projection and mechanical inventory checks only; new local C++,
+MAC helper and integrated execution not run. No production edits,
+hardware claims or pin changes. Next ER4.5d.3 MADDA/MSUBA.
+
+ER4.5d.3 MADDA/MSUBA reuses the hosted-qualified 80 exact MAC
+rows (REFERENCE 48188114861, actual 1704 FPR MAC cases per
+optimization level on Linux and Windows) and the six ACC layouts
+from accepted ER4.5d.1. Five canonical layouts and one ignored-FD
+production alias per operation. Independent reference FPR probe
+checks identical result and flags, preserved probe ACC/latch,
+and preservation of every ACC-destination FPR backing slot.
+Check alias refusal before canonical projection; separately check
+unusable and inconsistent-latch refusal (canonical word). Exact
+numerical, cause, sticky and new latch expectations independently
+asserted against native output. Mechanical enumeration of accepted
+ledger: MADDA canonical match/precision 492/92, alias 132/28;
+MSUBA canonical 472/112, alias 128/32; no expected flag differences.
+1488 cases/refusals per harness and native level, 12 usability
+controls, 12 inconsistent-latch controls, 320 alias rejection checks.
+Latch transition 00/01/10/11 = 1072/128/0/288, sticky-only
+canonical/alias 88/24, finite maximum without overflow 80/16.
+Twelve new native modules, 1194 total. Source review and mechanical
+enumeration only; no new local C++ build or integrated execution.
+No production changes, hardware claim or pin changes. Next
+ER4.5d.4 chained ACC operations and cached register/latch state.
+
+ER4.5d.4 chained ACC/FPR execution: six directed chains, 25
+independently emitted prefixes, each using the real decoder,
+function analyzer and CFG builder, preserving the single-word
+fixture lookup. Each prefix executes from the original state as one
+native function (not sequential dispatcher calls); check dispatch
+PC and full existing COP1/COP0/GPR/HI/LO/SA backing comparison.
+Use explicit per-step ACC/FPR word, cause and intermediate sticky
+expectations and compare against independent canonical reference
+retirement. Cases cover new FPR-to-ACC dependency, cached ACC/latch,
+opposite product-overflow priority, incoming saturated latch,
+primitive latch reset, finite maximum without latch, FPR0 overlap,
+and a real integer NOP cache invalidation barrier. The NOP has
+scoped no-state-change expectation, not COP1 reference retirement.
+Four canonical FCSR inputs per chain; expected 100 prefix checks,
+96 COP1 reference steps, four NOP controls, 100 native prefix
+calls per optimization level, 260 cumulative guest instructions
+across the prefix calls. Twenty-five appended modules, 1219 total.
+Source review and inventory arithmetic only; new integrated
+C++/CFG/native execution not locally run. No production changes,
+pin changes or hardware claims. Next ER4.5e flags/branches and
+remaining scoped COP1 controls.
+
+ER4.5e.1 FCSR mixed-operation chains: four six-instruction chains,
+24 independent real CFG prefixes (1243 modules total), six initial
+FCSR words (four canonical and two intentionally raw backing states).
+Cover O/U and I/D cause independence, sticky retention, condition
+replacement, CFC1 GPR observation, CTC1 normalized write including
+GPR0, and reserved backing preservation until CTC1. Explicit per-step
+raw masks/result words independent of reference retirement. Compare
+normalized reference readback and exact production storage separately;
+ACC/latch and unrelated state preserved. Expected 144 prefix checks,
+48 CFC1 reads, 18 CTC1 writes, 30 raw-storage differences, 144 native
+calls and 504 cumulative guest slots per native level. Reuses actual
+emitter and separate prefix lookup. Source review and mechanical
+counts only; no new integrated execution, production edits, hardware
+claim or pin changes. Next ER4.5e.2 COP1 branches/delay slots.
+
+ER4.5e.2 COP1 branches: four BC1 selectors, eight signed displacement
+boundaries, four aligned PCs (including 32-bit wrap), four canonical
+FCSR words: 512 decoder/reference boundary observations, 40 reserved,
+unusable, unaligned and nested-delay scope controls. Actual native
+fixtures: all four selectors, no prelude or C.F/C.EQ condition
+replacement, MOV.S or CTC1 delay slot, forward/backward external
+targets; 48 real CFG modules, 1291 total. CTC1 deliberately reverses
+the pre-slot FCC0 so successor must use the sampled branch condition;
+MOV.S visibly overwrites an independent FPR backing slot. 192
+expected cases per level, 96 taken/96 not taken, 144 executed delay
+slots/48 annulled, 72 condition-changing executed slots. Independent
+reference branch boundary followed by separate slot retirement only
+when required; exact successor and full state compared at native
+dispatch. No nested-branch hardware claim or RAM callback parity.
+Source review and mechanical enumeration only; new integrated build
+and execution pending. No production edits or pin changes. Next
+ER4.5e.3 historical numerical evidence and remaining scope controls.
+
+Historical structural cleanup checkpoints follow (not active tasks).
+
+---
+
 # Continuation — C++23 structural refactor
 
 Repository: https://github.com/twist84/MIPS-To-LLVM-IR-To-C
@@ -1357,3 +2085,275 @@ seven CTest shards plus the cross-revision/legacy checks. No additional
 structural work in C6. Parent remains unmerged until integrated acceptance
 passes. C7/C8 cleanup and final review belong to a new PR based on
 the actual C1-C6 parent squash commit; no new unrelated work in #207.
+
+## ER1.1 — Production decoder baseline inventory
+
+Build the real r5900/src/ee/decoder.cpp directly in a parent-owned C++23
+test executable, linked only to the independent installed reference.
+The CPU build options remain OFF; no ee_core, runtime or LLVM dependency.
+Enumerate each scalar/COP2 reference leaf's canonical and six alternate
+free-field patterns, one-bit mutations of all 32 positions, and all 64
+primary selectors with seven patterns. Deduplicate words and compare at
+four guest PCs including high-region and 32-bit wrap boundaries.
+Record each raw word, PC, exact reference identity/status, production
+mnemonic/status, raw-field and scoped direct-target result to a
+deterministic TSV. Compare raw rs/rt/rd/sa/funct, signed/unsigned immediate
+and input identity; independently compare J/JAL and primary conditional
+branch targets for recognized, production-valid samples. These invariants
+must pass; status differences and grouped mnemonic differences are
+observations, not automatic defects. Report aggregate status-pair counts.
+No lowering or execution-coverage claim, no full 32-bit exhaustive sweep,
+no VU micro decoder comparison yet. Both CI platforms fetch the already
+pinned R5900 submodule; retain synthetic inventory for seven days.
+Reference and CPU pins unchanged. Source reviewed, not compiled or run.
+Next: classify actual report differences, add focused semantic identity
+mapping rather than treating grouped mnemonics as instruction identities.
+
+ER4.5e.2 corrective candidate: REFERENCE 48299414992 Linux job
+148287474624 generated the native fixtures but failed compilation of
+both execution targets with -Werror=sign-compare at the branch target
+comparison (signed decoder storage versus unsigned guest address).
+Compare the decoder target as uint32_t, preserving modulo-2^32 address
+bits, including wraparound. No expected-count or production changes.
+Isolated C++23 GCC warnings-as-errors conversion check passed for all
+32 PC/displacement pairs; this is not actual decoder or native execution.
+Hosted acceptance remains blocked pending corrected Linux/Windows
+execution, baseline and integration. ER4.5e.3 remains next.
+
+ER4.5e.2 corrective 9e95e893 published after Windows confirmed the same
+C4389 signed/unsigned mismatch; R5900 build and three fast shards and
+integration passed on 53262841. New REFERENCE 48300856085, R5900
+48300856292 and integration 48300856114 require actual acceptance.
+ER4.5e.3a historical inventory: 492 COP1 raw selected result values
+(491 historical mathematical matches), nine indexed transcripts;
+32 raw root rows, 18 exact existing corpus intersections (9+9), both
+result ledgers match all 18. New exact overlap test reuses existing
+root execution; 1291 native modules unchanged. 14 uncovered raw root
+rows remain, including the one-ULP RSQRT discriminator. No flag or
+physical hardware claim. New integrated harness not executed.
+
+ER4.5e.3b adds all 14 previously uncovered raw historical root rows
+(1 SQRT, 13 RSQRT) to the existing operand corpora, no additional
+emitted modules. Exact production projections from pinned signed-digit
+IR helper a50c0507889cdf838420d914a1c6a9cd222dcb9f: independent
+32-bit recurrence translation reproduced all 86 prior SQRT and 56
+prior RSQRT production words, then all 14 new recorded words.
+Historical mathematical reference retains exact 1/sqrt(25)
+3e4ccccc vs recorded/production projection 3e4ccccd. All other
+new reference result words match the previously verified raw historical
+subset. Causes are separately derived from accepted scoped policies,
+not historical observations. Static and integrated expectations updated:
+SQRT 87 operands, 2088 execution/refusal cases per harness; RSQRT 69
+operands, 1432 cases per harness, category counts 776/240/416/0,
+cause counts 748/100/504/80. The full historical root ledger now
+requires 10 SQRT and 22 RSQRT records, 1 exact reference discrepancy,
+zero projected production differences. Native inventory unchanged at
+1291. Mechanical source checks only; actual new native/reference
+execution awaits CI. No new hardware measurement or production changes.
+
+## ER4.5e.3c — Historical comparison and conversion vectors
+
+Pinned ps2autotests 97469ffbed8631277b94e28d01dabd702aa97ef3,
+compare.expected blob 2fe6dcb3c2e92012a4e07522e4863a51184e837f,
+convert.expected blob 1bbd5484438321d775f92cbe8a1d9341c668d7ba.
+Selected raw rows exactly as in the independent historical checker:
+23 operand pairs × four comparison selectors (92 FCC0 observations),
+21 raw input words × two conversion selectors (42 FD observations).
+Independent integer/BigInt source-level projection matched 134/134
+recorded results. Historical expectations are asserted directly against
+actual reference retirement and existing canonical native functions
+(C.F/EQ/LT/LE fs1 ft2 fd0; CVT.W.S/CVT.S.W fs1 fd2 ft0).
+Four canonical initial FCSR words, full unrelated state preservation,
+expected 536 native calls per optimization level and 536 actual RAM
+callback refusals per harness. These are synthetic state controls, not
+historically observed flags or additional independent hardware results.
+No duplicate emitted modules (1291 unchanged), no production or pin
+changes. Integrated execution pending. Next historical raw arithmetic
+and MAC families, with evidence-based exact discrepancy disposition.
+
+## ER4.5e.3d — Historical raw arithmetic vectors
+
+At 509cd2fd all 17 workflow conclusions passed; REFERENCE Linux
+148296456358 and Windows 148296456424 each reported root ledger
+sqrt=10 rsqrt=22 reference_differences=1, native O0/O3 each
+2088 SQRT and 1432 RSQRT; R5900 three fast shards and integration
+passed. Published ER4.5e.3c 62228562 via checked fast-forward.
+
+Pinned ps2autotests arithmetic.expected blob
+60739a74b0730336fca22045fe267498a5770198 at
+97469ffbed8631277b94e28d01dabd702aa97ef3: 9 raw operands each for
+ABS/MOV/NEG (27), 19 ordered pairs each for ADD/SUB/MIN/MAX/ADDA/SUBA
+(114), 141 selected historical observations. Independent BigInt
+mathematical projection matched all 141; one-guard-bit ADD/SUB
+translation from production helper 1aaf7a808aced6a7042f52c15169e4caa417ca9d
+matched the 38 raw ordered ADD/SUB results and derived cause words;
+ADDA/SUBA reuse the same primitive and independently recorded
+destination results. Raw unary and MIN/MAX projections also match.
+Nine existing canonical native instructions reused, four canonical
+initial FCSR states; expected 564 execution cases per harness,
+564 native O0/O3 calls each and callback refusals. Historical
+destination observation separate from synthetic flags and latch
+expectations, including overflow. No native module count change
+(1291), production or pins changed. New integrated test not run.
+Next ER4.5e.3e selected MUL/MULA/DIV and MAC observations.
+
+## ER4.5e.3e — Historical MUL/MULA/DIV raw vectors
+
+Pinned ps2autotests muldiv.expected 1b7e23fb49b4f48937e9a563734a5fb471cfc109
+at 97469ffbed8631277b94e28d01dabd702aa97ef3: 19 ordered raw pairs,
+three selectors, 57 selected historical observations. Independent
+integer mathematical and production helper projections (Booth/carry-save
+MUL e358f0cd33d9ef4df1000cb0e1c7b12497f5a4d7 and radix quotient
+a50c0507889cdf838420d914a1c6a9cd222dcb9f) reproduced all 98 existing
+MUL/DIV ledger words in both models, with exact causes, and all 57
+historical result observations (MULA repeats recorded MUL destination
+values). Three existing canonical native instructions, four initial
+canonical FCSR states, 228 additional execution cases/refusals per
+harness, 228 native calls per optimization level. Cause masks
+0xc000 (MUL/MULA) and 0x30000 (DIV), sticky bits and ACC overflow
+latch expectations are synthetic controls, not recorded observations.
+No new emitted modules (1291), production or pin changes. New
+integrated test not compiled or executed. Selected historical coverage
+364/492 including queued work; 128 MAC observations remain.
+
+## ER4.5e.3f — Historical MAC raw vectors
+
+Pinned ps2autotests muldiv.expected 1b7e23fb49b4f48937e9a563734a5fb471cfc109
+and muldiv.cpp 20ac1c7c8b1a5d5648e67e67d25e65254f2977f9 at
+97469ffbed8631277b94e28d01dabd702aa97ef3. Selected 32 raw observations
+each MADD/MSUB/MADDA/MSUBA, 128 total. Independent staged mathematical
+and production helper translations cross-checked all 53 accepted MUL
+and 80 MAC ledger entries with exact result/cause/sticky projections.
+Both models match all 128 historical destination results. Source
+SET_ACC_U32 uses ADDA(raw,-0); all selected input ACC values project
+to exact raw bits and clear overflow latch. PRINT_ACC uses MADD(-0,+0);
+all 128 source readback projections also match recorded readback
+(64 FPR-destination preserved ACC, 64 ACC-destination results).
+Do not mistake this for a physical latch measurement or direct
+historical ACC read. Test uses explicit synthetic initial clear latch
+and four canonical FCSR words, direct destination result, unrelated
+state, cause/sticky/latch checks and callback refusal, reusing four
+canonical native fixtures. 512 additional cases per harness and
+native O0/O3 each, no new emitted modules (1291). Setup/readback
+mechanically projected, not separately replayed in this harness.
+All 492 selected historical rows now incorporated, 491/492
+mathematical and 492/492 production projected matches, with the
+one exact known RSQRT difference. Named constants and other
+transcript observations outside selected scope. New integrated
+test uncompiled/unexecuted; no production or pin changes.
+Next ER4.5f discrepancy consolidation then ER4.6 combined acceptance.
+
+## ER4.5f — COP1 discrepancy consolidation accepted
+
+At executable HEAD 2eb7a357dac79583fc3e68012a1da85c058443fb, tree c70122db93cac8751f85ca8e5d3f2cf19e927784, all 17
+workflow conclusions passed. REFERENCE 48305151323 actual Linux
+148307549059 and Windows 148307549139 each passed eight foundation
+and three execution CTests, identical COP1 counters. All 492 selected
+historical result rows now covered; production 492/492, mathematical
+491/492, exact RSQRT witness retained. New arithmetic/MUL-DIV/MAC
+564/228/512 native calls per level, all passed. R5900 actual build and
+three fast shards and integration passed; optional game matrix skipped.
+See ER4.5f in docs/emotion-engine-reference-integration.md for numerical,
+representation, latch, FCSR, branch and scope dispositions and
+optimisation constraints. No production changes or pin movement.
+This is a documentation-only acceptance record, not a new executable
+validation. ER4.6 combined CPU acceptance next, then ER5.
+
+
+ER4.6 scoped combined CPU acceptance reviewed at actual executable
+2eb7a357dac79583fc3e68012a1da85c058443fb: REFERENCE 48305151323
+Linux 148307549059 and Windows 148307549139, all 38 callback and 39
+native metric lines equal cross-platform, O0/O3 39/39 equal each.
+All 17 workflow conclusions success; actual baseline build and
+three fast shards, integration and R3000A passed, optional matrix
+skipped. Generator reconciles 1194 single-word + 97 CFG modules =
+1291; COP0 helper/recognition/refusal observations not native counts.
+Existing exact COP0/COP1 residual ledger preserved. ER4 accepted
+within scope; no new production defect, executable/pin change or
+hardware/retail claim. ER5.1a started: existing Linux foundation
+VU upper/lower 10240/10875, VU0 fetch/literal/branch 640/20/8192,
+VU1 CFG/literal 56/20, zero failures; VU1 lifter is not native
+execution. Next ER5.1b actual pinned API and macro/micro interpreter/
+native capability inventory, reuse existing suites; then ER5.2.
+
+
+ER5.1b source inventory complete at existing pins; VU state, local/
+micro execution, COP2 transfer, numerical/observed candidates and
+production macro, interpreter and AOT boundaries mapped to existing
+test paths. ER5.2a extends existing standalone VU0 runtime consumer:
+seven VI ALU operations, expected 5632 independent comparisons
+(2048 binary, 2048 signed Imm5, 1536 split Imm15), 1408 zero
+destinations, all 16 VI backing words preserved except admitted low
+halfword writes, dirty VI0 and selector/PC/TPC checks. Source-reviewed,
+not yet compiled/executed; hosted REFERENCE required. No production
+or pin edits. Next ER5.2b VU1 VI and register/lane transfer comparisons.
+
+
+ER5.2b queued: extracted unchanged shared VI corpus, VU1 bounded
+interpreter 5632 expected independent integer comparisons + 192
+MOVE/MR32 lane transfers; canonical VI0/VF0, all masks, aliases,
+full VI/VF/ACC, data RAM/PATH1 and E-delay completion checks.
+Explicit run_slice avoids native AOT; no timing/native claim.
+New integrated ee_core CTest and REFERENCE build/run steps.
+No production or pin changes; source review only, hosted validation
+pending. Next ER5.2c VU0 lane/transfer and MFIR/MTIR.
+
+
+ER5.2c prepared: shared transfer projection and exact selector
+encodings; VU0 832 expected lower transfer cases (192 MOVE/MR32,
+512 MFIR, 128 MTIR), VU1 adds 640 MFIR/MTIR to prior 5824
+expected calls. All VF/VI and ACC checked; dirty VU0 zero storage
+and upper VI halves retained, canonical VU1 zero storage. Source
+review only, hosted validation pending. No timing, dual-issue or
+native claim, no production/pin changes. Next ER5.2d random and
+conversion boundaries.
+
+
+ER5.2d: REFERENCE workflow repaired from 14429a4f baseline (only
+one target addition + five VU1 test step lines); malformed earlier
+workflow meant missing validation at 5e715cf3. Acceptance blocked
+until both platforms execute. Shared random and exact fixed conversion
+corpus adds 640 random + 1024 conversion calls per unit; 128 VU0
+RNEXT VF0 observations, source predicts 112 unchanged-R differences,
+tracked separately from unexpected failures. No production/pin
+changes. Expected total ER5.2 16256. Source review only. Next
+ER5.2 acceptance and ER5.3 numerical FMAC.
+
+
+ER5.3a queued at published dca8c94b: 2176 expected exact
+normal FMAC cases per unit, 4352 combined; 17 vector/broadcast
+selectors, all masks, distinct/alias/VF0 destinations. Pinned
+mathematical candidate result words compared to actual
+VU0 callback and VU1 interpreter; full VF/VI and ACC preservation.
+No flags or physical timing/native claim, no production or pin
+changes. Source-reviewed only. Repaired REFERENCE is running;
+ER5.2 acceptance still blocked pending actual Linux/Windows.
+Next ER5.3b rounding-sensitive model comparisons.
+
+
+ER5.2 REFERENCE both platforms passed on dca8c94b (48312398844):
+8128 calls per unit, 112 known VU0 RNEXT VF0 differences,
+zero unexpected failures, 8+3+1 CTests each. ER5.3b prepared:
+4608 ordered raw-word ADD/SUB/MUL cases per VU (9216 selected
+lanes), strict source-observed match and separate mathematical
+difference counts. No production/pin changes; source review
+only. Next ER5.3c ACC and staged MAC chains.
+
+
+ER5.3c prepared at 079a3bda: 3840 expected two-pair ACC/MAC
+chains per VU, 7680 pairs each; five ACC producers, four MAC
+consumers, three raw snapshots, four explicit overflow latches,
+independent first/second masks. Strict source-observed final
+VF/VI/ACC/latch checks; VU1 E delay pair active. No flag/timing/
+native claim, no production/pin changes. Source review only.
+Next ER5.3d I/Q, broadcast ACC, ABS/MIN/MAX boundaries.
+
+
+ER5.3d queued: 53 upper selectors, 5088 expected scalar,
+broadcast ACC and raw extrema comparisons per VU. Three
+snapshots, two layouts, all masks; distinct seeded I/Q,
+VF0, full VF/VI/ACC/latch preservation. Source-observed
+arithmetic and mathematical raw ordering kept separate;
+no timing/native claim, no production/pin edits. Source
+review only. Next ER5.3e outer product and broadcast VF MAC,
+historical numerical corpus reconciliation.
