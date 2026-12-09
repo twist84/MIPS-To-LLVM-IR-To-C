@@ -2128,3 +2128,29 @@ historically observed flags or additional independent hardware results.
 No duplicate emitted modules (1291 unchanged), no production or pin
 changes. Integrated execution pending. Next historical raw arithmetic
 and MAC families, with evidence-based exact discrepancy disposition.
+
+## ER4.5e.3d — Historical raw arithmetic vectors
+
+At 509cd2fd all 17 workflow conclusions passed; REFERENCE Linux
+148296456358 and Windows 148296456424 each reported root ledger
+sqrt=10 rsqrt=22 reference_differences=1, native O0/O3 each
+2088 SQRT and 1432 RSQRT; R5900 three fast shards and integration
+passed. Published ER4.5e.3c 62228562 via checked fast-forward.
+
+Pinned ps2autotests arithmetic.expected blob
+60739a74b0730336fca22045fe267498a5770198 at
+97469ffbed8631277b94e28d01dabd702aa97ef3: 9 raw operands each for
+ABS/MOV/NEG (27), 19 ordered pairs each for ADD/SUB/MIN/MAX/ADDA/SUBA
+(114), 141 selected historical observations. Independent BigInt
+mathematical projection matched all 141; one-guard-bit ADD/SUB
+translation from production helper 1aaf7a808aced6a7042f52c15169e4caa417ca9d
+matched the 38 raw ordered ADD/SUB results and derived cause words;
+ADDA/SUBA reuse the same primitive and independently recorded
+destination results. Raw unary and MIN/MAX projections also match.
+Nine existing canonical native instructions reused, four canonical
+initial FCSR states; expected 564 execution cases per harness,
+564 native O0/O3 calls each and callback refusals. Historical
+destination observation separate from synthetic flags and latch
+expectations, including overflow. No native module count change
+(1291), production or pins changed. New integrated test not run.
+Next ER4.5e.3e selected MUL/MULA/DIV and MAC observations.
