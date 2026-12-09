@@ -2305,3 +2305,13 @@ independent first/second masks. Strict source-observed final
 VF/VI/ACC/latch checks; VU1 E delay pair active. No flag/timing/
 native claim, no production/pin changes. Source review only.
 Next ER5.3d I/Q, broadcast ACC, ABS/MIN/MAX boundaries.
+
+
+ER5.3d queued: 53 upper selectors, 5088 expected scalar,
+broadcast ACC and raw extrema comparisons per VU. Three
+snapshots, two layouts, all masks; distinct seeded I/Q,
+VF0, full VF/VI/ACC/latch preservation. Source-observed
+arithmetic and mathematical raw ordering kept separate;
+no timing/native claim, no production/pin edits. Source
+review only. Next ER5.3e outer product and broadcast VF MAC,
+historical numerical corpus reconciliation.

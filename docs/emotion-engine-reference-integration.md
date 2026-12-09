@@ -3260,3 +3260,21 @@ completion and byte TPC. No intermediate-state, flag publication,
 physical timing or native execution assertion. Source-reviewed only,
 not compiled or executed. No production or pin changes.
 Next ER5.3d I/Q and broadcast ACC operands, ABS/MIN/MAX raw boundaries.
+
+
+## ER5.3d — Scalar/broadcast ACC and raw extrema
+
+Shared vu_scalar_fmac_corpus.h: 53 upper selectors verified
+from pinned vu-micro-leaves.json (20 I/Q arithmetic forms,
+20 broadcast ACC forms, 12 MAX/MINI forms, one ABS). Three
+raw snapshots, two layouts, all 16 masks: 5088 expected
+invocations per VU. Distinct I and Q seed words, no pending Q
+producer; scalar visibility only, no Q scheduling assertion.
+Arithmetic uses pinned observed add/multiply/MAC projections,
+ABS/MAX/MINI use mathematical candidate raw-word ordering.
+Full VF/VI, ACC, explicit overflow latch, unchanged I/Q and
+completion checks. VF0 destination for vector forms and
+VF0 source for ACC forms included. No flags/native/timing
+qualification, no production/pin edits. Source-reviewed only.
+Next ER5.3e outer product, broadcast VF MAC and historical
+numerical corpus reconciliation.

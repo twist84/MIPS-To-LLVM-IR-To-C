@@ -6,6 +6,7 @@
 #include "vu_fmac_corpus.h"
 #include "vu_fmac_observed_corpus.h"
 #include "vu_acc_corpus.h"
+#include "vu_scalar_fmac_corpus.h"
 #include "ee_vu1.h"
 
 #include <array>
@@ -346,6 +347,37 @@ bool check_acc_chains()
               << " failures=" << failures << '\n';
     return cases == 3840u && failures == 0u;
 }
+
+bool check_scalar_fmac()
+{
+    std::size_t cases = 0u, failures = 0u;
+    vu_scalar_fmac_corpus::visit([&](const vu_scalar_fmac_corpus::s_case& item)
+    {
+        auto state = initial_state();
+        state.m_vf = item.initial.vf;
+        state.m_vi = item.initial.vi;
+        state.m_acc = item.initial_acc;
+        state.m_acc_overflow_mask = item.initial_latch;
+        state.m_i = item.i;
+        state.m_q = item.q;
+        const auto decoded = reference::decode_vu_pair(lower_nop, item.upper);
+        const bool completed = execute(state, lower_nop, item.upper);
+        const bool passed = decoded.upper.instruction != nullptr &&
+            decoded.upper.instruction->name == item.name && completed &&
+            state.m_vf == item.expected.vf && state.m_vi == item.expected.vi &&
+            state.m_acc == item.expected_acc && state.m_acc_overflow_mask == item.expected_latch &&
+            state.m_i == item.i && state.m_q == item.q;
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU1 scalar/broadcast FMAC mismatch upper=" << std::hex
+                      << item.upper << std::dec << " name=" << item.name << '\n';
+        }
+        ++cases;
+        failures += passed ? 0u : 1u;
+    });
+    std::cout << "VU1 scalar/broadcast FMAC cases=" << cases << " failures=" << failures << '\n';
+    return cases == 5088u && failures == 0u;
+}
 }
 
 int main()
@@ -357,5 +389,6 @@ int main()
     const bool fmac = check_fmac_exact();
     const bool observed = check_fmac_observed();
     const bool acc = check_acc_chains();
-    return integer && transfers && integer_vector && special && fmac && observed && acc ? 0 : 1;
+    const bool scalar = check_scalar_fmac();
+    return integer && transfers && integer_vector && special && fmac && observed && acc && scalar ? 0 : 1;
 }
