@@ -1,44 +1,71 @@
-# Continuation — Selective EmotionEngine-Reference adoption
+# Continuation — Selective reference adoption: A2.1
 
-**Active owner decision:** stop broad test-corpus expansion. The original
-goal is better production function discovery and targeted instruction
-handling. ER5.3e onward and the original ER6–ER9 qualification plan
-are cancelled as active work; the existing tests remain opt-in and
-their historical evidence is preserved. Do not continue with outer
-product, TriAce, flag, FDIV/EFU, scheduling or additional general
-architecture fixtures unless a specific production change requires a
-focused regression.
+**Active scope:** improve production function discovery and targeted
+instruction handling. No general reference corpus expansion. Read
+AGENTS.md and the active roadmap in docs/emotion-engine-reference-integration.md.
 
-Read [AGENTS.md](AGENTS.md) and the **active roadmap** at the top of
-[the integration document](docs/emotion-engine-reference-integration.md).
-Parent PR #208, branch feature/emotion-engine-reference-integration,
-published executable d3819018a108a7e3faa8fad43dc403e3b90be059.
-R5900 753c30508096dfe64552fef0816338d9b0e0cfe8, R3000A
-b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c and reference test pin
-0a19662eda9a8c9a55a13492f6d331290ee9f537 unchanged.
-REFERENCE 48315270116 passed actual Linux/Windows 8+3+1 CTests
-each; per VU 2176 exact, 4608 observed, 3840 ACC chains, 5088
-scalar/broadcast, zero unexpected failures. Integration passed,
-R5900 build and all three fast shards subsequently passed; optional
-game matrix skipped. All 17 workflow conclusions succeeded on the
-executable revision. Docs-only closeout introduces no new code.
-Verify live HEAD and merge authorisation before merging. Retain
-the current tests; no ER5.3e code was committed.
+Foundation PR #208 squash-merged at eed664a91c40d71fe8067eb35e73842ffefcb78e
+(tree 7e021952db079a5096d07aafd703ee447b2b5c58); executable d3819018 passed
+17 workflows. Main still pins R5900 753c30508096dfe64552fef0816338d9b0e0cfe8,
+R3000A b9133c7cd7ab4685ccc1c3c8e6f9cf011b708a4c, reference test pin
+0a19662eda9a8c9a55a13492f6d331290ee9f537.
 
-Next A0: close foundation PR after validation and merge authorisation.
-Next A1/A2: start a focused production discovery PR against the
-integrated pin; compare the existing linear-return address-taken
-admission in ee_recomp.cpp and existing fixed-point JALR/CFG analysis
-in function_analyzer.cpp against specific corroborated residuals.
-Begin with four absent frame-only observations and 158 raw-exact
-non-short four-image groups with no production entry membership,
-using existing private four-build reconciliation; these are candidates,
-not confirmed missing functions. Preserve original ownership and
-all existing entries. Only promote justified candidates; never bulk
-import reference records. Then targeted instruction fixes, private
-retail regression and return to performance. Reference main
-417163f9bbc5a529b1a5c6f7796a5d46055833c4 inspected for shortlist;
-test pin unchanged. No reuse-rights decision or production dependency.
+A2.1 R5900 PR #18, feature/reference-discovery-adoption, candidate
+7e4864a5572b6d502037b5624030356e2bbe0045: recognise a preceding JR RA
+when the backward address-taken boundary scan skipped its NOP delay.
+Retain previous admission paths and require one executable file-backed
+mapping for the new path. Standalone 48318986626 actual build and
+directed regression job 148356011682 passed, ELF loader Linux and Windows
+jobs 148356012116 and 148356012403 passed.
+
+Local private four-image comparison compiled both production collector
+excerpts with GCC 14.2 C++23 -O2 -Wall -Wextra -Wpedantic -Werror, exact
+eight pinned decoder/ELF-loader source blobs, both collector excerpt
+lengths and FNV32 fingerprints checked. Four distinct original ELF files.
+Address-taken admission counts baseline -> candidate: USA 8066 -> 8439
+(+373), Europe 8043 -> 8413 (+370), Europe beta 8033 -> 8401 (+368),
+Japan 8026 -> 8394 (+368); no lost admissions, 1479 added in aggregate.
+These are candidate admissions, NOT full discovered-function increases,
+not ownership proof or retail runtime validation. No private binaries,
+coordinates or inventories committed.
+
+Parent integration draft uses candidate gitlink 7e4864a5 solely for
+validation; main remains unchanged and companion PR #18 remains open.
+Mirror only the already-passed directed regression into parent
+tests_r5900. Keep normal existing R5900 and integration gates, no
+REFERENCE expansion. Obtain exact candidate and baseline recompiler
+artifacts; run cold discovery on the four original private images;
+compare full entry membership, decoded PCs, owner/block preservation,
+new candidate evidence and discovery cost using existing reconciliation.
+Review cache policy before production adoption: cache format unchanged,
+fresh snapshots required for this comparison; ensure native backend
+translation identity includes changed source. Do not merge until
+qualification and authorisation. If companion is squash-merged,
+repin parent to verified equivalent merged tree and rerun relevant
+integration gates. Return to targeted instruction handling after
+discovery acceptance.
+
+
+## A2.1 — Bounded table ownership correction
+
+Parent PR #209 cde7084013877c2e02d06fb5e94846ea50613da3 had 15/16 workflow conclusions success; R5900 48321560817 failed fast-2 exclusively in ee_jump_table_cfg (post-delay table target ownership). Integrated build, fast-0/1, integration and both DISCOVERY jobs passed; recomp_discovery_cache passed. The previously reported 16/17 progress count was superseded by this live workflow inventory. Do not accept the earlier candidate.
+
+Actual hosted baseline/candidate ee_recomp artifacts 16291398935/16294673599, run privately on all four images, reproduced +1425 entries and identical decoded instruction inventories. IR emission limited to one selected function per image; no full IR or gameplay claim.
+
+Companion PR #18 published c78408f9cbca611ab056e54c98873161a905d530 (tree 1feae45edcd3b617230d0ade7f93a2eadd9826bb). Keep legacy admission independent; withhold only new zero-delay entry hypotheses matching any existing bounded absolute/indexed/post-delay table recognition. Scan executable file words at SLTIU anchors; this is exclusion evidence, not proof of table execution. No existing test weakened. Standalone CI now runs the unchanged parent jump-table CFG regression as well as the focused leaf test.
+
+Local source-extracted C++23 comparison compiled with GCC -O2 -Wall -Wextra -Wpedantic -Werror; reconstructed full corrected ee_recomp.cpp verified exact Git blob 8ef4a337b523e82f1c37ad9f246b0c64df38c02e, using existing pinned loader/decoder/analyzer and candidate artifact jump-table recognisers. All four baseline-to-corrected counts unchanged from earlier comparison: USA +360 entries/+2560 owned PCs; Europe retail +357/+2547; Europe beta +354/+2526; Japan +354/+2526. Total +1425 entries, +10159 owned PCs, +2507 block starts; zero loss of entries, decoded PCs, owned PCs, blocks, or owner-PC associations, no new invalid PCs. New candidate full binary and existing synthetic CFG test execution still required in hosted CI. No retail bytes or addresses committed.
+
+Cache audit: native provenance.cpp translation_sources includes src/ee/ee_recomp.cpp in the guest map and ee_recomp binary in host map; matching_sources/verify_shared_source and native preparation/live admission reject differing guest sources. Legacy run_game.py ir_generation_inputs and shared_ee_ir.py matching_sources likewise include the changed source. Do not reuse old translation/known-IR provenance as current. EEIDXC02 standalone snapshots bind ELF identity and format only, not source revision; retain format, explicitly use fresh cold snapshots when changing the discovery policy. Archive prior generated IR rather than silently reuse or mutate it. No cache-format change needed for normal authenticated paths.
+
+Next: run standalone corrected tests, then parent integrated CI on the corrective pin. Re-run actual candidate binary private discovery on all four images, verify existing switch CFG semantics, then request merge authorisation. No general corpus expansion.
+
+
+## A2.1 final acceptance and merged submodule
+
+Corrected parent b3ff16882da14511367cdd16fa3d39c818e58b87 passed all 16 available workflow conclusions, including actual R5900 build and all three fast shards, integration Linux, DISCOVERY Linux/Windows; optional game matrix skipped. Fast-2 148380813547 passed 73/73, including recomp_discovery_cache and unchanged ee_jump_table_cfg. Corrected artifact 16297027895 was built from exact c78408f9 pin. Private actual binary four-image cold comparison retains all 1425 added entries and 10159 owned PCs, identical decoded inventories, zero lost entries. Full USA baseline/corrected emission 15601/15961 modules, 772283/774843 owned PCs, 158648/159280 block starts, 776393/778953 owner-PC associations. All 15601 common IR modules byte-identical; zero invalid ownership records or lost associations. Single-run wall times 12.76/12.66 seconds, not a benchmark. No gameplay claim.
+
+Owner-authorised R5900 #18 squash merged at 5dc244aa210d30a94ea09e5d8e52c827fdaa8585; merged tree 1feae45edcd3b617230d0ade7f93a2eadd9826bb is identical to tested c78408f9 tree. Repin parent draft #209 to merged revision, retain R3000A and reference pins. Run existing DISCOVERY/baseline/integration gates on final pin before authorised parent squash merge. No additional code or corpus changes. Then choose next demonstrated discovery or instruction gap; no broad qualification.
 
 ## Archived foundation checkpoint history (not active instructions)
 
