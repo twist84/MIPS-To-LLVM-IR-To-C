@@ -40,6 +40,6 @@ jobs:
       - name: Configure R3000A and shared sources
         run: cmake -S . -B build-r3000a -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF
       - name: Build
-        run: cmake --build build-r3000a --parallel 2
+        run: cmake --build build-r3000a --parallel 2 -- -k 0
       - name: Run registered tests (when present)
         run: ctest --test-dir build-r3000a --output-on-failure

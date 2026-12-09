@@ -81,7 +81,7 @@ jobs:
       - name: Validate GS replay comparison reports
         run: python3 tests_r5900/tools/test_compare_gs_replay.py
       - name: Compile native WebGPU renderer and smoke test
-        run: cmake --build build --target ee_game_runner ee_webgpu_native_smoke --parallel 2
+        run: cmake --build build --target ee_game_runner ee_webgpu_native_smoke --parallel 2 -- -k 0
       - name: Run real native WebGPU compute readback
         shell: bash
         run: |

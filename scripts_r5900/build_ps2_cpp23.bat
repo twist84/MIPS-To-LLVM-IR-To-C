@@ -100,7 +100,7 @@ cmake -S . -B "%HOST_BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
 if errorlevel 1 exit /b %ERRORLEVEL%
 if "%HOST_IPO%"=="ON" goto :thinlto
 cmake --build "%HOST_BUILD%" --config Release --parallel "%PS2_CPP23_HOST_JOBS%" --target ^
-    ee_recomp ee_game_runner iop_recomp vu1_recomp ps2_backend_cli ps2_backend_llvm_cli ee_orc_native ps2_launcher
+    ee_recomp ee_game_runner iop_recomp vu1_recomp ps2_backend_cli ps2_backend_llvm_cli ee_orc_native ps2_launcher -- -k 0
 if errorlevel 1 exit /b %ERRORLEVEL%
 echo Native host tools ready: "%HOST_BUILD%"
 echo Launcher: "%HOST_BUILD%\launcher\ps2_launcher.exe"
@@ -110,7 +110,7 @@ exit /b 0
 :thinlto
 rem Build only the runtime candidate. Do not relink the authenticated emitter,
 rem recompiler or ORC bridge. Stage byte-identical baseline translation tools.
-cmake --build "%HOST_BUILD%" --config Release --parallel "%PS2_CPP23_HOST_JOBS%" --target ee_game_runner
+cmake --build "%HOST_BUILD%" --config Release --parallel "%PS2_CPP23_HOST_JOBS%" --target ee_game_runner -- -k 0
 if errorlevel 1 exit /b %ERRORLEVEL%
 set "REPLAY=%HOST_BUILD%\replay"
 cmake -E make_directory "%REPLAY%"

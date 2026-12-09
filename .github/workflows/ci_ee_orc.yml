@@ -71,13 +71,13 @@ jobs:
         run: |
           cmake -S . -B build-ee-hybrid -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=OFF
-          cmake --build build-ee-hybrid --parallel 2 --target ee_recomp ee_game_runner
+          cmake --build build-ee-hybrid --parallel 2 --target ee_recomp ee_game_runner -- -k 0
       - name: Build and test native ORC bridge
         run: |
           cmake -S . -B build-ee-orc -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON -DEE_ORC_ENABLE_IR_PGO_PREFLIGHT=ON \
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
-          cmake --build build-ee-orc --parallel 2
+          cmake --build build-ee-orc --parallel 2 -- -k 0
           ctest --test-dir build-ee-orc --output-on-failure
       - name: Test native live discovery, patch admission and toggling
         run: |
@@ -156,7 +156,7 @@ jobs:
             -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_LLVM_TO_C=OFF `
             "-DPython3_EXECUTABLE=$PWD/build-ee-windows/ee-venv/Scripts/python.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-ee-windows --parallel 2 --target ee_recomp ee_game_runner
+          cmake --build build-ee-windows --parallel 2 --target ee_recomp ee_game_runner -- -k 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and test Windows native ORC bridge
         shell: pwsh
@@ -167,7 +167,7 @@ jobs:
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON -DEE_ORC_ENABLE_IR_PGO_PREFLIGHT=ON `
             "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-ee-orc-windows --parallel 2
+          cmake --build build-ee-orc-windows --parallel 2 -- -k 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build-ee-orc-windows --output-on-failure
       - name: Test native live discovery, patch admission and toggling

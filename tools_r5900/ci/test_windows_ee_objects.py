@@ -60,7 +60,7 @@ def main():
             "ee_scalar_specialize_ir_fixture", "ee_control_flow_ir_fixture",
             "ee_checked_ir_fixture", "ee_mmi_ir_fixture", "ee_fpu_compare_ir_fixture",
             "ee_vu0_transfer_ir_fixture", "ee_recomp", "ee_game_runner",
-            "iop_recomp", "vu1_recomp", "ee_vu1_ir_fixture", "ee_vu1_aot_fixture")
+            "iop_recomp", "vu1_recomp", "ee_vu1_ir_fixture", "ee_vu1_aot_fixture", "--", "-k", "0")
         return
     fixtures = build / "r5900"
     inventory = build / "llvm-to-c-inventory"

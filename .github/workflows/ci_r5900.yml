@@ -112,7 +112,7 @@ jobs:
             -DPython3_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
 
       - name: Build
-        run: cmake --build build --parallel 2
+        run: cmake --build build --parallel 2 -- -k 0
 
       - name: Compare C6 integrated IR against original R5900 pin
         if: (github.event_name != 'workflow_dispatch' && needs.c6-opt-in.outputs.enabled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)

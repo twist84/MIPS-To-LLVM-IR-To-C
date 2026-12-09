@@ -130,7 +130,7 @@ jobs:
       - name: Build recompiler candidate trace producer
         run: |
           cmake --build "$PROJECT_BUILD" \
-            --target ee_vu0_trace_candidate --parallel 2
+            --target ee_vu0_trace_candidate --parallel 2 -- -k 0
 
       - name: Configure PCSX2 interpreter tests
         run: |
@@ -159,7 +159,7 @@ jobs:
       - name: Build PCSX2 core test target
         run: |
           "$PCSX2_CMAKE" --build "pcsx2/$PCSX2_BUILD" \
-            --target core_test --parallel 2
+            --target core_test --parallel 2 -- -k 0
 
       - name: Save PCSX2 compiler cache
         if: always() && steps.pcsx2-ccache.outputs.cache-hit != 'true'

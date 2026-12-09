@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_ARCHIVE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:PS2_ARCHIVE_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
       - name: Build
-        run: cmake --build build-ps2-backend --parallel 2
+        run: cmake --build build-ps2-backend --parallel 2 -- -k 0
       - name: Differential tests
         env:
           PS2_REQUIRE_7ZIP_FIXTURE: "1"
@@ -75,7 +75,7 @@ jobs:
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF \
             -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON \
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
-          cmake --build build-ps2-backend-llvm --parallel 4
+          cmake --build build-ps2-backend-llvm --parallel 4 -- -k 0
       - name: Qualify indexed EE IR profile records
         run: ctest --test-dir build-ps2-backend-llvm -R "^ps2_backend_ee_ir_(indexed_profile|aot_layout)$" --output-on-failure --no-tests=error
       - name: Link and execute native object fixtures
@@ -154,7 +154,7 @@ jobs:
             -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON `
             "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-ps2-backend-llvm --parallel 4
+          cmake --build build-ps2-backend-llvm --parallel 4 -- -k 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify indexed EE IR profile records
         run: ctest --test-dir build-ps2-backend-llvm -R "^ps2_backend_ee_ir_(indexed_profile|aot_layout)$" --output-on-failure --no-tests=error

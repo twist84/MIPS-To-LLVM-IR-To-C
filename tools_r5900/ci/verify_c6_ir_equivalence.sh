@@ -119,7 +119,7 @@ bash "$root/tools_r5900/ci/c6_compare_build_config.sh" "$cache" "$base_build/CMa
 cmake --build "$base_build" --parallel 2 --target \
     ee_mmi_ir_fixture ee_vu0_transfer_ir_fixture \
     ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_vu1_ir_fixture \
-    ee_vu0_runtime_test
+    ee_vu0_runtime_test -- -k 0
 
 smoke="$root/tests_r5900/smoke"
 unset PS2_TEST_EE_EXECUTION_PILOTS PS2_TEST_VU1_REGISTER_PILOTS

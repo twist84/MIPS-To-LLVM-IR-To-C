@@ -74,7 +74,7 @@ jobs:
           cmake -S . -B build-integrated -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPython3_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
       - name: Build both architectures
-        run: cmake --build build-integrated --parallel 2
+        run: cmake --build build-integrated --parallel 2 -- -k 0
       - name: Integrated CTest smoke check
         run: |
           ctest --test-dir build-integrated --output-on-failure --no-tests=error -R '^(smoke|decoder|iop_cpu)$'
