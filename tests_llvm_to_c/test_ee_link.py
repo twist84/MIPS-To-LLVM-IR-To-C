@@ -51,7 +51,7 @@ def test_cache_generations(work, elf, metadata, ir, recomp, converter, clang, cx
     shared_ir.normalize_metadata(metadata, elf)
     meta = shared_ir.read_json(metadata)
     hashes = run_game.hash_ir_modules(ir, meta["functions"], require_owned_directory=True)
-    sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+    sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)
     shared_ir.publish(metadata, sources, hashes)
     original_metadata = metadata.read_bytes()
     module = ir / meta["functions"][0]["ir_path"]

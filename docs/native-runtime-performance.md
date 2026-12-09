@@ -444,3 +444,15 @@ remains intentionally conservative. VU1 translator/build-receipt agreement,
 legacy guest-provenance caller audit, patch/append metadata preservation,
 ORC cache integration and final parent repin require follow-up qualification.
 No runtime or retail acceptance claim before the integrated tests run.
+
+### A5.4.9c — Qualified R5900 arithmetic/ORC integration preparation
+
+R5900 arithmetic PR #21 and stopped ORC training export PR #20 have been
+squash-merged; the combined tree matches the standalone CI #247 candidate.
+Retain the parent-specific VU1 static fixture, apply the three changed
+fixture hunks and mirror the three new CMake-required smoke sources.
+Explicit translator identity is supplied in the native-generation, cache
+fingerprint and LLVM-to-C fixture calls. The opt-in policy remains off by
+default. Legacy developer caller migration and VU1 static identity must
+be completed before publishing a policy-enabled parent pin. No real ORC
+training or retail performance claim.
