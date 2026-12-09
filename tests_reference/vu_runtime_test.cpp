@@ -5,6 +5,7 @@
 #include "vu_special_corpus.h"
 #include "vu_fmac_corpus.h"
 #include "vu_fmac_observed_corpus.h"
+#include "vu_acc_corpus.h"
 #include "ee_runtime.h"
 
 #include <array>
@@ -461,6 +462,63 @@ bool check_fmac_observed()
               << " model_differences=" << model_differences << " failures=" << failures << '\n';
     return cases == 4608u && active_lanes == 9216u && failures == 0u;
 }
+
+bool check_acc_chains()
+{
+    std::size_t cases = 0u, failures = 0u;
+    vu_acc_corpus::visit([&](const vu_acc_corpus::s_case& item)
+    {
+        ee::s_ee_cpu_state cpu{};
+        ee::s_ee_vu0_state state{};
+        ee::s_ee_vu0_ialu_engine engine{};
+        state.m_vpu_status = 1u;
+        state.m_acc = pack_vector(item.initial_acc);
+        state.m_acc_overflow_mask = item.initial_latch;
+        for (unsigned reg = 0u; reg < item.initial.vf.size(); ++reg)
+        {
+            cpu.m_vu0[reg] = pack_vector(item.initial.vf[reg]);
+        }
+        for (unsigned reg = 0u; reg < item.initial.vi.size(); ++reg)
+        {
+            state.m_vi[reg] = item.initial.vi[reg];
+        }
+        bool passed = true;
+        for (unsigned index = 0u; index < item.upper.size(); ++index)
+        {
+            install_pair(state, index * 8u, lower_nop, item.upper[index]);
+            const auto decoded = reference::decode_vu_pair(lower_nop, item.upper[index]);
+            passed = (decoded.upper.instruction != nullptr &&
+                decoded.upper.instruction->name == item.names[index]) && passed;
+        }
+        const auto status = ee::ee_vu0_execute_ialu_callback(
+            &engine, &cpu, &state, 2u, ee::EE_VU0_EXECUTE_EXACT_CYCLES, 0u);
+        const auto acc = pack_vector(item.expected_acc);
+        passed = (status == complete && state.m_micro_pc == 16u && state.m_tpc == 2u &&
+            state.m_acc.m_lo == acc.m_lo && state.m_acc.m_hi == acc.m_hi &&
+            state.m_acc_overflow_mask == item.expected_latch) && passed;
+        for (unsigned reg = 0u; reg < item.expected.vf.size(); ++reg)
+        {
+            const auto value = pack_vector(item.expected.vf[reg]);
+            passed = (cpu.m_vu0[reg].m_lo == value.m_lo &&
+                      cpu.m_vu0[reg].m_hi == value.m_hi) && passed;
+        }
+        for (unsigned reg = 0u; reg < item.expected.vi.size(); ++reg)
+        {
+            passed = (state.m_vi[reg] == item.expected.vi[reg]) && passed;
+        }
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU0 ACC chain mismatch upper=" << std::hex
+                      << item.upper[0] << ',' << item.upper[1] << std::dec
+                      << " initial_latch=" << item.initial_latch << '\n';
+        }
+        ++cases;
+        failures += passed ? 0u : 1u;
+    });
+    std::cout << "VU0 ACC chains=" << cases << " pairs=" << cases * 2u
+              << " failures=" << failures << '\n';
+    return cases == 3840u && failures == 0u;
+}
 }
 
 int main()
@@ -473,5 +531,6 @@ int main()
     const bool special = check_special_registers();
     const bool fmac = check_fmac_exact();
     const bool observed = check_fmac_observed();
-    return fetch && literal && branch && integer && transfers && special && fmac && observed ? 0 : 1;
+    const bool acc = check_acc_chains();
+    return fetch && literal && branch && integer && transfers && special && fmac && observed && acc ? 0 : 1;
 }

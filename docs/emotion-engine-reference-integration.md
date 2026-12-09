@@ -3239,3 +3239,24 @@ ACC checks, existing VU0 callback and VU1 interpreter completion.
 No flag/ACC timing or native qualification. ER5.3a and b
 source-reviewed, no local compile/execute. Next ER5.3c ACC
 and staged MAC chains; historical TriAce and native separately.
+
+
+## ER5.3c — Two-pair ACC and staged MAC chains
+
+Shared vu_acc_corpus.h projects pinned source-observed arithmetic:
+ADDA/SUBA/MULA/MADDA/MSUBA producer followed by MADD/MSUB/MADDA/MSUBA
+consumer, three raw operand snapshots, four explicit initial overflow
+latches, four masks each for producer and consumer. 3840 expected
+chains per unit, 7680 executed pairs per unit. Exact upper selectors
+checked in vu-micro-leaves.json. Explicit latch initialization
+distinguishes ordinary saturated words from latched overflow; masked
+lanes preserve previous ACC words and latch bits. Product overflow,
+underflow, cancellation and staged rounding included. Source-observed
+evaluate_vu_observed_mac_lane and add_word/multiply_word are not
+independent hardware claims. Compare all VF/VI, ACC words and
+overflow latch after consecutive pairs; actual VU0 two-cycle callback
+and VU1 E-bit pair with active delay pair. VU1 checks RAM and PATH1,
+completion and byte TPC. No intermediate-state, flag publication,
+physical timing or native execution assertion. Source-reviewed only,
+not compiled or executed. No production or pin changes.
+Next ER5.3d I/Q and broadcast ACC operands, ABS/MIN/MAX raw boundaries.

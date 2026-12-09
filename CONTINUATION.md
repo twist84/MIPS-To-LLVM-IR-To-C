@@ -2296,3 +2296,12 @@ zero unexpected failures, 8+3+1 CTests each. ER5.3b prepared:
 lanes), strict source-observed match and separate mathematical
 difference counts. No production/pin changes; source review
 only. Next ER5.3c ACC and staged MAC chains.
+
+
+ER5.3c prepared at 079a3bda: 3840 expected two-pair ACC/MAC
+chains per VU, 7680 pairs each; five ACC producers, four MAC
+consumers, three raw snapshots, four explicit overflow latches,
+independent first/second masks. Strict source-observed final
+VF/VI/ACC/latch checks; VU1 E delay pair active. No flag/timing/
+native claim, no production/pin changes. Source review only.
+Next ER5.3d I/Q, broadcast ACC, ABS/MIN/MAX boundaries.

@@ -5,6 +5,7 @@
 #include "vu_special_corpus.h"
 #include "vu_fmac_corpus.h"
 #include "vu_fmac_observed_corpus.h"
+#include "vu_acc_corpus.h"
 #include "ee_vu1.h"
 
 #include <array>
@@ -297,6 +298,54 @@ bool check_fmac_observed()
               << " model_differences=" << model_differences << " failures=" << failures << '\n';
     return cases == 4608u && active_lanes == 9216u && failures == 0u;
 }
+
+bool check_acc_chains()
+{
+    std::size_t cases = 0u, failures = 0u;
+    vu_acc_corpus::visit([&](const vu_acc_corpus::s_case& item)
+    {
+        auto state = initial_state();
+        state.m_vf = item.initial.vf;
+        state.m_vi = item.initial.vi;
+        state.m_acc = item.initial_acc;
+        state.m_acc_overflow_mask = item.initial_latch;
+        t_memory code{};
+        t_memory data{};
+        data.fill(0xa5u);
+        const auto previous_data = data;
+        bool passed = true;
+        for (unsigned index = 0u; index < item.upper.size(); ++index)
+        {
+            const auto decoded = reference::decode_vu_pair(lower_nop, item.upper[index]);
+            passed = (decoded.upper.instruction != nullptr &&
+                decoded.upper.instruction->name == item.names[index]) && passed;
+            install_pair(code, index * 8u, lower_nop, item.upper[index] |
+                (index == 0u ? 0x40000000u : 0u));
+        }
+        std::vector<std::uint8_t> path1;
+        ee::s_ee_vu1_issue issue{};
+        auto execution = ee::c_ee_vu1::begin_execution(state, 0u);
+        const auto status = execution ? ee::c_ee_vu1::run_slice(
+            *execution, state, code, data, 0u, 0u, 2u, path1, &issue) :
+            ee::e_ee_vu1_slice::rejected;
+        passed = (status == ee::e_ee_vu1_slice::completed && issue.m_steps == 2u &&
+            issue.m_pc == 8u && state.m_tpc == 16u && path1.empty() &&
+            data == previous_data && state.m_vf == item.expected.vf &&
+            state.m_vi == item.expected.vi && state.m_acc == item.expected_acc &&
+            state.m_acc_overflow_mask == item.expected_latch) && passed;
+        if (!passed && failures < 8u)
+        {
+            std::cerr << "VU1 ACC chain mismatch upper=" << std::hex
+                      << item.upper[0] << ',' << item.upper[1] << std::dec
+                      << " initial_latch=" << item.initial_latch << '\n';
+        }
+        ++cases;
+        failures += passed ? 0u : 1u;
+    });
+    std::cout << "VU1 ACC chains=" << cases << " pairs=" << cases * 2u
+              << " failures=" << failures << '\n';
+    return cases == 3840u && failures == 0u;
+}
 }
 
 int main()
@@ -307,5 +356,6 @@ int main()
     const bool special = check_special_registers();
     const bool fmac = check_fmac_exact();
     const bool observed = check_fmac_observed();
-    return integer && transfers && integer_vector && special && fmac && observed ? 0 : 1;
+    const bool acc = check_acc_chains();
+    return integer && transfers && integer_vector && special && fmac && observed && acc ? 0 : 1;
 }
