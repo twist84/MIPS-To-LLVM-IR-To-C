@@ -3054,3 +3054,55 @@ components. These are inspected entry points, not exhaustive support
 claims. Next ER5.1b enumerate actual pinned numerical/execution
 APIs, VU0 macro/micro and VU1 interpreter/native boundaries and
 existing differential tests; then ER5.2 directed integer/lane fixtures.
+
+
+## ER5.1b — Pinned VU capability inventory
+
+Source inspection at the exact reference and R5900 pins; distinguish
+bounded execution, source-derived and mathematical projections, and
+hosted observations. No dependency update.
+
+| Area | Independent reference API | Existing production/test path |
+| --- | --- | --- |
+| VI/VF and masks | vu_state.hpp: specified_vu_integer, specified_vu_vector_write, specified_vf0 | ee_vu0.cpp IALU/transfer helpers; ee_vu1.cpp bounded interpreter; existing vu0_runtime_test and VU1 integer IR runtime |
+| FMAC/conversions | vu_state.hpp evaluate_vu_vector_candidate, evaluate_vu_fixed_candidate, evaluate_vu_outer_candidate; vu_observed_fp.hpp and vu_observed_arithmetic.hpp | ee_vu_fmac_fp.h, ee_vu_fmac_ir.h, ee_vu0_macro_ir.h, ee_vu1_ir.cpp; existing vu0_macro_fmac_test |
+| FDIV/EFU | evaluate_vu_fdiv_candidate / evaluate_vu_observed_fdiv, evaluate_vu_efu_candidate / evaluate_vu_efu_observed_candidate; explicit Q/P pipeline helpers | ee_vu_scalar_fp.h, ee_vu1_fp.h, c_ee_vu1::efu, VU1 pipeline test |
+| Flags/ACC | specified_vu_fmac_flags, specified_vu_fdiv_flags, specified_vu_clip, specified_vu_fsset, explicit observed ACC latch | VU0 and VU1 runtime and native helper paths; directed flag/readiness tests |
+| Local memory and branch | vu_local_execution.hpp execute_vu_local_memory, execute_vu_local_branch, project_vu_pair_dependencies, issue_vu_pair_clock | VU0 micro callback and bounded VU1 run/run_slice; existing VU0 memory-map/indexed-macro and VU1 pipeline tests |
+| Integrated micro pair | vu_micro_execution.hpp execute_vu_micro_pair, advance_vu_micro_memory | ee_vu0_execute_ialu_callback, c_ee_vu1::begin_execution/run_slice/run |
+| Macro transfer | vu_cop2_transfer.hpp decode_vu_cop2_transfer, execute_vu_cop2_transfer | ee_vu0_qmfc2/qmtc2/cfc2/ctc2 and sync; existing transfer and quadword IR runtime fixtures |
+| Native VU1 | reference supplies independent candidate outcomes, not native runtime | vu1_lift_program_ir, c_ee_vu1_aot::try_run, existing ee_vu1_aot_fixture/test_vu1_aot_runtime and test_vu1_integer_ir_runtime |
+
+Reference source-observed FP is derived from earlier R5900
+5493a60a04d8483de0f90c64d47806e4b40bc755, not assumed identical to
+the current pin or physical hardware. Reference local execution uses
+explicit canonical/observed-wrap address policies, caller-supplied
+external inputs and bounded timing; macro transfer owns neither EE
+GPR publication nor the actual micro scheduler. VU1 interpreter
+strictly bounds admitted microprograms and stages results; AOT is
+separately admitted, with explicit fallbacks. Do not infer full
+opcode execution or physical timing from decoder inventory, native IR
+emission or source inspection. Existing optional PCSX2 differential
+and retail replay are separate evidence; no new execution of those
+suites in this batch. Parent tests and existing REFERENCE consumer
+remain the preferred infrastructure. ER5.1 source inventory complete
+within these stated boundaries.
+
+## ER5.2a — VU0 micro IALU independent differential
+
+Extend existing tests_reference/vu_runtime_test.cpp (same CMake target,
+actual pinned ee_vu0.cpp, no new target). Compare seven admitted integer
+operations against specified_vu_integer using raw words, eight layouts,
+eight directed register values, all 32 signed Imm5 values, and twelve
+split Imm15 boundary values per unsigned immediate operation.
+Expected 2048 binary + 2048 IADDI + 1536 IADDIU/ISUBIU = 5632 cases,
+including 1408 zero destinations. Some aliased/zero-register inputs
+repeat architectural states; counts are invocations, not unique states.
+Reference reads are taken from the actual initialized snapshot before
+production execution. Compare every ordinary VI backing word, preserve
+upper halfwords and dirty VI0, check reference selector name, completion,
+byte PC, pair TPC and no branch. No flag/timing/forwarding, macro or
+VU1 execution qualification yet. Existing fetch/literal/branch
+checks unchanged. Source-reviewed only: new hosted REFERENCE Linux/
+Windows run required. No production or pin changes. Next ER5.2b
+VU1 VI comparison and lane/transfer boundaries.

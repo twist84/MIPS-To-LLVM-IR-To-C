@@ -2233,3 +2233,15 @@ VU upper/lower 10240/10875, VU0 fetch/literal/branch 640/20/8192,
 VU1 CFG/literal 56/20, zero failures; VU1 lifter is not native
 execution. Next ER5.1b actual pinned API and macro/micro interpreter/
 native capability inventory, reuse existing suites; then ER5.2.
+
+
+ER5.1b source inventory complete at existing pins; VU state, local/
+micro execution, COP2 transfer, numerical/observed candidates and
+production macro, interpreter and AOT boundaries mapped to existing
+test paths. ER5.2a extends existing standalone VU0 runtime consumer:
+seven VI ALU operations, expected 5632 independent comparisons
+(2048 binary, 2048 signed Imm5, 1536 split Imm15), 1408 zero
+destinations, all 16 VI backing words preserved except admitted low
+halfword writes, dirty VI0 and selector/PC/TPC checks. Source-reviewed,
+not yet compiled/executed; hosted REFERENCE required. No production
+or pin edits. Next ER5.2b VU1 VI and register/lane transfer comparisons.
