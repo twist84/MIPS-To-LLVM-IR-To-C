@@ -1,3 +1,4 @@
+cmake_minimum_required(VERSION 3.19)
 # Exercise the exact production identity comparison using real file/JSON parsing.
 include("${CMAKE_CURRENT_LIST_DIR}/../../scripts_r5900/host_pgo_verify.cmake")
 set(identity "runner_sha256=abc\ncompiler_sha256=def\n")
