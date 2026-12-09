@@ -421,7 +421,7 @@ def main():
         game, receipt = authenticate_projection(elf, args.patch_dir, projection)
         production = coverage_reference(args.coverage_metadata, args.coverage_receipt, receipt["original_elf"])
         inputs = {"projection": receipt, "recompiler": shared_ir.digest(recomp),
-                  "sources": run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR),
+                  "sources": run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp),
                   "coverage_metadata": shared_ir.digest(args.coverage_metadata),
                   "coverage_receipt": shared_ir.digest(args.coverage_receipt),
                   "policy": {"cold": ["--jump-table-pilot"], "append": "default-batch-128-production-order"},
@@ -504,7 +504,7 @@ def main():
                 raise ValueError("matched inventory changed")
         if (authenticate_projection(elf, args.patch_dir, projection) != (game, receipt) or
                 shared_ir.digest(recomp) != inputs["recompiler"] or
-                run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != inputs["sources"] or
+                run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp) != inputs["sources"] or
                 shared_ir.digest(args.coverage_metadata) != inputs["coverage_metadata"] or
                 shared_ir.digest(args.coverage_receipt) != inputs["coverage_receipt"] or
                 tooling_identity(args.native) != inputs["tooling"] or

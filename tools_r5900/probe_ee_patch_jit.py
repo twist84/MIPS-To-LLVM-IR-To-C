@@ -438,7 +438,7 @@ def main():
             raw = path.read_bytes()
             receipt, projected = projection_report(data, parse_pnach(raw), args.group,
                                                    normalize=True, project=True)
-            sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+            sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)
             recomp_hash = shared_ir.digest(recomp)
             metadata, hashes, _ = production_inventory(elf, game, sources, recomp_hash, [])
             with tempfile.TemporaryDirectory(prefix="ee-patch-cfg-probe-") as temporary:
@@ -447,7 +447,7 @@ def main():
             if (metadata != after or hashes != after_hashes or elf.read_bytes() != data or
                     path.read_bytes() != raw or discover_pnach(args.patch_dir, original["crc"]) != path or
                     shared_ir.digest(recomp) != recomp_hash or
-                    run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources):
+                    run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp) != sources):
                 raise ValueError("patch CFG probe inputs changed")
             print(json.dumps({"schema": "ee-patch-jit-cfg-probe-v1", "projection": receipt,
                               "aot_modules": len(hashes), **result,

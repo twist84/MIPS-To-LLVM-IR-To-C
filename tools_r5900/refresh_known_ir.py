@@ -101,8 +101,8 @@ def refresh(elf, build, config, base, opt, jobs, *, ir_jobs=8):
                     shared_ir.ir_directory(work) != ir):
                 raise ValueError("selected native profile is not attached to the canonical EE IR")
         manifest = active_manifest(elf, base)
-        sources = run_game.ir_generation_inputs(elf, root)
         recomp = run_game.native_executable(build, "ee_recomp", config)
+        sources = run_game.ir_generation_inputs(elf, root, recomp)
         inputs = run_game.translation_inputs(elf, recomp, root)
         metrics.details("source_fingerprints", dict(sources))
         metrics.details("native_input_fingerprints", dict(inputs))
@@ -130,7 +130,7 @@ def refresh(elf, build, config, base, opt, jobs, *, ir_jobs=8):
             metadata = shared_ir.read_json(staged_meta)
             if list(hashes) != manifest["known_entries"]:
                 raise ValueError("re-emitted ordered EE inventory changed")
-            if run_game.ir_generation_inputs(elf, root) != sources:
+            if run_game.ir_generation_inputs(elf, root, recomp) != sources:
                 raise ValueError("lowering inputs changed during overwrite")
             # Rebase the external ELF reference BEFORE publishing the new
             # provenance record and moving the directory into its final path.

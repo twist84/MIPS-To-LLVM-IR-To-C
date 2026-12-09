@@ -280,7 +280,7 @@ def reconstruct(manifest, entries, elf, build, config, work, jobs,
         work / "translation-cache.json",
         run_game.translation_inputs(elf, recomp, source_root),
         0, metadata_path, library,
-        run_game.ir_generation_inputs(elf, source_root),
+        run_game.ir_generation_inputs(elf, source_root, recomp),
     )
     return comparison
 

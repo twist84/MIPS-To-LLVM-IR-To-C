@@ -107,7 +107,7 @@ def main():
         game, receipt = authenticate_projection(elf, args.patch_dir, projection)
         initial = {name: shared_ir.digest(path) for name, path in
                    (("original", elf), ("projected", patched), ("recompiler", recomp))}
-        sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+        sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)
         key = comparison_key(receipt, initial["recompiler"], sources)
         # This is deliberately outside the canonical per-game EE cache.
         root = GENERATED_DIR / "patches"
@@ -144,7 +144,7 @@ def main():
         if (authenticate_projection(elf, args.patch_dir, projection) != (game, receipt) or
                 initial != {name: shared_ir.digest(path) for name, path in
                             (("original", elf), ("projected", patched), ("recompiler", recomp))} or
-                sources != run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)):
+                sources != run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)):
             raise ValueError("comparison inputs changed")
         report["complete"] = True
         print("IR inventory delta: " + ", ".join(

@@ -53,9 +53,9 @@ def main():
         projection_dir = args.projection.resolve(strict=True)
         game, projection = authenticate_projection(elf, args.patch_dir, projection_dir)
         receipt = shared_ir.read_json(directory / "comparison.json")
-        sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
         recomp = (args.ee_recomp or run_game.native_executable(
             args.build_dir, "ee_recomp", args.config)).resolve(strict=True)
+        sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)
         recomp_hash = shared_ir.digest(recomp)
         key = comparison_key(projection, recomp_hash, sources)
         expected = GENERATED_DIR / "patches" / game / key[:24]
@@ -120,7 +120,7 @@ def main():
                 (production, prod_hashes, prod_comments) or
                 authenticate_projection(elf, args.patch_dir, projection_dir) != (game, projection) or
                 shared_ir.digest(recomp) != recomp_hash or
-                run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources or
+                run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp) != sources or
                 any(hashes.get(name) != digest for name, digest in cold_hashes.items())):
             raise ValueError("input inventory changed during seeding")
         report["complete"] = not (remaining["missing_dispatch_entries"] or

@@ -35,7 +35,7 @@ def prepare(elf, build, config, work, opt, jobs, *, existing_only=False, functio
         root = run_game.SOURCE_DIR
         recomp = run_game.native_executable(build, "ee_recomp", config)
         inputs = run_game.translation_inputs(elf, recomp, root)
-        sources = run_game.ir_generation_inputs(elf, root)
+        sources = run_game.ir_generation_inputs(elf, root, recomp)
         source_opt = 0
         if cache.is_file() and not shared_ir.active(metadata):
             source_opt = shared_ir.read_json(cache).get("emit_opt", 0)
