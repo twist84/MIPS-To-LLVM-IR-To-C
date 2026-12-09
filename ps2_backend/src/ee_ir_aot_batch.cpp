@@ -101,7 +101,7 @@ namespace ps2_backend
                 environment = receipt.at("compiler_environment");
             }
             require(receipt.at("pipeline") == pipeline && receipt.at("compiler_environment") == environment &&
-                receipt.at("compiler_sha256") == compiler_sha256, "training module compiler or pipeline differs");
+                json_text(receipt.at("compiler_sha256")) == compiler_sha256, "training module compiler or pipeline differs");
             const auto receipt_hash = digest_regular_file(output / "training-object.json").sha256;
             modules.push_back({{"directory", folder}, {"receipt_sha256", receipt_hash},
                 {"layout", layout}, {"object_sha256", receipt.at("object_sha256")},
