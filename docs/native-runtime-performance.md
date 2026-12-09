@@ -85,9 +85,10 @@ common tree, compiler/profdata versions and hashes, training command
 inventory, runner and VU1 manifest/receipt. Existing stale-profile errors
 remain fatal. The local receipt is evidence from a trusted development
 workspace, not a cryptographic signature or proof against hostile edits.
-Do not commit private training artifacts. Retain actual build command
-inventories and logs, training receipt/profile and both PGO candidate
-sessions. Verify strict flags and compare warm PGO to the matched warm
+Do not commit private training artifacts. Retain both build directories’ host-pgo-commands.txt, the training
+host-pgo-build.identity, build logs, training receipt/profile and both PGO
+candidate sessions. USE rechecks the qualified profile and training identity
+after compilation and requires the expected ThinLTO/profile-use flags. Verify strict flags and compare warm PGO to the matched warm
 ThinLTO control; repeat rotated arms during combined acceptance.
 
 ## A5.3 follow-up — native emission identity separation

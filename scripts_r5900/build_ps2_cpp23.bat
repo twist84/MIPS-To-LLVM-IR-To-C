@@ -135,6 +135,10 @@ if exist "%BASELINE_BUILD%\r5900\wgpu_native.dll" (
     if exist "%HOST_BUILD%\r5900\wgpu_native.dll" exit /b 1
     if exist "%REPLAY%\wgpu_native.dll" exit /b 1
 )
+if "%HOST_PGO%"=="USE" (
+    cmake "-DROOT=%CD%" "-DSDK=%SDK%" "-DMANIFEST=%MANIFEST%" "-DPROFILE=%PROFILE_DATA%" -DMODE=VERIFY_USE -P scripts_r5900/host_pgo_identity.cmake
+    if errorlevel 1 exit /b 1
+)
 if "%HOST_PGO%"=="GENERATE" (
     cmake "-DROOT=%CD%" "-DSDK=%SDK%" "-DMANIFEST=%MANIFEST%" -DMODE=RECORD -P scripts_r5900/host_pgo_identity.cmake
     if errorlevel 1 exit /b 1

@@ -88,7 +88,7 @@ def replay(folder):
 
 
 def merge(sdk, build, reference, training, output):
-    stamp = (build / "host-pgo-build.identity").read_text(encoding="utf-8")
+    stamp = (build / "host-pgo-build.identity").read_bytes().decode("utf-8")
     identity = dict(line.split("=", 1) for line in stamp.splitlines())
     runner = build / "replay" / "ee_game_runner.exe"
     profdata = sdk / "bin" / "llvm-profdata.exe"
@@ -109,20 +109,24 @@ def merge(sdk, build, reference, training, output):
     pending = output.with_name(output.name + ".tmp")
     require(not any(p.exists() for p in (output, receipt_path, pending)), "Profile output must be fresh")
     raw_hash = sha256(raw)
+    training_hash = sha256(training / "session.json")
+    reference_hash = sha256(reference / "session.json")
     subprocess.run([str(profdata), "merge", "-o", str(pending), str(raw)], check=True)
     summary = subprocess.check_output([str(profdata), "show", str(pending)], text=True)
     for label in ("Total functions", "Maximum function count"):
         match = re.search(rf"^{label}:\s*([0-9]+)", summary, re.MULTILINE)
         require(match and int(match[1]) > 0, f"Empty merged profile: {label}")
-    require(sha256(raw) == raw_hash and sha256(runner) == identity["runner_sha256"],
+    require(sha256(raw) == raw_hash and sha256(runner) == identity["runner_sha256"]
+            and sha256(training / "session.json") == training_hash
+            and sha256(reference / "session.json") == reference_hash,
             "Training input changed during profile merge")
     receipt = {
         "schema": "ps2-host-pgo-v1",
         "build_identity": stamp,
         "profile_sha256": sha256(pending),
         "raw_sha256": raw_hash,
-        "training_session_sha256": sha256(training / "session.json"),
-        "reference_session_sha256": sha256(reference / "session.json"),
+        "training_session_sha256": training_hash,
+        "reference_session_sha256": reference_hash,
         "training_report_sha256": trained["report"]["sha256"],
         "reference_report_sha256": ref["report"]["sha256"],
         "trace_sha256": candidate["trace"],
