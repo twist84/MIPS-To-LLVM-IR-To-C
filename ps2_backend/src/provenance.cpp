@@ -1,4 +1,5 @@
 #include "backend_digest_detail.h"
+#include "arithmetic_identity.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/provenance.h"
@@ -336,8 +337,7 @@ namespace ps2_backend
         if (sources.guest.current.contains("arithmetic_translator_sha256"))
         {
             const auto& policy = json_text(meta.at("arithmetic_policy"));
-            require(policy == "strict-booth-v1" ||
-                policy == "full-significand-native-root-conversion-add-mac-v5",
+            require(backend_detail::arithmetic_vu1_abi(policy) != 0u,
                 "unsupported EE arithmetic policy");
             receipt["arithmetic_policy"] = policy;
         }

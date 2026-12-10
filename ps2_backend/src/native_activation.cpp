@@ -1,4 +1,5 @@
 #include "backend_json_detail.h"
+#include "arithmetic_identity.h"
 #include "native_activation_detail.h"
 #include "native_session_admission.h"
 #include "native_session_discovery.h"
@@ -574,7 +575,8 @@ namespace ps2_backend
                 policy, json_text(session_inputs.at("host_sources").at("ee_recomp")));
             verify_arithmetic_query(executable, dest, dest / "runner-arithmetic-policy.log",
                 policy, runner_sha256);
-            const std::uint32_t vu1_abi = policy == "strict-booth-v1" ? 20u : 0x80000018u;
+            const std::uint32_t vu1_abi = backend_detail::arithmetic_vu1_abi(policy);
+            require(vu1_abi != 0u, "unsupported session arithmetic policy");
             verify_arithmetic_query(executable, dest, dest / "runner-vu1-aot-abi.log",
                 std::to_string(vu1_abi), runner_sha256, "--vu1-aot-abi");
             if (replay_plan && !replay_plan->vu1_static_manifest.empty())

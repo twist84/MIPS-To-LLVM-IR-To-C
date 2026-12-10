@@ -35,6 +35,14 @@ def main():
         abi = int(subprocess.check_output([str(lifter), "--vu1-aot-abi"], text=True))
         assert receipt["arithmetic_policy"] == policy
         assert receipt["vu1_aot_abi"] == abi
+        assert {
+            20: "strict-booth-v1",
+            0x80000018: "full-significand-native-root-conversion-add-mac-v5",
+            0x80000019: "native-direct-mul-v6",
+            0x8000001A: "native-mixed-add-v7",
+            0x8000001D: "native-estimate-x86-64-v8r1",
+            0x8000001E: "native-efu-x86-64-v9r1",
+        }[abi] == policy
         assert subprocess.check_output([str(runner), "--arithmetic-policy"], text=True).strip() == policy
         assert int(subprocess.check_output([str(runner), "--vu1-aot-abi"], text=True)) == abi
         assert len(receipt["programs"]) == 3 and len(receipt["interpreter_only"]) == 1

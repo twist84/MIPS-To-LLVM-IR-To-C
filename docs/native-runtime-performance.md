@@ -473,3 +473,50 @@ and bridge; arithmetic generations are distinct through the translator
 binary fingerprint and policy receipt. Do not reuse strict/approximate
 IR, VU1 static bundles or PGO profiles. The default remains strict.
 Parent integrated CI and actual retail training remain pending.
+
+## A6.20.1 — Combined retail integration: policy identity preparation
+
+Authorised parent integration. Exact independent R5900 PR #22 code candidate
+`8bab324ea26b8d35d67a195a6beb28e2622c4e18` passed nine standalone CI jobs.
+Parent PR #211 starts from `484515480be9d37f88a0c3def2b26131dd1d9d2c`.
+Its R5900 pin is still `96f7ac087720f6101f6e7eb1aa557aa315f77c2e`.
+Before changing that pin, replace the strict/V5 binary choice in parent
+metadata verification, static VU1 packaging and session admission with
+one exact six-policy mapping. The standalone development Python packager
+and existing test expectations mirror it. Retain the existing translator,
+runner, static object, source/generation and policy query guards. Unknown
+or reserved values fail closed; legacy receipts still require strict.
+No production setting, default, cache schema or pin change in this batch.
+The mapping is independent of the configured R5900 policy, with compile-time
+round-trip/refusal checks; integrated compiled validation remains pending.
+
+| CMake policy | Exact metadata token | VU1 AOT ABI |
+| --- | --- | --- |
+| strict | `strict-booth-v1` | `20` |
+| v5 | `full-significand-native-root-conversion-add-mac-v5` | `0x80000018` |
+| aggressive | `native-direct-mul-v6` | `0x80000019` |
+| mixed-add | `native-mixed-add-v7` | `0x8000001a` |
+| estimate-x86-64 | `native-estimate-x86-64-v8r1` | `0x8000001d` |
+| native-efu | `native-efu-x86-64-v9r1` | `0x8000001e` |
+
+A6.20.2 must reconcile the parent-owned test source mirror against the
+qualified child CMake and fixture changes (preserving parent-specific
+static fixture behavior), then repin only the accepted code revision and
+validate actual [BACKEND] consumers and normal integrated gates. Include
+strict and explicit selected-policy builds; never reuse strict/V5/other
+policy native objects or guest IR across identities. Keep bit 8192,
+bit 512 and unselected bit 4096 off. Qualify 256/1024/2048 separately
+only through an authenticated, explicitly wired VU1 builder option;
+the existing default native builder emits register_pilots=0.
+No full EE IR PGO or new JIT cache in this batch.
+
+After integrated acceptance, run matched local SDBZ replay arms against
+fresh separately identified native generations, same disc/controller/RTC,
+stop and dispatch window. First compare old strict pin versus new strict
+pin, then individual arithmetic policies and selected combined pilots,
+using matched host compiler/optimisation/PGO settings (no cross-policy
+profile reuse). Record gameplay Hz, EE/VU1/IOP/GS/process CPU,
+guard/compile/load attribution, guest state and graphics evidence;
+profiled attribution separate from throughput. Retain exact replay inputs,
+build identities, receipts and automatic evidence ZIPs. No retail
+performance or compatibility result exists yet.

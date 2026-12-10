@@ -1,4 +1,5 @@
 #include "backend_digest_detail.h"
+#include "arithmetic_identity.h"
 #include "backend_filesystem_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
@@ -78,7 +79,7 @@ namespace ps2_backend
             const std::sregex_iterator first(source.begin(), source.end(), marker), end;
             require(first != end, "missing VU1 module ABI");
             const auto value = std::stoull((*first)[2].str());
-            require(std::next(first) == end && (value == 20u || value == 0x80000018u),
+            require(std::next(first) == end && !backend_detail::arithmetic_policy(value).empty(),
                 "unsupported or duplicate VU1 module ABI");
             return static_cast<std::uint32_t>(value);
         }
@@ -249,8 +250,7 @@ namespace ps2_backend
             {"table_backend", "llvm"}, {"compiler", compiler_version}, {"compiler_flags", flags},
             {"compiler_sha256", compiler_hash}, {"recompiler_sha256", lifter_hash},
             {"vu1_aot_abi", vu1_abi},
-            {"arithmetic_policy", vu1_abi == 20u ? "strict-booth-v1" :
-                "full-significand-native-root-conversion-add-mac-v5"},
+            {"arithmetic_policy", std::string(backend_detail::arithmetic_policy(vu1_abi))},
             {"target", "generic"}, {"scalar_readiness", false}, {"register_pilots", 0},
             {"profile_mul_corrections", false}, {"programs", programs},
             {"interpreter_only", interpreter_only}, {"table_sha256", digest_regular_file(table_object).sha256},

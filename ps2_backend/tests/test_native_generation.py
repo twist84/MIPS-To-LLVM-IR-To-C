@@ -191,7 +191,14 @@ def generation(cli, recomp, compiler, runner, bridge):
             for name in ("ee-arithmetic-policy.log", "runner-arithmetic-policy.log"):
                 assert (session / name).read_text().strip() == policy
             assert int((session / "runner-vu1-aot-abi.log").read_text()) == (
-                20 if policy == "strict-booth-v1" else 0x80000018)
+                {
+                    "strict-booth-v1": 20,
+                    "full-significand-native-root-conversion-add-mac-v5": 0x80000018,
+                    "native-direct-mul-v6": 0x80000019,
+                    "native-mixed-add-v7": 0x8000001A,
+                    "native-estimate-x86-64-v8r1": 0x8000001D,
+                    "native-efu-x86-64-v9r1": 0x8000001E,
+                }[policy])
         assert session_receipt["exit_code"] == direct_run.returncode
         assert session_receipt["report"]["sha256"] == digest(session / "runner-report.json")
         assert session_receipt["log_sha256"] == digest(session / "runner.log")

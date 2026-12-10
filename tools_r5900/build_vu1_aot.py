@@ -253,9 +253,18 @@ def build_package_set(args, clang, recomp, captures, out, suffix):
     return 0
 
 
+ARITHMETIC_POLICIES = {
+    20: "strict-booth-v1",
+    0x80000018: "full-significand-native-root-conversion-add-mac-v5",
+    0x80000019: "native-direct-mul-v6",
+    0x8000001A: "native-mixed-add-v7",
+    0x8000001D: "native-estimate-x86-64-v8r1",
+    0x8000001E: "native-efu-x86-64-v9r1",
+}
+
 def module_abi(source):
     matches = re.findall(r"(?m)^@vu1_metadata = private constant \[5 x i32\] \[i32 ([0-9]+),", source)
-    if len(matches) != 1 or int(matches[0]) not in (20, 0x80000018):
+    if len(matches) != 1 or int(matches[0]) not in ARITHMETIC_POLICIES:
         raise ValueError("unsupported or duplicate VU1 module ABI")
     return int(matches[0])
 
@@ -329,8 +338,7 @@ def build_static(args, clang, recomp, captures, out):
         if len(abis) != 1:
             raise ValueError("mixed VU1 arithmetic policies")
         abi = abis.pop()
-        policy = ("strict-booth-v1" if abi == 20 else
-                  "full-significand-native-root-conversion-add-mac-v5")
+        policy = ARITHMETIC_POLICIES[abi]
         if args.match_static_receipt is not None:
             previous = json.loads(args.match_static_receipt.read_text(encoding="utf-8"))
             if (previous.get("vu1_aot_abi", 20) != abi or
