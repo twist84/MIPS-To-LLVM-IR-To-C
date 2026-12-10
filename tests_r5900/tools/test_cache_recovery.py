@@ -2,6 +2,7 @@
 """Synthetic safety tests for no-replay SDBZ cache recovery."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -298,18 +299,36 @@ def test_cold_ir_benchmark_isolated():
                                     for name in saved["known_entries"]})
             return {"missing": [], "extra": [], "mismatched_sha256": []}
 
-        with patch.object(run_game, "ir_generation_inputs", return_value=sources), \
-             patch.object(recovery.run_known_replays, "reconstruct", side_effect=fake_reconstruct), \
+        # Keep the real executable preflight: reconstruction is mocked,
+        # but the selected build must still contain its recompiler.
+        recomp = root / ("ee_recomp.exe" if os.name == "nt" else "ee_recomp")
+        with patch.object(run_game, "ir_generation_inputs", return_value=sources) as fingerprints, \
+             patch.object(recovery.run_known_replays, "reconstruct", side_effect=fake_reconstruct) as reconstruct, \
              patch.object(run_game, "build_linked_library",
                           side_effect=AssertionError("must not emit/link")):
+            try:
+                recovery.benchmark_reconstruction(elf, root, "Release", base, output, 2)
+            except ValueError as exc:
+                assert "required build target not found:" in str(exc)
+                assert str(recomp) in str(exc)
+            else:
+                raise AssertionError("benchmark accepted a missing recompiler")
+            assert not output.exists()
+            fingerprints.assert_not_called()
+            reconstruct.assert_not_called()
+            recomp.write_bytes(b"synthetic recompiler; reconstruction is mocked")
             recovery.benchmark_reconstruction(elf, root, "Release", base, output, 2)
+            fingerprints.assert_called_once_with(elf, run_game.SOURCE_DIR, recomp)
+            assert reconstruct.call_count == 1
             for unsafe in (base, base / "inside", output):
                 try:
                     recovery.benchmark_reconstruction(elf, root, "Release", base, unsafe, 2)
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    assert "benchmark requires a fresh separate sibling work directory" in str(exc)
                 else:
                     raise AssertionError("benchmark accepted existing/unsafe output")
+            assert fingerprints.call_count == 1
+            assert reconstruct.call_count == 1
         assert marker.read_bytes() == b"untouched"
         assert shared_ir.read_json(output / "benchmark-output.json")["ir_hashes"] == manifest["ir_hashes"]
         assert not (output / "objects").exists()
