@@ -35,6 +35,11 @@ jobs:
         with:
           submodules: recursive
 
+      # Keep the cheap repository-wide audit even when the redundant
+      # two-architecture integration build is not selected.
+      - name: Audit generic runtime configuration
+        run: python3 tools_r5900/audit_title_coupling.py --check
+
       - name: Preflight integrated C6 source revision
         if: (github.event_name != 'workflow_dispatch' && needs.opt-in.outputs.c6 == 'true') || (github.event_name == 'workflow_dispatch' && inputs.c6_equivalence)
         run: bash tools_r5900/ci/verify_c6_ir_equivalence.sh "$GITHUB_WORKSPACE" --preflight

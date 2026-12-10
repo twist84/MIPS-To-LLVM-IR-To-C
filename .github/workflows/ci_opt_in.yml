@@ -56,7 +56,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
+          # Scoped selectors may need the exact previous revision for a
+          # multi-commit update. The workflow's token is contents: read.
+          fetch-depth: ${{ inputs.scope != '' && 2 || 1 }}
+          persist-credentials: ${{ inputs.scope != '' }}
       - name: Check leading suite tags
         id: prefix
         env:
@@ -152,7 +155,9 @@ jobs:
                   return shared or path == "r3000a" or path.startswith("r3000a/") or path == ".github/workflows/ci_r3000a.yml"
               if scope == "integration":
                   return (shared or path in {"r5900", "r3000a", ".github/workflows/integration.yml",
-                          "tools_r5900/audit_title_coupling.py"} or
+                          "tools_r5900/audit_title_coupling.py",
+                          "tests_r5900/smoke/smoke_test.cpp", "tests_r5900/smoke/native_smoke.cpp",
+                          "tests_r5900/smoke/iop_cpu_test.cpp", "tests_r5900/decoder/decoder_test.cpp"} or
                           path.startswith(("r5900/", "r3000a/")))
               raise ValueError("Unknown incremental scope: " + scope)
 
@@ -172,14 +177,45 @@ jobs:
                       before == "0" * 40 or event.get("forced")):
                   return True
               try:
-                  subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", before],
-                                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  available = subprocess.run(["git", "cat-file", "-e", before + "^{commit}"],
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  if available.returncode != 0:
+                      subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", before],
+                                     check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                   changed = subprocess.check_output(
-                      ["git", "diff", "--no-renames", "--name-only", "-z", before, "HEAD"])
+                      ["git", "diff", "--no-renames", "--name-only", "-z", before, "HEAD", "--"])
               except subprocess.CalledProcessError:
                   return True
               return any(matches_scope(scope, name.decode("utf-8", errors="surrogateescape"))
                          for name in changed.split(b"\0") if name)
+
+          # Exercise the actual fail-open-to-validation scope function,
+          # including multi-commit history, unavailable revisions, and
+          # explicit selection on an otherwise unrelated update.
+          from unittest.mock import patch
+          prior = "a" * 40
+          for scope, paths, expected in (
+              ("r3000a", b"r5900\0", False),
+              ("r3000a", b"common/CMakeLists.txt\0", True),
+              ("integration", b"ps2_backend/src/native_vu1.cpp\0", False),
+              ("integration", b"tests_r5900/smoke/native_smoke.cpp\0", True),
+              ("integration", b"r5900\0", True),
+              ("integration", b"", False),
+          ):
+              with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+                   patch.object(subprocess, "check_output", return_value=paths):
+                  assert scoped_update(scope, {"before": prior}, "pull_request") == expected
+          with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1)), \
+               patch.object(subprocess, "check_output", return_value=b"r5900\0"):
+              assert scoped_update("integration", {"before": prior}, "push")
+          with patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "git")):
+              assert scoped_update("integration", {"before": prior}, "push")
+          assert scoped_update("integration", {}, "pull_request")
+          assert scoped_update("integration", {"before": prior, "forced": True}, "push")
+          for suite in ("R3000A", "INTEGRATION", "AUTOTEST"):
+              assert selection("", "[ALL] Accept", suite, "pull_request") == (True, True)
+          assert selection("", "[ARITHMETIC] Qualify", "AUTOTEST", "pull_request") == (True, True)
+          assert selection("", "[WINDOWS] Validate", "BACKEND", "pull_request") == (True, True)
 
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
           title = event.get("pull_request", {}).get("title", "")

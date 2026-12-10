@@ -45,3 +45,11 @@ tags and manual dispatch override the incremental selection; record actual
 executed jobs and do not treat a skipped check as acceptance of an earlier
 failure. Use `[ALL]` for full acceptance before merging. No ruleset or branch
 protection changes are made here.
+
+The inexpensive repository-wide title-coupling audit also runs in the
+default R5900 build, so deferring the integrated build does not defer
+that check. Incremental integration scope includes its smoke fixture
+sources. Scoped selectors first use local shallow history and fetch the
+previous commit only when necessary with a read-only token. Embedded
+selection and mocked scope tests cover unchanged, relevant, unknown and
+forced-update paths.
