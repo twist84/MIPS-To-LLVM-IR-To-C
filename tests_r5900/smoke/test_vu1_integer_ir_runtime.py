@@ -381,8 +381,14 @@ def main():
                     # scalar path: all earlier packed reductions may project.
                     assert projected and not defer_mac
                 else:
-                    assert packed != defer_mac
+                    # Explicit options override the parent environment mask.
+                    # Bit 16 is admitted only by the dynamic no-MAC-history
+                    # branch fixture, not straight-line normal or flags.
+                    expected_defer = case == "branches" and (
+                        defer_mac or (not options and bool(mask & 16)))
+                    assert packed != expected_defer, (case, mask, options, packed)
                     assert not projected
+                    assert ("%mac_lanes = alloca" in guest) == expected_defer
             if case in ("normal", "flags"):
                 guest = ir.split("define dso_local i32 @ee_vu1_program(", 1)[1].split("\n}", 1)[0]
                 assert "call <4 x i32> @vu_extreme4(" in guest

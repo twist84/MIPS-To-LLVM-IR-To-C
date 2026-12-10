@@ -87,7 +87,7 @@ def main():
                         "-DEE_ENABLE_RAYLIB_WINDOW=OFF",
                         "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(out / "vu1-objects.cmake")], check=True)
         subprocess.run(["cmake", "--build", str(build), "--parallel", "4", "--target",
-                        "ee_game_runner", "ee_vu1_aot_fixture"], check=True)
+                        "ee_game_runner", "ee_vu1_aot_fixture", "--", "-k", "0"], check=True)
         subprocess.run([str(runner), "--help"], env=env, check=True, capture_output=True)
         wrong = subprocess.run([str(runner), "--help"],
                                env=dict(env, PS2_VU1_STATIC_IDENTITY="0" * 64),
@@ -99,7 +99,10 @@ def main():
         static_run.mkdir()
         replay = subprocess.run([str(fixture), "run-static", str(static_run)],
                                 capture_output=True, text=True)
-        assert replay.returncode == 0 and "PASS" in replay.stdout, replay.stdout + replay.stderr
+        assert replay.returncode == 0 and "PASS" in replay.stdout, (
+            f"static VU1 replay exit={replay.returncode} "
+            f"(0x{replay.returncode & 0xffffffff:08x})\n"
+            + replay.stdout + replay.stderr)
         previous = digest(out / "vu1-static-receipt.json")
         refused = subprocess.run(command, capture_output=True)
         assert refused.returncode != 0 and digest(out / "vu1-static-receipt.json") == previous

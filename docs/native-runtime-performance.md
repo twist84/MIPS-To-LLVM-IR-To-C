@@ -536,3 +536,26 @@ already executed standalone matrix. Optional unrelated CMake test sources
 not previously mirrored are left unchanged. No merge, default arithmetic
 change or retail result. Source-reviewed only; parent integrated compilation
 and actual SDK BACKEND consumers remain outstanding.
+
+### A6.20.2a — Integrated CI correction
+
+At parent `49bd4b723969559fd9744a8d4b50ed960e3ebd8e`, fast-0 and fast-1 each
+passed 73/74 tests and failed only VU1 register masks 16 and 124,
+respectively: the merged packed MAC assertion used the explicit option
+but not the inherited pilot mask. Fast-2 log reports 74/74 tests passed
+even while its job status remained in progress. Preserve the structural
+and full-state checks; derive expected deferral from the effective
+option/mask and the specific dynamic no-MAC-history case. Require
+the deferred MAC allocation to match that expectation.
+
+Windows SDK producer built successfully but failed at the final
+static-table replay subprocess with no stdout/stderr; the Linux producer
+passed. The new expanded fixture uses multiple large state/code/data
+and replay temporaries. Set its Windows stack reserve to the same
+8 MiB already used by the runner, and report the actual subprocess
+exit status in decimal and hexadecimal if it fails again. Stack
+exhaustion is a hypothesis, not a confirmed diagnosis from that log.
+Keep static and dynamic replay coverage intact, retain all ABI and
+state assertions, and use Ninja -k 0 for the nested fixture build.
+No pin or runtime semantics change. Corrective source changes pending
+hosted validation.

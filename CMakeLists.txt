@@ -53,6 +53,13 @@ foreach(cpu IN ITEMS R5900 R3000A)
     endif()
 endforeach()
 
+# The expanded AOT differential holds multiple full microprogram/data/state
+# snapshots and replay records. Match the runner's existing Windows stack
+# reserve for this test executable, including clang++/lld-link builds.
+if(WIN32 AND TARGET ee_vu1_aot_fixture)
+    target_link_options(ee_vu1_aot_fixture PRIVATE "LINKER:/STACK:8388608")
+endif()
+
 # Parent-only gameplay diagnostic accounting regression.
 if(MIPS_BUILD_R5900)
     add_executable(ee_performance_sample_test tests_r5900/smoke/ee_performance_sample_test.cpp)
