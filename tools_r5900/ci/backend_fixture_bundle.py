@@ -3,6 +3,7 @@
 import argparse
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -26,6 +27,54 @@ def input_identity():
         "fixture_key": key(identity()),
         "compiler_sha256": digest(tool("clang++.exe" if sys.platform == "win32" else "clang++-22")),
     }
+
+
+def difference_paths(expected, actual, prefix=""):
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        result = []
+        for name in sorted(expected.keys() | actual.keys()):
+            path = f"{prefix}.{name}" if prefix else name
+            if name not in expected or name not in actual:
+                result.append(path)
+            else:
+                result.extend(difference_paths(expected[name], actual[name], path))
+        return result
+    return [prefix] if expected != actual else []
+
+
+def require_identity(expected, actual, label):
+    differences = difference_paths(expected, actual)
+    if differences:
+        raise ValueError(f"{label} differs: {', '.join(differences)}")
+
+
+def runner_record():
+    current = identity()
+    return {"revision": git("rev-parse", "HEAD"), "r5900": current["r5900"],
+            "image": current["image"]}
+
+
+def reuse_windows_bundle(producer, consumer):
+    # A different image is a reason to build fresh, never to admit a bundle.
+    # All other runner fields and the source revisions must still agree.
+    for record in (producer, consumer):
+        if (not isinstance(record, dict) or set(record) != {"revision", "r5900", "image"} or
+                not isinstance(record["image"], dict) or
+                set(record["image"]) != {"ImageOS", "ImageVersion", "RUNNER_ARCH", "RUNNER_OS"} or
+                not all(isinstance(value, str) and value for value in record["image"].values()) or
+                not all(isinstance(record[name], str) and record[name] for name in ("revision", "r5900")) or
+                record["image"]["RUNNER_OS"] != "Windows"):
+            raise ValueError("Invalid Windows fixture runner record")
+    differences = difference_paths(consumer, producer)
+    if differences == ["image.ImageVersion"]:
+        return False
+    require_identity(consumer, producer, "Fixture runner record")
+    return True
+
+
+def write_output(name, value):
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+        stream.write(f"{name}={value}\n")
 
 
 def verify_fixture():
@@ -74,8 +123,9 @@ def unpack(archive):
             raise ValueError("Fixture bundle manifest too large")
         data = json.load(source.extractfile(manifest))
         expected = input_identity()
-        if data["identity"] != expected or set(data["files"]) != set(FILES):
-            raise ValueError("Fixture bundle revision, platform or toolchain differs")
+        require_identity(expected, data["identity"], "Fixture bundle identity")
+        if set(data["files"]) != set(FILES):
+            raise ValueError("Fixture bundle file inventory differs")
         # Extract only the fixed, known file inventory, never arbitrary archive
         # paths or links. Preserve executability after artifact transfer.
         for name, path in FILES.items():
@@ -97,10 +147,25 @@ def unpack(archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("pack", "unpack"))
-    parser.add_argument("archive", type=Path)
+    parser.add_argument("command", choices=("pack", "unpack", "record-runner", "select-windows"))
+    parser.add_argument("archive", type=Path, nargs="?")
     args = parser.parse_args()
-    (pack if args.command == "pack" else unpack)(args.archive)
+    if args.command in ("pack", "unpack"):
+        if args.archive is None:
+            parser.error("archive is required")
+        (pack if args.command == "pack" else unpack)(args.archive)
+    elif args.archive is not None:
+        parser.error("runner selection does not accept an archive")
+    elif args.command == "record-runner":
+        write_output("runner", json.dumps(runner_record(), separators=(",", ":")))
+    else:
+        producer = json.loads(os.environ["BACKEND_PRODUCER_RUNNER"])
+        consumer = runner_record()
+        reuse = reuse_windows_bundle(producer, consumer)
+        print(f"Windows fixture producer image: {producer['image']['ImageVersion']}; "
+              f"consumer image: {consumer['image']['ImageVersion']}; "
+              f"{'restore exact bundle' if reuse else 'rebuild on current runner'}", flush=True)
+        write_output("reuse", str(reuse).lower())
 
 
 if __name__ == "__main__":

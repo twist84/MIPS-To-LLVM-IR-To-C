@@ -53,3 +53,13 @@ sources. Scoped selectors first use local shallow history and fetch the
 previous commit only when necessary with a read-only token. Embedded
 selection and mocked scope tests cover unchanged, relevant, unknown and
 forced-update paths.
+
+Windows fixture shards reuse the same-run binary bundle only on the
+producer's exact runner image version. Hosted image rollouts can assign
+different versions within a single workflow. In that case the consumer
+checks parent/submodule revision and runner platform, builds its own
+native emitter and headless fixture executables, verifies the exact local
+cache receipt, and executes the same shard. It does not download or admit
+the foreign-image bundle. Same-image bundle admission still requires exact
+revision, fixture key, compiler digest, file inventory and content digests.
+An unrelated identity mismatch is an error, not a rebuild shortcut.
