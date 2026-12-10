@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Verify and execute the initial VU1 integer IR against the real interpreter."""
 import ctypes
+import argparse
 import os
+import json
 import pathlib
 import random
 import subprocess
@@ -225,53 +227,124 @@ define i32 @test_min(i32 %a, i32 %b) {
 
 
 def main():
-    if len(sys.argv) not in (2, 3):
-        raise SystemExit("usage: test_vu1_integer_ir_runtime.py fixture [baseline_fixture]")
-    fixture = pathlib.Path(sys.argv[1]).resolve()
-    baseline = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None
-    if baseline is not None and (not baseline.is_file() or baseline == fixture):
-        raise AssertionError("baseline fixture must be a distinct existing executable")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture")
+    parser.add_argument("cases", nargs="*")
+    parser.add_argument("--pipeline-policy", choices=("strict", "v5", "v6", "v7", "v8", "v9"))
+    parser.add_argument("--output", type=pathlib.Path)
+    args = parser.parse_args()
+    fixture = pathlib.Path(args.fixture).resolve()
+    baseline = pathlib.Path(args.cases[0]).resolve() if len(args.cases) == 1 and pathlib.Path(args.cases[0]).is_file() else None
+    if baseline is not None:
+        assert baseline != fixture, "baseline fixture must be distinct"
+        args.cases = []
+    mask = int(os.environ.get("PS2_TEST_VU1_REGISTER_PILOTS", "0"))
+    if args.pipeline_policy and args.cases:
+        parser.error("pipeline qualification selects its own cases")
+    reports = []
+    baselines = {}
     llvm.initialize_native_target()
     llvm.initialize_native_asmprinter()
     with tempfile.TemporaryDirectory() as directory:
-        for case in ("integer", "normal", "wrap", "stores", "branches", "direct-branches", "branch-wrap", "acc", "acc-branches", "conversions", "flags", "q", "random"):
+        cases = ("integer", "normal", "wrap", "stores", "branches", "direct-branches", "branch-wrap", "acc", "acc-branches", "conversions", "flags", "q", "q-readiness", "p", "p-readiness", "random",
+                 "normal-cache", "stores-cache", "acc-cache", "acc-branches-cache",
+                 "branches-dead-mac", "branches-defer-mac")
+        # Keep explicit qualification variants separate from the default
+        # suite so routine differential runs do not multiply their work.
+        mac_cases = ("normal", "wrap", "direct-branches", "acc-branches", "flags",
+                     "mac-history", "q", "p")
+        status_cases = ("integer", "normal", "wrap", "stores", "acc", "conversions", "flags", "q")
+        region_cases = ("mac-history", "region-wrap", "region-loop", "flags", "normal", "branches", "direct-branches")
+        extra_cases = (("mac-history", "region-wrap", "region-loop") +
+                       tuple(case + "-region-ssa" for case in region_cases) +
+                       tuple(case + "-dead-mac" for case in set(mac_cases + status_cases)) +
+                       tuple(case + "-status-chain" for case in status_cases) +
+                       tuple(case + "-sticky-status" for case in status_cases) +
+                       ("lane-liveness", "lane-window") +
+                       tuple(case + "-lane-window" for case in ("lane-window", "integer", "flags", "q")) +
+                       tuple(case + "-dead-lanes" for case in ("lane-liveness", "lane-window", "normal", "wrap",
+                           "integer", "flags", "q", "acc", "stores")))
+        legacy_cases = ("integer", "normal", "wrap", "stores", "branches", "direct-branches",
+                        "branch-wrap", "acc", "acc-branches", "conversions", "flags", "q", "random")
+        selected = (("q", "q-readiness", "p", "p-readiness") if args.pipeline_policy
+                    else args.cases or (legacy_cases if baseline is not None or mask else cases))
+        assert all(case in cases + extra_cases for case in selected)
+        for case in selected:
             path = pathlib.Path(directory) / f"{case}.ll"
+            region_ssa = case.endswith("-region-ssa")
+            if region_ssa:
+                case = case.removesuffix("-region-ssa")
+            lane_window = case.endswith("-lane-window")
+            if lane_window:
+                case = case.removesuffix("-lane-window")
+            dead_lanes = case.endswith("-dead-lanes")
+            if dead_lanes:
+                case = case.removesuffix("-dead-lanes")
+            sticky_status = case.endswith("-sticky-status")
+            if sticky_status:
+                case = case.removesuffix("-sticky-status")
+            status_chain = case.endswith("-status-chain")
+            if status_chain:
+                case = case.removesuffix("-status-chain")
+            dead_mac = case.endswith("-dead-mac")
+            defer_mac = case.endswith("-defer-mac")
+            if dead_mac:
+                case = case.removesuffix("-dead-mac")
+            if defer_mac:
+                case = case.removesuffix("-defer-mac")
+            readiness = case.endswith("-readiness")
+            register_cache = case.endswith("-cache")
+            if readiness:
+                case = case.removesuffix("-readiness")
+            if register_cache:
+                case = case.removesuffix("-cache")
+            options = (["--region-ssa"] if region_ssa else
+                       ["--scalar-readiness"] if readiness else
+                       ["--register-cache"] if register_cache else
+                       ["--lane-window"] if lane_window else
+                       ["--dead-lanes"] if dead_lanes else
+                       ["--sticky-status"] if sticky_status else
+                       ["--status-chain"] if status_chain else
+                       ["--dead-mac"] if dead_mac else ["--defer-mac"] if defer_mac else [])
             expected = list(map(int, subprocess.check_output(
-                [str(fixture), str(path), case], text=True).split()))
-            repeat_path = pathlib.Path(directory) / f"{case}-repeat.ll"
+                [args.fixture, str(path), case] + options,
+                text=True).split()))
+            repeat_path = path.with_name(path.stem + "-repeat.ll")
             repeat_expected = list(map(int, subprocess.check_output(
-                [str(fixture), str(repeat_path), case], text=True).split()))
+                [args.fixture, str(repeat_path), case] + options, text=True).split()))
             assert repeat_expected == expected, (case, "repeated interpreter state differs")
             assert repeat_path.read_bytes() == path.read_bytes(), (case, "repeated IR differs")
             if baseline is not None:
-                baseline_path = pathlib.Path(directory) / f"{case}-baseline.ll"
+                baseline_path = path.with_name(path.stem + "-baseline.ll")
                 baseline_expected = list(map(int, subprocess.check_output(
-                    [str(baseline), str(baseline_path), case], text=True).split()))
+                    [str(baseline), str(baseline_path), case] + options, text=True).split()))
                 assert baseline_expected == expected, (case, "baseline interpreter state differs")
                 assert baseline_path.read_bytes() == path.read_bytes(), (case, "baseline IR differs")
             ir = path.read_text(encoding="utf-8")
-            mask = int(os.environ.get("PS2_TEST_VU1_REGISTER_PILOTS", "0"))
-            if mask & 16 and case == "acc-branches":
-                assert "%mac_lanes = alloca" in ir and "ptr %mac_pending" in ir
-            if mask & 16 and case == "flags":
-                assert "%mac_lanes = alloca" not in ir, "delayed MAC reader must retain eager publication"
-            if mask & 256 and case == "flags":
-                assert "; p5q dead MAC packing" in ir
-            if mask & 256 and case in ("branches", "branch-wrap", "acc-branches"):
-                assert "; p5q dead MAC packing" not in ir
-            if ((mask & 140 and case == "direct-branches") or
-                    (mask & 64 and case == "acc")):
-                control_path = pathlib.Path(directory) / "control.ll"
-                env = dict(os.environ, PS2_TEST_VU1_REGISTER_PILOTS="0")
-                control_expected = subprocess.check_output(
-                    [str(fixture), str(control_path), case], text=True, env=env)
-                assert list(map(int, control_expected.split())) == expected
-                control = control_path.read_text(encoding="utf-8").split("define dso_local i32 @ee_vu1_program(", 1)[1]
-                candidate = ir.split("define dso_local i32 @ee_vu1_program(", 1)[1]
-                if case == "direct-branches":
-                    assert candidate.count("ptr %ready") < control.count("ptr %ready")
-                else:
-                    assert candidate.count("@vu_fmac4(i32 2,") == control.count("@vu_fmac4(i32 2,") - 3
+            if not options and mask:
+                if mask & 16 and case == "acc-branches":
+                    assert "%mac_lanes = alloca" in ir and "ptr %mac_pending" in ir
+                if mask & 16 and case == "flags":
+                    assert "%mac_lanes = alloca" not in ir, "delayed MAC reader must retain eager publication"
+                if mask & 256 and case == "flags":
+                    assert "; p5q dead MAC packing" in ir
+                if mask & 256 and case in ("branches", "branch-wrap", "acc-branches"):
+                    assert "; p5q dead MAC packing" not in ir
+                if ((mask & 140 and case == "direct-branches") or
+                        (mask & 64 and case == "acc")):
+                    control_path = pathlib.Path(directory) / "control.ll"
+                    env = dict(os.environ, PS2_TEST_VU1_REGISTER_PILOTS="0")
+                    control_expected = subprocess.check_output(
+                        [str(fixture), str(control_path), case], text=True, env=env)
+                    assert list(map(int, control_expected.split())) == expected
+                    control = control_path.read_text(encoding="utf-8").split("define dso_local i32 @ee_vu1_program(", 1)[1]
+                    candidate = ir.split("define dso_local i32 @ee_vu1_program(", 1)[1]
+                    if case == "direct-branches":
+                        assert candidate.count("ptr %ready") < control.count("ptr %ready")
+                    else:
+                        assert candidate.count("@vu_fmac4(i32 2,") == control.count("@vu_fmac4(i32 2,") - 3
+            if register_cache and case == "normal":
+                assert "; partial vector SSA reuse" in ir
             if case in ("branches", "direct-branches", "branch-wrap"):
                 import re
                 guest = ir.split("define dso_local i32 @ee_vu1_program(", 1)[1]
@@ -299,6 +372,22 @@ def main():
                                      r"  br i1 .*?, label %pair_\d+, label %alternate_\d+", guest)
                     assert re.search(r"alternate_\d+:\n  %\w+ = icmp eq i32 .*?\n"
                                      r"  br i1 .*?, label %pair_\d+, label %dispatch", guest)
+            if case in ("normal", "flags", "branches"):
+                guest = ir.split("define dso_local i32 @ee_vu1_program(", 1)[1].split("\n}", 1)[0]
+                packed = "call { i32, i32 } @vu_flags_reduce(" in guest
+                projected = "call i32 @vu_status_sticky(" in guest
+                if sticky_status and case == "normal":
+                    # The terminal zero/single-lane producer can use the
+                    # scalar path: all earlier packed reductions may project.
+                    assert projected and not defer_mac
+                else:
+                    assert packed != defer_mac
+                    assert not projected
+            if case in ("normal", "flags"):
+                guest = ir.split("define dso_local i32 @ee_vu1_program(", 1)[1].split("\n}", 1)[0]
+                assert "call <4 x i32> @vu_extreme4(" in guest
+                if case == "flags":
+                    assert "call i32 @vu_clip6_simd(" in guest
             if case == "stores":
                 # The full-width memory path must be explicit in the
                 # emitted IR, not dependent on backend scalar combining.
@@ -382,17 +471,77 @@ def main():
                 cycles = ctypes.c_uint32(0)
                 last_pc = ctypes.c_uint32(0)
                 acc_overflow = ctypes.c_uint32(0)
+                # Canonical VF0 is the entire P fixture input.
+                # Record actual callback invocations, not inferred admission.
+                efu = None
+                callback_trace = []
+                callback_errors = []
+                if case == "p":
+                    def callback(index, component, x, y, z, w):
+                        event = (index, component, x, y, z, w)
+                        callback_trace.append(event)
+                        if (x, y, z, w) != (0, 0, 0, 0x3f800000):
+                            callback_errors.append(event)
+                            return 0
+                        if (index, component) == (0x70, 0):
+                            return 11 << 32
+                        if index == 0x78 and component in (0, 3):
+                            return (12 << 32) | (w if component == 3 else x)
+                        callback_errors.append(event)
+                        return 0
+                    efu = ctypes.CFUNCTYPE(ctypes.c_uint64, *([ctypes.c_uint32] * 6))(callback)
                 steps = function(vi, ctypes.byref(immediate), ctypes.byref(tpc),
                                  0x12345, 0x23456, vf, ctypes.byref(q),
                                  ctypes.byref(mac), ctypes.byref(status), data,
                                  ctypes.byref(cycles), ctypes.byref(last_pc), acc, ctypes.byref(clip), None, None,
-                                 ctypes.byref(p), ctypes.byref(r), None, ctypes.byref(acc_overflow))
+                                 ctypes.byref(p), ctypes.byref(r), efu, ctypes.byref(acc_overflow))
                 actual = [steps, cycles.value, tpc.value, immediate.value, last_pc.value,
                           *vi, *vf, mac.value, status.value, clip.value, q.value, p.value, r.value, *acc, acc_overflow.value, *data]
-                assert actual == expected, (case, opt, actual, expected)
+                assert not callback_errors, callback_errors
+                if not args.pipeline_policy or args.pipeline_policy == "strict":
+                    assert actual == expected, (case, opt, actual, expected)
+                if args.pipeline_policy:
+                    # Strict comparison is mandatory for the control state
+                    # even when arithmetic policy changes floating results.
+                    # State layout: 5 execution words, 16 VI, 128 VF,
+                    # 6 flags/scalars, 4 ACC, overflow latch, 16 KiB data.
+                    vf_base = 21
+                    control = list(range(vf_base)) + list(range(149, 152))
+                    control += [154, 159]
+                    assert all(actual[i] == expected[i] for i in control), (
+                        case, opt, [(i, actual[i], expected[i]) for i in control
+                                    if actual[i] != expected[i]])
+                    if case == "p":
+                        # MFP observations and final P must be bit-exact;
+                        # these operands are exact under every policy.
+                        p_words = list(range(vf_base + 26 * 4, vf_base + 31 * 4)) + [153]
+                        assert all(actual[i] == expected[i] for i in p_words)
+                        assert actual[vf_base + 27 * 4:vf_base + 28 * 4] == [0x3f800000] * 4
+                        assert actual[vf_base + 28 * 4:vf_base + 29 * 4] == [0x3f800000] * 4
+                        assert actual[vf_base + 29 * 4:vf_base + 30 * 4] == [0] * 4
+                        if args.pipeline_policy == "v9":
+                            assert callback_trace == [(0x78, 0, 0, 0, 0, 0x3f800000)], callback_trace
+                        else:
+                            assert any(event[:2] == (0x70, 0) for event in callback_trace)
+                            assert [event[:2] for event in callback_trace if event[0] == 0x78] == [
+                                (0x78, 3), (0x78, 0)]
+                    # No arithmetic tolerance between equivalent executions
+                    # of the same policy on this same host.
+                    baseline = baselines.setdefault(case, (actual, callback_trace))
+                    assert actual == baseline[0] and callback_trace == baseline[1], (
+                        case, opt, readiness, "same-policy state or callback trace changed")
+                    reports.append(dict(policy=args.pipeline_policy, case=case, opt=opt,
+                                        readiness=readiness, steps=steps, cycles=cycles.value,
+                                        state_words=len(actual), callbacks=len(callback_trace),
+                                        interpreter_differing_words=sum(a != b for a, b in zip(actual, expected))))
                 if case == "q":
                     assert [vi[i] for i in (10, 11, 9, 13, 14)] == [0, 0, 0x820, 0x800, 0], (opt, list(vi))
-    print("VU1 integer LLVM interpreter differential: PASS")
+    if args.pipeline_policy:
+        if args.output is not None:
+            args.output.write_text(json.dumps(reports, indent=2))
+        print(json.dumps(reports, sort_keys=True))
+    else:
+        print("VU1 integer LLVM interpreter differential: PASS")
 
 
 if __name__ == "__main__":

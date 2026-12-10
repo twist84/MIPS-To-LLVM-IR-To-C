@@ -520,3 +520,19 @@ guard/compile/load attribution, guest state and graphics evidence;
 profiled attribution separate from throughput. Retain exact replay inputs,
 build identities, receipts and automatic evidence ZIPs. No retail
 performance or compatibility result exists yet.
+
+### A6.20.2 — Parent test mirror and accepted code pin
+
+Advance only R5900 to exact standalone CI #318 code HEAD
+`8bab324ea26b8d35d67a195a6beb28e2622c4e18` (tree `6d580236e263c6d03a115d1b8f86775a8971652c`).
+R3000A unchanged. Reconcile 20 parent smoke files: 14 exact child
+blobs (including four new required IALU and fixture dependencies)
+and six parent-specific reconciliations. Retain the parent static table
+runner, VU0 decode sweep, explicit EE/VU1 execution pilot controls,
+extra signed-zero and flag cases, and repeat/baseline assertions.
+Retain the child's scalar readiness and per-case options. Standalone-only
+qualification tools remain in the submodule; do not duplicate the
+already executed standalone matrix. Optional unrelated CMake test sources
+not previously mirrored are left unchanged. No merge, default arithmetic
+change or retail result. Source-reviewed only; parent integrated compilation
+and actual SDK BACKEND consumers remain outstanding.
