@@ -3,26 +3,9 @@ name: Recompiler integration
 on:
   push:
     branches: [main]
-    paths:
-      - 'r5900'
-      - 'r3000a'
-      - 'common/**'
-      - 'tests_r5900/**'
-      - 'tools_r5900/**'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/workflows/integration.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'r5900'
-      - 'r3000a'
-      - 'common/**'
-      - 'tests_r5900/**'
-      - 'tools_r5900/**'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/workflows/integration.yml'
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -36,7 +19,8 @@ jobs:
   opt-in:
     uses: ./.github/workflows/ci_opt_in.yml
     with:
-      suite: BASELINE
+      suite: INTEGRATION
+      scope: integration
 
   linux:
     needs: opt-in

@@ -11,6 +11,10 @@ on:
         description: Let the ALL tag select this suite (false for one-time acceptance gates)
         type: boolean
         default: true
+      scope:
+        description: Optional incremental source scope (r3000a or integration)
+        type: string
+        default: ""
     outputs:
       enabled:
         description: Whether the suite may run
@@ -18,6 +22,18 @@ on:
       baseline:
         description: Whether baseline CI may run
         value: ${{ jobs.select.outputs.baseline }}
+      c6:
+        description: Explicit C6 acceptance
+        value: ${{ jobs.select.outputs.c6 }}
+      backend_linux:
+        description: Linux native backend validation
+        value: ${{ jobs.select.outputs.backend_linux }}
+      backend_windows:
+        description: Windows native backend validation
+        value: ${{ jobs.select.outputs.backend_windows }}
+      backend_os:
+        description: Selected native backend standalone OS matrix
+        value: ${{ jobs.select.outputs.backend_os }}
 
 permissions:
   contents: read
@@ -32,6 +48,10 @@ jobs:
     outputs:
       enabled: ${{ steps.prefix.outputs.enabled }}
       baseline: ${{ steps.prefix.outputs.baseline }}
+      c6: ${{ steps.prefix.outputs.c6 }}
+      backend_linux: ${{ steps.prefix.outputs.backend_linux }}
+      backend_windows: ${{ steps.prefix.outputs.backend_windows }}
+      backend_os: ${{ steps.prefix.outputs.backend_os }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -43,6 +63,7 @@ jobs:
           SUITE: ${{ inputs.suite }}
           EVENT_NAME: ${{ github.event_name }}
           INCLUDE_ALL: ${{ inputs.include_all }}
+          SCOPE: ${{ inputs.scope }}
         run: |
           python3 - <<'PY'
           import json
@@ -74,7 +95,11 @@ jobs:
               # An explicitly selected integrated C6 acceptance needs all
               # documented companion gates on the same candidate revision.
               if "C6" in selected:
-                  selected.update(("BACKEND", "C23", "GPU", "VU0"))
+                  selected.update(("BACKEND", "C23", "GPU", "VU0", "R3000A", "INTEGRATION"))
+              if "WINDOWS" in selected:
+                  selected.add("BACKEND")
+              if "ARITHMETIC" in selected:
+                  selected.add("AUTOTEST")
               enabled = baseline and (suite == "BASELINE" or suite in selected or
                                       (include_all and "ALL" in selected) or event_name == "workflow_dispatch")
               return baseline, enabled
@@ -104,6 +129,58 @@ jobs:
           for suite in ("PATCH", "JIT", "SIF", "GAME"):
               assert selection("", "[C6] Integrate", suite, "pull_request") == (True, False)
 
+          def platforms(title, subject, event_name, baseline):
+              selected = tags(title) | tags(subject)
+              full = event_name == "workflow_dispatch" or bool(selected & {"ALL", "C6"})
+              linux = baseline and (full or "BACKEND" in selected)
+              windows = baseline and (full or "WINDOWS" in selected)
+              return linux, windows
+
+          assert platforms("", "[BACKEND] Fix", "pull_request", True) == (True, False)
+          assert platforms("", "[WINDOWS] Fix", "pull_request", True) == (False, True)
+          assert platforms("[BACKEND] Work", "[WINDOWS] Fix", "pull_request", True) == (True, True)
+          for prefix in ("[C6]", "[ALL]"):
+              assert platforms("", prefix, "pull_request", True) == (True, True)
+          assert platforms("", "", "workflow_dispatch", True) == (True, True)
+          assert platforms("[ALL]", "[DOCS]", "pull_request", False) == (False, False)
+
+          def matches_scope(scope, path):
+              shared = (path == "CMakeLists.txt" or path.startswith("common/") or
+                        path.startswith(".github/actions/setup-cmake/") or
+                        path == ".github/workflows/ci_opt_in.yml")
+              if scope == "r3000a":
+                  return shared or path == "r3000a" or path.startswith("r3000a/") or path == ".github/workflows/ci_r3000a.yml"
+              if scope == "integration":
+                  return (shared or path in {"r5900", "r3000a", ".github/workflows/integration.yml",
+                          "tools_r5900/audit_title_coupling.py"} or
+                          path.startswith(("r5900/", "r3000a/")))
+              raise ValueError("Unknown incremental scope: " + scope)
+
+          assert matches_scope("r3000a", "r3000a")
+          assert not matches_scope("r3000a", "r5900")
+          assert matches_scope("integration", "r5900")
+          assert matches_scope("integration", "common/CMakeLists.txt")
+          assert not matches_scope("integration", "ps2_backend/src/native_vu1.cpp")
+
+          def scoped_update(scope, event, event_name):
+              # Exact before/after tree comparison for this update, not the
+              # entire long-lived PR. On uncertainty, run rather than skip.
+              if event_name not in ("push", "pull_request"):
+                  return True
+              before = event.get("before")
+              if (not before or not re.fullmatch(r"[0-9a-f]{40}", before) or
+                      before == "0" * 40 or event.get("forced")):
+                  return True
+              try:
+                  subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", before],
+                                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  changed = subprocess.check_output(
+                      ["git", "diff", "--no-renames", "--name-only", "-z", before, "HEAD"])
+              except subprocess.CalledProcessError:
+                  return True
+              return any(matches_scope(scope, name.decode("utf-8", errors="surrogateescape"))
+                         for name in changed.split(b"\0") if name)
+
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
           title = event.get("pull_request", {}).get("title", "")
           subject = subprocess.check_output(["git", "log", "-1", "--format=%s"],
@@ -111,9 +188,19 @@ jobs:
           suite = os.environ["SUITE"]
           baseline, enabled = selection(title, subject, suite, os.environ["EVENT_NAME"],
                                         os.environ["INCLUDE_ALL"].lower() == "true")
+          scope = os.environ["SCOPE"]
+          if scope and baseline:
+              enabled = enabled or scoped_update(scope, event, os.environ["EVENT_NAME"])
+          c6 = selection(title, subject, "C6", os.environ["EVENT_NAME"], False)[1]
+          linux, windows = platforms(title, subject, os.environ["EVENT_NAME"], baseline)
+          os_matrix = (["ubuntu-24.04"] if linux else []) + (["windows-latest"] if windows else [])
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print(f"baseline={str(baseline).lower()}", file=output)
               print(f"enabled={str(enabled).lower()}", file=output)
+              print(f"c6={str(c6).lower()}", file=output)
+              print(f"backend_linux={str(linux).lower()}", file=output)
+              print(f"backend_windows={str(windows).lower()}", file=output)
+              print(f"backend_os={json.dumps(os_matrix, separators=(',', ':'))}", file=output)
           reason = "enabled" if enabled else "skipped (opt-in required)" if baseline else "skipped (DOCS)"
           print(f"{suite}: {reason}")
           PY

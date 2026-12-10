@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        os: ${{ fromJSON(needs.opt-in.outputs.backend_os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -61,7 +61,7 @@ jobs:
 
   llvm-linux-build:
     needs: opt-in
-    if: needs.opt-in.outputs.enabled == 'true'
+    if: needs.opt-in.outputs.backend_linux == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -135,7 +135,7 @@ jobs:
 
   llvm-windows-build:
     needs: opt-in
-    if: needs.opt-in.outputs.enabled == 'true'
+    if: needs.opt-in.outputs.backend_windows == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -242,7 +242,7 @@ jobs:
   # fails or is skipped unexpectedly. The opt-in gate still skips both.
   llvm-linux:
     needs: [opt-in, llvm-linux-build, llvm-linux-fixtures]
-    if: always() && needs.opt-in.outputs.enabled == 'true'
+    if: always() && needs.opt-in.outputs.backend_linux == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Require complete LLVM backend validation
@@ -284,7 +284,7 @@ jobs:
   # fails or is skipped unexpectedly. The opt-in gate still skips both.
   llvm-windows:
     needs: [opt-in, llvm-windows-build, llvm-windows-fixtures]
-    if: always() && needs.opt-in.outputs.enabled == 'true'
+    if: always() && needs.opt-in.outputs.backend_windows == 'true'
     runs-on: windows-latest
     steps:
       - name: Require complete LLVM backend validation

@@ -156,10 +156,13 @@ checkpoints in the active PR or continuation prompt, not in this file.
 - Keep tests focused on the current change and acceptance requirements.
   Fix regressions and stop expanding validation when those requirements
   have been satisfied.
-- For the native PS2 backend, use the opt-in [BACKEND] suite defined in
-  .github/workflows/native-ps2-backend.yml. Validate the Windows/Linux
-  standalone and LLVM SDK integration jobs as applicable; do not treat
-  skipped jobs or suite selection alone as proof of validation.
+- Use [BACKEND] for incremental Linux native backend and SDK validation,
+  [WINDOWS] for Windows-specific validation, and [ALL] for complete
+  milestone acceptance. Combine tags for both platforms. [C6] and manual
+  backend dispatch retain both platforms. Use [R3000A] and [INTEGRATION]
+  to explicitly request the corresponding builds. Do not treat skipped
+  jobs or suite selection alone as proof of validation. See
+  docs/ci-selection.md for incremental scope and gate semantics.
 - Distinguish implemented, tested, and retail-qualified functionality.
   Synthetic fixtures may terminate before VBlank: admission and bounded
   report parity do not by themselves establish active-patch gameplay
