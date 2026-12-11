@@ -621,3 +621,25 @@ data byte without changing comparison predicates. Retry only strict/V5
 and V9r1 with NATIVEPOLICYRETRY; full gates still qualify all policies.
 No native arithmetic changes, weakened checks, or new retail acceptance.
 Defer static receipt and liveness work until these failures are resolved.
+
+
+### A6.20.3c.2 — V9 bounded EFU replay and real VU1 identity test
+
+At f46a1e05, strict/V5 matched generation and session controls and both
+foreign translator/runner refusal directions passed. The remaining VU1
+cross-policy test stopped on a double-escaped raw regular expression;
+use the same literal ABI matcher as the standalone test. V9 generation
+again passed 192/192 dispatches. The shared-table EFU replay reported
+identical register state, 238 steps, 1394 cycles, and PATH1, but memory
+byte 5072 differed (a5/a4). That byte is qword 317 (0x13d), the MFP
+store after WAITP for ESIN(VF2.x=1), an explicitly admitted V9 input.
+The V9 standalone contract is bounded, not exact: simple EFU <=16 and
+polynomial EFU <=32 magnitude encoding steps with sign/zero preserved.
+Apply these existing limits only to the known eligible producer results
+and their next previous-P store in this exact fixture under EE_NATIVE_EFU.
+Require all broadcast lanes equal, normal finite differing values,
+identical final architectural state/timing, all other memory and PATH1.
+Strict and other policy comparisons remain exact; capture-only exact
+comparison is unchanged. No production arithmetic or ABI change.
+This is a test-contract correction, not a claim of a new numerical fix;
+actual shared/static/worker replay and cross-policy CI remain pending.

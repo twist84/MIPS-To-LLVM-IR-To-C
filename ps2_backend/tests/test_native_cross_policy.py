@@ -110,7 +110,7 @@ def generation_pair(cli, compiler, root, current, other, name):
 def vu1_pair(compiler, root, builds):
     capture = root / "capture"
     run([builds["strict"]["fixture"], "capture", capture])
-    pattern = re.compile(r"(?m)^@vu1_metadata = private constant \\[5 x i32\\] \\[i32 (\\d+),")
+    pattern = re.compile(r"(?m)^@vu1_metadata = private constant \[5 x i32\] \[i32 (\d+),")
     modules = {}
     for binary in sorted(capture.glob("*.bin")):
         pc = int(binary.name.split("-")[0], 16)

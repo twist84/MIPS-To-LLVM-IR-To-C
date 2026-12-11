@@ -255,6 +255,115 @@ bool same(const s_outcome& a, const s_outcome& b)
     return matches;
 }
 
+// V9's native EFU arithmetic is deliberately bounded, not bit-identical
+// to the callback. Only the MFP stores in efu_program() may differ, and
+// only when their specific producer/input meets the V9 admission guard.
+// Preserve exact timing, all architectural registers, refused cases,
+// memory outside those qwords, PATH1, and equality between broadcast lanes.
+#if defined(EE_NATIVE_EFU)
+uint32_t efu_data_word(const ee::t_vu1_code& data, size_t offset)
+{
+    uint32_t word = 0u;
+    for (size_t byte = 0u; byte < 4u; ++byte)
+    {
+        word |= static_cast<uint32_t>(data[offset + byte]) << (byte * 8u);
+    }
+    return word;
+}
+
+bool efu_result_within_bound(uint32_t actual, uint32_t expected, uint32_t bound)
+{
+    const uint32_t a = actual & 0x7fffffffu;
+    const uint32_t b = expected & 0x7fffffffu;
+    const uint32_t delta = a > b ? a - b : b - a;
+    return actual == expected || (bound != 0u &&
+        ((actual ^ expected) & 0x80000000u) == 0u &&
+        a >= 0x00800000u && b >= 0x00800000u &&
+        a < 0x7f800000u && b < 0x7f800000u && delta <= bound);
+}
+
+uint32_t efu_fixture_bound(uint32_t op, uint32_t source)
+{
+    // The fixture's VF2.x=1, VF3.x=2, VF4.x=0; VF2/VF3 have
+    // exceptional vector lanes. Vector operations thus either fall back
+    // or have an all-zero exact result. EATAN(2) reduces to 1/3.
+    uint32_t bound = 0u;
+    if (op >= 0x78u && op <= 0x7au && (source == 2u || source == 3u))
+    {
+        bound = 16u; // compare_native_efu.py
+    }
+    else if (((op == 0x7cu || op == 0x7eu) && source == 2u) ||
+        (op == 0x7du && source == 3u))
+    {
+        bound = 32u; // compare_efu_poly.py
+    }
+    return bound;
+}
+
+bool compare_efu_result_slot(ee::t_vu1_code& actual,
+    const ee::t_vu1_code& expected, size_t slot, uint32_t bound)
+{
+    const size_t offset = slot * 16u;
+    const auto a = efu_data_word(actual, offset);
+    const auto b = efu_data_word(expected, offset);
+    bool matches = efu_result_within_bound(a, b, bound);
+    for (size_t lane = 1u; lane < 4u; ++lane)
+    {
+        matches = matches && efu_data_word(actual, offset + lane * 4u) == a &&
+            efu_data_word(expected, offset + lane * 4u) == b;
+    }
+    if (matches)
+    {
+        if (a != b)
+        {
+            std::fprintf(stdout, "VU1 bounded EFU store qword=%zu native=%08x callback=%08x limit=%u\n",
+                slot, static_cast<unsigned>(a), static_cast<unsigned>(b),
+                static_cast<unsigned>(bound));
+        }
+        std::copy_n(expected.begin() + offset, 16u, actual.begin() + offset);
+    }
+    else
+    {
+        std::fprintf(stderr, "VU1 EFU store mismatch qword=%zu native=%08x callback=%08x limit=%u\n",
+            slot, static_cast<unsigned>(a), static_cast<unsigned>(b),
+            static_cast<unsigned>(bound));
+    }
+    return matches;
+}
+#endif
+
+bool same_efu(const s_outcome& actual, const s_outcome& expected)
+{
+#if defined(EE_NATIVE_EFU)
+    // Follow the exact producer order of efu_program(): MFP before WAITP
+    // reads the previous P, MFP after WAITP reads this producer's result.
+    // The final E drain is not a stored-result exception.
+    auto normalized = actual;
+    constexpr uint32_t ops[] = {
+        0x70u, 0x71u, 0x72u, 0x73u, 0x74u, 0x75u, 0x76u,
+        0x78u, 0x79u, 0x7au, 0x7cu, 0x7du, 0x7eu
+    };
+    size_t slot = 0x100u;
+    uint32_t previous = 0u;
+    bool matches = true;
+    for (uint32_t op : ops)
+    {
+        for (uint32_t source : {2u, 3u, 4u})
+        {
+            const auto bound = efu_fixture_bound(op, source);
+            matches = compare_efu_result_slot(normalized.m_data, expected.m_data,
+                slot++, previous) && matches;
+            matches = compare_efu_result_slot(normalized.m_data, expected.m_data,
+                slot++, bound) && matches;
+            previous = bound;
+        }
+    }
+    return same(normalized, expected) && matches;
+#else
+    return same(actual, expected);
+#endif
+}
+
 ee::t_vu1_code mac_kick_program()
 {
     ee::t_vu1_code code{};
@@ -948,7 +1057,7 @@ int main(int argc, char** argv)
         return 1;
     }
     const auto efu = efu_program();
-    if (!same(run(efu, &backend), run(efu, nullptr)) || backend.native_runs() != 6u)
+    if (!same_efu(run(efu, &backend), run(efu, nullptr)) || backend.native_runs() != 6u)
     {
         std::fprintf(stderr, "VU1 replay failed: EFU replay\n");
         return 1;
@@ -970,7 +1079,7 @@ int main(int argc, char** argv)
               run(code, nullptr, false, nullptr, true)) ||
         !same(run(branching, nullptr, true, &worker),
               run(branching, nullptr, true, nullptr, true)) ||
-        !same(run(efu, nullptr, false, &worker),
+        !same_efu(run(efu, nullptr, false, &worker),
               run(efu, nullptr, false, nullptr, true)))
     {
         std::fprintf(stderr, "VU1 replay failed: worker differential\n");
