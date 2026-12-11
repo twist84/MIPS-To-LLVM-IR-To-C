@@ -253,6 +253,22 @@ def build_package_set(args, clang, recomp, captures, out, suffix):
     return 0
 
 
+ARITHMETIC_POLICIES = {
+    20: "strict-booth-v1",
+    0x80000018: "full-significand-native-root-conversion-add-mac-v5",
+    0x80000019: "native-direct-mul-v6",
+    0x8000001A: "native-mixed-add-v7",
+    0x8000001D: "native-estimate-x86-64-v8r1",
+    0x8000001E: "native-efu-x86-64-v9r1",
+}
+
+def module_abi(source):
+    matches = re.findall(r"(?m)^@vu1_metadata = private constant \[5 x i32\] \[i32 ([0-9]+),", source)
+    if len(matches) != 1 or int(matches[0]) not in ARITHMETIC_POLICIES:
+        raise ValueError("unsupported or duplicate VU1 module ABI")
+    return int(matches[0])
+
+
 def build_static(args, clang, recomp, captures, out):
     """Publish only the static inventory, keeping one IR and object per program."""
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -318,6 +334,16 @@ def build_static(args, clang, recomp, captures, out):
         supported = [row for row in lifted if row is not None]
         if not supported:
             raise ValueError("no supported VU1 captures")
+        abis = {module_abi(row[4]) for row in supported}
+        if len(abis) != 1:
+            raise ValueError("mixed VU1 arithmetic policies")
+        abi = abis.pop()
+        policy = ARITHMETIC_POLICIES[abi]
+        if args.match_static_receipt is not None:
+            previous = json.loads(args.match_static_receipt.read_text(encoding="utf-8"))
+            if (previous.get("vu1_aot_abi", 20) != abi or
+                    previous.get("arithmetic_policy", "strict-booth-v1") != policy):
+                raise ValueError("matched VU1 arithmetic policy changed")
         if args.match_static_receipt is not None and len(supported) != len(captures):
             raise ValueError("matched static inventory lost a supported program")
         def emit_one(item):
@@ -355,6 +381,7 @@ def build_static(args, clang, recomp, captures, out):
         (stage / receipt_name).write_text(json.dumps({
             "compiler": subprocess.check_output([clang, "--version"], text=True),
             "compiler_flags": flags, "recompiler_sha256": digest(recomp),
+            "vu1_aot_abi": abi, "arithmetic_policy": policy,
             "scalar_readiness": args.scalar_readiness,
             "register_pilots": args.register_pilots,
             "profile_mul_corrections": args.profile_mul_corrections,

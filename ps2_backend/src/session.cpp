@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <ctime>
 #include <limits>
 #include <iterator>
 #include <stdexcept>
@@ -111,7 +112,8 @@ namespace ps2_backend
 
         // Admit only the canonical generated static inventory format, not
         // arbitrary executable CMake text or unidentified legacy objects.
-        std::string static_vu1_identity(const std::filesystem::path& folder)
+        std::string static_vu1_identity(const std::filesystem::path& folder,
+            std::optional<std::uint32_t> register_pilots, std::string& verified_receipt_hash)
         {
 #ifdef _WIN32
             constexpr std::string_view extension = ".obj";
@@ -125,6 +127,11 @@ namespace ps2_backend
                 receipt.value("table_backend", std::string("llvm")) != "llvm")
             {
                 throw std::runtime_error("P40 requires a static LLVM VU1 inventory");
+            }
+            if (register_pilots && (!receipt.contains("register_pilots") ||
+                json_unsigned(receipt.at("register_pilots")) != *register_pilots))
+            {
+                throw std::runtime_error("static VU1 register pilot mask differs");
             }
             const auto& programs = json_array(receipt.at("programs"));
             if (programs.empty() || programs.size() > 65536u)
@@ -172,6 +179,7 @@ namespace ps2_backend
             {
                 throw std::runtime_error("static VU1 manifest or receipt differs");
             }
+            verified_receipt_hash = receipt_hash;
             const auto identity = "ps2-vu1-static-v1\n" + manifest_digest.sha256 + "\n" + identities;
             c_sha256 hash;
             hash.update(std::span<const std::uint8_t>(
@@ -509,6 +517,32 @@ namespace ps2_backend
         if (request.p40)
         {
             const auto& preset = *request.p40;
+            if (preset.gs_packed_direct && preset.headless)
+            {
+                throw std::runtime_error("P40 GS packed-direct requires WebGPU rendering");
+            }
+            if ((preset.observation_join && preset.sync_vu1) ||
+                (preset.deterministic_batch_limit && (!preset.observation_join ||
+                    (*preset.deterministic_batch_limit != 8u && *preset.deterministic_batch_limit != 16u &&
+                        *preset.deterministic_batch_limit != 32u))) ||
+                ((preset.worker_profile || preset.join_profile) && preset.sync_vu1))
+            {
+                throw std::runtime_error("incompatible P40 VU1 benchmark policy");
+            }
+            if (preset.fixed_rtc_utc)
+            {
+                // Match the runtime RTC era, including its JST offset.
+                constexpr std::uint64_t offset = 9u * 60u * 60u;
+                constexpr std::uint64_t first = 946684800ull;
+                constexpr std::uint64_t last = 4102444799ull - offset;
+                const auto utc = *preset.fixed_rtc_utc;
+                if (utc < first || utc > last || utc + offset >
+                    static_cast<std::uint64_t>(std::numeric_limits<std::time_t>::max()))
+                {
+                    throw std::runtime_error("invalid P40 fixed RTC UTC");
+                }
+                env["PS2_RTC_FIXED_UTC"] = std::to_string(utc);
+            }
             const auto layout = inspect_game_layout(root, plan.elf);
             auto manifest = layout.generated / "vu1" / "static" / "vu1-objects.cmake";
             if (!preset.vu1_static_manifest.empty())
@@ -530,7 +564,9 @@ namespace ps2_backend
                     std::filesystem::is_symlink(std::filesystem::symlink_status(manifest)))))
             {
                 plan.vu1_static_manifest = manifest;
-                env["PS2_VU1_STATIC_IDENTITY"] = static_vu1_identity(manifest.parent_path());
+                plan.vu1_register_pilots = preset.vu1_register_pilots;
+                env["PS2_VU1_STATIC_IDENTITY"] = static_vu1_identity(manifest.parent_path(),
+                    plan.vu1_register_pilots, plan.vu1_static_receipt_sha256);
                 env["PS2_VU1_AOT"] = "static";
             }
             else
@@ -538,6 +574,18 @@ namespace ps2_backend
                 // A static-linked runner would otherwise auto-select its
                 // embedded table even when the caller selected capture-only.
                 env["PS2_VU1_STATIC_IDENTITY"] = "off";
+            }
+            if (preset.vu1_register_pilots && plan.vu1_static_manifest.empty())
+            {
+                throw std::runtime_error("P40 VU1 register pilots require an authenticated static inventory");
+            }
+            if (preset.require_native_vu1)
+            {
+                if (plan.vu1_static_manifest.empty())
+                {
+                    throw std::runtime_error("P40 native VU1 requirement needs an authenticated static inventory");
+                }
+                env["PS2_VU1_REQUIRE_NATIVE"] = "1";
             }
             const auto capture = layout.generated / "vu1" / "capture";
             require_directory_destination(capture);
@@ -556,8 +604,32 @@ namespace ps2_backend
             // The GS worker and GPU VRAM authority require an initialized
             // WebGPU bridge. A CPU-only headless runner has neither.
             env["PS2_GS_ASYNC"] = preset.headless || preset.sync_gs ? "0" : "1";
-            env["PS2_VU1_JOIN_AT_FIELD"] = "0";
+            env["PS2_VU1_JOIN_AT_FIELD"] = preset.observation_join ? "1" : "0";
+            if (preset.observation_join)
+            {
+                env["PS2_VU1_DETERMINISTIC_JOIN"] = "0";
+                env["PS2_VU1_DETERMINISTIC_OBSERVATION_JOIN"] = "1";
+                env["PS2_VIF1_BATCH_VU1_PROBE"] = "0";
+                env["PS2_VIF1_DETERMINISTIC_BATCH"] = preset.deterministic_batch_limit ? "1" : "0";
+                env["PS2_VIF1_BATCH_VU1_LAUNCHES"] = preset.deterministic_batch_limit ? "1" : "0";
+                if (preset.deterministic_batch_limit)
+                {
+                    env["PS2_VIF1_BATCH_VU1_LIMIT"] = std::to_string(*preset.deterministic_batch_limit);
+                }
+            }
+            if (preset.worker_profile)
+            {
+                env["PS2_VU1_WORKER_PROFILE"] = "1";
+            }
+            if (preset.join_profile)
+            {
+                env["PS2_VIF1_JOIN_PROFILE"] = "1";
+            }
             env["PS2_GS_GPU_VRAM"] = preset.headless ? "0" : "1";
+            if (preset.gs_packed_direct)
+            {
+                env["PS2_GS_PACKED_DIRECT"] = "1";
+            }
             env["PS2_GIF_IMAGE_DIGEST"] = "0";
             const auto iop = layout.generated / "iop" / "aot" / "modules";
             if (!enabled("runtime_iop_aot_enabled") && contains_iop_library(iop))
@@ -870,6 +942,9 @@ namespace ps2_backend
             {"arguments", plan.arguments}, {"environment", plan.environment},
             {"iop_build_out", utf8_path(plan.iop_build_out)},
             {"vu1_static_manifest", utf8_path(plan.vu1_static_manifest)},
+            {"vu1_static_receipt_sha256", plan.vu1_static_receipt_sha256},
+            {"vu1_register_pilots", plan.vu1_register_pilots ?
+                t_json(*plan.vu1_register_pilots) : t_json(nullptr)},
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
             {"timeout_ms", plan.timeout_ms}, {"quick_probe", plan.quick_probe},
             {"probe_miss_limit", plan.probe_miss_limit}, {"probe_passes", plan.probe_passes},

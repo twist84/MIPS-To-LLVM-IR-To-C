@@ -73,7 +73,7 @@ def prepare_selection(root, elf, patches, catalogue, executable, runner):
     # Check timing/width/range constraints before any expensive compilation.
     runtime.plan_bytes(report)
     inputs = {"projection": report, "recompiler": ir.digest(recomp),
-              "sources": run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR),
+              "sources": run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp),
               "coverage_metadata": ir.digest(coverage), "coverage_receipt": ir.digest(receipt),
               "policy": {"cold": ["--jump-table-pilot"], "append": "default-batch-128-production-order"},
               "tooling": refresh.tooling_identity(True), "native": True, "sample": None,

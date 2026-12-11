@@ -31,7 +31,7 @@ def verify_real_probe_location():
         elf.write_bytes(b"synthetic ELF marker")
         recomp.write_bytes(b"synthetic compiler marker")
         host = run_game.translation_inputs(elf, recomp, SOURCE_ROOT)
-        guest = run_game.ir_generation_inputs(elf, SOURCE_ROOT)
+        guest = run_game.ir_generation_inputs(elf, SOURCE_ROOT, recomp)
         key = "src/runtime/" + probe_name
         assert key in host, "host relink must fingerprint the native diagnostic"
         assert key not in guest, "host-only diagnostic must not fingerprint guest IR"
@@ -78,7 +78,7 @@ def verify_preservation_when_host_only_inputs_change():
             path.write_bytes(content)
 
         initial_host = run_game.translation_inputs(elf, recomp, source_root)
-        initial_guest = run_game.ir_generation_inputs(elf, source_root)
+        initial_guest = run_game.ir_generation_inputs(elf, source_root, recomp)
         guest_header = source_root / "include/ee/guest_lifter_input.h"
         legacy_guest = {
             name: (run_game.sha256_path(elf) if name == "ELF"
@@ -86,17 +86,17 @@ def verify_preservation_when_host_only_inputs_change():
             for name in initial_guest
         }
         guest_header.write_bytes(b"guest header\n")
-        assert run_game.ir_generation_inputs(elf, source_root) == initial_guest
+        assert run_game.ir_generation_inputs(elf, source_root, recomp) == initial_guest
         assert run_game.translation_inputs(elf, recomp, source_root) == initial_host
         assert run_game.shared_ir.matching_sources(
-            legacy_guest, run_game.ir_generation_inputs(elf, source_root))
+            legacy_guest, run_game.ir_generation_inputs(elf, source_root, recomp))
         from unittest.mock import patch
         import os
         with patch.dict(os.environ, {"PS2_NATIVE_ALU_CERTIFICATES": "0"}):
             disabled = run_game.translation_inputs(elf, recomp, source_root)
         with patch.dict(os.environ, {"PS2_NATIVE_ALU_CERTIFICATES": "1"}):
             enabled = run_game.translation_inputs(elf, recomp, source_root)
-            assert run_game.ir_generation_inputs(elf, source_root) == initial_guest
+            assert run_game.ir_generation_inputs(elf, source_root, recomp) == initial_guest
         assert {key for key in enabled if enabled[key] != disabled[key]} == {
             "native_alu_certificate_mode"
         }
@@ -151,7 +151,7 @@ def verify_preservation_when_host_only_inputs_change():
         extra = source_root / "src/runtime/ee_sdbz_other_diagnostic.h"
         extra.write_bytes(b"additional host-only probe")
         next_host = run_game.translation_inputs(elf, recomp, source_root)
-        next_guest = run_game.ir_generation_inputs(elf, source_root)
+        next_guest = run_game.ir_generation_inputs(elf, source_root, recomp)
         assert next_host != initial_host
         assert next_guest == initial_guest
 
@@ -178,7 +178,7 @@ def verify_preservation_when_host_only_inputs_change():
         # must invalidate guest IR, unlike an unrelated host-only probe.
         shared_fmac = source_root / "src/runtime/ee_vu_fmac4_ir.h"
         shared_fmac.write_bytes(b"changed shared FMAC lowering")
-        changed_fmac = run_game.ir_generation_inputs(elf, source_root)
+        changed_fmac = run_game.ir_generation_inputs(elf, source_root, recomp)
         assert changed_fmac != initial_guest
         try:
             run_game.validate_preserved_translation(
@@ -193,14 +193,14 @@ def verify_preservation_when_host_only_inputs_change():
 
         architecture = source_root / "src/architecture/ee_scalar_constant.h"
         architecture.write_bytes(b"changed scalar evaluator")
-        assert run_game.ir_generation_inputs(elf, source_root) != initial_guest
+        assert run_game.ir_generation_inputs(elf, source_root, recomp) != initial_guest
         architecture.write_bytes(paths["src/architecture/ee_scalar_constant.h"])
 
         # A genuinely changed guest lowering header must still fail closed.
         (source_root / "include/ee/guest_lifter_input.h").write_bytes(
             b"changed guest IR source"
         )
-        changed_guest = run_game.ir_generation_inputs(elf, source_root)
+        changed_guest = run_game.ir_generation_inputs(elf, source_root, recomp)
         assert changed_guest != initial_guest
         try:
             run_game.validate_preserved_translation(

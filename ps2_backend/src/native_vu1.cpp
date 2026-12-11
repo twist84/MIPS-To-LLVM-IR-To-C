@@ -1,4 +1,5 @@
 #include "backend_digest_detail.h"
+#include "arithmetic_identity.h"
 #include "backend_filesystem_detail.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
@@ -11,8 +12,10 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <regex>
 #include <stdexcept>
+#include <utility>
 
 namespace ps2_backend
 {
@@ -68,6 +71,17 @@ namespace ps2_backend
             {
                 text.replace(pos, old.size(), replacement);
             }
+        }
+
+        std::uint32_t module_abi(const std::string& source)
+        {
+            static const std::regex marker(R"((^|\n)@vu1_metadata = private constant \[5 x i32\] \[i32 ([0-9]+),)");
+            const std::sregex_iterator first(source.begin(), source.end(), marker), end;
+            require(first != end, "missing VU1 module ABI");
+            const auto value = std::stoull((*first)[2].str());
+            require(std::next(first) == end && !backend_detail::arithmetic_policy(value).empty(),
+                "unsupported or duplicate VU1 module ABI");
+            return static_cast<std::uint32_t>(value);
         }
 
         std::string package(std::string source, std::size_t index)
@@ -130,8 +144,10 @@ namespace ps2_backend
 
     t_json build_native_vu1_static(const std::filesystem::path& capture,
         const std::filesystem::path& recompiler, const std::filesystem::path& compiler,
-        const std::filesystem::path& output)
+        const std::filesystem::path& output, std::uint32_t register_pilots)
     {
+        require(register_pilots == 0u || register_pilots == 256u,
+            "unsupported native VU1 register pilots");
         const auto input = std::filesystem::absolute(capture).lexically_normal();
         const auto lifter = std::filesystem::canonical(recompiler);
         const auto driver = std::filesystem::absolute(compiler).lexically_normal();
@@ -189,6 +205,7 @@ namespace ps2_backend
                 "VU1 object compilation failed");
         };
         t_json programs = t_json::array(), interpreter_only = t_json::array();
+        std::uint32_t vu1_abi = 0u;
         std::string manifest = "set(EE_VU1_AOT_OBJECTS\n    \"${CMAKE_CURRENT_LIST_DIR}/table" +
             std::string(extension) + "\"\n";
         for (const auto& item : inputs)
@@ -197,8 +214,12 @@ namespace ps2_backend
             std::filesystem::copy_file(input / item.name, binary);
             require(digest_regular_file(binary).sha256 == item.sha256, "VU1 staged capture differs");
             const auto raw = stage / (item.name + ".ll");
-            const auto result = run_tool(lifter, stage, stage / (item.name + ".log"),
-                {utf8(binary), std::to_string(item.pc), utf8(raw)});
+            std::vector<std::string> arguments{utf8(binary), std::to_string(item.pc), utf8(raw)};
+            if (register_pilots != 0u)
+            {
+                arguments.emplace_back("--register-pilots=" + std::to_string(register_pilots));
+            }
+            const auto result = run_tool(lifter, stage, stage / (item.name + ".log"), arguments);
             require(!result.timed_out && digest_regular_file(binary).sha256 == item.sha256,
                 "VU1 lifter failed or changed capture");
             if (result.exit_code == 3)
@@ -213,7 +234,11 @@ namespace ps2_backend
             const auto ir = ir_dir / (name + ".ll");
             const auto object_name = name + std::string(extension);
             const auto object = publish / object_name;
-            write_bytes(ir, package(read_bytes(raw, 64u * 1024u * 1024u), index));
+            auto source = read_bytes(raw, 64u * 1024u * 1024u);
+            const auto abi = module_abi(source);
+            require(vu1_abi == 0u || vu1_abi == abi, "mixed VU1 arithmetic policies");
+            vu1_abi = abi;
+            write_bytes(ir, package(std::move(source), index));
             compile(ir, object);
             programs.push_back(t_json{{"capture", item.name}, {"capture_sha256", item.sha256},
                 {"entry_pc", item.pc}, {"ir_sha256", digest_regular_file(ir).sha256},
@@ -230,7 +255,9 @@ namespace ps2_backend
         const t_json receipt{{"schema", "ps2-native-vu1-static-v1"}, {"backend", "llvm"},
             {"table_backend", "llvm"}, {"compiler", compiler_version}, {"compiler_flags", flags},
             {"compiler_sha256", compiler_hash}, {"recompiler_sha256", lifter_hash},
-            {"target", "generic"}, {"scalar_readiness", false}, {"register_pilots", 0},
+            {"vu1_aot_abi", vu1_abi},
+            {"arithmetic_policy", std::string(backend_detail::arithmetic_policy(vu1_abi))},
+            {"target", "generic"}, {"scalar_readiness", false}, {"register_pilots", register_pilots},
             {"profile_mul_corrections", false}, {"programs", programs},
             {"interpreter_only", interpreter_only}, {"table_sha256", digest_regular_file(table_object).sha256},
             {"table_ir_sha256", digest_regular_file(table).sha256},

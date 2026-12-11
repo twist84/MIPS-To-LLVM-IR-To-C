@@ -79,6 +79,16 @@ normalize:
         pass
     else:
         raise SystemExit("profile instrumentation accepted IR without vu_mul4")
+    for abi in (20, 0x80000018):
+        metadata = f"@vu1_metadata = private constant [5 x i32] [i32 {abi}, i32 0, i32 2, i32 2, i32 16]\n"
+        assert MODULE.module_abi(metadata) == abi
+        for invalid in ("", metadata + metadata, metadata.replace(str(abi), "21", 1)):
+            try:
+                MODULE.module_abi(invalid)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid module ABI accepted")
     import json
     from tempfile import TemporaryDirectory
     with TemporaryDirectory() as temp:

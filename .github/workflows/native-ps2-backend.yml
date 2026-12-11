@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        os: ${{ fromJSON(needs.opt-in.outputs.backend_os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: cmake -S . -B build-ps2-backend -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_ARCHIVE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:PS2_ARCHIVE_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
       - name: Build
-        run: cmake --build build-ps2-backend --parallel 2
+        run: cmake --build build-ps2-backend --parallel 2 -- -k 0
       - name: Differential tests
         env:
           PS2_REQUIRE_7ZIP_FIXTURE: "1"
@@ -61,7 +61,7 @@ jobs:
 
   llvm-linux-build:
     needs: opt-in
-    if: needs.opt-in.outputs.enabled == 'true'
+    if: needs.opt-in.outputs.backend_linux == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -75,7 +75,9 @@ jobs:
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF \
             -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON \
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
-          cmake --build build-ps2-backend-llvm --parallel 4
+          cmake --build build-ps2-backend-llvm --parallel 4 -- -k 0
+      - name: Qualify indexed EE IR profile records
+        run: ctest --test-dir build-ps2-backend-llvm -R "^ps2_backend_ee_ir_(indexed_profile|aot_layout)$" --output-on-failure --no-tests=error
       - name: Link and execute native object fixtures
         run: python3 tools_r5900/ci/run_native_object_fixtures.py build-ps2-backend-llvm
       - name: Retain native object fixture evidence
@@ -133,8 +135,10 @@ jobs:
 
   llvm-windows-build:
     needs: opt-in
-    if: needs.opt-in.outputs.enabled == 'true'
+    if: needs.opt-in.outputs.backend_windows == 'true'
     runs-on: windows-latest
+    outputs:
+      runner: ${{ steps.runner-record.outputs.runner }}
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Checkout runtime source for ABI fixture
@@ -142,18 +146,9 @@ jobs:
       - uses: ./.github/actions/setup-msvc
       - uses: ./.github/actions/setup-cmake
       - uses: ./.github/actions/setup-backend-llvm
-      - name: Configure and build native LLVM emitter
-        shell: pwsh
-        run: |
-          cmake -S . -B build-ps2-backend-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            "-DCMAKE_C_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang.exe" `
-            "-DCMAKE_CXX_COMPILER=$env:FOUNDATION_LLVM_SDK/bin/clang++.exe" `
-            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF `
-            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON `
-            "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-ps2-backend-llvm --parallel 4
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: ./.github/actions/build-backend-llvm-windows
+      - name: Qualify indexed EE IR profile records
+        run: ctest --test-dir build-ps2-backend-llvm -R "^ps2_backend_ee_ir_(indexed_profile|aot_layout)$" --output-on-failure --no-tests=error
       - name: Link and execute native object fixtures
         run: python tools_r5900/ci/run_native_object_fixtures.py build-ps2-backend-llvm
       - name: Retain native object fixture evidence
@@ -196,8 +191,13 @@ jobs:
             build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture.exe
             build-ps2-backend-recomp/fixture-cache.json
           key: ${{ steps.recomp-cache.outputs.cache-primary-key }}
+      - name: Test fixture bundle routing and identity refusal
+        run: python tools_r5900/ci/test_backend_fixture_bundle.py
       - name: Pack exact-revision native fixture inputs
         run: python tools_r5900/ci/backend_fixture_bundle.py pack "$env:RUNNER_TEMP/backend-inputs.tar.gz"
+      - name: Record producer runner identity
+        id: runner-record
+        run: python tools_r5900/ci/backend_fixture_bundle.py record-runner
       - name: Compile and execute native static VU1 inventory
         run: python ps2_backend/tests/test_native_vu1.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli.exe build-ps2-backend-recomp/r5900/vu1_recomp.exe build-ps2-backend-recomp/r5900/ee_vu1_aot_fixture.exe "$env:FOUNDATION_LLVM_SDK/bin/clang++.exe"
       - uses: actions/upload-artifact@v7.0.2
@@ -238,7 +238,7 @@ jobs:
   # fails or is skipped unexpectedly. The opt-in gate still skips both.
   llvm-linux:
     needs: [opt-in, llvm-linux-build, llvm-linux-fixtures]
-    if: always() && needs.opt-in.outputs.enabled == 'true'
+    if: always() && needs.opt-in.outputs.backend_linux == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Require complete LLVM backend validation
@@ -264,12 +264,26 @@ jobs:
       - uses: ./.github/actions/setup-msvc
       - uses: ./.github/actions/setup-cmake
       - uses: ./.github/actions/setup-backend-llvm
+      - name: Select exact bundle or fresh local build
+        id: fixture-route
+        env:
+          BACKEND_PRODUCER_RUNNER: ${{ needs.llvm-windows-build.outputs.runner }}
+        run: python tools_r5900/ci/backend_fixture_bundle.py select-windows
       - uses: actions/download-artifact@v8.0.2
+        if: steps.fixture-route.outputs.reuse == 'true'
         with:
           name: backend-inputs-windows
           path: ${{ runner.temp }}
       - name: Restore and verify exact-revision native fixture inputs
+        if: steps.fixture-route.outputs.reuse == 'true'
         run: python tools_r5900/ci/backend_fixture_bundle.py unpack "$env:RUNNER_TEMP/backend-inputs.tar.gz"
+      - uses: ./.github/actions/build-backend-llvm-windows
+        if: steps.fixture-route.outputs.reuse == 'false'
+      - name: Build fresh headless R5900 fixtures on different image
+        if: steps.fixture-route.outputs.reuse == 'false'
+        run: python tools_r5900/ci/backend_fixture_cache.py build
+      - name: Verify fixture executables on consumer runner
+        run: python tools_r5900/ci/backend_fixture_cache.py verify
       - name: Validate source-bound EE dispatch shard
         env:
           BACKEND_FIXTURE_SHARD: ${{ matrix.shard }}
@@ -280,7 +294,7 @@ jobs:
   # fails or is skipped unexpectedly. The opt-in gate still skips both.
   llvm-windows:
     needs: [opt-in, llvm-windows-build, llvm-windows-fixtures]
-    if: always() && needs.opt-in.outputs.enabled == 'true'
+    if: always() && needs.opt-in.outputs.backend_windows == 'true'
     runs-on: windows-latest
     steps:
       - name: Require complete LLVM backend validation
@@ -291,3 +305,92 @@ jobs:
         run: |
           echo "Build: $BUILD_RESULT; fixture matrix: $FIXTURE_RESULT"
           test "$BUILD_RESULT" = success && test "$FIXTURE_RESULT" = success
+
+  native-policy-v5:
+    needs: opt-in
+    if: needs.opt-in.outputs.native_policy == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Checkout runtime source for ABI fixture
+        run: git submodule update --init r5900
+      - uses: ./.github/actions/setup-cmake
+      - uses: ./.github/actions/setup-backend-llvm
+      - name: Configure and build native LLVM emitter
+        run: |
+          cmake -S . -B build-ps2-backend-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF \
+            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON \
+            -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
+          cmake --build build-ps2-backend-llvm --parallel 4 -- -k 0
+      - name: Build explicitly selected V5 parent runtime consumers
+        run: |
+          cmake -S . -B build-ps2-backend-policy-v5 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DBUILD_TESTING=ON \
+            -DMIPS_BUILD_PS2_BACKEND=OFF -DMIPS_BUILD_PS2_BACKEND_LLVM=OFF \
+            -DMIPS_BUILD_EE_ORC=OFF -DMIPS_BUILD_LLVM_TO_C=OFF \
+            -DMIPS_BUILD_RAYLIB_LAUNCHER=OFF -DEE_ENABLE_WEBGPU=OFF \
+            -DEE_ENABLE_RAYLIB_WINDOW=OFF -DEE_ARITHMETIC_POLICY=v5
+          cmake --build build-ps2-backend-policy-v5 --parallel 4 --target ee_recomp ee_game_runner vu1_recomp ee_vu1_aot_fixture -- -k 0
+      - name: Build explicitly selected strict parent runtime consumers
+        run: |
+          cmake -S . -B build-ps2-backend-policy-strict -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DBUILD_TESTING=ON \
+            -DMIPS_BUILD_PS2_BACKEND=OFF -DMIPS_BUILD_PS2_BACKEND_LLVM=OFF \
+            -DMIPS_BUILD_EE_ORC=OFF -DMIPS_BUILD_LLVM_TO_C=OFF \
+            -DMIPS_BUILD_RAYLIB_LAUNCHER=OFF -DEE_ENABLE_WEBGPU=OFF \
+            -DEE_ENABLE_RAYLIB_WINDOW=OFF -DEE_ARITHMETIC_POLICY=strict
+          cmake --build build-ps2-backend-policy-strict --parallel 4 --target ee_recomp ee_game_runner vu1_recomp ee_vu1_aot_fixture -- -k 0
+      - name: Qualify real strict and V5 cross-policy admission
+        run: |
+          python3 ps2_backend/tests/test_native_cross_policy.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$(command -v clang++-22)" build-ps2-backend-policy-strict/r5900 build-ps2-backend-policy-v5/r5900
+      - name: Qualify V5 parent policy and native consumers
+        env:
+          BACKEND_EXPECTED_ARITHMETIC_POLICY: full-significand-native-root-conversion-add-mac-v5
+          BACKEND_QUALIFY_VU1_LIVENESS: '1'
+        run: |
+          root=build-ps2-backend-policy-v5/r5900
+          compiler="$(command -v clang++-22)"
+          python3 ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$root/ee_recomp" "$compiler" "$root/ee_game_runner" build-ps2-backend-llvm/ee_orc/libee_orc_native.so --fixture generation
+          python3 ps2_backend/tests/test_native_vu1.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$root/vu1_recomp" "$root/ee_vu1_aot_fixture" "$compiler"
+
+  native-policy-additional:
+    needs: opt-in
+    if: needs.opt-in.outputs.native_policy_all == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.opt-in.outputs.native_policy_matrix) }}
+    env:
+      BACKEND_POLICY: ${{ matrix.policy }}
+      BACKEND_EXPECTED_ARITHMETIC_POLICY: ${{ matrix.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Checkout runtime source for ABI fixture
+        run: git submodule update --init r5900
+      - uses: ./.github/actions/setup-cmake
+      - uses: ./.github/actions/setup-backend-llvm
+      - name: Configure and build native LLVM emitter
+        run: |
+          cmake -S . -B build-ps2-backend-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF \
+            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON \
+            -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
+          cmake --build build-ps2-backend-llvm --parallel 4 -- -k 0
+      - name: Build explicitly selected parent runtime consumers
+        run: |
+          build="build-ps2-backend-policy-$BACKEND_POLICY"
+          cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DBUILD_TESTING=ON \
+            -DMIPS_BUILD_PS2_BACKEND=OFF -DMIPS_BUILD_PS2_BACKEND_LLVM=OFF \
+            -DMIPS_BUILD_EE_ORC=OFF -DMIPS_BUILD_LLVM_TO_C=OFF \
+            -DMIPS_BUILD_RAYLIB_LAUNCHER=OFF -DEE_ENABLE_WEBGPU=OFF \
+            -DEE_ENABLE_RAYLIB_WINDOW=OFF "-DEE_ARITHMETIC_POLICY=$BACKEND_POLICY"
+          cmake --build "$build" --parallel 4 --target ee_recomp ee_game_runner vu1_recomp ee_vu1_aot_fixture -- -k 0
+      - name: Qualify exact parent arithmetic policy and native consumers
+        run: |
+          root="build-ps2-backend-policy-$BACKEND_POLICY/r5900"
+          compiler="$(command -v clang++-22)"
+          python3 ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$root/ee_recomp" "$compiler" "$root/ee_game_runner" build-ps2-backend-llvm/ee_orc/libee_orc_native.so --fixture generation
+          python3 ps2_backend/tests/test_native_vu1.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$root/vu1_recomp" "$root/ee_vu1_aot_fixture" "$compiler"

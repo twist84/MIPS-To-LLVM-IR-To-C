@@ -74,7 +74,7 @@ def build():
                    cwd=ROOT, check=True)
     subprocess.run(["cmake", "--build", str(BUILD), "--parallel",
                     str(min(4, os.cpu_count() or 2)), "--target", "ee_recomp", "ee_game_runner", "iop_recomp",
-                    "vu1_recomp", "ee_vu1_aot_fixture"],
+                    "vu1_recomp", "ee_vu1_aot_fixture", "--", "-k", "0"],
                    cwd=ROOT, check=True)
 
 

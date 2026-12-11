@@ -38,6 +38,15 @@ EE_ORC_API uintptr_t ee_orc_compile(
     const char* ir, size_t ir_size, char* error, size_t error_size);
 EE_ORC_API int ee_orc_cache_counts(const s_ee_orc_session* session,
     size_t* hits, size_t* misses, size_t* writes);
+#ifdef EE_ORC_EXPERIMENTAL_IR_PGO
+// Development build only. Stop executing all guest entries before export.
+// Training never reads or writes the disk object cache.
+EE_ORC_API s_ee_orc_session* ee_orc_create_training(
+    unsigned opt, const s_ee_orc_import* imports, size_t count,
+    char* error, size_t error_size);
+EE_ORC_API int ee_orc_write_training_profile(s_ee_orc_session* session,
+    const char* path, char* error, size_t error_size);
+#endif
 EE_ORC_API void ee_orc_destroy(s_ee_orc_session* session);
 
 #ifdef __cplusplus

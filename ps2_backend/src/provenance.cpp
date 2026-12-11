@@ -1,4 +1,5 @@
 #include "backend_digest_detail.h"
+#include "arithmetic_identity.h"
 #include "backend_path_detail.h"
 #include "backend_detail.h"
 #include "ps2_backend/provenance.h"
@@ -183,6 +184,15 @@ namespace ps2_backend
         fingerprint(result.host, "ELF", elf, true);
         result.guest.current.emplace("ELF", result.host.current.at("ELF"));
         fingerprint(result.host, "ee_recomp", recompiler, true);
+        // A policy-enabled source tree can produce different guest IR
+        // from the same checked-out sources. Until the executable policy
+        // handshake is integrated, bind the exact translator binary.
+        // Preserve legacy strict-only source identities before that pin.
+        if (std::filesystem::exists(source / "include/ee/ee_fmac_policy.h"))
+        {
+            result.guest.current["arithmetic_translator_sha256"] =
+                result.host.current.at("ee_recomp");
+        }
         for (const char* name : {"run_game.py", "verify_ir.py", "shared_ee_ir.py",
                                 "link_native_objects.py", "native_alu_certificate.py"})
         {
@@ -319,11 +329,19 @@ namespace ps2_backend
             digest_regular_file(provenance).sha256 == provenance_hash &&
             digest_regular_file(executable).sha256 == identity.sha256,
             "shared source changed during verification");
-        return t_json{{"elf_key", identity.key}, {"elf_identity", parse_json(identity_json(identity))},
+        t_json receipt{{"elf_key", identity.key}, {"elf_identity", parse_json(identity_json(identity))},
             {"metadata_sha256", meta_hash}, {"provenance_sha256", provenance_hash},
             {"map_sha256", map_hash}, {"ir_hashes", hashes},
             {"guest_sources", sources.guest.current}, {"host_sources", sources.host.current},
             {"entry_point", entry}};
+        if (sources.guest.current.contains("arithmetic_translator_sha256"))
+        {
+            const auto& policy = json_text(meta.at("arithmetic_policy"));
+            require(backend_detail::arithmetic_vu1_abi(policy) != 0u,
+                "unsupported EE arithmetic policy");
+            receipt["arithmetic_policy"] = policy;
+        }
+        return receipt;
     }
 
     t_json certify_initial_shared_source(const std::filesystem::path& elf,

@@ -21,9 +21,9 @@ namespace
             {
                 return probe_ntfs_inventory(argc, argv);
             }
-            if (command == "build-vu1-static" && argc == 6)
+            if (command == "build-vu1-static" && (argc == 6 || argc == 7))
             {
-                return build_vu1_static(argv);
+                return build_vu1_static(argc, argv);
             }
             if (command == "build-iop-aot" && argc == 6)
             {
@@ -126,7 +126,7 @@ namespace
             std::cerr << "Usage: ps2_backend_llvm_cli native-target\n"
                 "       ps2_backend_llvm_cli probe-ntfs FILE\n"
                 "       ps2_backend_llvm_cli probe-ntfs-inventory DIRECTORY [MIN_CHECKPOINT_BYTES]\n"
-                "       ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY\n"
+                "       ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY [--register-pilots=256]\n"
                 "       ps2_backend_llvm_cli build-iop-aot CAPTURE IOP_RECOMP COMPILER OUTPUT\n"
                 "       ps2_backend_llvm_cli verify-ir INPUT.ll|DIRECTORY\n"
                 "       ps2_backend_llvm_cli emit-one INPUT.ll FRESH_DIRECTORY PROFILE\n"

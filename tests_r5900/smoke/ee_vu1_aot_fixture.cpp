@@ -1,4 +1,5 @@
 #include "ee_vu1_aot.h"
+#include "ee_vu1_ir.h"
 #include "ee_vu1_worker.h"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 
 #if defined(LLVM_TO_C_VU1_STATIC_TEST)
 extern "C" const ee::s_vu1_aot_table* ee_vu1_aot_static_table_v1();
@@ -200,7 +202,7 @@ bool same(const s_outcome& a, const s_outcome& b)
     const auto& y = b.m_state;
     const auto& i = a.m_issue;
     const auto& j = b.m_issue;
-    return a.m_ok && b.m_ok && x.m_vf == y.m_vf && x.m_vi == y.m_vi &&
+    const bool matches = a.m_ok && b.m_ok && x.m_vf == y.m_vf && x.m_vi == y.m_vi &&
         x.m_acc == y.m_acc && x.m_acc_overflow_mask == y.m_acc_overflow_mask && x.m_i == y.m_i && x.m_q == y.m_q &&
         x.m_p == y.m_p && x.m_r == y.m_r && x.m_mac == y.m_mac &&
         x.m_status == y.m_status && x.m_clip == y.m_clip &&
@@ -209,7 +211,323 @@ bool same(const s_outcome& a, const s_outcome& b)
         i.m_pc == j.m_pc && i.m_lower == j.m_lower && i.m_upper == j.m_upper &&
         i.m_kick_reject == j.m_kick_reject && a.m_data == b.m_data &&
         a.m_path1 == b.m_path1;
+    if (!matches)
+    {
+        std::fprintf(stderr, "VU1 outcome mismatch: accepted=%d/%d steps=%u/%u cycles=%u/%u "
+            "PC=%08x/%08x P=%08x/%08x Q=%08x/%08x MAC=%08x/%08x STATUS=%08x/%08x\n",
+            static_cast<int>(a.m_ok), static_cast<int>(b.m_ok),
+            static_cast<unsigned>(i.m_steps), static_cast<unsigned>(j.m_steps),
+            static_cast<unsigned>(i.m_cycles), static_cast<unsigned>(j.m_cycles),
+            static_cast<unsigned>(i.m_pc), static_cast<unsigned>(j.m_pc),
+            static_cast<unsigned>(x.m_p), static_cast<unsigned>(y.m_p),
+            static_cast<unsigned>(x.m_q), static_cast<unsigned>(y.m_q),
+            static_cast<unsigned>(x.m_mac), static_cast<unsigned>(y.m_mac),
+            static_cast<unsigned>(x.m_status), static_cast<unsigned>(y.m_status));
+        for (size_t reg = 0u; reg < x.m_vf.size(); ++reg)
+        {
+            for (size_t lane = 0u; lane < x.m_vf[reg].size(); ++lane)
+            {
+                if (x.m_vf[reg][lane] != y.m_vf[reg][lane])
+                {
+                    std::fprintf(stderr, "VF%zu[%zu]=%08x/%08x\n", reg, lane,
+                        static_cast<unsigned>(x.m_vf[reg][lane]),
+                        static_cast<unsigned>(y.m_vf[reg][lane]));
+                }
+            }
+        }
+        const auto data = std::mismatch(a.m_data.begin(), a.m_data.end(), b.m_data.begin());
+        if (data.first != a.m_data.end())
+        {
+            const auto offset = static_cast<size_t>(data.first - a.m_data.begin());
+            std::fprintf(stderr, "VU1 data first differing byte=%zu value=%02x/%02x\n",
+                offset, static_cast<unsigned>(*data.first), static_cast<unsigned>(*data.second));
+        }
+        std::fprintf(stderr, "VU1 equality: VI=%d ACC=%d ACC-overflow=%d I=%d R=%d CLIP=%d "
+            "TPC=%d initialized=%d lower=%d upper=%d kick=%d PATH1=%d\n",
+            static_cast<int>(x.m_vi == y.m_vi), static_cast<int>(x.m_acc == y.m_acc),
+            static_cast<int>(x.m_acc_overflow_mask == y.m_acc_overflow_mask),
+            static_cast<int>(x.m_i == y.m_i), static_cast<int>(x.m_r == y.m_r),
+            static_cast<int>(x.m_clip == y.m_clip), static_cast<int>(x.m_tpc == y.m_tpc),
+            static_cast<int>(x.m_initialized == y.m_initialized),
+            static_cast<int>(i.m_lower == j.m_lower), static_cast<int>(i.m_upper == j.m_upper),
+            static_cast<int>(i.m_kick_reject == j.m_kick_reject), static_cast<int>(a.m_path1 == b.m_path1));
+    }
+    return matches;
 }
+
+// V9's native EFU arithmetic is deliberately bounded, not bit-identical
+// to the callback. Only the MFP stores in efu_program() may differ, and
+// only when their specific producer/input meets the V9 admission guard.
+// Preserve exact timing, all architectural registers, refused cases,
+// memory outside those qwords, PATH1, and equality between broadcast lanes.
+#if defined(EE_NATIVE_EFU)
+uint32_t efu_data_word(const ee::t_vu1_code& data, size_t offset)
+{
+    uint32_t word = 0u;
+    for (size_t byte = 0u; byte < 4u; ++byte)
+    {
+        word |= static_cast<uint32_t>(data[offset + byte]) << (byte * 8u);
+    }
+    return word;
+}
+
+bool efu_result_within_bound(uint32_t actual, uint32_t expected, uint32_t bound)
+{
+    const uint32_t a = actual & 0x7fffffffu;
+    const uint32_t b = expected & 0x7fffffffu;
+    const uint32_t delta = a > b ? a - b : b - a;
+    return actual == expected || (bound != 0u &&
+        ((actual ^ expected) & 0x80000000u) == 0u &&
+        a >= 0x00800000u && b >= 0x00800000u &&
+        a < 0x7f800000u && b < 0x7f800000u && delta <= bound);
+}
+
+uint32_t efu_fixture_bound(uint32_t op, uint32_t source)
+{
+    // The fixture's VF2.x=1, VF3.x=2, VF4.x=0; VF2/VF3 have
+    // exceptional vector lanes. Vector operations thus either fall back
+    // or have an all-zero exact result. EATAN(2) reduces to 1/3.
+    uint32_t bound = 0u;
+    if (op >= 0x78u && op <= 0x7au && (source == 2u || source == 3u))
+    {
+        bound = 16u; // compare_native_efu.py
+    }
+    else if (((op == 0x7cu || op == 0x7eu) && source == 2u) ||
+        (op == 0x7du && source == 3u))
+    {
+        bound = 32u; // compare_efu_poly.py
+    }
+    return bound;
+}
+
+bool compare_efu_result_slot(ee::t_vu1_code& actual,
+    const ee::t_vu1_code& expected, size_t slot, uint32_t bound)
+{
+    const size_t offset = slot * 16u;
+    const auto a = efu_data_word(actual, offset);
+    const auto b = efu_data_word(expected, offset);
+    bool matches = efu_result_within_bound(a, b, bound);
+    for (size_t lane = 1u; lane < 4u; ++lane)
+    {
+        matches = matches && efu_data_word(actual, offset + lane * 4u) == a &&
+            efu_data_word(expected, offset + lane * 4u) == b;
+    }
+    if (matches)
+    {
+        if (a != b)
+        {
+            std::fprintf(stdout, "VU1 bounded EFU store qword=%zu native=%08x callback=%08x limit=%u\n",
+                slot, static_cast<unsigned>(a), static_cast<unsigned>(b),
+                static_cast<unsigned>(bound));
+        }
+        std::copy_n(expected.begin() + offset, 16u, actual.begin() + offset);
+    }
+    else
+    {
+        std::fprintf(stderr, "VU1 EFU store mismatch qword=%zu native=%08x callback=%08x limit=%u\n",
+            slot, static_cast<unsigned>(a), static_cast<unsigned>(b),
+            static_cast<unsigned>(bound));
+    }
+    return matches;
+}
+#endif
+
+bool same_efu(const s_outcome& actual, const s_outcome& expected)
+{
+#if defined(EE_NATIVE_EFU)
+    // Follow the exact producer order of efu_program(): MFP before WAITP
+    // reads the previous P, MFP after WAITP reads this producer's result.
+    // The final E drain is not a stored-result exception.
+    auto normalized = actual;
+    constexpr uint32_t ops[] = {
+        0x70u, 0x71u, 0x72u, 0x73u, 0x74u, 0x75u, 0x76u,
+        0x78u, 0x79u, 0x7au, 0x7cu, 0x7du, 0x7eu
+    };
+    size_t slot = 0x100u;
+    uint32_t previous = 0u;
+    bool matches = true;
+    for (uint32_t op : ops)
+    {
+        for (uint32_t source : {2u, 3u, 4u})
+        {
+            const auto bound = efu_fixture_bound(op, source);
+            matches = compare_efu_result_slot(normalized.m_data, expected.m_data,
+                slot++, previous) && matches;
+            matches = compare_efu_result_slot(normalized.m_data, expected.m_data,
+                slot++, bound) && matches;
+            previous = bound;
+        }
+    }
+    return same(normalized, expected) && matches;
+#else
+    return same(actual, expected);
+#endif
+}
+
+ee::t_vu1_code mac_kick_program()
+{
+    ee::t_vu1_code code{};
+    uint32_t pc = k_start;
+    const auto append = [&](uint32_t lo, uint32_t hi = 0x000002ffu)
+    {
+        pair(code, pc, lo, hi);
+        pc = (pc + 8u) & 0x3fffu;
+    };
+    // Stage an EOP tag to qword 4, then two real kicks. Both
+    // callbacks occur before the paired upper result retires.
+    append((1u << 25u) | (15u << 21u) | (6u << 11u) | 4u,
+        upper(0x28u, 7u, 2u, 3u, 15u));
+    for (uint32_t i = 0u; i < 12u; ++i)
+    {
+        append(k_lower_nop, upper(i % 2u == 0u ? 0x2au : 0x28u,
+            7u, 2u, 3u, 15u));
+    }
+    append(0x800006fcu | (1u << 11u), upper(0x28u, 7u, 2u, 3u, 15u));
+    for (uint32_t i = 0u; i < 12u; ++i)
+    {
+        append(k_lower_nop, upper(0x29u, 8u, 2u, 3u, 15u));
+    }
+    append(0x800006fcu | (2u << 11u), upper(0x2cu, 9u, 2u, 3u, 15u));
+    append(k_lower_nop, upper(0x28u, 10u, 2u, 3u, 15u) | 0x40000000u);
+    append(k_lower_nop, upper(0x2au, 11u, 2u, 3u, 15u));
+    return code;
+}
+
+s_outcome mac_kick_input(bool malformed)
+{
+    s_outcome result{};
+    auto& state = result.m_state;
+    state.m_initialized = true;
+    state.m_vf[0][3] = 0x3f800000u;
+    state.m_vf[2] = {0x3f800000u, 0x80000001u, 0x7fffffffu, 0xbf800000u};
+    state.m_vf[3] = {0x40000000u, 0x80000000u, 0x7f7fffffu, 0x3f800000u};
+    state.m_vf[6] = {0x8000u, 0u, 0u, 0u};
+    state.m_vi[1] = 4u;
+    state.m_vi[2] = 8u;
+    state.m_acc = {0x3f800000u, 0xbf800000u, 0u, 0x7fffffffu};
+    state.m_acc_overflow_mask = 1u;
+    state.m_mac = 0x1234u;
+    state.m_status = 0x30u;
+    result.m_data.fill(0xa5u);
+    // A zero-loop EOP tag is valid; the second malformed tag has
+    // excessive payload length and is rejected after the first kick.
+    for (uint32_t i = 0u; i < 16u; ++i)
+    {
+        result.m_data[8u * 16u + i] = malformed ? uint8_t{0xffu} : uint8_t{0u};
+    }
+    if (!malformed)
+    {
+        result.m_data[8u * 16u + 1u] = 0x80u;
+    }
+    result.m_path1.resize(16u, 0x5au);
+    result.m_path1.reserve(48u);
+    return result;
+}
+
+bool mac_kick_invoke(ee::c_ee_vu1_aot& backend, const ee::t_vu1_code& code,
+    s_outcome& result, std::vector<uint32_t>* kicks = nullptr)
+{
+    result.m_ok = backend.try_run(result.m_state, code, result.m_data,
+        k_start, 123u, 456u, result.m_path1, result.m_issue, 0u, kicks);
+    return result.m_ok;
+}
+
+int mac_kick_qualify(const char* baseline_path, const char* candidate_path)
+{
+    const auto code = mac_kick_program();
+    auto expected = mac_kick_input(false);
+    expected.m_ok = ee::c_ee_vu1::run(expected.m_state, code, expected.m_data,
+        k_start, 123u, 456u, expected.m_path1, &expected.m_issue);
+    if (!expected.m_ok || expected.m_path1.size() != 48u)
+    {
+        return 1;
+    }
+    ee::c_ee_vu1_aot backends[2];
+    const char* paths[]{baseline_path, candidate_path};
+    for (uint32_t pilot = 0u; pilot < 2u; ++pilot)
+    {
+        auto& backend = backends[pilot];
+        std::string error;
+        if (!backend.open(paths[pilot], &error) || backend.program_count() != 1u)
+        {
+            std::fprintf(stderr, "MAC kick library: %s\\n", error.c_str());
+            return 1;
+        }
+        auto accepted = mac_kick_input(false);
+        std::vector<uint32_t> kicks;
+        if (!mac_kick_invoke(backend, code, accepted, &kicks) ||
+            !same(accepted, expected) || kicks != std::vector<uint32_t>{4u, 8u})
+        {
+            return 1;
+        }
+        auto refused = mac_kick_input(true);
+        const auto original = refused;
+        if (mac_kick_invoke(backend, code, refused, &kicks) ||
+            kicks != std::vector<uint32_t>{4u, 8u} ||
+            !ee::c_vu1_replay_codec::same_state(refused.m_state, original.m_state) ||
+            refused.m_data != original.m_data || refused.m_path1 != original.m_path1 ||
+            refused.m_issue.m_steps != 0u || backend.native_runs() != 1u ||
+            backend.fallback_count(ee::e_vu1_aot_fallback::native_rejected) != 1u)
+        {
+            return 1;
+        }
+    }
+
+    // The benchmark times only the real AOT dispatch/transaction,
+    // including code admission, staging and kick processing. Prepare
+    // identical fresh inputs outside each timed window and verify
+    // every output afterwards. Alternate pilot order across repeats.
+    constexpr uint32_t k_batch = 32u, k_batches = 16u, k_repeats = 7u;
+    using t_clock = std::chrono::steady_clock;
+    std::printf("{\"checks\":4,\"invocations_per_sample\":%u,\"samples\":[",
+        k_batch * k_batches);
+    for (uint32_t repeat = 0u; repeat < k_repeats; ++repeat)
+    {
+        for (uint32_t order = 0u; order < 2u; ++order)
+        {
+            const uint32_t pilot = (repeat + order) & 1u;
+            auto& backend = backends[pilot];
+            uint64_t elapsed_ns = 0u;
+            for (uint32_t batch = 0u; batch < k_batches; ++batch)
+            {
+                std::vector<s_outcome> inputs;
+                inputs.reserve(k_batch);
+                for (uint32_t i = 0u; i < k_batch; ++i)
+                {
+                    inputs.push_back(mac_kick_input(false));
+                }
+                const auto begin = t_clock::now();
+                for (auto& input : inputs)
+                {
+                    mac_kick_invoke(backend, code, input);
+                }
+                elapsed_ns += static_cast<uint64_t>(std::chrono::duration_cast<
+                    std::chrono::nanoseconds>(t_clock::now() - begin).count());
+                for (const auto& input : inputs)
+                {
+                    if (!same(input, expected))
+                    {
+                        return 1;
+                    }
+                }
+            }
+            std::printf("%s{\"repeat\":%u,\"pilot\":%u,\"elapsed_ns\":%llu}",
+                repeat == 0u && order == 0u ? "" : ",", repeat, pilot,
+                static_cast<unsigned long long>(elapsed_ns));
+        }
+    }
+    for (const auto& backend : backends)
+    {
+        if (backend.native_runs() != 1u + k_batch * k_batches * k_repeats ||
+            backend.fallbacks() != 1u)
+        {
+            return 1;
+        }
+    }
+    std::puts("]}");
+    return 0;
+}
+
 ee::t_vu1_code shortcut_program(bool add = false)
 {
     ee::t_vu1_code code{};
@@ -504,6 +822,52 @@ bool replay_codec_fixture(const ee::t_vu1_code& code, ee::c_ee_vu1_aot& backend,
 
 int main(int argc, char** argv)
 {
+    if (argc == 4 && std::strcmp(argv[1], "mac-kick-emit") == 0)
+    {
+        const bool pilot = std::strcmp(argv[3], "on") == 0;
+        if (!pilot && std::strcmp(argv[3], "off") != 0)
+        {
+            return 2;
+        }
+        const auto ir = ee::vu1_aot_module_ir(mac_kick_program(), k_start,
+            false, false, pilot ? 256u : 0u);
+        if (ir.empty() ||
+            (ir.find("; p5q dead MAC packing") != std::string::npos) != pilot)
+        {
+            return 1;
+        }
+        std::ofstream output(argv[2], std::ios::binary);
+        output << ir;
+        output.close();
+        return output ? 0 : 1;
+    }
+    if (argc == 4 && std::strcmp(argv[1], "mac-kick-qualify") == 0)
+    {
+        return mac_kick_qualify(argv[2], argv[3]);
+    }
+    if (argc >= 4 && std::strcmp(argv[1], "policy-admission") == 0)
+    {
+        ee::c_ee_vu1_aot backend;
+        std::string error;
+        if (!backend.open(argv[2], &error) || backend.program_count() != 1u)
+        {
+            std::fprintf(stderr, "matching library refused: %s\n", error.c_str());
+            return 1;
+        }
+        for (int i = 3; i < argc; ++i)
+        {
+            error.clear();
+            if (backend.open(argv[i], &error) ||
+                error.rfind("VU1 AOT ABI mismatch:", 0u) != 0u ||
+                backend.program_count() != 1u || backend.native_runs() != 0u)
+            {
+                std::fprintf(stderr, "obsolete ABI admission differs: %s\n", error.c_str());
+                return 1;
+            }
+        }
+        std::puts("Matching compiled VU1 library admitted; all obsolete ABIs refused");
+        return 0;
+    }
     if (argc == 5 && std::strcmp(argv[1], "replay-state") == 0)
     {
         return replay_state(argv[2], argv[3], argv[4]);
@@ -579,6 +943,7 @@ int main(int argc, char** argv)
     if (!same(run(code, &backend), run(code, nullptr)) ||
         backend.native_runs() != 1u)
     {
+        std::fprintf(stderr, "VU1 replay failed: initial dispatch\n");
         return 1;
     }
     // Unreached MPG changes are irrelevant. Replacing a reached word
@@ -588,6 +953,7 @@ int main(int argc, char** argv)
     if (!same(run(unrelated, &backend), run(unrelated, nullptr)) ||
         backend.native_runs() != 2u)
     {
+        std::fprintf(stderr, "VU1 replay failed: unrelated MPG update\n");
         return 1;
     }
     auto replaced = code;
@@ -597,12 +963,14 @@ int main(int argc, char** argv)
         !same(run(code, &backend), run(code, nullptr)) ||
         backend.native_runs() != 3u)
     {
+        std::fprintf(stderr, "VU1 replay failed: reached-word fallback\n");
         return 1;
     }
     const auto branching = branch_program();
     if (!same(run(branching, &backend, true), run(branching, nullptr, true)) ||
         backend.native_runs() != 4u)
     {
+        std::fprintf(stderr, "VU1 replay failed: branching dispatch\n");
         return 1;
     }
     // A dynamic entry that writes memory and later jumps to an unknown
@@ -630,6 +998,7 @@ int main(int argc, char** argv)
         memory != original_memory || path1 != original_path1 || issue.m_steps != 0u ||
         backend.native_runs() != 4u || backend.fallbacks() != 2u)
     {
+        std::fprintf(stderr, "VU1 replay failed: transactional unknown-target refusal\n");
         return 1;
     }
     // A malformed tag also rejects without publishing any bytes.
@@ -642,6 +1011,7 @@ int main(int argc, char** argv)
         candidate.m_clip != malformed.m_clip || memory != original_memory ||
         path1 != original_path1 || backend.fallbacks() != 3u)
     {
+        std::fprintf(stderr, "VU1 replay failed: malformed-tag refusal\n");
         return 1;
     }
     // An unrelated change is safe for the dynamic switch too. A
@@ -649,6 +1019,7 @@ int main(int argc, char** argv)
     const auto misses = std::filesystem::path(argv[2]) / "misses";
     if (!backend.enable_capture(misses.string(), &error, true))
     {
+        std::fprintf(stderr, "VU1 replay failed: capture enable\n");
         return 1;
     }
     auto modified = branching;
@@ -657,6 +1028,7 @@ int main(int argc, char** argv)
         backend.fallbacks() != 3u || backend.native_runs() != 5u ||
         !std::filesystem::is_empty(misses))
     {
+        std::fprintf(stderr, "VU1 replay failed: unrelated branch change\n");
         return 1;
     }
     pair(modified, 0x28u, k_lower_nop, 0x000002ffu);
@@ -664,11 +1036,13 @@ int main(int argc, char** argv)
         backend.fallbacks() != 4u || backend.native_runs() != 5u ||
         std::filesystem::is_empty(misses))
     {
+        std::fprintf(stderr, "VU1 replay failed: changed delay-slot fallback\n");
         return 1;
     }
     candidate = original;
     if (backend.try_run(candidate, branching, memory, 0x100u, 0u, 0u, path1, issue))
     {
+        std::fprintf(stderr, "VU1 replay failed: unknown entry refusal\n");
         return 1;
     }
     candidate.m_initialized = false;
@@ -679,11 +1053,13 @@ int main(int argc, char** argv)
         backend.fallback_count(ee::e_vu1_aot_fallback::native_rejected) != 2u ||
         backend.fallbacks() != 6u)
     {
+        std::fprintf(stderr, "VU1 replay failed: fallback counters\n");
         return 1;
     }
     const auto efu = efu_program();
-    if (!same(run(efu, &backend), run(efu, nullptr)) || backend.native_runs() != 6u)
+    if (!same_efu(run(efu, &backend), run(efu, nullptr)) || backend.native_runs() != 6u)
     {
+        std::fprintf(stderr, "VU1 replay failed: EFU replay\n");
         return 1;
     }
     std::fputs("VU1 AOT synchronous profile: ", stdout);
@@ -695,6 +1071,7 @@ int main(int argc, char** argv)
     error.clear();
     if (!open(*owned) || !error.empty())
     {
+        std::fprintf(stderr, "VU1 replay failed: worker table registration\n");
         return 1;
     }
     ee::c_ee_vu1_worker worker(std::move(owned), true);
@@ -702,9 +1079,10 @@ int main(int argc, char** argv)
               run(code, nullptr, false, nullptr, true)) ||
         !same(run(branching, nullptr, true, &worker),
               run(branching, nullptr, true, nullptr, true)) ||
-        !same(run(efu, nullptr, false, &worker),
+        !same_efu(run(efu, nullptr, false, &worker),
               run(efu, nullptr, false, nullptr, true)))
     {
+        std::fprintf(stderr, "VU1 replay failed: worker differential\n");
         return 1;
     }
     std::fputs("VU1 AOT worker profile: ", stdout);
@@ -713,6 +1091,7 @@ int main(int argc, char** argv)
     if (!replay_codec_fixture(code, backend, std::filesystem::path(argv[2]) / "replay-fixture"))
     {
         std::fputs("VU1 replay capture fixture failed\n", stderr);
+        std::fprintf(stderr, "VU1 replay failed: replay capture\n");
         return 1;
     }
     std::puts("VU1 AOT native dispatch, scalar pipelines, PATH1 rollback, worker parity and replay capture: PASS");

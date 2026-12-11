@@ -1533,7 +1533,8 @@ including pad profile and presentation still apply. Optional P40 object keys:
 `boundary_timing`, `overlap_profile` (booleans), `max_dispatches` (positive
 32-bit integer), `vu1_aot` (`auto`, `static` or `off`), and
 `vu1_static_manifest` (optional workspace-relative or absolute path to a
-canonical `vu1-objects.cmake`). Listening selects 100% speed
+canonical `vu1-objects.cmake`), and `vu1_register_pilots` (optional exact
+receipt mask, 0 or 256; requires a selected static inventory). Listening selects 100% speed
 and audio unless explicitly overridden. Existing canonical IOP modules and
 the shared raw slot-1 memory card are selected if no explicit choice is given.
 
@@ -1544,6 +1545,29 @@ with an alternate manifest. The selected host runner must embed the matching
 inventory identity. No Git pull, automatic host build, arbitrary inherited
 environment or Python fallback is performed. P40 retail ORC execution and
 warm replay are accepted; see the retail qualification record.
+
+Opt-in deterministic benchmark controls: `fixed_rtc_utc` (integer Unix
+seconds in the supported PS2 RTC era, with JST offset), `require_native_vu1`
+(boolean, requires an authenticated static inventory), `observation_join`
+(boolean, requires asynchronous VU1), `deterministic_batch_limit` (8, 16
+or 32, requires observation join), and `worker_profile` / `join_profile`
+(booleans, asynchronous VU1 diagnostics). Observation join explicitly
+selects field joins, disables first-service join and batch probing, and
+only enables deterministic batching when a limit is supplied. Omitted
+controls preserve the existing P40 plan. Use the existing Scripted pad
+profile and explicit memory card with discarded writes. Measure diagnostic
+runs separately from throughput. These settings do not recreate historical
+PGO training or authenticate a retail replay; no performance claim follows
+from plan admission.
+
+`gs_packed_direct` is an opt-in boolean for the existing native WebGPU
+PACKED event path (`PS2_GS_PACKED_DIRECT=1`). Headless P40 rejects it;
+synchronous and asynchronous WebGPU are supported. Omitted or false
+preserves the ordinary plan. No guest IR, runtime scheduling, or renderer
+implementation changes are implied. Compare a warm control and candidate
+with the same generation, runner, bridge, controller, card and static VU1
+inventory. Require the same bounded workload, dispatch trace and framebuffer
+outputs before accepting a throughput change.
 
 ### Python-independent graphical host configuration
 
@@ -1577,7 +1601,7 @@ concurrent modification.
 
 ### Native static VU1 inventory preparation
 
-`ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY`
+`ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY [--register-pilots=256]`
 verifies exact 16 KiB runtime captures, entry PCs and filename FNV-1a hashes;
 uses the existing native lifter's supported-subset result; densely packages the
 three existing exported functions and emits the unchanged static table ABI.
@@ -1586,8 +1610,13 @@ static default). The native backend verifies input/output SHA-256 identities
 and publishes the canonical manifest and receipt only into a fresh directory.
 Unsupported programs remain interpreter-only. Old static inventories are never
 replaced; select a fresh inventory and rebuild the host runner explicitly.
-This initial builder excludes experimental register/scalar/CFG/profile variants
-and host-tuned objects. Windows and Linux builder and static-linked fixture
+The default excludes experimental register/scalar/CFG/profile variants
+and host-tuned objects. Explicit `--register-pilots=256` selects the
+qualified MAC liveness pilot only, passes that mask to each lifter invocation,
+and records it in the published receipt alongside exact IR and object hashes.
+Other masks are refused before staging. Higher qualified internal pilot bits
+are not exposed by the pinned lifter's CLI; no implicit combination or fallback.
+Use a fresh static inventory and rebuild the runner to select the pilot. Windows and Linux builder and static-linked fixture
 validation passed at `cd6a871`.
 
 Static host builds copy manifest/object bytes into a content-addressed private
@@ -2253,3 +2282,9 @@ R6 caller audit complete; no legacy or reference implementation removed.
 See the [refactor roadmap](../docs/native-backend-refactor.md) for bounds,
 acceptance history and retirement rationale. No new retail or throughput
 claim follows from these diagnostic and maintenance migrations.
+
+An explicit P40 VU1 pilot expectation refuses missing or different receipt masks.
+The replay plan retains the checked receipt SHA-256 and revalidates the same
+receipt before runtime admission; the runner's existing manifest/object
+identity remains unchanged. This binds the selected receipt within the session,
+not a signature or proof that a hostile producer used the declared flags.

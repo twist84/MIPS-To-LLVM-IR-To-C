@@ -1388,7 +1388,7 @@ def main():
             if args.catalogue_key is not None and args.catalogue_key != original["sha256"] + ":" + patch.sha256:
                 raise ValueError("ELF/PNACH changed; refresh the GUI patch selection")
             if args.audit_groups:
-                sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+                sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)
                 recomp_hash = shared_ir.digest(recomp)
                 metadata, hashes, _ = production_inventory(elf, game, sources, recomp_hash, [])
                 groups = audit_group_ownership(data, patch, metadata, args.group)
@@ -1397,7 +1397,7 @@ def main():
                         elf.read_bytes() != data or patch_path.read_bytes() != raw_patch or
                         discover_pnach(args.patch_dir, original["crc"]) != patch_path or
                         shared_ir.digest(recomp) != recomp_hash or
-                        run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources):
+                        run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp) != sources):
                     raise ValueError("patch audit inputs changed")
                 print(json.dumps({"schema": "ee-patch-jit-ownership-audit-v1",
                                   "original_elf": original, "patch_sha256": patch.sha256,
@@ -1414,7 +1414,7 @@ def main():
                     raise ValueError("mixed patch groups require restart-only execution")
             receipt, projected = projection_report(data, code_patch,
                                                    args.group, normalize=True, project=True)
-            sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+            sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)
             recomp_hash = shared_ir.digest(recomp)
             addresses = [row["address"] for row in receipt["writes"]]
             metadata, hashes, _ = production_inventory(elf, game, sources, recomp_hash, addresses)
@@ -1496,7 +1496,7 @@ def main():
                         elf.read_bytes() != data or patch_path.read_bytes() != raw_patch or
                         discover_pnach(args.patch_dir, original["crc"]) != patch_path or
                         shared_ir.digest(recomp) != recomp_hash or
-                        run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources):
+                        run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp) != sources):
                     raise ValueError("patch or AOT inputs changed during preparation")
                 if data_plan != combined_data_plan(data, patch, args.group, args.data_group, after, records,
                                                    partition_mixed=args.partition_mixed):
@@ -1532,7 +1532,7 @@ def main():
                                 elf.read_bytes() != data or patch_path.read_bytes() != raw_patch or
                                 discover_pnach(args.patch_dir, original["crc"]) != patch_path or
                                 shared_ir.digest(recomp) != recomp_hash or
-                                run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources or
+                                run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp) != sources or
                                 stage_identity(stage, records) != files or
                                 stage_cache_identity(receipt, current, current_hashes, sources,
                                                      recomp_hash, allow_injected=args.allow_injected,
@@ -1629,7 +1629,7 @@ def main():
                         def validate():
                             if (discovery_input_hashes(required, optional) != pinned or
                                     discover_pnach(args.patch_dir, original["crc"]) != patch_path or
-                                    run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) != sources or
+                                    run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp) != sources or
                                     stage_identity(stage, records) != files or
                                     (data_path is not None and data_path.read_bytes() != data_plan)):
                                 raise ValueError("patch or original discovery inputs changed")

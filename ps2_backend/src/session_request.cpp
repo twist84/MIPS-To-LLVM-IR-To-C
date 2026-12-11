@@ -40,6 +40,39 @@ namespace ps2_backend
                         }
                         preset.max_dispatches = static_cast<std::uint32_t>(limit);
                     }
+                    else if (name == "fixed_rtc_utc")
+                    {
+                        preset.fixed_rtc_utc = json_unsigned(raw);
+                    }
+                    else if (name == "deterministic_batch_limit")
+                    {
+                        const auto limit = json_unsigned(raw);
+                        if (limit != 8u && limit != 16u && limit != 32u)
+                        {
+                            throw std::runtime_error("invalid P40 deterministic batch limit");
+                        }
+                        preset.deterministic_batch_limit = static_cast<std::uint32_t>(limit);
+                    }
+                    else if (name == "require_native_vu1")
+                    {
+                        preset.require_native_vu1 = json_boolean(raw);
+                    }
+                    else if (name == "observation_join")
+                    {
+                        preset.observation_join = json_boolean(raw);
+                    }
+                    else if (name == "worker_profile")
+                    {
+                        preset.worker_profile = json_boolean(raw);
+                    }
+                    else if (name == "join_profile")
+                    {
+                        preset.join_profile = json_boolean(raw);
+                    }
+                    else if (name == "gs_packed_direct")
+                    {
+                        preset.gs_packed_direct = json_boolean(raw);
+                    }
                     else if (name == "vu1_aot")
                     {
                         preset.vu1_aot = json_text(raw);
@@ -47,6 +80,15 @@ namespace ps2_backend
                         {
                             throw std::runtime_error("invalid native P40 VU1 mode");
                         }
+                    }
+                    else if (name == "vu1_register_pilots")
+                    {
+                        const auto mask = json_unsigned(raw);
+                        if (mask != 0u && mask != 256u)
+                        {
+                            throw std::runtime_error("unsupported P40 VU1 register pilots");
+                        }
+                        preset.vu1_register_pilots = static_cast<std::uint32_t>(mask);
                     }
                     else if (name == "vu1_static_manifest")
                     {
@@ -98,7 +140,8 @@ namespace ps2_backend
                         throw std::runtime_error("unknown native P40 setting: " + name);
                     }
                 }
-                if (preset.vu1_aot == "off" && !preset.vu1_static_manifest.empty())
+                if (preset.vu1_aot == "off" && (!preset.vu1_static_manifest.empty() ||
+                    preset.vu1_register_pilots))
                 {
                     throw std::runtime_error("P40 capture-only mode cannot select a static manifest");
                 }

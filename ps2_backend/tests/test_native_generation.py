@@ -79,8 +79,13 @@ def generation(cli, recomp, compiler, runner, bridge):
         meta = ir / "ee_functions.json"
         shared_ee_ir.normalize_metadata(meta, elf)
         metadata = json.loads(meta.read_text(encoding="utf-8"))
+        expected_policy = os.environ.get("BACKEND_EXPECTED_ARITHMETIC_POLICY")
+        if expected_policy is not None:
+            assert metadata["arithmetic_policy"] == expected_policy
+            for executable in (recomp, runner):
+                assert run([executable, "--arithmetic-policy"]).strip() == expected_policy
         hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in metadata["functions"]}
-        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source), hashes)
+        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source, recomp), hashes)
         provenance = ir / ".shared-ir-provenance.json"
         original_meta, original_provenance = meta.read_bytes(), provenance.read_bytes()
         exe = root / "dispatch.exe"
@@ -100,6 +105,8 @@ def generation(cli, recomp, compiler, runner, bridge):
             receipt = json.loads(run([*args, dest, profile, 2]))
             assert receipt == json.loads((dest / "generation.json").read_text())
             assert receipt["inputs"]["ir_hashes"] == hashes
+            if "arithmetic_policy" in metadata:
+                assert receipt["inputs"]["arithmetic_policy"] == metadata["arithmetic_policy"]
             assert receipt["inputs"]["map_sha256"] == shared_ee_ir.map_digest(metadata)
             assert receipt["profile"] == profile and not receipt["runtime_launch_allowed"]
             library = dest / receipt["library"]
@@ -183,6 +190,20 @@ def generation(cli, recomp, compiler, runner, bridge):
         session_receipt = execute(session)
         assert session_receipt == json.loads((session / "session.json").read_text())
         assert not session_receipt["timed_out"]
+        if "arithmetic_policy" in metadata:
+            policy = metadata["arithmetic_policy"]
+            assert session_receipt["runner_environment"]["PS2_EE_ARITHMETIC_POLICY"] == policy
+            for name in ("ee-arithmetic-policy.log", "runner-arithmetic-policy.log"):
+                assert (session / name).read_text().strip() == policy
+            assert int((session / "runner-vu1-aot-abi.log").read_text()) == (
+                {
+                    "strict-booth-v1": 20,
+                    "full-significand-native-root-conversion-add-mac-v5": 0x80000018,
+                    "native-direct-mul-v6": 0x80000019,
+                    "native-mixed-add-v7": 0x8000001A,
+                    "native-estimate-x86-64-v8r1": 0x8000001D,
+                    "native-efu-x86-64-v9r1": 0x8000001E,
+                }[policy])
         assert session_receipt["exit_code"] == direct_run.returncode
         assert session_receipt["report"]["sha256"] == digest(session / "runner-report.json")
         assert session_receipt["log_sha256"] == digest(session / "runner.log")
@@ -913,7 +934,7 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         baseline = json.loads(miss_meta.read_text(encoding="utf-8"))
         assert baseline["function_count"] == 1
         before_hashes = {fn["ir_path"]: digest(miss_ir / fn["ir_path"]) for fn in baseline["functions"]}
-        shared_ee_ir.publish(miss_meta, run_game.ir_generation_inputs(caller, source), before_hashes)
+        shared_ee_ir.publish(miss_meta, run_game.ir_generation_inputs(caller, source, recomp), before_hashes)
         original_files = {p.name: digest(p) for p in miss_ir.iterdir() if p.is_file()}
         stage = root / "stage"
         stage_args = [cli, "stage-miss", caller, miss_meta, recomp, source, tools]
@@ -1031,7 +1052,7 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         shared_ee_ir.normalize_metadata(multi_meta, multi)
         multi_map = json.loads(multi_meta.read_text())
         multi_hashes = {fn["ir_path"]: digest(multi_ir / fn["ir_path"]) for fn in multi_map["functions"]}
-        shared_ee_ir.publish(multi_meta, run_game.ir_generation_inputs(multi, source), multi_hashes)
+        shared_ee_ir.publish(multi_meta, run_game.ir_generation_inputs(multi, source, recomp), multi_hashes)
         multi_old_meta = multi_meta.read_bytes()
         multi_old_prov = (multi_ir / ".shared-ir-provenance.json").read_bytes()
         multi_original = {p.name: digest(p) for p in multi_ir.iterdir() if p.is_file()}
@@ -1093,7 +1114,7 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         shared_ee_ir.normalize_metadata(table_meta, table_elf)
         table_initial = json.loads(table_meta.read_text())
         table_hashes = {fn["ir_path"]: digest(table_ir / fn["ir_path"]) for fn in table_initial["functions"]}
-        shared_ee_ir.publish(table_meta, run_game.ir_generation_inputs(table_elf, source), table_hashes)
+        shared_ee_ir.publish(table_meta, run_game.ir_generation_inputs(table_elf, source, recomp), table_hashes)
         table_oracle = table_ir.parent.parent / "oracle"
         shutil.copytree(table_ir.parent, table_oracle)
         table_oracle_meta = table_oracle / "ir/ee_functions.json"
@@ -1133,7 +1154,7 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         manifest = root / "known.json"
         archived = {"schema": "ee-translation-cache-v1",
                     "inputs": {"ELF": digest(multi)},
-                    "ir_sources": run_game.ir_generation_inputs(multi, source),
+                    "ir_sources": run_game.ir_generation_inputs(multi, source, recomp),
                     "known_entries": known,
                     "ir_hashes": {name: digest(multi_oracle_meta.parent / name) for name in known}}
         manifest.write_text(json.dumps(archived), encoding="utf-8")
@@ -1164,7 +1185,7 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         legacy = root / "translation-cache.json"
         legacy.write_text(json.dumps({"schema": "ee-translation-cache-v1",
             "inputs": {"ELF": digest(multi)},
-            "ir_sources": run_game.ir_generation_inputs(multi, source),
+            "ir_sources": run_game.ir_generation_inputs(multi, source, recomp),
             "ir_hashes": {name: digest(multi_oracle_meta.parent / name) for name in known}}),
             encoding="utf-8")
         reconstruct[6] = legacy
@@ -1282,7 +1303,7 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         shared_ee_ir.normalize_metadata(probe_meta, probe_elf)
         probe_map = json.loads(probe_meta.read_text())
         original = {fn["ir_path"]: digest(probe_ir / fn["ir_path"]) for fn in probe_map["functions"]}
-        shared_ee_ir.publish(probe_meta, run_game.ir_generation_inputs(probe_elf, source), original)
+        shared_ee_ir.publish(probe_meta, run_game.ir_generation_inputs(probe_elf, source, recomp), original)
         settings = probe_root / "settings.json"
         config = {"runtime": {"session_mode": "Automatic", "runtime_idle_skip": "0",
                               "window": "0", "snapshot": "0",
@@ -1329,7 +1350,7 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         hashes = {name: digest(probe_ir / name) for name in known}
         archived = {"schema": "ee-translation-cache-v1", "emit_opt": 2,
                     "inputs": {"ELF": digest(probe_elf)},
-                    "ir_sources": run_game.ir_generation_inputs(probe_elf, source),
+                    "ir_sources": run_game.ir_generation_inputs(probe_elf, source, recomp),
                     "known_entries": known, "ir_hashes": hashes}
         history = runtime / "recovery/ee-known-manifests"
         # Native preparation and append publication already archived the
@@ -1413,7 +1434,7 @@ def live_discovery(cli, recomp, compiler, runner, bridge):
         assert published["appended_functions"] == 2
         assert published["inputs"]["ir_hashes"] == full_receipt["inputs"]["ir_hashes"]
         assert json.loads(multi_meta.read_text()) == json.loads(multi_oracle_meta.read_text())
-        current = shared_ee_ir.current_state(multi_meta, run_game.ir_generation_inputs(multi, source),
+        current = shared_ee_ir.current_state(multi_meta, run_game.ir_generation_inputs(multi, source, recomp),
                                              published["inputs"]["ir_hashes"])
         assert current["history"][multi_original["ee_functions.json"]]["count"] == 1
         assert current["history"][digest(multi_meta)]["count"] == 3
@@ -1508,7 +1529,7 @@ def paired_table(cli, recomp, compiler, runner, bridge):
         shared_ee_ir.normalize_metadata(table_meta, table_elf)
         table_metadata = json.loads(table_meta.read_text(encoding="utf-8"))
         table_hashes = {fn["ir_path"]: digest(table_ir / fn["ir_path"]) for fn in table_metadata["functions"]}
-        shared_ee_ir.publish(table_meta, run_game.ir_generation_inputs(table_elf, source), table_hashes)
+        shared_ee_ir.publish(table_meta, run_game.ir_generation_inputs(table_elf, source, recomp), table_hashes)
         table_cache = table_root / "cache"
         table_cache.mkdir()
         table_generation = table_cache / "generation-base"
@@ -1641,7 +1662,7 @@ def structural_rewrite(cli, recomp, compiler, runner, bridge):
         structure_metadata = json.loads(structure_meta.read_text(encoding="utf-8"))
         structure_hashes = {fn["ir_path"]: digest(structure_ir / fn["ir_path"])
                             for fn in structure_metadata["functions"]}
-        shared_ee_ir.publish(structure_meta, run_game.ir_generation_inputs(structure_elf, source),
+        shared_ee_ir.publish(structure_meta, run_game.ir_generation_inputs(structure_elf, source, recomp),
                              structure_hashes)
         structure_cache = structure_root / "cache"
         structure_cache.mkdir()
@@ -1744,7 +1765,7 @@ def patched_discovery(cli, recomp, compiler, runner, bridge):
         discovery_meta = discovery_ir / "ee_functions.json"
         shared_ee_ir.normalize_metadata(discovery_meta, discovery_elf)
         discovery_metadata = json.loads(discovery_meta.read_text(encoding="utf-8"))
-        discovery_sources = run_game.ir_generation_inputs(discovery_elf, source)
+        discovery_sources = run_game.ir_generation_inputs(discovery_elf, source, recomp)
         discovery_hashes = {fn["ir_path"]: digest(discovery_ir / fn["ir_path"])
                             for fn in discovery_metadata["functions"]}
         shared_ee_ir.publish(discovery_meta, discovery_sources, discovery_hashes)
@@ -1994,7 +2015,7 @@ def live_groups(cli, recomp, compiler, runner, bridge):
         shared_ee_ir.normalize_metadata(meta, elf)
         metadata = json.loads(meta.read_text(encoding="utf-8"))
         hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in metadata["functions"]}
-        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source), hashes)
+        shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source, recomp), hashes)
         cache = root / "cache"
         cache.mkdir()
         generation = cache / "generation-base"
@@ -2137,7 +2158,7 @@ def initial_preparation(cli, recomp, compiler, runner, bridge):
         assert shared_ee_ir.elf_path(actual, ir) == elf
         hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in actual["functions"]}
         assert hashes == {fn["ir_path"]: digest(reference / fn["ir_path"]) for fn in expected["functions"]}
-        sources = run_game.ir_generation_inputs(elf, source)
+        sources = run_game.ir_generation_inputs(elf, source, recomp)
         state = shared_ee_ir.current_state(meta, sources, hashes)
         assert state["history"][digest(meta)] == {"count": len(hashes), "map": shared_ee_ir.map_digest(actual)}
         before = {path.relative_to(work).as_posix(): digest(path)

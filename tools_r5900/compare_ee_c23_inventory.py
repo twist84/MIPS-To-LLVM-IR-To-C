@@ -68,7 +68,7 @@ def main():
             raise ValueError("output overlaps an input")
         elf_key, elf_id = game_identity(elf)
         identity = run_game.translation_inputs(elf, recomp, run_game.SOURCE_DIR)
-        sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+        sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)
         initial = {"elf": digest(elf), "recompiler": digest(recomp),
                    "converter": digest(converter), "clang": digest(clang)}
         report = {"schema": "ee-production-c23-comparison-v1", "complete": False,
@@ -152,7 +152,7 @@ def main():
         if (initial != {"elf": digest(elf), "recompiler": digest(recomp),
                         "converter": digest(converter), "clang": digest(clang)} or
                 identity != run_game.translation_inputs(elf, recomp, run_game.SOURCE_DIR) or
-                sources != run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) or
+                sources != run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp) or
                 hashes != run_game.hash_ir_modules(ir, metadata["functions"], require_owned_directory=True) or
                 report["metadata_sha256"] != digest(meta_path)):
             raise ValueError("comparison inputs changed")

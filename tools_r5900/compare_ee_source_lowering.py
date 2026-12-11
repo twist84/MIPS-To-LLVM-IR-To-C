@@ -235,7 +235,8 @@ def compare(args, report):
         "baseline_object_manifest_sha256": digest(base_manifest_raw),
         "baseline_library": baseline_dll, "native_target": expected_target,
         "elf_sha256": manifest["inputs"]["ELF"], "functions": len(names),
-        "candidate_lowering_inputs": run_game.ir_generation_inputs(elf, source_root),
+        "candidate_lowering_inputs": run_game.ir_generation_inputs(
+            elf, source_root, run_game.native_executable(build, "ee_recomp", args.config)),
         "recompiler_sha256": run_game.sha256_path(
             run_game.native_executable(build, "ee_recomp", args.config)),
         "candidate_work": str(work),

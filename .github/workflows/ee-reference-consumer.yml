@@ -72,7 +72,7 @@ jobs:
         run: |
           cmake -S . -B "$env:RUNNER_TEMP/ee-reference-consumer" -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/ee-reference-prefix"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build "$env:RUNNER_TEMP/ee-reference-consumer" --parallel 2
+          cmake --build "$env:RUNNER_TEMP/ee-reference-consumer" --parallel 2 -- -k 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Execute reference consumer tests
         shell: pwsh
@@ -107,7 +107,7 @@ jobs:
         run: |
           cmake -S . -B "$env:RUNNER_TEMP/ee-reference-production" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_REFERENCE_TESTS=ON -DMIPS_BUILD_EE_REFERENCE_NATIVE_SCALAR=ON "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/ee-reference-prefix"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build "$env:RUNNER_TEMP/ee-reference-production" --parallel 2 --target ee_recomp ee_discovery_audit ee_reference_vu1_execution_test ee_reference_scalar_execution_test ee_reference_scalar_native_o0 ee_reference_scalar_native_o3
+          cmake --build "$env:RUNNER_TEMP/ee-reference-production" --parallel 2 --target ee_recomp ee_discovery_audit ee_reference_vu1_execution_test ee_reference_scalar_execution_test ee_reference_scalar_native_o0 ee_reference_scalar_native_o3 -- -k 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare scalar execution against the pinned reference
         shell: pwsh

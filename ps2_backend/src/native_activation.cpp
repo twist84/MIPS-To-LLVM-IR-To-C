@@ -1,4 +1,5 @@
 #include "backend_json_detail.h"
+#include "arithmetic_identity.h"
 #include "native_activation_detail.h"
 #include "native_session_admission.h"
 #include "native_session_discovery.h"
@@ -84,6 +85,37 @@ namespace ps2_backend
         using native_patch_detail::lift_pair_arm;
         using native_patch_detail::patch_cache_key;
         using native_patch_detail::require_patch_cache_directory;
+
+        void verify_arithmetic_query(const std::filesystem::path& tool,
+            const std::filesystem::path& directory, const std::filesystem::path& log,
+            std::string_view expected_policy, std::string_view expected_sha256,
+            const char* argument = "--arithmetic-policy")
+        {
+            const auto executable = std::filesystem::absolute(tool).lexically_normal();
+            require(digest_regular_file(executable).sha256 == expected_sha256,
+                "arithmetic query executable differs");
+            s_process_request query;
+            query.executable = executable;
+            query.working_directory = directory;
+            query.log = log;
+            query.arguments = {argument};
+            query.timeout_ms = 10000u;
+            const auto result = supervise_process(query);
+            require(!result.timed_out && result.exit_code == 0u &&
+                digest_regular_file(executable).sha256 == expected_sha256,
+                "arithmetic policy query failed");
+            const auto digest = digest_regular_file(log);
+            require(digest.size <= 256u, "invalid arithmetic policy query output");
+            std::ifstream stream(log, std::ios::binary);
+            std::string output(static_cast<std::size_t>(digest.size), '\0');
+            stream.read(output.data(), static_cast<std::streamsize>(output.size()));
+            require(static_cast<bool>(stream) && stream.peek() == std::char_traits<char>::eof() &&
+                digest_regular_file(log).sha256 == digest.sha256,
+                "arithmetic policy query output changed");
+            const std::string policy(expected_policy);
+            require(output == policy + "\n" || output == policy + "\r\n",
+                "arithmetic policy query differs");
+        }
 
         s_process_request prepare_session_process_request(const std::filesystem::path& executable,
             const std::filesystem::path& executable_elf, const std::filesystem::path& library,
@@ -535,6 +567,48 @@ namespace ps2_backend
         if (direct_plan)
         {
             request.environment = direct_plan->at("session_environment").get<t_options>();
+        }
+        if (session_inputs.contains("arithmetic_policy"))
+        {
+            const auto& policy = json_text(session_inputs.at("arithmetic_policy"));
+            verify_arithmetic_query(recompiler, dest, dest / "ee-arithmetic-policy.log",
+                policy, json_text(session_inputs.at("host_sources").at("ee_recomp")));
+            verify_arithmetic_query(executable, dest, dest / "runner-arithmetic-policy.log",
+                policy, runner_sha256);
+            const std::uint32_t vu1_abi = backend_detail::arithmetic_vu1_abi(policy);
+            require(vu1_abi != 0u, "unsupported session arithmetic policy");
+            verify_arithmetic_query(executable, dest, dest / "runner-vu1-aot-abi.log",
+                std::to_string(vu1_abi), runner_sha256, "--vu1-aot-abi");
+            if (replay_plan && !replay_plan->vu1_static_manifest.empty())
+            {
+                const auto marker = replay_plan->vu1_static_manifest.parent_path() /
+                    "vu1-static-receipt.json";
+                const auto marker_hash = digest_regular_file(marker).sha256;
+                require(marker_hash == replay_plan->vu1_static_receipt_sha256,
+                    "static VU1 receipt changed since planning");
+                const auto receipt = read_manifest(marker);
+                if (replay_plan->vu1_register_pilots)
+                {
+                    require(receipt.contains("register_pilots") &&
+                        json_unsigned(receipt.at("register_pilots")) == *replay_plan->vu1_register_pilots,
+                        "static VU1 register pilot mask differs");
+                }
+                if (receipt.contains("arithmetic_policy") || receipt.contains("vu1_aot_abi"))
+                {
+                    require(receipt.at("arithmetic_policy") == policy &&
+                        json_unsigned(receipt.at("vu1_aot_abi")) == vu1_abi,
+                        "static VU1 arithmetic policy differs");
+                }
+                else
+                {
+                    // Legacy receipts do not declare the policy. Their actual
+                    // object metadata still has to pass the strict runner ABI.
+                    require(vu1_abi == 20u, "approximate static VU1 requires policy receipt");
+                }
+                require(digest_regular_file(marker).sha256 == marker_hash,
+                    "static VU1 policy receipt changed");
+            }
+            request.environment["PS2_EE_ARITHMETIC_POLICY"] = policy;
         }
         if (overlay_patch || orc_bridge)
         {

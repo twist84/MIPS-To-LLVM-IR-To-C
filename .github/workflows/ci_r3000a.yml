@@ -2,20 +2,9 @@ name: R3000A — Build
 on:
   push:
     branches: [main]
-    paths:
-      - 'r3000a'
-      - 'common/**'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/workflows/ci_r3000a.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'r3000a'
-      - 'common/**'
-      - 'CMakeLists.txt'
-      - '.github/actions/setup-cmake/**'
-      - '.github/workflows/ci_r3000a.yml'
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -25,7 +14,8 @@ jobs:
   opt-in:
     uses: ./.github/workflows/ci_opt_in.yml
     with:
-      suite: BASELINE
+      suite: R3000A
+      scope: r3000a
 
   build:
     needs: opt-in
@@ -40,6 +30,6 @@ jobs:
       - name: Configure R3000A and shared sources
         run: cmake -S . -B build-r3000a -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIPS_BUILD_R5900=OFF
       - name: Build
-        run: cmake --build build-r3000a --parallel 2
+        run: cmake --build build-r3000a --parallel 2 -- -k 0
       - name: Run registered tests (when present)
         run: ctest --test-dir build-r3000a --output-on-failure

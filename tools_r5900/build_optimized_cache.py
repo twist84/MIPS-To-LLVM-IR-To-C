@@ -362,7 +362,7 @@ def prepare_locked(elf, build, config, source_work, work, opt, jobs, source_opt,
     root = run_game.SOURCE_DIR
     recomp = run_game.native_executable(build.resolve(), "ee_recomp", config)
     inputs = run_game.translation_inputs(elf, recomp, root)
-    ir_sources = run_game.ir_generation_inputs(elf, root)
+    ir_sources = run_game.ir_generation_inputs(elf, root, recomp)
     library_name = ("game-translated.dll" if os.name == "nt" else
                     "libgame-translated.dylib" if sys.platform == "darwin" else
                     "libgame-translated.so")

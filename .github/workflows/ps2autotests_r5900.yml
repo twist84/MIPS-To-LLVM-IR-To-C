@@ -38,12 +38,12 @@ jobs:
         run: cmake -S r5900 -B build "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build only required targets
-        run: cmake --build build --parallel 2 --target ee_recomp ee_game_runner vu1_recomp ee_vu1_aot_fixture
+        run: cmake --build build --parallel 2 --target ee_recomp ee_game_runner vu1_recomp ee_vu1_aot_fixture -- -k 0
 
       - name: Diagnose direct EFU arithmetic (observational)
         shell: bash
         run: |
-          cmake --build build --parallel 2 --target ee_vu1_efu_probe
+          cmake --build build --parallel 2 --target ee_vu1_efu_probe -- -k 0
           python3 tools_r5900/probe_vu_efu.py --probe build/ee_vu1_efu_probe --report-only | tee build/efu-direct-probe.txt
 
       - name: Upload direct EFU report

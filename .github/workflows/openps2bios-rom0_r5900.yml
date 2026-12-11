@@ -53,7 +53,7 @@ jobs:
             -DOPENPS2BIOS_CLANG=/usr/bin/clang-23 \
             -DOPENPS2BIOS_LLD=/usr/bin/ld.lld-23 \
             -DOPENPS2BIOS_OBJCOPY=/usr/bin/llvm-objcopy-23
-          cmake --build build-rom0-source --target openps2bios_rom
+          cmake --build build-rom0-source --target openps2bios_rom -- -k 0
           cd build-rom0-source/_deps/openps2bios-build
           test "$(wc -c < OpenPS2BIOS.bin)" -eq 4194304
           sha256sum OpenPS2BIOS.bin > OpenPS2BIOS.bin.sha256
@@ -86,12 +86,12 @@ jobs:
       - name: Build ROM0 runner and focused regressions
         run: |
           cmake --build build-rom0 --parallel 2 --target \
-            iop_rom0_runner iop_rom0_sif_integration iop_cpu_test iop_rom0_boot_test iop_hw_test iop_timer5_exception_test iop_dma_icr_test iop_dma_global_enable_test iop_dma_sif_channels_test iop_sif_handoff_test
+            iop_rom0_runner iop_rom0_sif_integration iop_cpu_test iop_rom0_boot_test iop_hw_test iop_timer5_exception_test iop_dma_icr_test iop_dma_global_enable_test iop_dma_sif_channels_test iop_sif_handoff_test -- -k 0
           ctest --test-dir build-rom0 --output-on-failure \
             -R '^(iop_cpu|iop_rom0_boot|iop_rom0_runner|iop_hw|iop_timer5_exception|iop_dma_icr|iop_dma_global_enable|iop_dma_sif_channels|iop_sif_handoff)$'
 
       - name: Build native EE runner for authentic firmware rendezvous
-        run: cmake --build build-rom0 --parallel 2 --target ee_recomp ee_game_runner ee_rom0_fetch_probe ee_ram_tlb_test ee_iop_rom0_diagnostic
+        run: cmake --build build-rom0 --parallel 2 --target ee_recomp ee_game_runner ee_rom0_fetch_probe ee_ram_tlb_test ee_iop_rom0_diagnostic -- -k 0
 
       - name: Resolve Python wheel cache key
         id: python-key
@@ -366,7 +366,7 @@ jobs:
       - name: Build strict EE and IOP firmware diagnostics
         run: |
           cmake -S r5900 -B build-rom0 "-DFETCHCONTENT_SOURCE_DIR_MIPS_SHARED=${{ github.workspace }}" "-DR5900_TESTS_DIR=${{ github.workspace }}/tests_r5900" "-DR5900_TOOLS_DIR=${{ github.workspace }}/tools_r5900" "-DR5900_WORKSPACE_DIR=${{ github.workspace }}" -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-rom0 --parallel 2 --target ee_rom0_fetch_probe ee_ram_tlb_test iop_rom0_runner ee_iop_rom0_diagnostic
+          cmake --build build-rom0 --parallel 2 --target ee_rom0_fetch_probe ee_ram_tlb_test iop_rom0_runner ee_iop_rom0_diagnostic -- -k 0
           ctest --test-dir build-rom0 --output-on-failure -R '^ee_ram_tlb$'
 
       - name: Download and verify official OpenPS2BIOS v0.7 ROM0

@@ -41,7 +41,7 @@ def validate_generation(elf, patches, projection, generation, recomp, coverage, 
             native['complete'] is not True or native['sample_unchanged'] is not None or
             inputs['recompiler'] != ir.digest(recomp) or
             storage_tooling(inputs['tooling'], tooling_identity(True)) != tooling_identity(True) or
-            inputs['sources'] != run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR) or
+            inputs['sources'] != run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp) or
             inputs['coverage_metadata'] != ir.digest(coverage) or inputs['coverage_receipt'] != ir.digest(receipt) or
             inputs['native_target'] != native_identity(inputs['opt']) or native['target'] != inputs['native_target'] or
             native['emitter_sha256'] != inputs['tooling']['verify_ir.py']):

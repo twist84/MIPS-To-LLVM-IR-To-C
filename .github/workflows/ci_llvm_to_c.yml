@@ -114,13 +114,13 @@ jobs:
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)" -DLLVM_TO_C_REFERENCE_CLANG="$(command -v clang-22)" \
             -DMIPS_LLVM_TO_C_TESTS=ON
       - name: Build
-        run: cmake --build build-llvm-to-c --parallel 2
+        run: cmake --build build-llvm-to-c --parallel 2 -- -k 0
       - name: Build and test native EE ORC bridge
         run: |
           cmake -S . -B build-ee-orc -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON \
             -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
-          cmake --build build-ee-orc --parallel 2
+          cmake --build build-ee-orc --parallel 2 -- -k 0
           ctest --test-dir build-ee-orc --output-on-failure
       - name: Build IOP fixture tool
         run: |
@@ -140,7 +140,7 @@ jobs:
           cmake --build build-ee-inventory --parallel 2 --target \
             ee_scalar_specialize_ir_fixture ee_control_flow_ir_fixture ee_checked_ir_fixture \
             ee_mmi_ir_fixture ee_fpu_compare_ir_fixture \
-            ee_vu0_transfer_ir_fixture ee_vu1_ir_fixture ee_vu1_aot_fixture vu1_recomp ee_recomp ee_game_runner
+            ee_vu0_transfer_ir_fixture ee_vu1_ir_fixture ee_vu1_aot_fixture vu1_recomp ee_recomp ee_game_runner -- -k 0
       - name: Report compiler cache statistics
         run: ccache --show-stats
       - name: Save C and C++ compiler cache
@@ -627,7 +627,7 @@ jobs:
             -DMIPS_LLVM_TO_C_TESTS=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Windows converter and IOP fixture
-        run: cmake --build build-llvm-to-c-windows --parallel 2
+        run: cmake --build build-llvm-to-c-windows --parallel 2 -- -k 0
       - name: Build and test Windows native ORC bridge
         shell: pwsh
         run: |
@@ -637,7 +637,7 @@ jobs:
             -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF -DMIPS_BUILD_EE_ORC=ON `
             "-DLLVM_DIR=$env:FOUNDATION_LLVM_SDK/lib/cmake/llvm"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-ee-orc-windows --parallel 2
+          cmake --build build-ee-orc-windows --parallel 2 -- -k 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build-ee-orc-windows --output-on-failure
       - name: Restore pinned Windows llvmlite wheel

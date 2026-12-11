@@ -58,7 +58,7 @@ def main():
         def maps(cert="0"):
             with patch.dict(os.environ, {"PS2_NATIVE_ALU_CERTIFICATES": cert}):
                 host = reference.translation_inputs(elf, recomp, source)
-                guest = reference.ir_generation_inputs(elf, source)
+                guest = reference.ir_generation_inputs(elf, source, recomp)
             actual = invoke("source-fingerprints", [*common, cert])
             assert actual == {"host": host, "guest": guest,
                               "host_legacy": {k: sorted(v) for k, v in host.legacy.items()},
@@ -66,6 +66,26 @@ def main():
             return host, guest
 
         host, guest = maps()
+        # Same source checkout, different translator builds: policy-enabled
+        # guest provenance must not treat the binaries as interchangeable.
+        policy_header = source / "include/ee/ee_fmac_policy.h"
+        policy_header.write_bytes(b"policy-enabled source")
+        policy_host, policy_guest = maps()
+        assert policy_guest["arithmetic_translator_sha256"] == policy_host["ee_recomp"]
+        recomp.write_bytes(b"different arithmetic translator")
+        changed_host, changed_guest = maps()
+        assert changed_guest["arithmetic_translator_sha256"] == changed_host["ee_recomp"]
+        assert changed_guest != policy_guest
+        assert not reference.shared_ir.matching_sources(policy_guest, changed_guest)
+        try:
+            reference.ir_generation_inputs(elf, source)
+        except ValueError as error:
+            assert "requires translator identity" in str(error)
+        else:
+            raise AssertionError("policy-enabled guest source accepted without translator")
+        recomp.write_bytes(b"compiler")
+        policy_header.unlink()
+        assert maps() == (host, guest)
         maps("1")
         (source / "include/ee/guest.h").write_bytes(b"guest\nline\n")
         assert maps() == (host, guest)

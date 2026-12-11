@@ -61,7 +61,7 @@ def source_identity(elf, work, recomp, opt, converter, clang, cxx):
         raise ValueError("C23 source ELF or metadata mismatch")
     hashes = run_game.hash_ir_modules(metadata.parent, meta["functions"],
                                       require_owned_directory=True)
-    sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR)
+    sources = run_game.ir_generation_inputs(elf, run_game.SOURCE_DIR, recomp)
     if not shared_ir.active(metadata):
         raise ValueError("C23 requires verified shared IR provenance; prepare native source first")
     shared_ir.current_state(metadata, sources, hashes)
