@@ -659,3 +659,22 @@ No new hosted jobs or production changes; this is native table admission,
 not yet the typed P40 receipt-policy supervisor check. Current corrective
 CI must succeed before this queued batch is published. Authenticated
 P40 receipt refusal and opt-in liveness builder wiring remain follow-ups.
+
+
+### A6.20.3d.2 — Typed P40 real receipt-policy admission
+
+Use the two complete canonical static inventories from A6.20.3d.1.
+Temporarily bind each independently compiled runner to its own manifest
+using the existing CMake setting. Run a bounded headless P40 disc fixture
+through run-disc-session (automatic SDK profile 5) with explicit matching
+static inventory and native VU1 requirement. Then select the intact,
+independently built foreign inventory while retaining the matching EE
+translator and runner. Require the exact supervisor refusal diagnostic
+(static VU1 arithmetic policy differs), no guest report or session
+receipt, unchanged active pointer and inventory hashes. Repeat matching
+replay and verify its report fields; restore the unbound runner even on
+failure so subsequent fixtures retain their original preconditions.
+No production or policy changes; this tests receipt admission, not a
+retail VU1 workload. Authenticated liveness builder option wiring remains
+a separate follow-up. No additional hosted job; extra runner rebuilds
+and bounded sessions occur only under native-policy qualification.

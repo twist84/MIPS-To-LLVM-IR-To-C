@@ -7,7 +7,7 @@ import struct
 import subprocess
 import tempfile
 
-from test_native_generation import ROOT, digest, make_elf, run, run_game, shared_ee_ir
+from test_native_generation import ROOT, digest, make_elf, make_vsync_elf, run, run_game, shared_ee_ir
 from test_native_vu1 import link_static_table
 
 
@@ -187,6 +187,99 @@ def static_pair(cli, compiler, root, builds):
     for _, hashes in inventories.values():
         assert all(digest(path) == sha for path, sha in hashes.items())
     assert capture_hashes == {p.name: digest(p) for p in capture.glob("*.bin")}
+    return {name: libs.parent / "vu1-objects.cmake"
+            for name, (libs, _) in inventories.items()}
+
+
+def p40_receipt_pair(cli, compiler, root, builds, manifests):
+    # Use the real disc supervisor and genuinely static-linked runners.
+    # The foreign inventory is valid, but its policy is incompatible
+    # with the authenticated EE generation. Do not edit its receipt.
+    source, tools = ROOT / "r5900", ROOT / "tools_r5900"
+    root.mkdir()
+    for name, other in (("strict", "v5"), ("v5", "strict")):
+        workspace = root / name
+        workspace.mkdir()
+        disc = workspace / "disc"
+        disc.mkdir()
+        elf = disc / "GAME.ELF"
+        make_vsync_elf(elf, 1)
+        (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\GAME.ELF;1\n",
+                                       encoding="ascii")
+        recomp, runner = builds[name]["recomp"], builds[name]["runner"]
+        build = runner.parent.parent
+        matching_manifest = manifests[name]
+        foreign_manifest = manifests[other]
+
+        def configure(manifest):
+            run(["cmake", "-S", ROOT, "-B", build,
+                 f"-DEE_VU1_AOT_STATIC_MANIFEST={manifest}"])
+            run(["cmake", "--build", build, "--parallel", "4",
+                 "--target", "ee_game_runner", "--", "-k", "0"])
+            assert run([runner, "--arithmetic-policy"]).strip() == POLICIES[name][0]
+            assert int(run([runner, "--vu1-aot-abi"])) == POLICIES[name][1]
+
+        def inventory_hashes(manifest):
+            folder = manifest.parent
+            marker = folder / "vu1-static-receipt.json"
+            receipt = json.loads(marker.read_text())
+            files = [manifest, marker, folder / "table.o",
+                     *[folder / row["object"] for row in receipt["programs"]]]
+            return {file: digest(file) for file in files}
+
+        retained = inventory_hashes(matching_manifest) | inventory_hashes(foreign_manifest)
+        settings = workspace / "settings.json"
+
+        def command(manifest, dest):
+            config = {
+                "discard_card_writes": True,
+                "runtime": {"session_mode": "Full replay", "unpatched_orc": "0"},
+                "p40": {"headless": True, "max_dispatches": 16,
+                        "vu1_aot": "static", "require_native_vu1": True,
+                        "vu1_static_manifest": str(manifest)},
+            }
+            settings.write_text(json.dumps(config), encoding="utf-8")
+            return [cli, "run-disc-session", workspace, disc, recomp, source, tools,
+                    compiler, "auto", 2, runner, digest(runner), dest, settings, 0]
+
+        try:
+            configure(matching_manifest)
+            admitted = workspace / "matching"
+            result = json.loads(run(command(matching_manifest, admitted)))
+            session = result["session"]
+            assert not session["timed_out"] and session["exit_code"] not in (1, 2)
+            assert session["report"] is not None and (admitted / "runner-report.json").is_file()
+            assert session["runner_environment"]["PS2_EE_ARITHMETIC_POLICY"] == POLICIES[name][0]
+            assert session["runner_environment"]["PS2_VU1_REQUIRE_NATIVE"] == "1"
+            assert session["runner_environment"]["PS2_VU1_STATIC_IDENTITY"] != "off"
+            cache = Path(result["preparation"]["cache"])
+            pointer = cache / "native-active.json"
+            saved = pointer.read_bytes()
+            rejected = workspace / "foreign"
+            deny(command(foreign_manifest, rejected), "static VU1 arithmetic policy differs")
+            assert not (rejected / "session.json").exists()
+            assert not (rejected / "runner-report.json").exists()
+            assert pointer.read_bytes() == saved
+            assert all(digest(file) == sha for file, sha in retained.items())
+            repeat = workspace / "matching-repeat"
+            repeated = json.loads(run(command(matching_manifest, repeat)))
+            assert repeated["preparation"]["generation_hit"]
+            assert repeated["session"]["report"] is not None
+            assert repeated["session"]["exit_code"] == session["exit_code"]
+            assert repeated["session"]["runner_environment"]["PS2_VU1_STATIC_IDENTITY"] == (
+                session["runner_environment"]["PS2_VU1_STATIC_IDENTITY"])
+            for field in ("entry_pc", "final_pc", "dispatches", "exit_reason",
+                          "dispatch_status", "guest_instruction_attempts", "gpr_lo", "history"):
+                first_report = json.loads((admitted / "runner-report.json").read_text())
+                repeat_report = json.loads((repeat / "runner-report.json").read_text())
+                assert first_report[field] == repeat_report[field], field
+            assert pointer.read_bytes() == saved
+            assert all(digest(file) == sha for file, sha in retained.items())
+            print(f"{name}: matching P40 static receipt admitted; authentic "
+                  f"{other} receipt refused before guest execution", flush=True)
+        finally:
+            # Later qualification expects an unbound runner in this build.
+            configure("")
 
 
 def main():
@@ -203,7 +296,8 @@ def main():
         for name, other in (("strict", "v5"), ("v5", "strict")):
             generation_pair(cli, compiler, root / name, builds[name], builds[other], name)
         vu1_pair(compiler, root, builds)
-        static_pair(cli, compiler, root, builds)
+        manifests = static_pair(cli, compiler, root, builds)
+        p40_receipt_pair(cli, compiler, root / "p40", builds, manifests)
     print("Real strict/V5 parent cross-policy admission passed", flush=True)
 
 
