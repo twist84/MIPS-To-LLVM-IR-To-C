@@ -710,3 +710,20 @@ preserves original capture and receipt. No new job, no default policy
 change, no retail performance claim. Actual static-linked pilot replay,
 explicit P40 receipt-mask expectation and higher-mask CLI integration are
 follow-ups, not yet qualified. Source review only.
+
+
+### A6.20.3d.4 — Static-linked MAC liveness and P40 mask admission
+
+Add optional typed P40 vu1_register_pilots (0 or 256 only). Refuse
+capture-only/no inventory, missing or different mask, and unsupported
+values. Store verified static receipt digest and requested mask in replay
+plan, compare at supervisor admission and existing plan revalidation.
+Preserve legacy unspecified-mask behavior and the runner's object/manifest
+identity. In focused V5 opt-in fixture, link pilot objects into actual
+runner/fixture, verify unchanged arithmetic policy and ABI, matching
+identity, reject baseline identity when distinct, run full static table
+replay. Typed headless P40 positive control selects actual pilot receipt;
+negative controls select the real baseline with mask 256, pilot with mask 0,
+and unsupported mask 512. Refusal precedes generation; matching admission
+checks receipt digest and mask. No new CI job or claim of retail throughput.
+Higher masks remain deferred to child CLI qualification. Source review only.

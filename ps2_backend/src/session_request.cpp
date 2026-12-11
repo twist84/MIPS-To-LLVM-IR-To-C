@@ -81,6 +81,15 @@ namespace ps2_backend
                             throw std::runtime_error("invalid native P40 VU1 mode");
                         }
                     }
+                    else if (name == "vu1_register_pilots")
+                    {
+                        const auto mask = json_unsigned(raw);
+                        if (mask != 0u && mask != 256u)
+                        {
+                            throw std::runtime_error("unsupported P40 VU1 register pilots");
+                        }
+                        preset.vu1_register_pilots = static_cast<std::uint32_t>(mask);
+                    }
                     else if (name == "vu1_static_manifest")
                     {
                         const auto& path = json_text(raw);
@@ -131,7 +140,8 @@ namespace ps2_backend
                         throw std::runtime_error("unknown native P40 setting: " + name);
                     }
                 }
-                if (preset.vu1_aot == "off" && !preset.vu1_static_manifest.empty())
+                if (preset.vu1_aot == "off" && (!preset.vu1_static_manifest.empty() ||
+                    preset.vu1_register_pilots))
                 {
                     throw std::runtime_error("P40 capture-only mode cannot select a static manifest");
                 }

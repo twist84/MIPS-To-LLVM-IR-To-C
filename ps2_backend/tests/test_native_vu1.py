@@ -31,6 +31,53 @@ def link_static_table(root, compiler, objects):
     return libs
 
 
+def qualify_pilot_session(cli, compiler, runner, source, root, baseline, pilot,
+                          baseline_identity, pilot_identity):
+    from test_native_generation import make_vsync_elf, run
+    recomp = runner.with_name("ee_recomp.exe" if os.name == "nt" else "ee_recomp")
+    workspace = root / "pilot-session"
+    workspace.mkdir()
+    disc = workspace / "disc"
+    disc.mkdir()
+    make_vsync_elf(disc / "GAME.ELF", 1)
+    (disc / "SYSTEM.CNF").write_text("BOOT2 = cdrom0:\\\\GAME.ELF;1\n", encoding="ascii")
+    settings = workspace / "settings.json"
+
+    def command(inventory, mask, label, mode="static"):
+        settings.write_text(json.dumps({
+            "discard_card_writes": True,
+            "runtime": {"session_mode": "Full replay", "unpatched_orc": "0"},
+            "p40": {"headless": True, "max_dispatches": 16, "vu1_aot": mode,
+                    "vu1_static_manifest": str(inventory / "vu1-objects.cmake"),
+                    "vu1_register_pilots": mask}
+        }), encoding="utf-8")
+        return [cli, "run-disc-session", workspace, disc, recomp, source / "r5900",
+                source / "tools_r5900", compiler, "auto", 2, runner, digest(runner),
+                workspace / label, settings, 0]
+
+    markers = {folder / "vu1-static-receipt.json": digest(folder / "vu1-static-receipt.json")
+               for folder in (baseline, pilot)}
+    for inventory, mask, label, diagnostic in (
+            (baseline, 256, "baseline-as-pilot", "static VU1 register pilot mask differs"),
+            (pilot, 0, "pilot-as-baseline", "static VU1 register pilot mask differs"),
+            (pilot, 512, "unqualified-mask", "unsupported P40 VU1 register pilots")):
+        refused = subprocess.run([str(x) for x in command(inventory, mask, label)],
+                                 capture_output=True, text=True)
+        assert refused.returncode == 1 and diagnostic in refused.stderr, refused
+        assert not (workspace / label).exists()
+        assert not (workspace / "generated").exists()
+    admitted = json.loads(run(command(pilot, 256, "matching")))
+    session = admitted["session"]
+    assert not session["timed_out"] and session["exit_code"] not in (1, 2)
+    assert session["report"] is not None
+    plan = session["replay_plan"]
+    assert plan["vu1_register_pilots"] == 256
+    assert plan["vu1_static_receipt_sha256"] == markers[pilot / "vu1-static-receipt.json"]
+    assert session["runner_environment"]["PS2_VU1_STATIC_IDENTITY"] == pilot_identity
+    assert all(digest(path) == sha for path, sha in markers.items())
+    print("P40 explicit MAC liveness receipt admission passed", flush=True)
+
+
 def main():
     cli, lifter, fixture, compiler = map(lambda p: Path(p).absolute(), sys.argv[1:])
     build = fixture.parent.parent
@@ -157,6 +204,31 @@ def main():
             f"static VU1 replay exit={replay.returncode} "
             f"(0x{replay.returncode & 0xffffffff:08x})\n"
             + replay.stdout + replay.stderr)
+        if os.environ.get("BACKEND_QUALIFY_VU1_LIVENESS") == "1":
+            pilot_identity = hashlib.sha256(("ps2-vu1-static-v1\n" +
+                "\n".join(digest(p) for p in [pilot / "vu1-objects.cmake",
+                                              *pilot_objects]) + "\n").encode()).hexdigest()
+            subprocess.run(["cmake", "-S", str(source), "-B", str(build),
+                            "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(pilot / "vu1-objects.cmake")],
+                           check=True)
+            subprocess.run(["cmake", "--build", str(build), "--parallel", "4", "--target",
+                            "ee_game_runner", "ee_vu1_aot_fixture", "--", "-k", "0"], check=True)
+            assert subprocess.check_output([str(runner), "--arithmetic-policy"], text=True).strip() == policy
+            assert int(subprocess.check_output([str(runner), "--vu1-aot-abi"], text=True)) == abi
+            pilot_env = dict(env, PS2_VU1_STATIC_IDENTITY=pilot_identity)
+            subprocess.run([str(runner), "--help"], env=pilot_env, check=True, capture_output=True)
+            if identity != pilot_identity:
+                wrong = subprocess.run([str(runner), "--help"], env=env,
+                                       capture_output=True, text=True)
+                assert wrong.returncode == 2 and "identity differs" in wrong.stderr
+            pilot_static = root / "pilot-static-run"
+            pilot_static.mkdir()
+            replay = subprocess.run([str(fixture), "run-static", str(pilot_static)],
+                                    capture_output=True, text=True)
+            assert replay.returncode == 0 and "PASS" in replay.stdout, (
+                replay.stdout + replay.stderr)
+            qualify_pilot_session(cli, compiler, runner, source, root, out, pilot,
+                                  identity, pilot_identity)
         previous = digest(out / "vu1-static-receipt.json")
         refused = subprocess.run(command, capture_output=True)
         assert refused.returncode != 0 and digest(out / "vu1-static-receipt.json") == previous

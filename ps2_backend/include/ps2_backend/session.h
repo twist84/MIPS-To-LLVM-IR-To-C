@@ -67,6 +67,7 @@ namespace ps2_backend
         bool require_native_vu1{}, observation_join{}, worker_profile{}, join_profile{}, gs_packed_direct{};
         std::string vu1_aot = "auto";
         std::filesystem::path vu1_static_manifest;
+        std::optional<std::uint32_t> vu1_register_pilots;
     };
 
     struct s_native_replay_request
@@ -83,7 +84,8 @@ namespace ps2_backend
     struct s_native_replay_plan
     {
         std::filesystem::path disc, elf, orc_bridge, iop_build_out, vu1_static_manifest;
-        std::string orc_bridge_sha256;
+        std::string orc_bridge_sha256, vu1_static_receipt_sha256;
+        std::optional<std::uint32_t> vu1_register_pilots;
         std::vector<std::string> arguments;
         t_options environment;
         std::vector<std::filesystem::path> output_directories;

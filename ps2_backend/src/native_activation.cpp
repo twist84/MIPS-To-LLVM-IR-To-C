@@ -584,7 +584,15 @@ namespace ps2_backend
                 const auto marker = replay_plan->vu1_static_manifest.parent_path() /
                     "vu1-static-receipt.json";
                 const auto marker_hash = digest_regular_file(marker).sha256;
+                require(marker_hash == replay_plan->vu1_static_receipt_sha256,
+                    "static VU1 receipt changed since planning");
                 const auto receipt = read_manifest(marker);
+                if (replay_plan->vu1_register_pilots)
+                {
+                    require(receipt.contains("register_pilots") &&
+                        json_unsigned(receipt.at("register_pilots")) == *replay_plan->vu1_register_pilots,
+                        "static VU1 register pilot mask differs");
+                }
                 if (receipt.contains("arithmetic_policy") || receipt.contains("vu1_aot_abi"))
                 {
                     require(receipt.at("arithmetic_policy") == policy &&

@@ -1533,7 +1533,8 @@ including pad profile and presentation still apply. Optional P40 object keys:
 `boundary_timing`, `overlap_profile` (booleans), `max_dispatches` (positive
 32-bit integer), `vu1_aot` (`auto`, `static` or `off`), and
 `vu1_static_manifest` (optional workspace-relative or absolute path to a
-canonical `vu1-objects.cmake`). Listening selects 100% speed
+canonical `vu1-objects.cmake`), and `vu1_register_pilots` (optional exact
+receipt mask, 0 or 256; requires a selected static inventory). Listening selects 100% speed
 and audio unless explicitly overridden. Existing canonical IOP modules and
 the shared raw slot-1 memory card are selected if no explicit choice is given.
 
@@ -2281,3 +2282,9 @@ R6 caller audit complete; no legacy or reference implementation removed.
 See the [refactor roadmap](../docs/native-backend-refactor.md) for bounds,
 acceptance history and retirement rationale. No new retail or throughput
 claim follows from these diagnostic and maintenance migrations.
+
+An explicit P40 VU1 pilot expectation refuses missing or different receipt masks.
+The replay plan retains the checked receipt SHA-256 and revalidates the same
+receipt before runtime admission; the runner's existing manifest/object
+identity remains unchanged. This binds the selected receipt within the session,
+not a signature or proof that a hostile producer used the declared flags.

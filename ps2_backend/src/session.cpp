@@ -112,7 +112,8 @@ namespace ps2_backend
 
         // Admit only the canonical generated static inventory format, not
         // arbitrary executable CMake text or unidentified legacy objects.
-        std::string static_vu1_identity(const std::filesystem::path& folder)
+        std::string static_vu1_identity(const std::filesystem::path& folder,
+            std::optional<std::uint32_t> register_pilots, std::string& verified_receipt_hash)
         {
 #ifdef _WIN32
             constexpr std::string_view extension = ".obj";
@@ -126,6 +127,11 @@ namespace ps2_backend
                 receipt.value("table_backend", std::string("llvm")) != "llvm")
             {
                 throw std::runtime_error("P40 requires a static LLVM VU1 inventory");
+            }
+            if (register_pilots && (!receipt.contains("register_pilots") ||
+                json_unsigned(receipt.at("register_pilots")) != *register_pilots))
+            {
+                throw std::runtime_error("static VU1 register pilot mask differs");
             }
             const auto& programs = json_array(receipt.at("programs"));
             if (programs.empty() || programs.size() > 65536u)
@@ -173,6 +179,7 @@ namespace ps2_backend
             {
                 throw std::runtime_error("static VU1 manifest or receipt differs");
             }
+            verified_receipt_hash = receipt_hash;
             const auto identity = "ps2-vu1-static-v1\n" + manifest_digest.sha256 + "\n" + identities;
             c_sha256 hash;
             hash.update(std::span<const std::uint8_t>(
@@ -557,7 +564,9 @@ namespace ps2_backend
                     std::filesystem::is_symlink(std::filesystem::symlink_status(manifest)))))
             {
                 plan.vu1_static_manifest = manifest;
-                env["PS2_VU1_STATIC_IDENTITY"] = static_vu1_identity(manifest.parent_path());
+                plan.vu1_register_pilots = preset.vu1_register_pilots;
+                env["PS2_VU1_STATIC_IDENTITY"] = static_vu1_identity(manifest.parent_path(),
+                    plan.vu1_register_pilots, plan.vu1_static_receipt_sha256);
                 env["PS2_VU1_AOT"] = "static";
             }
             else
@@ -565,6 +574,10 @@ namespace ps2_backend
                 // A static-linked runner would otherwise auto-select its
                 // embedded table even when the caller selected capture-only.
                 env["PS2_VU1_STATIC_IDENTITY"] = "off";
+            }
+            if (preset.vu1_register_pilots && plan.vu1_static_manifest.empty())
+            {
+                throw std::runtime_error("P40 VU1 register pilots require an authenticated static inventory");
             }
             if (preset.require_native_vu1)
             {
@@ -929,6 +942,9 @@ namespace ps2_backend
             {"arguments", plan.arguments}, {"environment", plan.environment},
             {"iop_build_out", utf8_path(plan.iop_build_out)},
             {"vu1_static_manifest", utf8_path(plan.vu1_static_manifest)},
+            {"vu1_static_receipt_sha256", plan.vu1_static_receipt_sha256},
+            {"vu1_register_pilots", plan.vu1_register_pilots ?
+                t_json(*plan.vu1_register_pilots) : t_json(nullptr)},
             {"output_directories", directories}, {"max_dispatches", plan.max_dispatches},
             {"timeout_ms", plan.timeout_ms}, {"quick_probe", plan.quick_probe},
             {"probe_miss_limit", plan.probe_miss_limit}, {"probe_passes", plan.probe_passes},
