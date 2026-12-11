@@ -332,6 +332,18 @@ jobs:
             -DMIPS_BUILD_RAYLIB_LAUNCHER=OFF -DEE_ENABLE_WEBGPU=OFF \
             -DEE_ENABLE_RAYLIB_WINDOW=OFF -DEE_ARITHMETIC_POLICY=v5
           cmake --build build-ps2-backend-policy-v5 --parallel 4 --target ee_recomp ee_game_runner vu1_recomp ee_vu1_aot_fixture -- -k 0
+      - name: Build explicitly selected strict parent runtime consumers
+        run: |
+          cmake -S . -B build-ps2-backend-policy-strict -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DBUILD_TESTING=ON \
+            -DMIPS_BUILD_PS2_BACKEND=OFF -DMIPS_BUILD_PS2_BACKEND_LLVM=OFF \
+            -DMIPS_BUILD_EE_ORC=OFF -DMIPS_BUILD_LLVM_TO_C=OFF \
+            -DMIPS_BUILD_RAYLIB_LAUNCHER=OFF -DEE_ENABLE_WEBGPU=OFF \
+            -DEE_ENABLE_RAYLIB_WINDOW=OFF -DEE_ARITHMETIC_POLICY=strict
+          cmake --build build-ps2-backend-policy-strict --parallel 4 --target ee_recomp ee_game_runner vu1_recomp ee_vu1_aot_fixture -- -k 0
+      - name: Qualify real strict and V5 cross-policy admission
+        run: |
+          python3 ps2_backend/tests/test_native_cross_policy.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$(command -v clang++-22)" build-ps2-backend-policy-strict/r5900 build-ps2-backend-policy-v5/r5900
       - name: Qualify V5 parent policy and native consumers
         env:
           BACKEND_EXPECTED_ARITHMETIC_POLICY: full-significand-native-root-conversion-add-mac-v5

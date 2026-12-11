@@ -1,0 +1,162 @@
+"""Exercise real strict and V5 native parent consumers in both directions."""
+import argparse
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import tempfile
+
+from test_native_generation import ROOT, digest, make_elf, run, run_game, shared_ee_ir
+
+
+POLICIES = {
+    "strict": ("strict-booth-v1", 20),
+    "v5": ("full-significand-native-root-conversion-add-mac-v5", 0x80000018),
+}
+
+
+def deny(args, marker=None):
+    result = subprocess.run([str(arg) for arg in args], capture_output=True,
+                            encoding="utf-8", errors="replace", timeout=300)
+    assert result.returncode == 1, result
+    if marker is not None:
+        assert marker in result.stderr, result
+    return result
+
+
+def policy_tools(build, name):
+    tools = {key: build / binary for key, binary in
+             (("recomp", "ee_recomp"), ("runner", "ee_game_runner"),
+              ("vu1", "vu1_recomp"), ("fixture", "ee_vu1_aot_fixture"))}
+    policy, abi = POLICIES[name]
+    for key in ("recomp", "runner", "vu1"):
+        assert run([tools[key], "--arithmetic-policy"]).strip() == policy
+    for key in ("runner", "vu1"):
+        assert int(run([tools[key], "--vu1-aot-abi"])) == abi
+    return tools
+
+
+def generation_pair(cli, compiler, root, current, other, name):
+    source, tools = ROOT / "r5900", ROOT / "tools_r5900"
+    root.mkdir()
+    elf = root / "fixture.elf"
+    make_elf(elf)
+    image = bytearray(elf.read_bytes())
+    for offset, word in ((0x108, 0x03e08021), (0x10c, 0x0c040010),
+                         (0x110, 0x24840001), (0x114, 0x0c040018),
+                         (0x118, 0x00441021), (0x11c, 0x0200f821),
+                         (0x120, 0x24420001), (0x124, 0x03e00008), (0x128, 0),
+                         (0x144, 0), (0x148, 0x03e00008), (0x14c, 0),
+                         (0x160, 0x24420000), (0x164, 0x03e00008), (0x168, 0),
+                         (0x1e0, 0x3f800000)):
+        struct.pack_into("<I", image, offset, word)
+    elf.write_bytes(image)
+    ir = root / "ee" / "ir"
+    recomp, runner = current["recomp"], current["runner"]
+    run([recomp, elf, ir])
+    meta = ir / "ee_functions.json"
+    shared_ee_ir.normalize_metadata(meta, elf)
+    metadata = json.loads(meta.read_text(encoding="utf-8"))
+    assert metadata["arithmetic_policy"] == POLICIES[name][0]
+    hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in metadata["functions"]}
+    shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source, recomp), hashes)
+    provenance = ir / ".shared-ir-provenance.json"
+    original = (digest(meta), digest(provenance))
+    def args(command, translator):
+        return [cli, command, elf, meta, translator, source, tools, compiler]
+
+    dest = root / "generation"
+    receipt = json.loads(run([*args("prepare-generation", recomp), dest, 0, 2]))
+    assert receipt["inputs"]["arithmetic_policy"] == POLICIES[name][0]
+    manifest = dest / "generation.json"
+    assert json.loads(manifest.read_text()) == receipt
+    library = dest / receipt["library"]
+    original_generation = (digest(manifest), digest(library))
+    run([*args("activate-generation", recomp), root, 0, dest.name, digest(manifest)])
+    active = root / "native-active.json"
+    saved = active.read_bytes()
+    assert json.loads(run([*args("check-active", recomp), root, 0]))["pointer"]["generation"] == dest.name
+
+    wrong = root / "foreign-generation"
+    deny([*args("prepare-generation", other["recomp"]), wrong, 0, 2],
+         "shared EE IR provenance or history differs")
+    assert not wrong.exists()
+    deny([*args("check-active", other["recomp"]), root, 0])
+    deny([*args("activate-generation", other["recomp"]), root, 0, dest.name, digest(manifest)])
+    assert active.read_bytes() == saved
+
+    def launch(binary, directory):
+        return [*args("run-active", recomp), root, 0, binary, digest(binary),
+                directory, 16, 120000]
+
+    matched = root / "matched-session"
+    session = json.loads(run(launch(runner, matched)))
+    assert not session["timed_out"]
+    assert session["runner_environment"]["PS2_EE_ARITHMETIC_POLICY"] == POLICIES[name][0]
+    assert (matched / "runner-report.json").is_file()
+    refused = root / "foreign-session"
+    deny(launch(other["runner"], refused), "arithmetic policy query differs")
+    assert not (refused / "runner-report.json").exists()
+    assert not (refused / "session.json").exists()
+    assert active.read_bytes() == saved
+    assert (digest(meta), digest(provenance)) == original
+    assert (digest(manifest), digest(library)) == original_generation
+    assert all(digest(ir / filename) == value for filename, value in hashes.items())
+    run([*args("check-active", recomp), root, 0])
+    print(f"{name}: matched generation and session admitted; foreign translator/runner refused", flush=True)
+
+
+def vu1_pair(compiler, root, builds):
+    capture = root / "capture"
+    run([builds["strict"]["fixture"], "capture", capture])
+    pattern = re.compile(r"(?m)^@vu1_metadata = private constant \\[5 x i32\\] \\[i32 (\\d+),")
+    modules = {}
+    for binary in sorted(capture.glob("*.bin")):
+        pc = int(binary.name.split("-")[0], 16)
+        modules.clear()
+        for name, tools in builds.items():
+            ir = root / f"{name}.ll"
+            ir.unlink(missing_ok=True)
+            result = subprocess.run([str(tools["vu1"]), str(binary), hex(pc), str(ir)],
+                                    capture_output=True, text=True, timeout=120)
+            if result.returncode == 3:
+                break
+            result.check_returncode()
+            assert pattern.findall(ir.read_text()) == [str(POLICIES[name][1])]
+            modules[name] = ir
+        if len(modules) == len(builds):
+            break
+    assert len(modules) == len(builds), "No common supported VU1 capture"
+    libraries = {}
+    for name, ir in modules.items():
+        library = ir.with_suffix(".so")
+        run([compiler, "-O3", "-shared", "-fPIC", "-x", "ir", ir, "-o", library])
+        libraries[name] = library
+    assert digest(libraries["strict"]) != digest(libraries["v5"])
+    for name, other in (("strict", "v5"), ("v5", "strict")):
+        output = run([builds[name]["fixture"], "policy-admission",
+                      libraries[name], libraries[other]])
+        assert "Matching compiled VU1 library admitted" in output
+        print(f"{name}: matching compiled VU1 admitted, actual {other} library refused", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("cli", "compiler", "strict", "v5"):
+        parser.add_argument(name, type=Path)
+    args = parser.parse_args()
+    cli, compiler = args.cli.absolute(), args.compiler.absolute()
+    builds = {name: policy_tools(getattr(args, name).absolute(), name) for name in POLICIES}
+    for key in ("recomp", "runner", "vu1", "fixture"):
+        assert digest(builds["strict"][key]) != digest(builds["v5"][key])
+    with tempfile.TemporaryDirectory(prefix="native-cross-policy-") as temp:
+        root = Path(temp).resolve()
+        for name, other in (("strict", "v5"), ("v5", "strict")):
+            generation_pair(cli, compiler, root / name, builds[name], builds[other], name)
+        vu1_pair(compiler, root, builds)
+    print("Real strict/V5 parent cross-policy admission passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -574,3 +574,18 @@ not repeat the standalone arithmetic profitability matrix. Default
 strict and all production policy selection remain unchanged. Cross-policy
 real binary refusal and other policy consumers are follow-up work; no
 hosted or retail qualification claimed until actual execution.
+
+
+### A6.20.3b — Actual strict/V5 cross-policy refusal
+
+Within the existing opt-in native-policy job, independently build strict
+and V5 binaries. Use exact binary queries and distinct digests, authentic
+IR and generation receipts, matching activation and session controls, and
+both directions of foreign translator preparation/check/activation and
+foreign runner admission with its real digest. Require unchanged active
+pointer, source/IR and generation evidence. Compile actual VU1 modules
+from a shared capture using both lifters (no metadata rewriting), then
+require both real fixtures to accept their matching library and refuse
+the other ABI without replacing the admitted program. Run before the V5
+static-manifest rebuild. No production admission or arithmetic changes;
+other policies and retail performance remain unqualified.

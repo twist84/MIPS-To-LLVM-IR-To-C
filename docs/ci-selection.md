@@ -72,3 +72,7 @@ It runs the existing generation and VU1 static execution fixtures, checking
 the requested identity rather than only mutual producer/consumer agreement.
 It does not select historical standalone profitability experiments. Other
 policies and actual cross-policy refusal remain separate follow-up batches.
+
+The NATIVEPOLICY job also builds an independent strict consumer for
+real bidirectional strict/V5 cross-policy admission tests before the V5
+static manifest rebuild. No additional hosted job or standalone matrix.
