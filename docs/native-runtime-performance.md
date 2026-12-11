@@ -559,3 +559,18 @@ Keep static and dynamic replay coverage intact, retain all ABI and
 state assertions, and use Ninja -k 0 for the nested fixture build.
 No pin or runtime semantics change. Corrective source changes pending
 hosted validation.
+
+
+### A6.20.3a — Explicit V5 parent qualification
+
+Add opt-in NATIVEPOLICY to the existing native backend selector and one
+Linux V5 parent consumer job. Build the LLVM emitter independently and
+configure a clean R5900 build with EE_ARITHMETIC_POLICY=v5; require the
+exact V5 token from the translator, runner, generated metadata and VU1
+lifter, plus existing static receipt ABI and session provenance checks.
+Reuse existing generation/activation/runtime and static VU1 differential
+fixtures, and recheck policy/ABI after the static manifest rebuild. Do
+not repeat the standalone arithmetic profitability matrix. Default
+strict and all production policy selection remain unchanged. Cross-policy
+real binary refusal and other policy consumers are follow-up work; no
+hosted or retail qualification claimed until actual execution.

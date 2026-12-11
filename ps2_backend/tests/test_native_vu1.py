@@ -33,6 +33,9 @@ def main():
         assert receipt == json.loads((out / "vu1-static-receipt.json").read_text())
         policy = subprocess.check_output([str(lifter), "--arithmetic-policy"], text=True).strip()
         abi = int(subprocess.check_output([str(lifter), "--vu1-aot-abi"], text=True))
+        expected_policy = os.environ.get("BACKEND_EXPECTED_ARITHMETIC_POLICY")
+        if expected_policy is not None:
+            assert policy == expected_policy
         assert receipt["arithmetic_policy"] == policy
         assert receipt["vu1_aot_abi"] == abi
         assert {
@@ -88,6 +91,8 @@ def main():
                         "-DEE_VU1_AOT_STATIC_MANIFEST=" + str(out / "vu1-objects.cmake")], check=True)
         subprocess.run(["cmake", "--build", str(build), "--parallel", "4", "--target",
                         "ee_game_runner", "ee_vu1_aot_fixture", "--", "-k", "0"], check=True)
+        assert subprocess.check_output([str(runner), "--arithmetic-policy"], text=True).strip() == policy
+        assert int(subprocess.check_output([str(runner), "--vu1-aot-abi"], text=True)) == abi
         subprocess.run([str(runner), "--help"], env=env, check=True, capture_output=True)
         wrong = subprocess.run([str(runner), "--help"],
                                env=dict(env, PS2_VU1_STATIC_IDENTITY="0" * 64),

@@ -79,6 +79,11 @@ def generation(cli, recomp, compiler, runner, bridge):
         meta = ir / "ee_functions.json"
         shared_ee_ir.normalize_metadata(meta, elf)
         metadata = json.loads(meta.read_text(encoding="utf-8"))
+        expected_policy = os.environ.get("BACKEND_EXPECTED_ARITHMETIC_POLICY")
+        if expected_policy is not None:
+            assert metadata["arithmetic_policy"] == expected_policy
+            for executable in (recomp, runner):
+                assert run([executable, "--arithmetic-policy"]).strip() == expected_policy
         hashes = {fn["ir_path"]: digest(ir / fn["ir_path"]) for fn in metadata["functions"]}
         shared_ee_ir.publish(meta, run_game.ir_generation_inputs(elf, source, recomp), hashes)
         provenance = ir / ".shared-ir-provenance.json"

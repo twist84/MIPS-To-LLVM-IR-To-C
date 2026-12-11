@@ -9,6 +9,7 @@ Default CI: R5900 build and three short CTest shards; R3000A and integrated smok
 | `[R3000A]` | R3000A build/tests regardless of incremental paths |
 | `[INTEGRATION]` | Integrated two-architecture smoke build regardless of incremental paths |
 | `[ARITHMETIC]` | Original console arithmetic/shortcut qualification (alias for AUTOTEST) |
+| `[NATIVEPOLICY]` | Focused Linux parent V5 native generation and VU1 static admission |
 | `[GAME]` | Four long R5900 game-runner CTest shards |
 | `[C23]` | LLVM-to-C foundation matrix |
 | `[JIT]` | Native ORC bridge, discovery, hybrid patch execution and toggles |
@@ -63,3 +64,11 @@ cache receipt, and executes the same shard. It does not download or admit
 the foreign-image bundle. Same-image bundle admission still requires exact
 revision, fixture key, compiler digest, file inventory and content digests.
 An unrelated identity mismatch is an error, not a rebuild shortcut.
+
+The first parent native policy qualification is deliberately separate from
+BACKEND and ARITHMETIC. NATIVEPOLICY (also ALL or backend manual dispatch)
+selects one V5 consumer job, with a fresh explicitly configured R5900 build.
+It runs the existing generation and VU1 static execution fixtures, checking
+the requested identity rather than only mutual producer/consumer agreement.
+It does not select historical standalone profitability experiments. Other
+policies and actual cross-policy refusal remain separate follow-up batches.

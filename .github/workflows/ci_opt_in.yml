@@ -31,6 +31,9 @@ on:
       backend_windows:
         description: Windows native backend validation
         value: ${{ jobs.select.outputs.backend_windows }}
+      native_policy:
+        description: Explicit parent native arithmetic policy qualification
+        value: ${{ jobs.select.outputs.native_policy }}
       backend_os:
         description: Selected native backend standalone OS matrix
         value: ${{ jobs.select.outputs.backend_os }}
@@ -52,6 +55,7 @@ jobs:
       backend_linux: ${{ steps.prefix.outputs.backend_linux }}
       backend_windows: ${{ steps.prefix.outputs.backend_windows }}
       backend_os: ${{ steps.prefix.outputs.backend_os }}
+      native_policy: ${{ steps.prefix.outputs.native_policy }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -216,6 +220,11 @@ jobs:
               assert selection("", "[ALL] Accept", suite, "pull_request") == (True, True)
           assert selection("", "[ARITHMETIC] Qualify", "AUTOTEST", "pull_request") == (True, True)
           assert selection("", "[WINDOWS] Validate", "BACKEND", "pull_request") == (True, True)
+          assert selection("", "[NATIVEPOLICY] Validate", "NATIVEPOLICY", "pull_request") == (True, True)
+          assert selection("", "[NATIVEPOLICY] Validate", "BACKEND", "pull_request") == (True, False)
+          assert selection("", "[BACKEND] Validate", "NATIVEPOLICY", "pull_request") == (True, False)
+          assert selection("", "[ALL] Validate", "NATIVEPOLICY", "pull_request") == (True, True)
+          assert selection("[DOCS] Notes", "[NATIVEPOLICY] Validate", "NATIVEPOLICY", "pull_request") == (False, False)
 
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
           title = event.get("pull_request", {}).get("title", "")
@@ -228,6 +237,7 @@ jobs:
           if scope and baseline:
               enabled = enabled or scoped_update(scope, event, os.environ["EVENT_NAME"])
           c6 = selection(title, subject, "C6", os.environ["EVENT_NAME"], False)[1]
+          native_policy = selection(title, subject, "NATIVEPOLICY", os.environ["EVENT_NAME"])[1]
           linux, windows = platforms(title, subject, os.environ["EVENT_NAME"], baseline)
           os_matrix = (["ubuntu-24.04"] if linux else []) + (["windows-latest"] if windows else [])
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
@@ -236,6 +246,7 @@ jobs:
               print(f"c6={str(c6).lower()}", file=output)
               print(f"backend_linux={str(linux).lower()}", file=output)
               print(f"backend_windows={str(windows).lower()}", file=output)
+              print(f"native_policy={str(native_policy).lower()}", file=output)
               print(f"backend_os={json.dumps(os_matrix, separators=(',', ':'))}", file=output)
           reason = "enabled" if enabled else "skipped (opt-in required)" if baseline else "skipped (DOCS)"
           print(f"{suite}: {reason}")
