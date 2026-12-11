@@ -347,6 +347,7 @@ jobs:
       - name: Qualify V5 parent policy and native consumers
         env:
           BACKEND_EXPECTED_ARITHMETIC_POLICY: full-significand-native-root-conversion-add-mac-v5
+          BACKEND_QUALIFY_VU1_LIVENESS: '1'
         run: |
           root=build-ps2-backend-policy-v5/r5900
           compiler="$(command -v clang++-22)"

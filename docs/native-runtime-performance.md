@@ -691,3 +691,22 @@ an exact hash-verified copy of the original table library. Retain all
 fixture assertions and verify the immutable inventory and library hashes.
 No runtime change. Publish with the queued P40 receipt test; both require
 hosted validation.
+
+
+### A6.20.3d.3 — Explicit native MAC liveness builder opt-in
+
+Pinned R5900's actual vu1_recomp CLI accepts register masks 1..511;
+internal 1024/2048 implementations therefore are not currently exposed
+through that CLI. Wire only the already qualified 256 MAC liveness bit
+into native build-vu1-static via explicit --register-pilots=256; default
+unchanged. Validate mask at CLI and builder boundary, forward it to every
+lifter invocation, bind exact requested mask in receipt with existing
+lifter/compiler/capture/IR/object authentication. No arbitrary flags or
+implicit combination. Opt-in V5 qualification builds baseline and pilot
+inventories from identical captures, validates same policy/ABI, provenance,
+receipt and IR/object hashes, full shared table replay differential,
+reports changed IR module count, tests refused unqualified masks, and
+preserves original capture and receipt. No new job, no default policy
+change, no retail performance claim. Actual static-linked pilot replay,
+explicit P40 receipt-mask expectation and higher-mask CLI integration are
+follow-ups, not yet qualified. Source review only.

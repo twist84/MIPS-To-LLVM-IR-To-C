@@ -9,9 +9,19 @@
 
 namespace ps2_backend::native_cli_detail
 {
-    int build_vu1_static(t_cli_char** argv)
+    int build_vu1_static(int argc, t_cli_char** argv)
     {
-        std::cout << ps2_backend::build_native_vu1_static(argv[2], argv[3], argv[4], argv[5]).dump() << '\n';
+        std::uint32_t register_pilots = 0u;
+        if (argc == 7)
+        {
+            if (argument_text(argv[6]) != "--register-pilots=256")
+            {
+                throw std::runtime_error("unsupported native VU1 register pilots");
+            }
+            register_pilots = 256u;
+        }
+        std::cout << ps2_backend::build_native_vu1_static(argv[2], argv[3], argv[4], argv[5],
+            register_pilots).dump() << '\n';
         return std::cout ? 0 : 1;
     }
 

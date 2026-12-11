@@ -144,8 +144,10 @@ namespace ps2_backend
 
     t_json build_native_vu1_static(const std::filesystem::path& capture,
         const std::filesystem::path& recompiler, const std::filesystem::path& compiler,
-        const std::filesystem::path& output)
+        const std::filesystem::path& output, std::uint32_t register_pilots)
     {
+        require(register_pilots == 0u || register_pilots == 256u,
+            "unsupported native VU1 register pilots");
         const auto input = std::filesystem::absolute(capture).lexically_normal();
         const auto lifter = std::filesystem::canonical(recompiler);
         const auto driver = std::filesystem::absolute(compiler).lexically_normal();
@@ -212,8 +214,12 @@ namespace ps2_backend
             std::filesystem::copy_file(input / item.name, binary);
             require(digest_regular_file(binary).sha256 == item.sha256, "VU1 staged capture differs");
             const auto raw = stage / (item.name + ".ll");
-            const auto result = run_tool(lifter, stage, stage / (item.name + ".log"),
-                {utf8(binary), std::to_string(item.pc), utf8(raw)});
+            std::vector<std::string> arguments{utf8(binary), std::to_string(item.pc), utf8(raw)};
+            if (register_pilots != 0u)
+            {
+                arguments.emplace_back("--register-pilots=" + std::to_string(register_pilots));
+            }
+            const auto result = run_tool(lifter, stage, stage / (item.name + ".log"), arguments);
             require(!result.timed_out && digest_regular_file(binary).sha256 == item.sha256,
                 "VU1 lifter failed or changed capture");
             if (result.exit_code == 3)
@@ -251,7 +257,7 @@ namespace ps2_backend
             {"compiler_sha256", compiler_hash}, {"recompiler_sha256", lifter_hash},
             {"vu1_aot_abi", vu1_abi},
             {"arithmetic_policy", std::string(backend_detail::arithmetic_policy(vu1_abi))},
-            {"target", "generic"}, {"scalar_readiness", false}, {"register_pilots", 0},
+            {"target", "generic"}, {"scalar_readiness", false}, {"register_pilots", register_pilots},
             {"profile_mul_corrections", false}, {"programs", programs},
             {"interpreter_only", interpreter_only}, {"table_sha256", digest_regular_file(table_object).sha256},
             {"table_ir_sha256", digest_regular_file(table).sha256},

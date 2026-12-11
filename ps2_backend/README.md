@@ -1600,7 +1600,7 @@ concurrent modification.
 
 ### Native static VU1 inventory preparation
 
-`ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY`
+`ps2_backend_llvm_cli build-vu1-static CAPTURE VU1_RECOMP COMPILER FRESH_STATIC_DIRECTORY [--register-pilots=256]`
 verifies exact 16 KiB runtime captures, entry PCs and filename FNV-1a hashes;
 uses the existing native lifter's supported-subset result; densely packages the
 three existing exported functions and emits the unchanged static table ABI.
@@ -1609,8 +1609,13 @@ static default). The native backend verifies input/output SHA-256 identities
 and publishes the canonical manifest and receipt only into a fresh directory.
 Unsupported programs remain interpreter-only. Old static inventories are never
 replaced; select a fresh inventory and rebuild the host runner explicitly.
-This initial builder excludes experimental register/scalar/CFG/profile variants
-and host-tuned objects. Windows and Linux builder and static-linked fixture
+The default excludes experimental register/scalar/CFG/profile variants
+and host-tuned objects. Explicit `--register-pilots=256` selects the
+qualified MAC liveness pilot only, passes that mask to each lifter invocation,
+and records it in the published receipt alongside exact IR and object hashes.
+Other masks are refused before staging. Higher qualified internal pilot bits
+are not exposed by the pinned lifter's CLI; no implicit combination or fallback.
+Use a fresh static inventory and rebuild the runner to select the pilot. Windows and Linux builder and static-linked fixture
 validation passed at `cd6a871`.
 
 Static host builds copy manifest/object bytes into a content-addressed private

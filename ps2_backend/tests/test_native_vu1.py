@@ -55,6 +55,7 @@ def main():
         expected_policy = os.environ.get("BACKEND_EXPECTED_ARITHMETIC_POLICY")
         if expected_policy is not None:
             assert policy == expected_policy
+        assert receipt["register_pilots"] == 0
         assert receipt["arithmetic_policy"] == policy
         assert receipt["vu1_aot_abi"] == abi
         assert {
@@ -83,6 +84,46 @@ def main():
             f"shared VU1 replay policy={policy} ABI={abi:#010x} exit={replay.returncode} "
             f"(0x{replay.returncode & 0xffffffff:08x})\n"
             + replay.stdout + replay.stderr)
+        if os.environ.get("BACKEND_QUALIFY_VU1_LIVENESS") == "1":
+            pilot = root / "pilot"
+            candidate = json.loads(subprocess.check_output(
+                [*command[:-1], str(pilot), "--register-pilots=256"], text=True))
+            assert candidate == json.loads((pilot / "vu1-static-receipt.json").read_text())
+            assert candidate["register_pilots"] == 256
+            for field in ("arithmetic_policy", "vu1_aot_abi", "compiler_sha256",
+                          "recompiler_sha256", "compiler_flags", "target",
+                          "scalar_readiness", "profile_mul_corrections", "interpreter_only"):
+                assert candidate[field] == receipt[field], field
+            pilot_objects = [pilot / ("table" + ext)]
+            assert digest(pilot_objects[0]) == candidate["table_sha256"]
+            assert digest(pilot / "ir/table.ll") == candidate["table_ir_sha256"]
+            assert digest(pilot / "vu1-objects.cmake") == candidate["manifest_sha256"]
+            assert len(candidate["programs"]) == len(receipt["programs"])
+            changed = 0
+            for index, (old, row) in enumerate(zip(receipt["programs"], candidate["programs"])):
+                for field in ("capture", "capture_sha256", "entry_pc", "object"):
+                    assert row[field] == old[field], field
+                obj = pilot / row["object"]
+                assert digest(obj) == row["object_sha256"]
+                assert digest(pilot / "ir" / f"program_{index}.ll") == row["ir_sha256"]
+                pilot_objects.append(obj)
+                changed += row["ir_sha256"] != old["ir_sha256"]
+            pilot_libs = link_static_table(pilot, compiler, pilot_objects)
+            pilot_run = subprocess.run([str(fixture), "run", str(pilot_libs)],
+                                       capture_output=True, text=True)
+            assert pilot_run.returncode == 0 and "PASS" in pilot_run.stdout, (
+                pilot_run.stdout + pilot_run.stderr)
+            for invalid in ("0", "16", "512", "1024", "2048", "4096", "8192", "1280"):
+                denied = root / ("denied-pilot-" + invalid)
+                result = subprocess.run([*command[:-1], str(denied),
+                                         "--register-pilots=" + invalid],
+                                        capture_output=True, text=True)
+                assert result.returncode == 1 and "unsupported native VU1 register pilots" in result.stderr
+                assert not denied.exists()
+            assert before == {p.name: digest(p) for p in capture.glob("*.bin")}
+            assert json.loads((out / "vu1-static-receipt.json").read_text()) == receipt
+            print(f"VU1 MAC liveness mask 256: full table differential passed; "
+                  f"{changed}/{len(candidate['programs'])} IR modules changed", flush=True)
         identity = hashlib.sha256(("ps2-vu1-static-v1\n" +
             "\n".join(digest(p) for p in [out / "vu1-objects.cmake", *objects]) + "\n").encode()).hexdigest()
         env = dict(os.environ, PS2_VU1_STATIC_IDENTITY=identity)

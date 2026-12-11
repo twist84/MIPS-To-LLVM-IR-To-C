@@ -72,7 +72,7 @@ namespace ps2_backend::native_cli_detail
     int probe_ntfs(t_cli_char** argv);
     int probe_ntfs_inventory(int argc, t_cli_char** argv);
 
-    int build_vu1_static(t_cli_char** argv);
+    int build_vu1_static(int argc, t_cli_char** argv);
     int build_iop_aot(t_cli_char** argv);
     int native_target();
     int verify_ir(t_cli_char** argv);
