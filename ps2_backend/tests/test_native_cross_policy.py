@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from test_native_generation import ROOT, digest, make_elf, run, run_game, shared_ee_ir
+from test_native_vu1 import link_static_table
 
 
 POLICIES = {
@@ -141,6 +142,53 @@ def vu1_pair(compiler, root, builds):
         print(f"{name}: matching compiled VU1 admitted, actual {other} library refused", flush=True)
 
 
+def static_pair(cli, compiler, root, builds):
+    # Build two complete native inventories from exactly the same captures.
+    # Neither metadata nor table/object bytes are rewritten.
+    capture = root / "capture"
+    capture_hashes = {p.name: digest(p) for p in capture.glob("*.bin")}
+    inventories = {}
+    for name, tools in builds.items():
+        inventory = root / ("static-" + name)
+        receipt = json.loads(run([cli, "build-vu1-static", capture, tools["vu1"],
+                                  compiler, inventory]))
+        marker = inventory / "vu1-static-receipt.json"
+        assert receipt == json.loads(marker.read_text())
+        assert (receipt["arithmetic_policy"], receipt["vu1_aot_abi"]) == POLICIES[name]
+        assert receipt["recompiler_sha256"] == digest(tools["vu1"])
+        assert digest(inventory / "vu1-objects.cmake") == receipt["manifest_sha256"]
+        assert len(receipt["programs"]) == 3 and len(receipt["interpreter_only"]) == 1
+        assert {row["capture"] for row in receipt["programs"]} | set(
+            receipt["interpreter_only"]) == set(capture_hashes)
+        objects = [inventory / "table.o"]
+        assert digest(objects[0]) == receipt["table_sha256"]
+        assert digest(inventory / "ir/table.ll") == receipt["table_ir_sha256"]
+        for index, row in enumerate(receipt["programs"]):
+            assert row["capture_sha256"] == capture_hashes[row["capture"]]
+            obj = inventory / row["object"]
+            assert digest(obj) == row["object_sha256"]
+            assert digest(inventory / "ir" / f"program_{index}.ll") == row["ir_sha256"]
+            objects.append(obj)
+        libs = link_static_table(inventory, compiler, objects)
+        hashes = {p: digest(p) for p in [marker, inventory / "vu1-objects.cmake",
+                                       *objects, libs / "vu1.so"]}
+        inventories[name] = (libs, hashes)
+    assert digest(inventories["strict"][0] / "vu1.so") != digest(
+        inventories["v5"][0] / "vu1.so")
+    for name, other in (("strict", "v5"), ("v5", "strict")):
+        fixture = builds[name]["fixture"]
+        matching, _ = inventories[name]
+        foreign, _ = inventories[other]
+        assert "PASS" in run([fixture, "run", matching])
+        deny([fixture, "run", foreign], "VU1 AOT ABI mismatch:")
+        assert "PASS" in run([fixture, "run", matching])
+        print(f"{name}: matching complete static table replay passed; "
+              f"foreign {other} table refused", flush=True)
+    for _, hashes in inventories.values():
+        assert all(digest(path) == sha for path, sha in hashes.items())
+    assert capture_hashes == {p.name: digest(p) for p in capture.glob("*.bin")}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("cli", "compiler", "strict", "v5"):
@@ -155,6 +203,7 @@ def main():
         for name, other in (("strict", "v5"), ("v5", "strict")):
             generation_pair(cli, compiler, root / name, builds[name], builds[other], name)
         vu1_pair(compiler, root, builds)
+        static_pair(cli, compiler, root, builds)
     print("Real strict/V5 parent cross-policy admission passed", flush=True)
 
 

@@ -643,3 +643,19 @@ Strict and other policy comparisons remain exact; capture-only exact
 comparison is unchanged. No production arithmetic or ABI change.
 This is a test-contract correction, not a claim of a new numerical fix;
 actual shared/static/worker replay and cross-policy CI remain pending.
+
+
+### A6.20.3d.1 — Real complete static-table cross-policy controls
+
+Reuse the existing static-table wrapper/link helper rather than introduce a
+second linking recipe. Build complete strict and V5 static inventories
+from the same authenticated fixture capture set with the actual backend
+builder and lifters, verify policy/ABI, translator digest, exact capture
+coverage, manifest, table and program object/IR hashes. Link each whole
+table without rewriting generated metadata. Matching full replay must pass
+before and after rejecting the opposite policy table by its actual ABI
+in both directions. Preserve receipt, manifest, object and capture digests.
+No new hosted jobs or production changes; this is native table admission,
+not yet the typed P40 receipt-policy supervisor check. Current corrective
+CI must succeed before this queued batch is published. Authenticated
+P40 receipt refusal and opt-in liveness builder wiring remain follow-ups.

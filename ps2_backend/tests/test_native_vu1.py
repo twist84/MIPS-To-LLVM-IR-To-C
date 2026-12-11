@@ -12,6 +12,25 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def link_static_table(root, compiler, objects):
+    # Export the static table through the existing shared table entry
+    # to exercise runtime registration without another full runner build.
+    wrapper = root / "wrapper.ll"
+    export = "dllexport " if os.name == "nt" else ""
+    wrapper.write_text("declare ptr @ee_vu1_aot_static_table_v1()\n"
+                       f"define {export}ptr @ee_vu1_aot_table_v1() {{\n"
+                       "  %table = call ptr @ee_vu1_aot_static_table_v1()\n"
+                       "  ret ptr %table\n}\n", encoding="utf-8")
+    libs = root / "libs"
+    libs.mkdir()
+    library = libs / ("vu1.dll" if os.name == "nt" else "vu1.so")
+    flags = ["-Wl,/noentry"] if os.name == "nt" else ["-fPIC"]
+    subprocess.run([str(compiler), "--no-default-config", "--driver-mode=gcc",
+                    "-shared", "-fuse-ld=lld", "-Wno-override-module", *flags,
+                    str(wrapper), *map(str, objects), "-o", str(library)], check=True)
+    return libs
+
+
 def main():
     cli, lifter, fixture, compiler = map(lambda p: Path(p).absolute(), sys.argv[1:])
     build = fixture.parent.parent
@@ -57,21 +76,7 @@ def main():
         assert digest(objects[0]) == receipt["table_sha256"]
         assert all(digest(obj) == row["object_sha256"] for obj, row in zip(objects[1:], receipt["programs"]))
         assert digest(out / "vu1-objects.cmake") == receipt["manifest_sha256"]
-        # Export the static table through the existing shared table entry
-        # to exercise runtime registration without another full runner build.
-        wrapper = root / "wrapper.ll"
-        export = "dllexport " if os.name == "nt" else ""
-        wrapper.write_text("declare ptr @ee_vu1_aot_static_table_v1()\n"
-                           f"define {export}ptr @ee_vu1_aot_table_v1() {{\n"
-                           "  %table = call ptr @ee_vu1_aot_static_table_v1()\n"
-                           "  ret ptr %table\n}\n", encoding="utf-8")
-        libs = root / "libs"
-        libs.mkdir()
-        library = libs / ("vu1.dll" if os.name == "nt" else "vu1.so")
-        flags = ["-Wl,/noentry"] if os.name == "nt" else ["-fPIC"]
-        subprocess.run([str(compiler), "--no-default-config", "--driver-mode=gcc",
-                        "-shared", "-fuse-ld=lld", "-Wno-override-module", *flags,
-                        str(wrapper), *map(str, objects), "-o", str(library)], check=True)
+        libs = link_static_table(root, compiler, objects)
         replay = subprocess.run([str(fixture), "run", str(libs)],
                                 capture_output=True, text=True)
         assert replay.returncode == 0 and "PASS" in replay.stdout, (
