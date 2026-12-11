@@ -589,3 +589,19 @@ require both real fixtures to accept their matching library and refuse
 the other ABI without replacing the admitted program. Run before the V5
 static-manifest rebuild. No production admission or arithmetic changes;
 other policies and retail performance remain unqualified.
+
+
+### A6.20.3c — Additional parent arithmetic consumers
+
+Extend the explicit native-policy qualification with NATIVEPOLICYALL,
+which adds four independent Linux jobs for aggressive (V6), mixed-add
+(V7), estimate-x86-64 (V8r1) and native-efu (V9r1). Require the exact
+corresponding metadata token and ABI in the existing parent generation
+and static VU1 execution fixtures. Separate fresh build directories per
+policy; preserve strict/V5 job identity and focused NATIVEPOLICY gate.
+All four jobs run independently even if one fails. ALL and backend
+manual dispatch select the expanded matrix. No ordinary job execution
+increase, production policy change, PGO reuse or historical profitability
+matrix. Strict/V5 cross-policy remains the initial real mismatch control;
+additional all-pairs and static-receipt refusal are not claimed. Hosted
+qualification and actual retail performance remain pending.

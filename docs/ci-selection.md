@@ -9,7 +9,8 @@ Default CI: R5900 build and three short CTest shards; R3000A and integrated smok
 | `[R3000A]` | R3000A build/tests regardless of incremental paths |
 | `[INTEGRATION]` | Integrated two-architecture smoke build regardless of incremental paths |
 | `[ARITHMETIC]` | Original console arithmetic/shortcut qualification (alias for AUTOTEST) |
-| `[NATIVEPOLICY]` | Focused Linux parent V5 native generation and VU1 static admission |
+| `[NATIVEPOLICY]` | Focused Linux parent strict/V5 native qualification and cross-policy admission |
+| `[NATIVEPOLICYALL]` | Native policy qualification plus V6, V7, V8r1 and V9r1 parent consumers |
 | `[GAME]` | Four long R5900 game-runner CTest shards |
 | `[C23]` | LLVM-to-C foundation matrix |
 | `[JIT]` | Native ORC bridge, discovery, hybrid patch execution and toggles |
@@ -76,3 +77,13 @@ policies and actual cross-policy refusal remain separate follow-up batches.
 The NATIVEPOLICY job also builds an independent strict consumer for
 real bidirectional strict/V5 cross-policy admission tests before the V5
 static manifest rebuild. No additional hosted job or standalone matrix.
+
+NATIVEPOLICYALL enables the existing strict/V5 job and four independent
+additional-policy Linux jobs with fail-fast disabled. ALL and backend
+manual dispatch also select these jobs. Ordinary NATIVEPOLICY remains a
+single focused job; BACKEND, WINDOWS and ARITHMETIC do not select the
+additional matrix. Each additional policy uses a fresh build directory,
+its exact expected metadata token, existing native generation/activation/
+session checks and the existing static VU1 preparation and replay test.
+This qualifies matching-policy consumers, not all-pairs cross-policy
+refusal or retail performance. No historical standalone matrix is added.

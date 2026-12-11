@@ -352,3 +352,52 @@ jobs:
           compiler="$(command -v clang++-22)"
           python3 ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$root/ee_recomp" "$compiler" "$root/ee_game_runner" build-ps2-backend-llvm/ee_orc/libee_orc_native.so --fixture generation
           python3 ps2_backend/tests/test_native_vu1.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$root/vu1_recomp" "$root/ee_vu1_aot_fixture" "$compiler"
+
+  native-policy-additional:
+    needs: opt-in
+    if: needs.opt-in.outputs.native_policy_all == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - policy: aggressive
+            token: native-direct-mul-v6
+          - policy: mixed-add
+            token: native-mixed-add-v7
+          - policy: estimate-x86-64
+            token: native-estimate-x86-64-v8r1
+          - policy: native-efu
+            token: native-efu-x86-64-v9r1
+    env:
+      BACKEND_POLICY: ${{ matrix.policy }}
+      BACKEND_EXPECTED_ARITHMETIC_POLICY: ${{ matrix.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Checkout runtime source for ABI fixture
+        run: git submodule update --init r5900
+      - uses: ./.github/actions/setup-cmake
+      - uses: ./.github/actions/setup-backend-llvm
+      - name: Configure and build native LLVM emitter
+        run: |
+          cmake -S . -B build-ps2-backend-llvm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=OFF -DMIPS_BUILD_R3000A=OFF \
+            -DMIPS_BUILD_PS2_BACKEND=ON -DMIPS_BUILD_PS2_BACKEND_LLVM=ON -DMIPS_BUILD_EE_ORC=ON \
+            -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
+          cmake --build build-ps2-backend-llvm --parallel 4 -- -k 0
+      - name: Build explicitly selected parent runtime consumers
+        run: |
+          build="build-ps2-backend-policy-$BACKEND_POLICY"
+          cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMIPS_BUILD_R5900=ON -DMIPS_BUILD_R3000A=OFF -DBUILD_TESTING=ON \
+            -DMIPS_BUILD_PS2_BACKEND=OFF -DMIPS_BUILD_PS2_BACKEND_LLVM=OFF \
+            -DMIPS_BUILD_EE_ORC=OFF -DMIPS_BUILD_LLVM_TO_C=OFF \
+            -DMIPS_BUILD_RAYLIB_LAUNCHER=OFF -DEE_ENABLE_WEBGPU=OFF \
+            -DEE_ENABLE_RAYLIB_WINDOW=OFF "-DEE_ARITHMETIC_POLICY=$BACKEND_POLICY"
+          cmake --build "$build" --parallel 4 --target ee_recomp ee_game_runner vu1_recomp ee_vu1_aot_fixture -- -k 0
+      - name: Qualify exact parent arithmetic policy and native consumers
+        run: |
+          root="build-ps2-backend-policy-$BACKEND_POLICY/r5900"
+          compiler="$(command -v clang++-22)"
+          python3 ps2_backend/tests/test_native_generation.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$root/ee_recomp" "$compiler" "$root/ee_game_runner" build-ps2-backend-llvm/ee_orc/libee_orc_native.so --fixture generation
+          python3 ps2_backend/tests/test_native_vu1.py build-ps2-backend-llvm/ps2_backend/ps2_backend_llvm_cli "$root/vu1_recomp" "$root/ee_vu1_aot_fixture" "$compiler"
