@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -179,9 +180,21 @@ def static_pair(cli, compiler, root, builds):
         fixture = builds[name]["fixture"]
         matching, _ = inventories[name]
         foreign, _ = inventories[other]
-        assert "PASS" in run([fixture, "run", matching])
-        deny([fixture, "run", foreign], "VU1 AOT ABI mismatch:")
-        assert "PASS" in run([fixture, "run", matching])
+        # Full replay writes miss captures and replay evidence into its
+        # input directory. Each invocation needs a fresh output namespace,
+        # while using identical immutable compiled library bytes.
+        for label, original, allowed in (("matching", matching, True),
+                                         ("foreign", foreign, False),
+                                         ("repeat", matching, True)):
+            replay_dir = root / f"table-replay-{name}-{label}"
+            replay_dir.mkdir()
+            library = shutil.copyfile(original / "vu1.so", replay_dir / "vu1.so")
+            assert digest(Path(library)) == digest(original / "vu1.so")
+            if allowed:
+                assert "PASS" in run([fixture, "run", replay_dir])
+            else:
+                deny([fixture, "run", replay_dir], "VU1 AOT ABI mismatch:")
+            assert digest(Path(library)) == digest(original / "vu1.so")
         print(f"{name}: matching complete static table replay passed; "
               f"foreign {other} table refused", flush=True)
     for _, hashes in inventories.values():

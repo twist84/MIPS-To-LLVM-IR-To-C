@@ -678,3 +678,16 @@ No production or policy changes; this tests receipt admission, not a
 retail VU1 workload. Authenticated liveness builder option wiring remains
 a separate follow-up. No additional hosted job; extra runner rebuilds
 and bounded sessions occur only under native-policy qualification.
+
+
+### A6.20.3d.2a — Isolate repeated static replay outputs
+
+At 81e9c74e the strict/V5 EE and individual library controls passed.
+The second matching full static replay (line 184) reused its first
+invocation's miss-capture directory, failing the unrelated branch
+change assertion that requires no pre-existing misses. Give each
+matching, foreign and repeat invocation a fresh directory containing
+an exact hash-verified copy of the original table library. Retain all
+fixture assertions and verify the immutable inventory and library hashes.
+No runtime change. Publish with the queued P40 receipt test; both require
+hosted validation.
