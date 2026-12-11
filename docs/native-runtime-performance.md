@@ -605,3 +605,19 @@ increase, production policy change, PGO reuse or historical profitability
 matrix. Strict/V5 cross-policy remains the initial real mismatch control;
 additional all-pairs and static-receipt refusal are not claimed. Hosted
 qualification and actual retail performance remain pending.
+
+
+### A6.20.3c.1 — Correct failed policy qualification controls
+
+At d183c79c, V6/V7/V8r1 generation and static VU1 replay passed, V9r1
+EE generation passed but shared-library VU1 replay exited 1, and all
+222 fast tests passed. The strict/V5 test attempted to activate a folder
+named generation, which violates the existing generation- prefix rule.
+Use generation-0; retain all mismatch checks. V9r1 root cause is not yet
+known because the Python shared replay fixture discarded captured output
+on subprocess failure. Surface stdout/stderr and the exact policy/ABI,
+label replay stages and report unequal state, VF lanes and first differing
+data byte without changing comparison predicates. Retry only strict/V5
+and V9r1 with NATIVEPOLICYRETRY; full gates still qualify all policies.
+No native arithmetic changes, weakened checks, or new retail acceptance.
+Defer static receipt and liveness work until these failures are resolved.

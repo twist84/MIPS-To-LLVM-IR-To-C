@@ -360,15 +360,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - policy: aggressive
-            token: native-direct-mul-v6
-          - policy: mixed-add
-            token: native-mixed-add-v7
-          - policy: estimate-x86-64
-            token: native-estimate-x86-64-v8r1
-          - policy: native-efu
-            token: native-efu-x86-64-v9r1
+        include: ${{ fromJSON(needs.opt-in.outputs.native_policy_matrix) }}
     env:
       BACKEND_POLICY: ${{ matrix.policy }}
       BACKEND_EXPECTED_ARITHMETIC_POLICY: ${{ matrix.token }}

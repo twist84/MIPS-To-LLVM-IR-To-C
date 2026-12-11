@@ -87,3 +87,9 @@ its exact expected metadata token, existing native generation/activation/
 session checks and the existing static VU1 preparation and replay test.
 This qualifies matching-policy consumers, not all-pairs cross-policy
 refusal or retail performance. No historical standalone matrix is added.
+
+For the A6.20.3 corrective pass, [NATIVEPOLICYRETRY] selects only the
+strict/V5 job and native-efu (V9r1) additional-policy job. The full
+NATIVEPOLICYALL or ALL tag and backend manual dispatch override this
+narrow selection. Do not count skipped V6/V7/V8r1 jobs as validation of
+the new revision; their earlier successful evidence is retained.

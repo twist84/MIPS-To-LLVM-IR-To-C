@@ -37,6 +37,9 @@ on:
       native_policy_all:
         description: Additional parent arithmetic policy consumers
         value: ${{ jobs.select.outputs.native_policy_all }}
+      native_policy_matrix:
+        description: Selected additional parent arithmetic policies
+        value: ${{ jobs.select.outputs.native_policy_matrix }}
       backend_os:
         description: Selected native backend standalone OS matrix
         value: ${{ jobs.select.outputs.backend_os }}
@@ -60,6 +63,7 @@ jobs:
       backend_os: ${{ steps.prefix.outputs.backend_os }}
       native_policy: ${{ steps.prefix.outputs.native_policy }}
       native_policy_all: ${{ steps.prefix.outputs.native_policy_all }}
+      native_policy_matrix: ${{ steps.prefix.outputs.native_policy_matrix }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -111,7 +115,7 @@ jobs:
                   selected.add("BACKEND")
               if "ARITHMETIC" in selected:
                   selected.add("AUTOTEST")
-              if "NATIVEPOLICYALL" in selected:
+              if selected & {"NATIVEPOLICYALL", "NATIVEPOLICYRETRY"}:
                   selected.add("NATIVEPOLICY")
               enabled = baseline and (suite == "BASELINE" or suite in selected or
                                       (include_all and "ALL" in selected) or event_name == "workflow_dispatch")
@@ -239,6 +243,26 @@ jobs:
           assert selection("", "[ALL] Validate", "NATIVEPOLICYALL", "pull_request") == (True, True)
           assert selection("", "", "NATIVEPOLICYALL", "workflow_dispatch") == (True, True)
           assert selection("[DOCS] Notes", "[NATIVEPOLICYALL] Validate", "NATIVEPOLICYALL", "pull_request") == (False, False)
+          assert selection("", "[NATIVEPOLICYRETRY] Fix", "NATIVEPOLICY", "pull_request") == (True, True)
+          assert selection("", "[NATIVEPOLICYRETRY] Fix", "NATIVEPOLICYALL", "pull_request") == (True, False)
+          assert selection("", "[NATIVEPOLICYRETRY] Fix", "BACKEND", "pull_request") == (True, False)
+
+          def additional_policies(title, subject, event_name):
+              full = selection(title, subject, "NATIVEPOLICYALL", event_name)[1]
+              retry = selection(title, subject, "NATIVEPOLICYRETRY", event_name, False)[1]
+              policies = [
+                  {"policy": "aggressive", "token": "native-direct-mul-v6"},
+                  {"policy": "mixed-add", "token": "native-mixed-add-v7"},
+                  {"policy": "estimate-x86-64", "token": "native-estimate-x86-64-v8r1"},
+                  {"policy": "native-efu", "token": "native-efu-x86-64-v9r1"},
+              ]
+              return full or retry, policies if full or not retry else policies[-1:]
+
+          assert additional_policies("", "[NATIVEPOLICYRETRY] Fix", "pull_request") == (
+              True, [{"policy": "native-efu", "token": "native-efu-x86-64-v9r1"}])
+          assert len(additional_policies("[NATIVEPOLICYALL] Work", "[NATIVEPOLICYRETRY] Fix", "pull_request")[1]) == 4
+          assert additional_policies("", "[NATIVEPOLICY] Work", "pull_request")[0] is False
+          assert additional_policies("[DOCS] Work", "[NATIVEPOLICYRETRY] Fix", "pull_request")[0] is False
 
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
           title = event.get("pull_request", {}).get("title", "")
@@ -252,7 +276,7 @@ jobs:
               enabled = enabled or scoped_update(scope, event, os.environ["EVENT_NAME"])
           c6 = selection(title, subject, "C6", os.environ["EVENT_NAME"], False)[1]
           native_policy = selection(title, subject, "NATIVEPOLICY", os.environ["EVENT_NAME"])[1]
-          native_policy_all = selection(title, subject, "NATIVEPOLICYALL", os.environ["EVENT_NAME"])[1]
+          native_policy_all, native_policy_matrix = additional_policies(title, subject, os.environ["EVENT_NAME"])
           linux, windows = platforms(title, subject, os.environ["EVENT_NAME"], baseline)
           os_matrix = (["ubuntu-24.04"] if linux else []) + (["windows-latest"] if windows else [])
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
@@ -263,6 +287,7 @@ jobs:
               print(f"backend_windows={str(windows).lower()}", file=output)
               print(f"native_policy={str(native_policy).lower()}", file=output)
               print(f"native_policy_all={str(native_policy_all).lower()}", file=output)
+              print(f"native_policy_matrix={json.dumps(native_policy_matrix, separators=(',', ':'))}", file=output)
               print(f"backend_os={json.dumps(os_matrix, separators=(',', ':'))}", file=output)
           reason = "enabled" if enabled else "skipped (opt-in required)" if baseline else "skipped (DOCS)"
           print(f"{suite}: {reason}")

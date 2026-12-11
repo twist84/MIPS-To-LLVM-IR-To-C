@@ -72,9 +72,12 @@ def main():
         subprocess.run([str(compiler), "--no-default-config", "--driver-mode=gcc",
                         "-shared", "-fuse-ld=lld", "-Wno-override-module", *flags,
                         str(wrapper), *map(str, objects), "-o", str(library)], check=True)
-        replay = subprocess.run([str(fixture), "run", str(libs)], check=True,
+        replay = subprocess.run([str(fixture), "run", str(libs)],
                                 capture_output=True, text=True)
-        assert "PASS" in replay.stdout
+        assert replay.returncode == 0 and "PASS" in replay.stdout, (
+            f"shared VU1 replay policy={policy} ABI={abi:#010x} exit={replay.returncode} "
+            f"(0x{replay.returncode & 0xffffffff:08x})\n"
+            + replay.stdout + replay.stderr)
         identity = hashlib.sha256(("ps2-vu1-static-v1\n" +
             "\n".join(digest(p) for p in [out / "vu1-objects.cmake", *objects]) + "\n").encode()).hexdigest()
         env = dict(os.environ, PS2_VU1_STATIC_IDENTITY=identity)

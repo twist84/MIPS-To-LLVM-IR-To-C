@@ -66,7 +66,7 @@ def generation_pair(cli, compiler, root, current, other, name):
     def args(command, translator):
         return [cli, command, elf, meta, translator, source, tools, compiler]
 
-    dest = root / "generation"
+    dest = root / "generation-0"
     receipt = json.loads(run([*args("prepare-generation", recomp), dest, 0, 2]))
     assert receipt["inputs"]["arithmetic_policy"] == POLICIES[name][0]
     manifest = dest / "generation.json"

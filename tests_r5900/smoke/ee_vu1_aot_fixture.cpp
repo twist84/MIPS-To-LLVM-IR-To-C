@@ -202,7 +202,7 @@ bool same(const s_outcome& a, const s_outcome& b)
     const auto& y = b.m_state;
     const auto& i = a.m_issue;
     const auto& j = b.m_issue;
-    return a.m_ok && b.m_ok && x.m_vf == y.m_vf && x.m_vi == y.m_vi &&
+    const bool matches = a.m_ok && b.m_ok && x.m_vf == y.m_vf && x.m_vi == y.m_vi &&
         x.m_acc == y.m_acc && x.m_acc_overflow_mask == y.m_acc_overflow_mask && x.m_i == y.m_i && x.m_q == y.m_q &&
         x.m_p == y.m_p && x.m_r == y.m_r && x.m_mac == y.m_mac &&
         x.m_status == y.m_status && x.m_clip == y.m_clip &&
@@ -211,6 +211,48 @@ bool same(const s_outcome& a, const s_outcome& b)
         i.m_pc == j.m_pc && i.m_lower == j.m_lower && i.m_upper == j.m_upper &&
         i.m_kick_reject == j.m_kick_reject && a.m_data == b.m_data &&
         a.m_path1 == b.m_path1;
+    if (!matches)
+    {
+        std::fprintf(stderr, "VU1 outcome mismatch: accepted=%d/%d steps=%u/%u cycles=%u/%u "
+            "PC=%08x/%08x P=%08x/%08x Q=%08x/%08x MAC=%08x/%08x STATUS=%08x/%08x\n",
+            static_cast<int>(a.m_ok), static_cast<int>(b.m_ok),
+            static_cast<unsigned>(i.m_steps), static_cast<unsigned>(j.m_steps),
+            static_cast<unsigned>(i.m_cycles), static_cast<unsigned>(j.m_cycles),
+            static_cast<unsigned>(i.m_pc), static_cast<unsigned>(j.m_pc),
+            static_cast<unsigned>(x.m_p), static_cast<unsigned>(y.m_p),
+            static_cast<unsigned>(x.m_q), static_cast<unsigned>(y.m_q),
+            static_cast<unsigned>(x.m_mac), static_cast<unsigned>(y.m_mac),
+            static_cast<unsigned>(x.m_status), static_cast<unsigned>(y.m_status));
+        for (size_t reg = 0u; reg < x.m_vf.size(); ++reg)
+        {
+            for (size_t lane = 0u; lane < x.m_vf[reg].size(); ++lane)
+            {
+                if (x.m_vf[reg][lane] != y.m_vf[reg][lane])
+                {
+                    std::fprintf(stderr, "VF%zu[%zu]=%08x/%08x\n", reg, lane,
+                        static_cast<unsigned>(x.m_vf[reg][lane]),
+                        static_cast<unsigned>(y.m_vf[reg][lane]));
+                }
+            }
+        }
+        const auto data = std::mismatch(a.m_data.begin(), a.m_data.end(), b.m_data.begin());
+        if (data.first != a.m_data.end())
+        {
+            const auto offset = static_cast<size_t>(data.first - a.m_data.begin());
+            std::fprintf(stderr, "VU1 data first differing byte=%zu value=%02x/%02x\n",
+                offset, static_cast<unsigned>(*data.first), static_cast<unsigned>(*data.second));
+        }
+        std::fprintf(stderr, "VU1 equality: VI=%d ACC=%d ACC-overflow=%d I=%d R=%d CLIP=%d "
+            "TPC=%d initialized=%d lower=%d upper=%d kick=%d PATH1=%d\n",
+            static_cast<int>(x.m_vi == y.m_vi), static_cast<int>(x.m_acc == y.m_acc),
+            static_cast<int>(x.m_acc_overflow_mask == y.m_acc_overflow_mask),
+            static_cast<int>(x.m_i == y.m_i), static_cast<int>(x.m_r == y.m_r),
+            static_cast<int>(x.m_clip == y.m_clip), static_cast<int>(x.m_tpc == y.m_tpc),
+            static_cast<int>(x.m_initialized == y.m_initialized),
+            static_cast<int>(i.m_lower == j.m_lower), static_cast<int>(i.m_upper == j.m_upper),
+            static_cast<int>(i.m_kick_reject == j.m_kick_reject), static_cast<int>(a.m_path1 == b.m_path1));
+    }
+    return matches;
 }
 
 ee::t_vu1_code mac_kick_program()
@@ -792,6 +834,7 @@ int main(int argc, char** argv)
     if (!same(run(code, &backend), run(code, nullptr)) ||
         backend.native_runs() != 1u)
     {
+        std::fprintf(stderr, "VU1 replay failed: initial dispatch\n");
         return 1;
     }
     // Unreached MPG changes are irrelevant. Replacing a reached word
@@ -801,6 +844,7 @@ int main(int argc, char** argv)
     if (!same(run(unrelated, &backend), run(unrelated, nullptr)) ||
         backend.native_runs() != 2u)
     {
+        std::fprintf(stderr, "VU1 replay failed: unrelated MPG update\n");
         return 1;
     }
     auto replaced = code;
@@ -810,12 +854,14 @@ int main(int argc, char** argv)
         !same(run(code, &backend), run(code, nullptr)) ||
         backend.native_runs() != 3u)
     {
+        std::fprintf(stderr, "VU1 replay failed: reached-word fallback\n");
         return 1;
     }
     const auto branching = branch_program();
     if (!same(run(branching, &backend, true), run(branching, nullptr, true)) ||
         backend.native_runs() != 4u)
     {
+        std::fprintf(stderr, "VU1 replay failed: branching dispatch\n");
         return 1;
     }
     // A dynamic entry that writes memory and later jumps to an unknown
@@ -843,6 +889,7 @@ int main(int argc, char** argv)
         memory != original_memory || path1 != original_path1 || issue.m_steps != 0u ||
         backend.native_runs() != 4u || backend.fallbacks() != 2u)
     {
+        std::fprintf(stderr, "VU1 replay failed: transactional unknown-target refusal\n");
         return 1;
     }
     // A malformed tag also rejects without publishing any bytes.
@@ -855,6 +902,7 @@ int main(int argc, char** argv)
         candidate.m_clip != malformed.m_clip || memory != original_memory ||
         path1 != original_path1 || backend.fallbacks() != 3u)
     {
+        std::fprintf(stderr, "VU1 replay failed: malformed-tag refusal\n");
         return 1;
     }
     // An unrelated change is safe for the dynamic switch too. A
@@ -862,6 +910,7 @@ int main(int argc, char** argv)
     const auto misses = std::filesystem::path(argv[2]) / "misses";
     if (!backend.enable_capture(misses.string(), &error, true))
     {
+        std::fprintf(stderr, "VU1 replay failed: capture enable\n");
         return 1;
     }
     auto modified = branching;
@@ -870,6 +919,7 @@ int main(int argc, char** argv)
         backend.fallbacks() != 3u || backend.native_runs() != 5u ||
         !std::filesystem::is_empty(misses))
     {
+        std::fprintf(stderr, "VU1 replay failed: unrelated branch change\n");
         return 1;
     }
     pair(modified, 0x28u, k_lower_nop, 0x000002ffu);
@@ -877,11 +927,13 @@ int main(int argc, char** argv)
         backend.fallbacks() != 4u || backend.native_runs() != 5u ||
         std::filesystem::is_empty(misses))
     {
+        std::fprintf(stderr, "VU1 replay failed: changed delay-slot fallback\n");
         return 1;
     }
     candidate = original;
     if (backend.try_run(candidate, branching, memory, 0x100u, 0u, 0u, path1, issue))
     {
+        std::fprintf(stderr, "VU1 replay failed: unknown entry refusal\n");
         return 1;
     }
     candidate.m_initialized = false;
@@ -892,11 +944,13 @@ int main(int argc, char** argv)
         backend.fallback_count(ee::e_vu1_aot_fallback::native_rejected) != 2u ||
         backend.fallbacks() != 6u)
     {
+        std::fprintf(stderr, "VU1 replay failed: fallback counters\n");
         return 1;
     }
     const auto efu = efu_program();
     if (!same(run(efu, &backend), run(efu, nullptr)) || backend.native_runs() != 6u)
     {
+        std::fprintf(stderr, "VU1 replay failed: EFU replay\n");
         return 1;
     }
     std::fputs("VU1 AOT synchronous profile: ", stdout);
@@ -908,6 +962,7 @@ int main(int argc, char** argv)
     error.clear();
     if (!open(*owned) || !error.empty())
     {
+        std::fprintf(stderr, "VU1 replay failed: worker table registration\n");
         return 1;
     }
     ee::c_ee_vu1_worker worker(std::move(owned), true);
@@ -918,6 +973,7 @@ int main(int argc, char** argv)
         !same(run(efu, nullptr, false, &worker),
               run(efu, nullptr, false, nullptr, true)))
     {
+        std::fprintf(stderr, "VU1 replay failed: worker differential\n");
         return 1;
     }
     std::fputs("VU1 AOT worker profile: ", stdout);
@@ -926,6 +982,7 @@ int main(int argc, char** argv)
     if (!replay_codec_fixture(code, backend, std::filesystem::path(argv[2]) / "replay-fixture"))
     {
         std::fputs("VU1 replay capture fixture failed\n", stderr);
+        std::fprintf(stderr, "VU1 replay failed: replay capture\n");
         return 1;
     }
     std::puts("VU1 AOT native dispatch, scalar pipelines, PATH1 rollback, worker parity and replay capture: PASS");
